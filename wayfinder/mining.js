@@ -195,13 +195,14 @@ function attemptExtraction() {
         // ==========================================
         const damage = Math.floor(Math.random() * 20) + 10;
         
-        // 👇 BUG FIX: Route damage to GameBus instead of subtracting directly to trigger death immediately
+        // Route damage to GameBus instead of subtracting directly to trigger death immediately
         if (typeof GameBus !== 'undefined') {
             GameBus.emit('HULL_DAMAGED', { amount: damage, reason: "Mining Laser Overload" });
         } else {
             playerHull -= damage;
         }
-        
+        if (playerHull <= 0) return;
+
         if (typeof soundManager !== 'undefined' && soundManager.playExplosion) soundManager.playExplosion();
         if (typeof triggerHaptic === 'function') triggerHaptic([100, 50, 100]); // Heavier failure haptic
 
@@ -217,7 +218,7 @@ function attemptExtraction() {
         if (typeof triggerDamageEffect === 'function') triggerDamageEffect();
         if (typeof advanceGameTime === 'function') advanceGameTime(0.1); // Time passes even if you fail!
         
-        // 👇 FIX: Removed the redundant if (playerHull <= 0) setTimeout triggerGameOver check here!
+        // Removed the redundant if (playerHull <= 0) setTimeout triggerGameOver check here!
     }
 
     actionsEl.innerHTML = `
@@ -226,6 +227,7 @@ function attemptExtraction() {
     
     if (typeof renderUIStats === 'function') renderUIStats();
     if (typeof checkLevelUp === 'function') checkLevelUp();
+    if (typeof autoSaveGame === 'function') autoSaveGame();
 }
 
 function cancelMining() {
