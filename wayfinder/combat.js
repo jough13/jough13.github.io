@@ -729,9 +729,15 @@ function handleCombatAction(action) {
         const intent = currentCombatContext.nextMove || { type: 'ATTACK' };
         const mult = currentCombatContext.difficultyMultiplier || 1.0;
 
-        // A. Resolve Special States
+        // A. Resolve Special Non-Attack States
         if (intent.type === 'STUNNED') {
             enemyLog += "Target is stunned and cannot fire.";
+        }
+        else if (intent.type === 'DEFEND') {
+            enemyLog += "Enemy held defensive posture, bracing against incoming fire.";
+        }
+        else if (intent.type === 'EVADE' && currentCombatContext.subsystems.engines.status === 'ONLINE') {
+            enemyLog += "Enemy broke off into an evasive pattern, holding fire to dodge.";
         }
         else if (intent.type === 'HEAVY_CHARGE') {
             enemyLog += "⚠️ WARNING: Enemy weapon charging massive blast!";
@@ -743,7 +749,10 @@ function handleCombatAction(action) {
             enemyLog += `Enemy regenerated ${heal} shields.`;
         }
         else {
-            // B. Resolve Attacks
+            // B. Resolve Attacks (ATTACK, BUFF_DAMAGE, or failed EVADE when engines are offline)
+            if (intent.type === 'EVADE' && currentCombatContext.subsystems.engines.status === 'OFFLINE') {
+                enemyLog += "(Engines dead — evasive roll failed! Firing wildly!) ";
+            }
             const minDmg = typeof PIRATE_ATTACK_DAMAGE_MIN !== 'undefined' ? PIRATE_ATTACK_DAMAGE_MIN : 8;
             const maxDmg = typeof PIRATE_ATTACK_DAMAGE_MAX !== 'undefined' ? PIRATE_ATTACK_DAMAGE_MAX : 15;
             let baseDmg = minDmg + Math.random() * (maxDmg - minDmg);
@@ -751,27 +760,21 @@ function handleCombatAction(action) {
 
             // WEAPON SUBSYSTEM DEBUFF
             if (currentCombatContext.subsystems.weapons.status === 'OFFLINE') {
-                pD = Math.floor(pD * 0.5); // Damage cut in half!
+                pD = Math.floor(pD * 0.5);
             }
 
             if (currentCombatContext.charged) {
-                pD *= 2.5; 
+                pD = Math.floor(pD * 2.5);
                 currentCombatContext.charged = false;
                 enemyLog += "⚠️ HEAVY BEAM FIRED! ";
             } else if (intent.type === 'BUFF_DAMAGE') {
-                pD *= 1.5;
+                pD = Math.floor(pD * 1.5);
                 enemyLog += "Overclocked hit! ";
             }
 
             // --- RESOLVE EVASION ---
             let hitChance = typeof PIRATE_HIT_CHANCE !== 'undefined' ? PIRATE_HIT_CHANCE : 0.85;
             hitChance -= (typeof PLAYER_EVASION !== 'undefined' ? PLAYER_EVASION : 0);
-
-             // 🎯 ENGINE SUBSYSTEM DEBUFF
-            if (currentCombatContext.subsystems.engines.status === 'OFFLINE' && currentCombatContext.nextMove.type === 'EVADE') {
-                currentCombatContext.nextMove.type = 'ATTACK'; // Force them to stop evading
-                enemyLog += "(Engines dead. Evasion failed!) ";
-            }
 
             if (typeof activeSynergy !== 'undefined' && activeSynergy && activeSynergy.id === 'ECLIPSE') hitChance -= 0.15;
 
@@ -1583,56 +1586,81 @@ function finalizeRaid(choice) {
                              (typeof hasCrewPerk === 'function' && hasCrewPerk('SCAVENGER_PROTOCOL'));
         const credits = (800 + Math.floor(Math.random() * 1000)) * (hasScavenger ? 2 : 1);
         const xp = 250;
-        
+
         playerCredits += credits;
         playerXP += xp;
-        
-        // Permanently destroy the pirate base on the map!
-        ctx.locationObj.cleared = true; 
+
+        ctx.locationObj.cleared = true;
         updateWorldState(playerX, playerY, { cleared: true });
-        
-        // Steal Cartel Contraband & Vault Tech
+
+        // Clamp every individual loot drop against remaining cargo capacity
+        const seizedNotes = [];
+        let droppedAny = false;
         if (typeof playerCargo !== 'undefined') {
-            const spaceLeft = PLAYER_CARGO_CAPACITY - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
-            if (spaceLeft >= 3) { // Rough estimate for the vault loot
-                playerCargo['PROHIBITED_STIMS'] = (playerCargo['PROHIBITED_STIMS'] || 0) + Math.floor(Math.random() * 3) + 2;
-                playerCargo['STOLEN_CONCORD_MEDALS'] = (playerCargo['STOLEN_CONCORD_MEDALS'] || 0) + Math.floor(Math.random() * 5) + 1;
-                
+            let spaceLeft = PLAYER_CARGO_CAPACITY - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
+
+            const wantStims = Math.floor(Math.random() * 3) + 2;
+            const addStims = Math.max(0, Math.min(wantStims, spaceLeft));
+            if (addStims > 0) {
+                playerCargo['PROHIBITED_STIMS'] = (playerCargo['PROHIBITED_STIMS'] || 0) + addStims;
+                spaceLeft -= addStims;
+                seizedNotes.push(`${addStims}x Combat Stims`);
+            }
+            if (addStims < wantStims) droppedAny = true;
+
+            const wantMedals = Math.floor(Math.random() * 5) + 1;
+            const addMedals = Math.max(0, Math.min(wantMedals, spaceLeft));
+            if (addMedals > 0) {
+                playerCargo['STOLEN_CONCORD_MEDALS'] = (playerCargo['STOLEN_CONCORD_MEDALS'] || 0) + addMedals;
+                spaceLeft -= addMedals;
+                seizedNotes.push(`${addMedals}x Stolen Medals`);
+            }
+            if (addMedals < wantMedals) droppedAny = true;
+
+            if (spaceLeft >= 1) {
                 const rareLoot = typeof generateProceduralModule === 'function' ? generateProceduralModule("MILITARY_SHIELD_MOD") : null;
                 if (rareLoot) {
                     if (typeof COMPONENTS_DATABASE !== 'undefined') COMPONENTS_DATABASE[rareLoot.id] = rareLoot;
                     playerCargo[rareLoot.id] = (playerCargo[rareLoot.id] || 0) + 1;
-                    logMessage(`<span style="color:#FF33FF; font-weight:bold;">[ VAULT BREACHED ]</span> You recovered a prototype module: <span style="color:var(--gold-text)">${rareLoot.name}</span>!`);
+                    spaceLeft -= 1;
+                    logMessage(`<span style="color:#FF33FF; font-weight:bold;">[ VAULT BREACHED ]</span> You recovered a prototype module: <span style="color:var(--gold-text)">${_combatEscapeHtml(rareLoot.name)}</span>!`);
                 }
             } else {
-                logMessage(`<span style="color:var(--warning); font-weight:bold;">[ VAULT BREACHED ]</span> Cargo hold full! You had to leave the physical contraband behind!`);
+                droppedAny = true;
             }
+
             if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
         }
-        
-        logMessage(`<span style="color:var(--success); font-weight:bold;">OUTPOST SECURED!</span> You cracked the cartel vault.<br>Looted <span style="color:var(--gold-text)">${typeof formatNumber === 'function' ? formatNumber(credits) : credits}c</span> and seized local contraband! (+${xp} XP)`);
+
+        const cargoSummary = seizedNotes.length > 0
+            ? `Seized ${seizedNotes.join(', ')}${droppedAny ? ' (hold full, left remainder)' : ''}!`
+            : `Cargo hold full—left physical contraband behind!`;
+
+        logMessage(`<span style="color:var(--success); font-weight:bold;">OUTPOST SECURED!</span> You cracked the cartel vault.<br>Looted <span style="color:var(--gold-text)">${typeof formatNumber === 'function' ? formatNumber(credits) : credits}c</span>. ${cargoSummary} (+${xp} XP)`);
         if (typeof showToast === 'function') showToast("BASE DESTROYED", "success");
         if (typeof soundManager !== 'undefined') soundManager.playGain();
-    } 
+    }
     else if (choice === 'CLAIM') {
-        // Turn the tile into a player-owned Black Market!
-        const stationName = prompt("Enter a name for your new Shadow Port:", "The Den");
-        const finalName = stationName ? stationName : "Cartel Hideout";
+        const rawName = prompt("Enter a name for your new Shadow Port:", "The Den");
+        const finalName = (rawName && typeof rawName === 'string')
+            ? (rawName.replace(/[<>"'`&]/g, '').replace(/\s+/g, ' ').trim().slice(0, 28) || "Cartel Hideout")
+            : "Cartel Hideout";
 
         updateWorldState(playerX, playerY, {
-            x: playerX, y: playerY, // Injected coordinates so keyboard UI doesn't crash!
-            char: 'H', 
-            type: 'location', 
-            name: finalName, 
-            faction: 'ECLIPSE', 
-            isMajorHub: false, 
-            isPlayerOwned: true, 
-            isTinyOutpost: true, 
-            outpostTier: 2, 
-            isBlackMarket: true, 
-            treasury: 0, 
+            x: playerX, y: playerY,
+            char: 'H',
+            type: 'location',
+            name: finalName,
+            faction: 'ECLIPSE',
+            isMajorHub: false,
+            isPirateBase: false,
+            cleared: true,
+            isPlayerOwned: true,
+            isTinyOutpost: true,
+            outpostTier: 2,
+            isBlackMarket: true,
+            treasury: 0,
             scanFlavor: "A seized pirate fortress turned player-owned shadow port.",
-            // 👇 FIX: Inject proper Market Inventories so openTradeModal() doesn't fail!
             sells: [
                 { id: "PROHIBITED_STIMS", priceMod: 0.9, stock: 15 },
                 { id: "SENSOR_DECOY", priceMod: 1.0, stock: 5 },
@@ -1644,10 +1672,10 @@ function finalizeRaid(choice) {
                 { id: "GOLD", priceMod: 1.1, stock: 30 }
             ]
         });
-        // Massive Notoriety hit for claiming a pirate base!
+
         if (typeof updatePlayerNotoriety === 'function') updatePlayerNotoriety(15);
 
-        logMessage(`<span style="color:#9933FF; font-weight:bold;">[ OUTPOST CLAIMED ]</span> The facility is yours. The Shadow Network now recognizes you as the local Baron. Concord Notoriety significantly increased!`);
+        logMessage(`<span style="color:#9933FF; font-weight:bold;">[ OUTPOST CLAIMED ]</span> ${_combatEscapeHtml(finalName)} is yours. The Shadow Network recognizes you as the local Baron. Concord Notoriety increased!`);
         if (typeof showToast === 'function') showToast("SHADOW PORT ESTABLISHED", "warning");
         if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
     }
@@ -1657,9 +1685,9 @@ function finalizeRaid(choice) {
 
     let leveledUp = false;
     if (typeof checkLevelUp === 'function') leveledUp = checkLevelUp();
-    
+
     if (typeof renderUIStats === 'function') renderUIStats();
-    
+
     if (!leveledUp) {
         if (typeof changeGameState === 'function') changeGameState(GAME_STATES.GALACTIC_MAP);
         if (typeof render === 'function') render();
