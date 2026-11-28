@@ -199,13 +199,13 @@ function returnFromTradeSubModal() {
                 closeGenericModal();
                 openXerxesView();
                 return;
-            } else if (tile.isMajorHub || tile.char === OUTPOST_CHAR_VAL) {
-                closeGenericModal();
-                openStationView();
-                return;
             } else if (tile.isPlayerOwned && tile.isTinyOutpost && typeof openPlayerOutpost === 'function') {
                 closeGenericModal();
                 openPlayerOutpost(tile);
+                return;
+            } else if (tile.isMajorHub || tile.char === OUTPOST_CHAR_VAL) {
+                closeGenericModal();
+                openStationView();
                 return;
             }
         }
