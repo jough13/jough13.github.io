@@ -169,37 +169,67 @@ function showCraftingDetails(tab, idx, canCraft) {
     }
 }
 
-function executeCrafting(tab, idx) {
-    const rec = CRAFTING_RECIPES[tab][idx];
-    
-    // Calculate NET weight change to prevent crafting beyond capacity!
-    if (rec.type === "item") {
-        let weightRemoved = 0;
-        for (const req in rec.req) {
-            const w = COMMODITIES[req].weight !== undefined ? COMMODITIES[req].weight : 1;
-            weightRemoved += (rec.req[req] * w);
+function executeCrafting(tab, idx, skipConfirm = false) {
+    const rec = CRAFTING_RECIPES[tab] && CRAFTING_RECIPES[tab][idx];
+    if (!rec) return;
+
+    // 0. Re-verify all required materials & constraints
+    for (const req in rec.req) {
+        if ((playerCargo[req] || 0) < rec.req[req]) {
+            if (typeof showToast === 'function') showToast("INSUFFICIENT MATERIALS", "error");
+            if (typeof soundManager !== 'undefined') soundManager.playError();
+            return;
         }
-        const weightAdded = (COMMODITIES[rec.id].weight !== undefined ? COMMODITIES[rec.id].weight : 1) * rec.yield;
-        
+    }
+    if (rec.id === "HEAL" && playerHull >= MAX_PLAYER_HULL) {
+        if (typeof showToast === 'function') showToast("HULL ALREADY AT MAXIMUM", "info");
+        return;
+    }
+    if (rec.type === "component" && playerShip.components[rec.slot] === rec.id) {
+        if (typeof showToast === 'function') showToast("PROTOTYPE ALREADY INSTALLED", "info");
+        return;
+    }
+
+    // Warn before overwriting a hardwired Legendary Boss weapon
+    const oldCompId = rec.type === "component" ? playerShip.components[rec.slot] : null;
+    const oldCompData = (oldCompId && typeof COMPONENTS_DATABASE !== 'undefined') ? COMPONENTS_DATABASE[oldCompId] : null;
+
+    if (!skipConfirm && oldCompData && oldCompData.cost >= 999999 && typeof showConfirmationModal === 'function') {
+        showConfirmationModal(
+            `WARNING: Installing ${rec.name} will permanently destroy your hardwired exotic prototype (${oldCompData.name}). Proceed?`,
+            () => executeCrafting(tab, idx, true)
+        );
+        return;
+    }
+
+    // Calculate NET cargo weight change for item recipes
+    let weightRemoved = 0;
+    for (const req in rec.req) {
+        const w = (COMMODITIES[req] && COMMODITIES[req].weight !== undefined) ? COMMODITIES[req].weight : 1;
+        weightRemoved += (rec.req[req] * w);
+    }
+
+    if (rec.type === "item") {
+        const weightAdded = ((COMMODITIES[rec.id] && COMMODITIES[rec.id].weight !== undefined) ? COMMODITIES[rec.id].weight : 1) * rec.yield;
         const spaceLeft = PLAYER_CARGO_CAPACITY - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
         if (spaceLeft + weightRemoved < weightAdded) {
             if (typeof showToast === 'function') showToast("CARGO HOLD FULL", "error");
             return;
         }
     }
-    
+
     // 1. Deduct ingredients
     for (const req in rec.req) {
         playerCargo[req] -= rec.req[req];
         if (playerCargo[req] <= 0) delete playerCargo[req];
     }
-    
+
     // 2. Grant the product based on type
     if (rec.type === "item") {
         playerCargo[rec.id] = (playerCargo[rec.id] || 0) + rec.yield;
         logMessage(`<span style="color:var(--success)">[ SYNTHESIS ] Successfully fabricated ${rec.yield}x ${rec.name}.</span>`);
         if (typeof showToast === 'function') showToast("SYNTHESIS COMPLETE", "success");
-    } 
+    }
     else if (rec.type === "stat") {
         if (rec.id === 'HEAL') {
             playerHull = Math.min(MAX_PLAYER_HULL, playerHull + rec.yield);
@@ -210,34 +240,49 @@ function executeCrafting(tab, idx) {
             else if (rec.id === 'MAX_SHIELD') bonuses.shields += rec.yield;
             else if (rec.id === 'MAX_FUEL') bonuses.fuel += rec.yield;
             else if (rec.id === 'DAMAGE') bonuses.damage += rec.yield;
-            
+
             if (typeof applyPlayerShipStats === 'function') applyPlayerShipStats();
             logMessage(`<span style="color:var(--success)">[ SYNTHESIS ] Permanent upgrade applied: ${rec.name}.</span>`);
         }
         if (typeof showToast === 'function') showToast("UPGRADE APPLIED", "success");
     }
     else if (rec.type === "component") {
-        // Swap the ship component instantly
-        const oldCompId = playerShip.components[rec.slot];
+        // Safely stow or refund the displaced module before swapping
+        let displacedMsg = "";
+        if (oldCompId && oldCompId !== 'UTIL_NONE' && oldCompData && oldCompData.cost < 999999) {
+            const shouldPreserve = oldCompId.startsWith('PROC_') || oldCompData.cost > 0 || oldCompData.manufacturer === 'UNKNOWN';
+            if (shouldPreserve) {
+                if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
+                const spaceNow = PLAYER_CARGO_CAPACITY - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
+                if (spaceNow >= 1 && typeof COMMODITIES !== 'undefined' && COMMODITIES[oldCompId]) {
+                    playerCargo[oldCompId] = (playerCargo[oldCompId] || 0) + 1;
+                    displacedMsg = ` (Stowed ${oldCompData.name} in Cargo Hold.)`;
+                } else if (oldCompData.cost > 0) {
+                    const salvageRefund = Math.floor(oldCompData.cost * 0.5);
+                    playerCredits += salvageRefund;
+                    displacedMsg = ` (Salvaged ${oldCompData.name} for +${formatNumber(salvageRefund)}c.)`;
+                }
+            }
+        }
+
         playerShip.components[rec.slot] = rec.id;
-        
-        // Handle Ammo Swapping
+
         const newCompData = typeof COMPONENTS_DATABASE !== 'undefined' ? COMPONENTS_DATABASE[rec.id] : null;
         if (newCompData && newCompData.stats && newCompData.stats.maxAmmo) {
             playerShip.ammo[rec.id] = newCompData.stats.maxAmmo;
         }
-        if (oldCompId !== rec.id && playerShip.ammo[oldCompId]) delete playerShip.ammo[oldCompId]; 
-        
+        if (oldCompId !== rec.id && playerShip.ammo[oldCompId]) delete playerShip.ammo[oldCompId];
+
         if (typeof applyPlayerShipStats === 'function') applyPlayerShipStats();
-        logMessage(`<span style="color:#9933FF; font-weight:bold;">[ PROTOTYPE INSTALLED ]</span> The ${rec.name} has been hardwired into your vessel!`);
+        logMessage(`<span style="color:#9933FF; font-weight:bold;">[ PROTOTYPE INSTALLED ]</span> The ${rec.name} has been hardwired into your vessel!${displacedMsg}`);
         if (typeof showToast === 'function') showToast("PROTOTYPE INSTALLED", "success");
     }
 
-    // 3. Update global UI and dependencies
+    // 3. Update global UI, persist, and refresh workbench
     if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
     if (typeof renderUIStats === 'function') renderUIStats();
-    if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate(); 
-    
-    // 4. Refresh the UI
+    if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
+    if (typeof autoSaveGame === 'function') autoSaveGame();
+
     openCraftingMenu(tab);
 }
