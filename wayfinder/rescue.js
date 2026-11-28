@@ -33,25 +33,30 @@ function activateDistressBeacon() {
         return;
     }
 
-    // 1. Calculate Cost
-    const standardFee = Math.max(100, Math.floor(playerCredits * 0.25));
-    rescueFeePaid = standardFee;
+    // Fuel Rats standard rescues are free—surviving purely on voluntary tips
+    rescueFeePaid = 0;
     freebieUsed = false;
 
-    if (playerCredits < standardFee) {
-        rescueFeePaid = playerCredits;
-        freebieUsed = true;
-    }
-    playerCredits -= rescueFeePaid;
-
-    // 2. Find Destination & Dispatch Rat
+    // Find nearest hub for flavor, but clamp spawn distance so deep-space waits stay reasonable
     rescueTargetStation = findNearestStation(playerX, playerY);
     isAwaitingRescue = true;
 
-    // Spawn the physical Fuel Rat at the station's coordinates
-     EntityManager.add({
-        x: rescueTargetStation.x,
-        y: rescueTargetStation.y,
+    const dx = rescueTargetStation.x - playerX;
+    const dy = rescueTargetStation.y - playerY;
+    const rawDist = Math.sqrt(dx * dx + dy * dy);
+    const MAX_SPAWN_DIST = 20;
+
+    let spawnX = rescueTargetStation.x;
+    let spawnY = rescueTargetStation.y;
+    if (rawDist > MAX_SPAWN_DIST) {
+        const ratio = MAX_SPAWN_DIST / rawDist;
+        spawnX = Math.round(playerX + dx * ratio);
+        spawnY = Math.round(playerY + dy * ratio);
+    }
+
+    EntityManager.add({
+        x: spawnX,
+        y: spawnY,
         name: "Fuel Rats Rescue Tug",
         char: "R",
         color: "#FFAA00",
@@ -62,50 +67,35 @@ function activateDistressBeacon() {
         desc: "A highly modified, extremely fast salvage tug. They have fuel, you don't."
     });
 
-    // 3. Calculate ETA for narrative
-    const dist = Math.max(1, Math.abs(playerX - rescueTargetStation.x) + Math.abs(playerY - rescueTargetStation.y));
-    const eta = Math.ceil(dist / 2); // Rats move 2 tiles per turn
+    // Rats move 3 tiles per wait turn on the map
+    const stepsDist = Math.max(1, Math.max(Math.abs(playerX - spawnX), Math.abs(playerY - spawnY)));
+    const eta = Math.ceil(stepsDist / 3);
 
     logMessage(`<span style='color:var(--warning)'>Distress Signal acknowledged!</span>`);
-    logMessage(`"Fuel Rats" tug dispatched from ${rescueTargetStation.name}.`);
-    logMessage(`ETA: ~${eta} system cycles. Hold position and wait (.).`);
-    
+    logMessage(`"Fuel Rats" tug dispatched from ${rescueTargetStation.name} (micro-jumping to local space).`);
+    logMessage(`ETA: ~${eta} system cycle(s). Hold position and wait (Space / .).`);
+
     renderUIStats();
     render();
-}
-
-function executeRescueSequence() {
-    isAwaitingRescue = false;
-    
-    // Do NOT teleport the player! The Fuel Rat comes to you in deep space.
-    // playerX = rescueTargetStation.x;
-    // playerY = rescueTargetStation.y;
-
-    // Setup the game state for UI interaction
-    changeGameState(GAME_STATES.GALACTIC_MAP);
-    renderUIStats();
-    
-    // Trigger the View-Screen Modal instead of a silent log drop
-    showFuelRatRescueModal();
 }
 
 function executeFuelRatRescue(tipAmount) {
     if (playerCredits < tipAmount) {
         if (typeof showToast === 'function') showToast("Insufficient credits for tip!", "error");
+        if (typeof soundManager !== 'undefined') soundManager.playError();
         return;
     }
-    
+
     playerCredits -= tipAmount;
     playerFuel = typeof MAX_FUEL !== 'undefined' ? MAX_FUEL : 220;
-    
-    // Process the tip reputation
+
     if (tipAmount > 0) {
-        const repGain = tipAmount === 500 ? 5 : 1;
+        const repGain = tipAmount >= 500 ? 5 : 1;
         playerFactionStanding['FUEL_RATS'] = (playerFactionStanding['FUEL_RATS'] || 0) + repGain;
-        logMessage(`<span style='color:var(--success)'>+${repGain} Fuel Rats Reputation</span>`);
+        logMessage(`<span style='color:var(--success)'>Tipped ${formatNumber(tipAmount)}c (+${repGain} Fuel Rats Reputation).</span>`);
     }
 
-    // Process the VIP Perk: Free Hull Repair!
+    // VIP Perk (5+ Rep): Free Hull Repair
     if ((playerFactionStanding['FUEL_RATS'] || 0) >= 5) {
         playerHull = typeof MAX_PLAYER_HULL !== 'undefined' ? MAX_PLAYER_HULL : 100;
         if (typeof GameBus !== 'undefined') GameBus.emit('UI_REFRESH_REQUESTED');
@@ -114,25 +104,19 @@ function executeFuelRatRescue(tipAmount) {
     if (typeof soundManager !== 'undefined') soundManager.playBuy();
     if (typeof showToast === 'function') showToast("TANKS REFILLED", "success");
     logMessage("<span style='color:var(--warning)'>[ RESCUE ] The Fuel Rats detach and jump away. Tanks are full.</span>");
-    
-    // 👇 BUG FIX: Route to the orphaned UI actions so the player can actually tip!
-    if (tipAmount === 0 && playerCredits >= 100) {
-        renderFuelRatActions();
-        document.getElementById('genericDetailContent').innerHTML += `<div style="margin-top: 15px; padding: 10px; background: rgba(0, 255, 0, 0.1); border-left: 3px solid var(--success); color: var(--success); font-size: 13px; animation: fadeIn 0.5s;">> Fuel transfer complete. Hull integrity stabilized.</div>`;
-    } else {
-        closeFuelRatModal();
-    }
-    
+
+    closeFuelRatModal();
     if (typeof renderUIStats === 'function') renderUIStats();
+    if (typeof autoSaveGame === 'function') autoSaveGame();
 }
 
 function showFuelRatRescueModal() {
     unlockLoreEntry("FACTION_FUEL_RATS");
     openGenericModal("INCOMING TRANSMISSION");
-    
+
     const detailEl = document.getElementById('genericDetailContent');
     const actionsEl = document.getElementById('genericModalActions');
-    document.getElementById('genericModalList').innerHTML = ''; // Hide the list pane
+    document.getElementById('genericModalList').innerHTML = '';
 
     const isVIP = (playerFactionStanding['FUEL_RATS'] || 0) >= 5;
 
@@ -143,17 +127,16 @@ function showFuelRatRescueModal() {
             <p style="color:var(--text-color); font-size:13px; line-height:1.6;">
                 "We have fuel. You don't. Any questions?"
                 <br><br>
-                A battered tug drops out of subspace next to your stranded vessel. They deploy a refueling umbilicus.
+                A battered tug drops out of subspace next to your stranded vessel and deploys a refueling umbilicus. Standard rescues are always free, though voluntary tips keep the Collective flying.
                 ${isVIP ? "<br><br><span style='color:var(--success); font-weight:bold;'>'Hey, I know you! You're good people. We're patching your hull integrity too, on the house.'</span>" : ""}
             </p>
         </div>
     `;
 
-    // The tipping buttons!
     actionsEl.innerHTML = `
-        <button class="action-button" onclick="executeFuelRatRescue(0)">ACCEPT RESCUE (Free)</button>
-        <button class="action-button" style="border-color:var(--gold-text); color:var(--gold-text);" onclick="executeFuelRatRescue(100)">TIP 100c (+1 Rep)</button>
-        <button class="action-button" style="border-color:var(--gold-text); color:var(--gold-text);" onclick="executeFuelRatRescue(500)">TIP 500c (+5 Rep)</button>
+        <button class="action-button" style="border-color:var(--success); color:var(--success);" onclick="executeFuelRatRescue(0)">ACCEPT RESCUE (Free)</button>
+        <button class="action-button" ${playerCredits < 100 ? 'disabled' : ''} style="border-color:var(--gold-text); color:var(--gold-text);" onclick="executeFuelRatRescue(100)">TIP 100c (+1 Rep)</button>
+        <button class="action-button" ${playerCredits < 500 ? 'disabled' : ''} style="border-color:var(--gold-text); color:var(--gold-text);" onclick="executeFuelRatRescue(500)">TIP 500c (+5 Rep)</button>
     `;
 }
 
