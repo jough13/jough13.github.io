@@ -83,23 +83,34 @@ function resolvePhenomenon(type) {
     const detailEl = document.getElementById('genericDetailContent');
     const actionsEl = document.getElementById('genericModalActions');
     let resultHtml = "";
-    
-    // Calculate total available space
+    let observationSucceeded = true;
+
     const spaceLeft = (typeof PLAYER_CARGO_CAPACITY !== 'undefined' ? PLAYER_CARGO_CAPACITY : 50) - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
 
-    // Original 3 (Pulsar, Magnetar, Singularity)
+    const hasHealthPhysicist = (typeof hasPlayerPerk === 'function' && hasPlayerPerk('HEALTH_PHYSICIST')) ||
+        (typeof playerPerks !== 'undefined' && playerPerks.has && playerPerks.has('HEALTH_PHYSICIST'));
+    const utilComp = (typeof playerShip !== 'undefined' && playerShip.components && typeof COMPONENTS_DATABASE !== 'undefined')
+        ? COMPONENTS_DATABASE[playerShip.components.utility]
+        : null;
+    const hasRadShield = hasHealthPhysicist || Boolean(utilComp && utilComp.stats && utilComp.stats.radImmunity);
+
     if (type === 'PULSAR') {
         if (Math.random() < 0.6) {
-            playerShields -= 25;
-            if (playerShields < 0) { 
-                const spill = Math.abs(playerShields);
-                playerShields = 0; 
-                if (typeof GameBus !== 'undefined') GameBus.emit('HULL_DAMAGED', { amount: spill, reason: "Radiation Burst" });
+            if (hasRadShield) {
+                resultHtml += `<span style="color:var(--success)">RADIATION DEFLECTED!</span> Dosimetry shielding neutralized the pulsar burst (0 damage).<br><br>`;
+            } else {
+                playerShields -= 25;
+                if (playerShields < 0) {
+                    const spill = Math.abs(playerShields);
+                    playerShields = 0;
+                    if (typeof GameBus !== 'undefined') GameBus.emit('HULL_DAMAGED', { amount: spill, reason: "Radiation Burst" });
+                    if (playerHull <= 0) { closeGenericModal(); return; }
+                }
+                resultHtml += `<span style="color:var(--danger)">RADIATION SURGE!</span> Stripped <span style="color:var(--danger)">25 Shields</span>.<br><br>`;
             }
-            resultHtml += `<span style="color:var(--danger)">RADIATION SURGE!</span> Stripped <span style="color:var(--danger)">25 Shields</span>.<br><br>`;
         }
         playerXP += 100;
-        
+
         if (spaceLeft >= 1) {
             playerCargo['DATA_PULSAR'] = (playerCargo['DATA_PULSAR'] || 0) + 1;
             resultHtml += `<span style="color:var(--success)">DATA ACQUIRED.</span> Gained <span style="color:var(--gold-text)">1x Pulsar Timing Data</span> and <span style="color:var(--success)">+100 XP</span>!`;
@@ -109,10 +120,12 @@ function resolvePhenomenon(type) {
     }
     else if (type === 'MAGNETAR') {
         const dmg = 15 + Math.floor(Math.random() * 20);
-        resultHtml += `<span style="color:var(--danger)">STARQUAKE!</span> Hull takes <span style="color:var(--danger)">${dmg} damage</span>.<br><br>`;
         if (typeof GameBus !== 'undefined') GameBus.emit('HULL_DAMAGED', { amount: dmg, reason: "Magnetic Shear" });
+        if (playerHull <= 0) { closeGenericModal(); return; }
+
+        resultHtml += `<span style="color:var(--danger)">STARQUAKE!</span> Hull takes <span style="color:var(--danger)">${dmg} damage</span>.<br><br>`;
         playerXP += 150;
-        
+
         if (spaceLeft >= 1) {
             playerCargo['DATA_MAGNETAR'] = (playerCargo['DATA_MAGNETAR'] || 0) + 1;
             resultHtml += `<span style="color:var(--success)">HARMONICS RECORDED.</span> Gained <span style="color:var(--gold-text)">1x Magnetar Harmonics</span> and <span style="color:var(--success)">+150 XP</span>!`;
@@ -122,8 +135,10 @@ function resolvePhenomenon(type) {
     }
     else if (type === 'SINGULARITY') {
         if (playerFuel < 50) {
-            resultHtml += `<span style="color:var(--danger)">INSUFFICIENT THRUST!</span> Took <span style="color:var(--danger)">50 damage</span>.<br><br>`;
+            observationSucceeded = false;
             if (typeof GameBus !== 'undefined') GameBus.emit('HULL_DAMAGED', { amount: 50, reason: "Gravitational Shear" });
+            if (playerHull <= 0) { closeGenericModal(); return; }
+            resultHtml += `<span style="color:var(--danger)">INSUFFICIENT THRUST!</span> Failed to skim the ergosphere and took <span style="color:var(--danger)">50 damage</span>. (Requires 50 Fuel).`;
         } else {
             playerFuel -= 50;
             playerXP += 300;
@@ -135,11 +150,13 @@ function resolvePhenomenon(type) {
             }
         }
     }
-    // NEW 3 (Quasar, Supernova, White Dwarf)
     else if (type === 'QUASAR') {
         if (Math.random() < 0.5) {
-            resultHtml += `<span style="color:var(--danger)">MISALIGNMENT!</span> The jet scorches your hull for <span style="color:var(--danger)">40 damage</span>.<br><br>`;
-            if (typeof GameBus !== 'undefined') GameBus.emit('HULL_DAMAGED', { amount: 40, reason: "Relativistic Jet" });
+            observationSucceeded = false;
+            const quasarDmg = hasRadShield ? 20 : 40;
+            if (typeof GameBus !== 'undefined') GameBus.emit('HULL_DAMAGED', { amount: quasarDmg, reason: "Relativistic Jet" });
+            if (playerHull <= 0) { closeGenericModal(); return; }
+            resultHtml += `<span style="color:var(--danger)">MISALIGNMENT!</span> The relativistic jet scorches your hull for <span style="color:var(--danger)">${quasarDmg} damage</span>${hasRadShield ? ' (halved by Dosimetry shielding)' : ''}. No clean spectrography captured.`;
         } else {
             playerXP += 400;
             if (spaceLeft >= 1) {
@@ -151,10 +168,12 @@ function resolvePhenomenon(type) {
         }
     }
     else if (type === 'SUPERNOVA') {
-        playerXP += 200;
         if (typeof GameBus !== 'undefined') GameBus.emit('HULL_DAMAGED', { amount: 20, reason: "Thermal Overload" });
+        if (playerHull <= 0) { closeGenericModal(); return; }
+
+        playerXP += 200;
         resultHtml += `<span style="color:var(--warning)">THERMAL OVERLOAD.</span> You scoop the plasma but take <span style="color:var(--danger)">20 damage</span>.<br>`;
-        
+
         let obtainedSupernova = false;
         let obtainedMetals = 0;
         let tempSpace = spaceLeft;
@@ -184,33 +203,28 @@ function resolvePhenomenon(type) {
 
     if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
 
-    // Mark anomaly studied ONLY upon actual observation (not on retreat)
-    const curTile = typeof chunkManager !== 'undefined' ? chunkManager.getTile(playerX, playerY) : null;
-    if (curTile && getTileChar(curTile) === ANOMALY_CHAR_VAL) {
-        updateWorldState(playerX, playerY, { studied: true, lastInteraction: currentGameDate });
-    }
-
-    // --- MISSION TRACKING HOOK ---
-    if (playerActiveMission && playerActiveMission.type === "SURVEY" && !playerActiveMission.isComplete) {
-        const progress = playerActiveMission.progress.survey_0;
-        if (progress && !progress.complete) {
-            progress.scanned = true;
-            progress.complete = true;
-            if (typeof checkMissionObjectiveCompletion === 'function') checkMissionObjectiveCompletion();
-            if (typeof renderMissionTracker === 'function') renderMissionTracker();
+    // Mark studied & complete SURVEY contracts ONLY when the observation actually succeeded
+    if (observationSucceeded) {
+        const curTile = typeof chunkManager !== 'undefined' ? chunkManager.getTile(playerX, playerY) : null;
+        if (curTile && getTileChar(curTile) === ANOMALY_CHAR_VAL) {
+            updateWorldState(playerX, playerY, { studied: true, lastInteraction: currentGameDate });
         }
-    }
 
-    if (playerHull <= 0) {
-        closeGenericModal();
-        return;
+        if (playerActiveMission && playerActiveMission.type === "SURVEY" && !playerActiveMission.isComplete) {
+            const progress = playerActiveMission.progress.survey_0;
+            if (progress && !progress.complete) {
+                progress.scanned = true;
+                progress.complete = true;
+                if (typeof checkMissionObjectiveCompletion === 'function') checkMissionObjectiveCompletion();
+                if (typeof renderMissionTracker === 'function') renderMissionTracker();
+            }
+        }
+        if (typeof soundManager !== 'undefined') soundManager.playGain();
     }
-
-    if (typeof soundManager !== 'undefined') soundManager.playGain();
 
     const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
     if (!leveledUp) {
-        detailEl.innerHTML = `<div style="text-align:center; padding: 40px 20px;"><h3 style="color:var(--text-color); margin-bottom:20px;">OBSERVATION COMPLETE</h3><p style="font-size:14px; line-height:1.6; background:rgba(0,0,0,0.3); padding:15px; border-radius:4px;">${resultHtml}</p></div>`;
+        detailEl.innerHTML = `<div style="text-align:center; padding: 40px 20px;"><h3 style="color:var(--text-color); margin-bottom:20px;">${observationSucceeded ? 'OBSERVATION COMPLETE' : 'OBSERVATION ABORTED'}</h3><p style="font-size:14px; line-height:1.6; background:rgba(0,0,0,0.3); padding:15px; border-radius:4px;">${resultHtml}</p></div>`;
         actionsEl.innerHTML = `<button class="action-button full-width-btn" onclick="closeGenericModal(); changeGameState(GAME_STATES.GALACTIC_MAP); render();">RESUME COURSE</button>`;
     }
 
