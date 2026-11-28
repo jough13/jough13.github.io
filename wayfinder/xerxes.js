@@ -135,10 +135,20 @@ function renderXerxesMenu() {
                 </div>
             </button>
         `;
-    } else {
-        // --- NEW: THE CORE VAULT ---
+    } else if (typeof xerxesVaultCleared !== 'undefined' && xerxesVaultCleared) {
         menu.innerHTML += `
-            <button class="station-action-btn xerxes-btn xerxes-spire-btn" style="border-color: #FF33FF; box-shadow: 0 0 15px rgba(255,51,255,0.3);" onclick="closeXerxesView(); enterPrecursorVault();">
+            <button class="station-action-btn xerxes-btn" disabled style="opacity:0.5; border-color:#555;">
+                <div class="btn-icon">✓</div>
+                <div>
+                    <div class="btn-label" style="color:#888;">Core Vault Cleared</div>
+                    <span class="btn-sub" style="color:#666;">Sanctum artifacts already extracted</span>
+                </div>
+            </button>
+        `;
+    } else {
+        // --- THE CORE VAULT (One-time clear) ---
+        menu.innerHTML += `
+            <button class="station-action-btn xerxes-btn xerxes-spire-btn" style="border-color: #FF33FF; box-shadow: 0 0 15px rgba(255,51,255,0.3);" onclick="closeXerxesView(); enterPrecursorVault(true);">
                 <div class="btn-icon" style="color:#FF33FF; filter: drop-shadow(0 0 5px #FF33FF);">🌀</div>
                 <div>
                     <div class="btn-label" style="color:#FF33FF;">Descend into the Core</div>
@@ -150,7 +160,7 @@ function renderXerxesMenu() {
     
    // ... [Spire and Core Vault Code] ...
 
-    // 👇 BUG FIX: Inject Mission Turn-in & Delivery buttons for Planet Xerxes!
+    // Inject Mission Turn-in & Delivery buttons for Planet Xerxes!
     if (typeof playerActiveMission !== 'undefined' && playerActiveMission) {
         const obj = playerActiveMission.objectives && playerActiveMission.objectives[0] ? playerActiveMission.objectives[0] : null;
         const xerxesName = "Planet Xerxes";
