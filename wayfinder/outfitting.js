@@ -73,172 +73,42 @@ function returnToStationConcourse() {
 
 // Ensure Crafted Prototypes (from script.js) and Faction Set pieces exist in COMPONENTS_DATABASE,
 // and mirror equippable components into COMMODITIES so they render cleanly when stowed in Cargo!
-function _initializeOutfittingDatabases() {
-    if (typeof COMPONENTS_DATABASE === 'undefined') return;
 
-    const expansionComponents = {
-        // Crafted Prototypes referenced by CRAFTING_RECIPES.PROTOTYPES in script.js
-        WEAPON_VOID_CASTER: {
-            name: "Void Caster",
-            type: "weapon",
-            slot: "weapon",
-            manufacturer: "UNKNOWN",
-            cost: 0,
-            description: "Experimental Precursor-hybrid emitter firing coherent void-energy lances that bypass conventional deflectors.",
-            stats: { damage: 42, hitChance: 0.88, critChance: 0.15, vsShieldBonus: 20 }
-        },
-        SHIELD_AETHER_WARD: {
-            name: "Aether Ward",
-            type: "shield",
-            slot: "shield",
-            manufacturer: "UNKNOWN",
-            cost: 0,
-            description: "Phase-shifted defensive screen that shunts incoming kinetic and thermal energy into subspace.",
-            stats: { maxShields: 160, rechargeRate: 2.5, evasionBonus: 0.08 }
-        },
-        ENGINE_SLIPSTREAM: {
-            name: "Slipstream Drive",
-            type: "engine",
-            slot: "engine",
-            manufacturer: "UNKNOWN",
-            cost: 0,
-            description: "Reverse-engineered Precursor sublight motivator with near-zero hydrogen consumption and extreme thrust vectoring.",
-            stats: { maxFuel: 450, fuelEfficiency: 0.60, evasionBonus: 0.15 }
-        },
+const _LEGACY_COMPONENT_MIGRATION = {
+    SCANNER_CONCORD_TAC: "SCANNER_CONCORD_AUSPEX",
+    ENGINE_KTHARR_WARP: "ENGINE_KTHARR_AFTERBURNER",
+    SHIELD_KTHARR_CARAPACE: "SHIELD_KTHARR_BONEWEAVE",
+    UTIL_KTHARR_REGEN_GLAND: "BIO_REPAIR_NODES",
+    SCANNER_ECLIPSE_GHOST: "SCANNER_ECLIPSE_INTERCEPTOR",
+    SHIELD_ECLIPSE_PHANTOM: "SHIELD_ECLIPSE_MIRAGE",
+    UTIL_SMUGGLER_BAFFLES: "SMUGGLERS_HOLD",
+    SHIELD_FRONTIER_SCRAP: "SHIELD_FRONTIER_CAPACITOR",
+    ENGINE_FRONTIER_HAULER: "ENGINE_FRONTIER_MULE"
+};
 
-        // Special Scanners & Utilities referenced across config.js / biomes.js / exploration.js
-        SCANNER_NEXSTAR_4SE: {
-            name: "NexStar-4SE Optical Array",
-            type: "scanner",
-            slot: "scanner",
-            manufacturer: "CONCORD",
-            cost: 6800,
-            description: "High-precision Maksutov-Cassegrain prime-focus optical & deep-space telemetry suite with integrated T-ring spectrograph.",
-            stats: { scanBonus: 0.35, accuracyBonus: 0.10, critChance: 0.05 }
-        },
-        UTIL_DOSIMETRY_ARRAY: {
-            name: "Lead-Lined Dosimetry & Rad-Shield",
-            type: "utility",
-            slot: "utility",
-            manufacturer: "CONCORD",
-            cost: 5200,
-            description: "Active health-physics telemetry and magnetic deflection grid. Grants complete immunity to stellar corona and planetary radiation hazards.",
-            stats: { radImmunity: true, shieldBonus: 20, hullBonus: 15 }
-        },
-        UTIL_ORBITAL_EXTRACTOR: {
-            name: "Orbital Deep-Core Extractor",
-            type: "utility",
-            slot: "utility",
-            manufacturer: "FRONTIER",
-            cost: 4500,
-            description: "High-yield gravimetric mining beam that allows direct ore extraction from planetary orbit without landing.",
-            stats: { unlocksMining: true, cargoBonus: 15 }
-        },
-
-        // Additional Faction / Manufacturer Set Pieces so all 3-piece Synergies are achievable
-        SCANNER_CONCORD_TAC: {
-            name: "Aegis Tactical Auspex",
-            type: "scanner",
-            slot: "scanner",
-            manufacturer: "CONCORD",
-            cost: 4200,
-            reqFaction: "CONCORD",
-            minRep: 15,
-            description: "Standard-issue Concord fleet fire-control radar. Improves turret tracking and shield harmonics.",
-            stats: { accuracyBonus: 0.12, shieldBonus: 15, scanBonus: 0.15 }
-        },
-        ENGINE_KTHARR_WARP: {
-            name: "K'tharr Blood-Burner Thrusters",
-            type: "engine",
-            slot: "engine",
-            manufacturer: "KTHARR",
-            cost: 5800,
-            reqFaction: "KTHARR",
-            minRep: 10,
-            description: "Brutal, unmuffled plasma injectors built for aggressive close-range charges and reinforced hull bracing.",
-            stats: { maxFuel: 280, hullBonus: 30, damageBonus: 4, signatureMod: 0.15 }
-        },
-        SHIELD_KTHARR_CARAPACE: {
-            name: "K'tharr Bio-Carapace Screen",
-            type: "shield",
-            slot: "shield",
-            manufacturer: "KTHARR",
-            cost: 5400,
-            reqFaction: "KTHARR",
-            minRep: 10,
-            description: "Magnetic shield array interwoven with regenerative K'tharr hull plating.",
-            stats: { maxShields: 95, rechargeRate: 1.5, hullBonus: 35 }
-        },
-        UTIL_KTHARR_REGEN_GLAND: {
-            name: "Living Hull Symbiote",
-            type: "utility",
-            slot: "utility",
-            manufacturer: "KTHARR",
-            cost: 6500,
-            reqFaction: "KTHARR",
-            minRep: 25,
-            description: "Bio-engineered K'tharr hull tissue that slowly knits damaged armor plates back together during flight.",
-            stats: { passiveRegen: true, hullBonus: 25 }
-        },
-        SCANNER_ECLIPSE_GHOST: {
-            name: "Eclipse Whisper Sensor Suite",
-            type: "scanner",
-            slot: "scanner",
-            manufacturer: "ECLIPSE",
-            cost: 5600,
-            reqFaction: "ECLIPSE",
-            minRep: 10,
-            description: "Passive ECM array that masks your transponder signature while pinpointing target weak spots.",
-            stats: { signatureMod: -0.25, critChance: 0.10, evasionBonus: 0.06 }
-        },
-        SHIELD_ECLIPSE_PHANTOM: {
-            name: "Eclipse Phantom Deflector",
-            type: "shield",
-            slot: "shield",
-            manufacturer: "ECLIPSE",
-            cost: 6200,
-            reqFaction: "ECLIPSE",
-            minRep: 15,
-            description: "Low-emission holo-field generator favored by Cartel blockade runners.",
-            stats: { maxShields: 90, rechargeRate: 2.2, evasionBonus: 0.10, signatureMod: -0.20 }
-        },
-        UTIL_SMUGGLER_BAFFLES: {
-            name: "Shielded Smuggler Bulkheads",
-            type: "utility",
-            slot: "utility",
-            manufacturer: "ECLIPSE",
-            cost: 5000,
-            description: "Sensor-dampened hidden cargo compartments that expand capacity and reduce ship radar profile.",
-            stats: { cargoBonus: 25, signatureMod: -0.20, evasionBonus: 0.05 }
-        },
-        SHIELD_FRONTIER_SCRAP: {
-            name: "Frontier Jury-Rigged Grid",
-            type: "shield",
-            slot: "shield",
-            manufacturer: "FRONTIER",
-            cost: 2900,
-            description: "Overclocked salvage capacitors welded to an industrial frame. Bulky, cheap, and surprisingly tough.",
-            stats: { maxShields: 80, rechargeRate: 1.4, hullBonus: 15, cargoBonus: 10 }
-        },
-        ENGINE_FRONTIER_HAULER: {
-            name: "Frontier Long-Haul Burner",
-            type: "engine",
-            slot: "engine",
-            manufacturer: "FRONTIER",
-            cost: 3400,
-            description: "Outpost-grade deuterium drive with oversized reserve tanks for deep-rim prospecting.",
-            stats: { maxFuel: 340, fuelEfficiency: 0.85, cargoBonus: 10 }
-        }
-    };
-
-    for (const id in expansionComponents) {
-        if (!COMPONENTS_DATABASE[id]) {
-            expansionComponents[id].id = id;
-            COMPONENTS_DATABASE[id] = expansionComponents[id];
+function _migrateLegacyComponents() {
+    if (typeof playerShip !== 'undefined' && playerShip && playerShip.components) {
+        for (const slot in playerShip.components) {
+            const cur = playerShip.components[slot];
+            if (_LEGACY_COMPONENT_MIGRATION[cur] && COMPONENTS_DATABASE[_LEGACY_COMPONENT_MIGRATION[cur]]) {
+                playerShip.components[slot] = _LEGACY_COMPONENT_MIGRATION[cur];
+            }
         }
     }
+    if (typeof playerCargo !== 'undefined' && playerCargo) {
+        for (const oldId in _LEGACY_COMPONENT_MIGRATION) {
+            if (playerCargo[oldId] > 0) {
+                const newId = _LEGACY_COMPONENT_MIGRATION[oldId];
+                playerCargo[newId] = (playerCargo[newId] || 0) + playerCargo[oldId];
+                delete playerCargo[oldId];
+            }
+        }
+    }
+}
 
-    // Sync components into COMMODITIES so stowed modules in playerCargo render properly in Cargo UI & Trade
+function _initializeOutfittingDatabases() {
+    if (typeof COMPONENTS_DATABASE === 'undefined') return;
+    _migrateLegacyComponents();
     _syncComponentsToCommodities();
 }
 
@@ -481,6 +351,32 @@ function _calculateShipTradeInValue() {
     };
 }
 
+// Computes the new ship's actual cargo capacity including permanent Perks, Discipline Mastery & Codex Mastery
+function _getProjectedShipCargoCapacity(newShip) {
+    const oldShip = SHIP_CLASSES[playerShip.shipClass] || { cargoCapacity: 50 };
+    let oldModuleCargo = 0;
+    if (playerShip && playerShip.components && typeof COMPONENTS_DATABASE !== 'undefined') {
+        for (const slot in playerShip.components) {
+            const comp = COMPONENTS_DATABASE[playerShip.components[slot]];
+            if (comp && comp.stats && comp.stats.cargoBonus) {
+                oldModuleCargo += comp.stats.cargoBonus;
+            }
+        }
+    }
+    const oldTraitCargo = (oldShip.chassisTrait && oldShip.chassisTrait.stats && oldShip.chassisTrait.stats.cargoBonus) || 0;
+    const newTraitCargo = (newShip.chassisTrait && newShip.chassisTrait.stats && newShip.chassisTrait.stats.cargoBonus) || 0;
+
+    const permanentCargoBonus = Math.max(
+        0,
+        (typeof PLAYER_CARGO_CAPACITY !== 'undefined' ? PLAYER_CARGO_CAPACITY : 50) -
+        (oldShip.cargoCapacity || 50) -
+        oldModuleCargo -
+        oldTraitCargo
+    );
+
+    return (newShip.cargoCapacity || 50) + newTraitCargo + permanentCargoBonus;
+}
+
 function showShipDetails(shipId) {
     const detailEl = document.getElementById('genericDetailContent');
     const actionsEl = document.getElementById('genericModalActions');
@@ -596,7 +492,8 @@ function showShipDetails(shipId) {
         actionsEl.innerHTML = `<button class="action-button" onclick="displayShipyard()">BACK TO MANIFEST</button>`;
     } else {
         const projectedLoad = (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0) + stowableIds.length;
-        const cargoTooLarge = projectedLoad > ship.cargoCapacity;
+        const projectedNewCap = _getProjectedShipCargoCapacity(ship);
+        const cargoTooLarge = projectedLoad > projectedNewCap;
         const canAfford = playerCredits >= netCost;
 
         let btnLabel = netCost >= 0
@@ -608,7 +505,7 @@ function showShipDetails(shipId) {
             btnLabel = 'INSUFFICIENT FUNDS';
             isDisabled = true;
         } else if (cargoTooLarge) {
-            btnLabel = `CARGO EXCEEDS NEW HOLD (${projectedLoad}/${ship.cargoCapacity}t)`;
+            btnLabel = `CARGO EXCEEDS NEW HOLD (${projectedLoad}/${projectedNewCap}t)`;
             isDisabled = true;
         }
 
@@ -636,8 +533,9 @@ function confirmBuyShip(shipId, netCost, componentsRefund = 0, skipConfirm = fal
     }
 
     const projectedLoad = (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0) + stowableIds.length;
-    if (projectedLoad > newShip.cargoCapacity) {
-        if (typeof showToast === 'function') showToast(`CARGO EXCEEDS NEW SHIP CAPACITY (${projectedLoad}/${newShip.cargoCapacity}t)`, "error");
+    const projectedNewCap = _getProjectedShipCargoCapacity(newShip);
+    if (projectedLoad > projectedNewCap) {
+        if (typeof showToast === 'function') showToast(`CARGO EXCEEDS NEW SHIP CAPACITY (${projectedLoad}/${projectedNewCap}t)`, "error");
         return;
     }
 
