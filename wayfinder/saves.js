@@ -347,19 +347,18 @@ function loadGameData(jsonString) {
             console.warn(`Version mismatch: ${savedState.version} vs ${GAME_VERSION}`);
         }
 
-        // --- 1. CORE STATE RESTORATION ---
-        // If this is a NEW save, unpack the centralized GameState safely
+        // --- 1. CORE STATE RESTORATION (Defer playerCargo Proxy until metadata & lore are restored) ---
+        let loadedCargoObj = {};
         if (savedState.coreState) {
             Object.assign(GameState.player, savedState.coreState.player);
             Object.assign(GameState.ship, savedState.coreState.ship);
             Object.assign(GameState.world, savedState.coreState.world);
             Object.assign(GameState.ui, savedState.coreState.ui);
 
-            playerCargo = GameState.ship.cargo;
+            loadedCargoObj = GameState.ship.cargo || {};
         } else {
-            // If this is an OLD legacy save, manually map the loose variables to the new state
             if (savedState.playerShip) playerShip = savedState.playerShip;
-            if (savedState.playerCargo) playerCargo = savedState.playerCargo;
+            loadedCargoObj = savedState.playerCargo || {};
 
             playerX = savedState.playerX || 0;
             playerY = savedState.playerY || 0;
@@ -370,12 +369,23 @@ function loadGameData(jsonString) {
             playerNotoriety = savedState.playerNotoriety || 0;
             playerLevel = savedState.playerLevel || 1;
             playerXP = savedState.playerXP || 0;
-            lastNotorietyDecayTime = savedState.lastNotorietyDecayTime || savedState.currentGameDate;
+            lastNotorietyDecayTime = savedState.lastNotorietyDecayTime || savedState.currentGameDate || 2458.0;
             WORLD_SEED = savedState.WORLD_SEED;
             currentGameDate = savedState.currentGameDate || 2458.0;
         }
 
-        // --- 2. METADATA & ARRAYS ---
+        // Guard legacy saves missing ship.forces
+        if (!playerShip.forces) {
+            playerShip.forces = { marines: 0, heavyMechs: 0, dropDropships: 0, maxTroops: 20 };
+        }
+
+        // Reset session-scoped timers so loading an earlier save never freezes tolls or notoriety decay
+        window.lastTollTick = currentGameDate;
+        if (!lastNotorietyDecayTime || currentGameDate < lastNotorietyDecayTime) {
+            lastNotorietyDecayTime = currentGameDate;
+        }
+
+        // --- 2. METADATA, CUSTOM DATABASES & ARRAYS ---
         playerName = savedState.playerName || "Captain";
         playerPfp = savedState.playerPfp || "assets/pfp_01.png";
         playerCrew = savedState.playerCrew || [];
@@ -391,11 +401,9 @@ function loadGameData(jsonString) {
         rescueFeePaid = savedState.rescueFeePaid || 0;
         freebieUsed = savedState.freebieUsed || false;
 
-        // Restore progression flags and inject procedural items back into databases
         window.defeatedLegendaries = savedState.defeatedLegendaries || [];
         window.hasEclipseMerc = savedState.hasEclipseMerc || false;
 
-        // Load Trade and Mission session globals (reset cleanly if missing from older saves)
         window.playerCargoCostBasis = savedState.playerCargoCostBasis || {};
         window.MISSIONS_DATABASE = savedState.MISSIONS_DATABASE || {};
         window._stationMissionLastRefresh = savedState._stationMissionLastRefresh || {};
@@ -423,7 +431,6 @@ function loadGameData(jsonString) {
         playerHasColonyCharter = savedState.playerHasColonyCharter || false;
         playerColonies = savedState.playerColonies || {};
 
-        // MIGRATION: Convert old single-colony saves to the new dictionary format
         if (savedState.playerColony && savedState.playerColony.established && Object.keys(playerColonies).length === 0) {
             const oldCol = savedState.playerColony;
             const safeName = oldCol.planetName ? oldCol.planetName.replace(/\s+/g, '') : 'Unknown';
@@ -432,14 +439,13 @@ function loadGameData(jsonString) {
             playerColonies[oldId] = oldCol;
         }
 
-        // --- 4. MAPS & SETS ---
+        // --- 4. MAPS, SETS & LORE (Restored BEFORE binding playerCargo Proxy) ---
         visitedSectors = new Set(savedState.visitedSectors || []);
         scannedObjectTypes = new Set(savedState.scannedObjectTypes || []);
         discoveredLocations = new Set(savedState.discoveredLocations || []);
         playerCompletedMissions = new Set(savedState.playerCompletedMissions || []);
         discoveredLoreEntries = new Set(savedState.discoveredLoreEntries || []);
 
-        // Restore the internal database switches
         discoveredLoreEntries.forEach(loreId => {
             if (LORE_DATABASE[loreId]) {
                 LORE_DATABASE[loreId].unlocked = true;
@@ -447,6 +453,9 @@ function loadGameData(jsonString) {
         });
 
         worldStateDeltas = savedState.worldStateDeltas || {};
+
+        // Now safely bind the cargo Proxy without falsely re-firing Charter/Engram unlock popups
+        playerCargo = loadedCargoObj;
 
         // --- 5. ACTIVE PROBES ---
         window.activeProbes = savedState.activeProbes || [];
