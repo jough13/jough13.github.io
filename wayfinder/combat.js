@@ -1759,212 +1759,204 @@ function deployCombatDrone() {
 // ==========================================
 
 function openSkirmishUI(skirmish, index) {
-    // 1. Setup the Generic Modal (Setting the Fleet Battle Header)
     if (typeof openGenericModal === 'function') {
         openGenericModal("ACTIVE WARZONE", 'assets/skirmish.jpeg');
     }
-    
+
     const listEl = document.getElementById('genericModalList');
     const detailEl = document.getElementById('genericDetailContent');
     const actionsEl = document.getElementById('genericModalActions');
 
-    // --- State Machine Initialization ---
     const sk = activeSkirmishes[index];
     if (!sk) return;
 
     if (!sk.phase) {
         sk.phase = 'INITIAL';
-        sk.turnsIn = 0; // Track how long we've been here
-        sk.chaosLevel = 1; // Increases risk and reward over time
-        sk.advantage = 0; // Positive for player, negative for enemies
-        sk.investedRisk = 0; // Tracks potential damage built up from risky play
-        sk.salvagePoints = 0; // Non-credits loot potential
-        sk.supportedSide = null; // Who the player is actively helping
+        sk.turnsIn = 0;
+        sk.maxTurns = 3; // Hard cap on tactical/scavenge turns per warzone
+        sk.chaosLevel = 1;
+        sk.advantage = 0;
+        sk.investedRisk = 0;
+        sk.salvagePoints = 0;
+        sk.supportedSide = null;
     }
+
+    // Lock modal once the player commits to combat or scavenging so X/Esc cannot cheese it
+    window.activeHostileEncounter = sk.phase !== 'INITIAL';
 
     const facBColor = sk.factionB === 'ECLIPSE' ? '#9933FF' : 'var(--danger)';
     const facBName = sk.factionB === 'ECLIPSE' ? 'Cartel Smugglers' : "K'tharr Warband";
+    const turnsLeft = Math.max(0, (sk.maxTurns || 3) - sk.turnsIn);
+    const strayFirePct = Math.min(85, Math.round((0.15 + sk.chaosLevel * 0.08) * 100));
 
-    // Dynamic Variables for rendering
     let leftHtml = "";
     let bodyImage = "";
     let mainTitle = `FLEET ENGAGEMENT`;
     let mainDesc = "";
     let actionBtnHtml = "";
-    let dangerLevelMsg = "";
-
-    // BUILD PORTRAIT / LEFT PANEL BASED ON PHASE/SIDE
-    // Phase 1 (INITIAL) = Dynamic Sensors. Phase 2 (COMBAT/ENEMY) = Faction Portraits.
 
     if (sk.phase === 'INITIAL') {
-        // Initial Phase: Show current faction strengths and Chaos Meter
         leftHtml = `
             <div style="padding:15px; border-bottom:1px solid var(--border-color, #ccc);">
                 <div style="font-size:10px; color:#888; letter-spacing:2px; margin-bottom:10px;">TACTICAL SENSORS</div>
                 <h4 style="color:var(--concord-color, #00AAFF); margin:0; text-transform:uppercase;">CONCORD PATROL</h4>
                 <div style="font-size:12px; color:var(--text-color); margin-top:5px;">
-                    • Cruisers: ${Math.floor(Math.random() * 2) + 1}<br>
+                    • Cruisers: 2<br>
                     • Status: Requesting Backup
                 </div>
             </div>
             <div style="padding:15px;">
                 <h4 style="color:${facBColor}; margin:0; text-transform:uppercase;">${facBName}</h4>
                 <div style="font-size:12px; color:var(--text-color); margin-top:5px;">
-                    • Gunships: ${Math.floor(Math.random() * 3) + 1}<br>
+                    • Gunships: 3<br>
                     • Attack Profile: Flanking
                 </div>
             </div>
         `;
     } else if (sk.supportedSide === 'CONCORD') {
-        // INJECT Concord Admiral portrait
         leftHtml = `
             <div style="text-align:center; padding-top:20px;">
                 <img src="assets/concord_admiral.jpeg" style="width: 100%; height: auto; border-bottom: 3px solid var(--accent-color, #00AAFF); max-width: 150px;" alt="Concord Admiral">
                 <div style="font-size:10px; color:#888; letter-spacing:2px; margin-top:10px;">COMMAND LINK</div>
                 <h4 style="color:var(--concord-color, #00AAFF); margin:5px 0; text-transform:uppercase;">ADMIRAL</h4>
-                <div style="font-size:12px; color:var(--text-color); margin-top:5px; background:rgba(0,0,0,0.3); padding:5px;">
+                <div style="font-size:12px; color:var(--text-color); margin-top:5px; background:rgba(0,0,0,0.3); padding:8px; line-height:1.6;">
                     Advantage: <span style="color:var(--success); font-weight:bold;">${sk.advantage}</span><br>
-                    Hull: Defensive Line
+                    Window: <span style="color:var(--warning); font-weight:bold;">${turnsLeft} Turn(s)</span><br>
+                    Stray Fire Risk: <span style="color:var(--danger);">${strayFirePct}%</span>
                 </div>
             </div>
         `;
     } else if (sk.supportedSide === sk.factionB) {
         if (sk.factionB === 'ECLIPSE') {
-            // INJECT Eclipse High Operative portrait
             leftHtml = `
                 <div style="text-align:center; padding-top:20px;">
                     <img src="assets/eclipse_high_operative.png" style="width: 100%; height: auto; border-bottom: 3px solid #9933FF; max-width: 150px;" alt="Eclipse High Operative">
                     <div style="font-size:10px; color:#888; letter-spacing:2px; margin-top:10px;">TACTICAL LINK</div>
                     <h4 style="color:#9933FF; margin:5px 0; text-transform:uppercase;">HIGH OPERATIVE</h4>
+                    <div style="font-size:12px; color:var(--text-color); margin-top:5px; background:rgba(0,0,0,0.3); padding:8px; line-height:1.6;">
+                        Window: <span style="color:var(--warning); font-weight:bold;">${turnsLeft} Turn(s)</span><br>
+                        Stray Fire Risk: <span style="color:var(--danger);">${strayFirePct}%</span>
+                    </div>
                 </div>
             `;
         } else {
-            // INJECT K'Tharr Warlord portrait (Asset updated!)
             leftHtml = `
                 <div style="text-align:center; padding-top:20px;">
                     <img src="assets/ktharr_warlord.png" style="width: 100%; height: auto; border-bottom: 3px solid var(--danger, #FF5555); max-width: 150px;" alt="K'Tharr Warlord">
                     <div style="font-size:10px; color:#888; letter-spacing:2px; margin-top:10px;">BATTLE LINK</div>
                     <h4 style="color:var(--danger, #FF5555); margin:5px 0; text-transform:uppercase;">WARLORD</h4>
+                    <div style="font-size:12px; color:var(--text-color); margin-top:5px; background:rgba(0,0,0,0.3); padding:8px; line-height:1.6;">
+                        Advantage: <span style="color:var(--success); font-weight:bold;">${sk.advantage}</span><br>
+                        Window: <span style="color:var(--warning); font-weight:bold;">${turnsLeft} Turn(s)</span><br>
+                        Stray Fire Risk: <span style="color:var(--danger);">${strayFirePct}%</span>
+                    </div>
                 </div>
             `;
         }
     } else {
-        // Scavenge State
         leftHtml = `
             <div style="padding:15px; border-bottom:1px solid var(--border-color, #ccc);">
                 <div style="font-size:10px; color:#888; letter-spacing:2px; margin-bottom:10px;">ENVIRONMENT SENSORS</div>
                 <h4 style="color:var(--gold-text); margin:0; text-transform:uppercase;">WRECKAGE ZONE</h4>
-                <div style="font-size:12px; color:var(--text-color); margin-top:5px;">
-                    • Debris Density: ${sk.salvagePoints > 10 ? `<span style="color:var(--gold-text)">CRITICAL</span>` : `Significant`}<br>
-                    • Chaos Level: ${sk.chaosLevel}
+                <div style="font-size:12px; color:var(--text-color); margin-top:5px; line-height:1.6;">
+                    • Salvage Secured: <span style="color:var(--gold-text); font-weight:bold;">${sk.salvagePoints} / 25</span><br>
+                    • Chaos Level: ${sk.chaosLevel}<br>
+                    • Extraction Window: <span style="color:var(--warning); font-weight:bold;">${turnsLeft} Turn(s)</span>
                 </div>
             </div>
             <div style="padding:15px;">
                 <div style="font-size:10px; color:#888; letter-spacing:2px; margin-bottom:10px;">RISK ANALYSIS</div>
                 <h4 style="color:var(--danger, #FF5555); margin:0; text-transform:uppercase;">STRAY FIRE</h4>
                 <div style="font-size:12px; color:var(--text-color); margin-top:5px;">
-                    • Probability: ${sk.investedRisk * 10}%<br>
+                    • Hit Probability: <span style="color:var(--danger); font-weight:bold;">${strayFirePct}%</span><br>
                     • Shield Status: Interference
                 </div>
             </div>
         `;
     }
 
-    // --- PHASE/STATE ROUTING ---
-
     if (sk.phase === 'INITIAL') {
         mainTitle = "WARP INTERRUPTION";
         mainDesc = `You drop out of warp directly into a brutal firefight! Plasma fire and missiles tear through the void between a Concord patrol wing and a ${facBName}. Your tactical computer demands immediate orders. What is our approach, Captain?`;
-        
-        if (typeof playerNotoriety !== 'undefined' && playerNotoriety === 0 && (typeof playerFactionStanding !== 'undefined' && playerFactionStanding['CONCORD'] >= -20)) {
+
+        if (typeof playerNotoriety !== 'undefined' && playerNotoriety === 0 && (typeof playerFactionStanding !== 'undefined' && (playerFactionStanding['CONCORD'] || 0) >= -20)) {
             actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--accent-color); color:var(--accent-color);" onclick="handleSkirmishAction(${index}, 'APPROACH_CONCORD')">ASSIST CONCORD FORCES</button>`;
         } else {
             actionBtnHtml += `<button class="action-button full-width-btn danger-btn" disabled>ASSIST CONCORD (WANTED BY AUTHORITIES)</button>`;
         }
-        actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:${facBColor}; color:${facBColor}; margin-top:10px;" onclick="handleSkirmishAction(${index}, 'APPROACH_ENEMY')">ASSIST ${skirmish.factionB} FORCES</button>`;
+        actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:${facBColor}; color:${facBColor}; margin-top:10px;" onclick="handleSkirmishAction(${index}, 'APPROACH_ENEMY')">ASSIST ${sk.factionB} FORCES</button>`;
         actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--gold-text); color:var(--gold-text); margin-top:10px;" onclick="handleSkirmishAction(${index}, 'APPROACH_SCAVENGE')">SCAVENGE THE DEBRIS</button>`;
         actionBtnHtml += `<button class="action-button full-width-btn" style="margin-top:10px;" onclick="closeAndCleanSkirmish(${index})">EVASIVE MANEUVERS (Flee)</button>`;
 
     } else if (sk.phase === 'COMBAT_TACTICS') {
-        // --- EXPANSIVE Turn N COMBAT PHASE ---
-        mainTitle = "TACTICAL ENGAGEMENT";
-        sk.turnsIn++;
-        
-        // Image Scene: Update based on enemy
+        mainTitle = turnsLeft > 0 ? `TACTICAL ENGAGEMENT (${turnsLeft} TURN${turnsLeft === 1 ? '' : 'S'} LEFT)` : "BATTLE REACHING CLIMAX";
         const sceneImage = sk.factionB === 'ECLIPSE' ? 'assets/skirmish_1.jpeg' : 'assets/skirmish_3.png';
         bodyImage = `<img src="${sceneImage}" style="width: 100%; height: auto; border: 1px solid rgba(128,128,128,0.3); margin-bottom:15px; border-radius:4px;" alt="Tactical Scene">`;
-        
+
         if (sk.supportedSide === 'CONCORD') {
-            mainDesc = `Admiral on comms: <i>"Captain, we've stabilized the core formation. They've shifted their gunships to flank us. We need you to coordinate a combined tactical strike on their lead cruiser while we focus their support craft!"</i><br><br>Chaos Level is increasing. Advantage: ${sk.advantage}`;
-            
-            // Turn N Actions (Support Concord)
-            actionBtnHtml += `<button class="action-button full-width-btn" onclick="handleSkirmishAction(${index}, 'CONCORD_TACTICAL_STRIKE')">COORDINATE TACTICAL STRIKE (Credits +, Rep +, Chaos ++)</button>`;
-            if (sk.advantage > 0 && Math.random() < 0.6) {
-                // Occasional high reward option
-                actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--danger); color:var(--danger); margin-top:10px;" onclick="handleSkirmishAction(${index}, 'CONCORD_HACK_TARGETING')">HACK TARGETING ARRAY (MASSIVE Advantage, Risk Hull)</button>`;
+            mainDesc = turnsLeft > 0
+                ? `Admiral on comms: <i>"Captain, we've stabilized the core formation. Coordinate strikes while our window holds—incoming crossfire is intensifying!"</i><br><br>Advantage: <b>${sk.advantage}</b> | Stray Fire Risk: <b style="color:var(--danger);">${strayFirePct}%</b>`
+                : `Admiral on comms: <i>"Both fleets are closing to point-blank range! Commit to the final assault or break off now!"</i><br><br>Final Advantage: <b>${sk.advantage}</b>`;
+
+            if (turnsLeft > 0) {
+                actionBtnHtml += `<button class="action-button full-width-btn" onclick="handleSkirmishAction(${index}, 'CONCORD_TACTICAL_STRIKE')">COORDINATE TACTICAL STRIKE (Credits +, Rep +, ${strayFirePct}% Fire Risk)</button>`;
+                if (sk.advantage > 0) {
+                    actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--danger); color:var(--danger); margin-top:10px;" onclick="handleSkirmishAction(${index}, 'CONCORD_HACK_TARGETING')">HACK TARGETING ARRAY (MASSIVE Advantage, High Hull Risk)</button>`;
+                }
             }
-            if (sk.turnsIn >= 2) {
-                actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--success); color:var(--success); margin-top:10px;" onclick="handleSkirmishAction(${index}, 'CONCORD_TRIGGER_BATTLE')">FINAL ASSAULT (Trigger Pew-Pew with advantage)</button>`;
+            if (sk.turnsIn >= 1) {
+                actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--success); color:var(--success); margin-top:10px;" onclick="handleSkirmishAction(${index}, 'CONCORD_TRIGGER_BATTLE')">FINAL ASSAULT (Engage Hostile Wing)</button>`;
             }
             actionBtnHtml += `<button class="action-button full-width-btn" style="margin-top:10px;" onclick="handleSkirmishAction(${index}, 'TACTICS_RETREAT')">RETREAT AND DISENGAGE</button>`;
 
         } else if (sk.supportedSide === sk.factionB) {
-            mainDesc = `Commander on comms: <i>"Aegis curs are retreating! They're trying to drop their debris to jam our sensors! Hack their navigation matrix so they can't call reinforcements, or assist us in cutting them down!"</i><br><br>The Void Crystals on that wreck are exposed. Chaos Level: ${sk.chaosLevel}`;
-            
-            // Turn N Actions (Support Enemy)
-            if (sk.factionB === 'ECLIPSE') {
-                actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:#9933FF; color:#9933FF;" onclick="handleSkirmishAction(${index}, 'ECLIPSE_HACK_NAV')">HACK NAVIGATION MATRIX (MASSIVE Credits +, Notoriety +, Chaos ++)</button>`;
-            } else {
-                actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--danger); color:var(--danger);" onclick="handleSkirmishAction(${index}, 'KTHARR_RAMMING_VECTOR')">COORDINATE RAMMING VECTOR (Chaos +++, Advantage ++, Risk Hull)</button>`;
+            mainDesc = turnsLeft > 0
+                ? `Commander on comms: <i>"Aegis curs are regrouping! Strike fast before their reinforcements lock our vectors!"</i><br><br>Chaos Level: <b>${sk.chaosLevel}</b> | Stray Fire Risk: <b style="color:var(--danger);">${strayFirePct}%</b>`
+                : `Commander on comms: <i>"Window's closing! Push the final assault on the Concord flagship or break formation!"</i>`;
+
+            if (turnsLeft > 0) {
+                if (sk.factionB === 'ECLIPSE') {
+                    actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:#9933FF; color:#9933FF;" onclick="handleSkirmishAction(${index}, 'ECLIPSE_HACK_NAV')">HACK NAVIGATION MATRIX (Credits +, Notoriety +, ${strayFirePct}% Fire Risk)</button>`;
+                } else {
+                    actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--danger); color:var(--danger);" onclick="handleSkirmishAction(${index}, 'KTHARR_RAMMING_VECTOR')">COORDINATE RAMMING VECTOR (Advantage ++, Hull Damage)</button>`;
+                }
             }
-            actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--warning); color:var(--warning); margin-top:10px;" onclick="handleSkirmishAction(${index}, 'ENEMY_FULL_ASSAULT')">TRIGGER FULL ASSAULT (Trigger Pew-Pew)</button>`;
+            actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--warning); color:var(--warning); margin-top:10px;" onclick="handleSkirmishAction(${index}, 'ENEMY_FULL_ASSAULT')">TRIGGER FULL ASSAULT (Engage Concord Wing)</button>`;
             actionBtnHtml += `<button class="action-button full-width-btn" style="margin-top:10px;" onclick="handleSkirmishAction(${index}, 'TACTICS_RETREAT')">BREAK FORMATION & DISENGAGE</button>`;
         }
-        
+
     } else if (sk.phase === 'SCAVENGE_TACTICS') {
-        // --- Turn N SCAVENGING PHASE ---
-        mainTitle = "DEBRIS FIELD SALVAGE";
-        sk.turnsIn++;
-        
-        // Dynamic Scene: Wreckage
+        mainTitle = turnsLeft > 0 ? `DEBRIS FIELD SALVAGE (${turnsLeft} TURN${turnsLeft === 1 ? '' : 'S'} LEFT)` : "WRECKAGE COLLAPSING — EXTRACT!";
         bodyImage = `<img src="assets/skirmish_2.png" style="width: 100%; height: auto; border: 1px solid rgba(128,128,128,0.3); margin-bottom:15px; border-radius:4px;" alt="Scavenge Scene">`;
 
-        mainDesc = `You cut your engines and drift into the wreckage. The surrounding combat is incredibly intense. Our sensors detect a rare VOID CRYSTAL cache on that spinning cruiser, but its reactor stability is dropping fast. Invested Risk: ${sk.investedRisk}`;
-        
-        // Turn N Actions (Scavenger)
-        if (typeof playerPerks !== 'undefined' && playerPerks.has('VOID_DIVER')) {
-            // VOID DIVER PERK OPTION
-            actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--success); color:var(--success);" onclick="handleSkirmishAction(${index}, 'SCAVENGE_VOID_CACH')">SQUEEZE PAST (No Risk, Guaranteed VOID CRYSTALS!)</button>`;
-        } else if (sk.chaosLevel > 2 && sk.investedRisk > 5) {
-            // CRITICAL OPTION (Risky play builds up to this)
-            actionBtnHtml += `<button class="action-button full-width-btn danger-btn" onclick="handleSkirmishAction(${index}, 'SCAVENGE_PULL_CRITICAL')">PRY OPEN MAIN VAULT (HUGE Tech Loot, Critical Hull Risk)</button>`;
+        mainDesc = turnsLeft > 0
+            ? `You cut your engines and drift into the wreckage. Stray plasma bolts whip past your shields. Salvage Points: <b>${sk.salvagePoints}/25</b> | Stray Fire Risk: <b style="color:var(--danger);">${strayFirePct}%</b>`
+            : `The crippled cruiser's reactor is going critical! No more time to scavenge—extract immediately with what you've pulled!`;
+
+        if (turnsLeft > 0) {
+            if (typeof playerPerks !== 'undefined' && playerPerks.has('VOID_DIVER')) {
+                actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--success); color:var(--success);" onclick="handleSkirmishAction(${index}, 'SCAVENGE_VOID_CACH')">SQUEEZE PAST (Void Diver: 3x Void Crystals & Extract)</button>`;
+            } else if (sk.chaosLevel >= 2 && sk.investedRisk >= 4) {
+                actionBtnHtml += `<button class="action-button full-width-btn danger-btn" onclick="handleSkirmishAction(${index}, 'SCAVENGE_PULL_CRITICAL')">PRY OPEN MAIN VAULT (Void Crystal & Credits, High Hull Risk)</button>`;
+            }
+            actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--gold-text); color:var(--gold-text); margin-top:10px;" onclick="handleSkirmishAction(${index}, 'SCAVENGE_TRACTOR_LOOSE')">TRACTOR LOOSE SCRAP (Tech Parts, ${strayFirePct}% Fire Risk)</button>`;
+            actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--warning); color:var(--warning); margin-top:10px;" onclick="handleSkirmishAction(${index}, 'SCAVENGE_SCAN_DATA')">SCAN FOR DATA CACHES (Encrypted Data, Notoriety +, ${strayFirePct}% Fire Risk)</button>`;
         }
-        
-        actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--gold-text); color:var(--gold-text); margin-top:10px;" onclick="handleSkirmishAction(${index}, 'SCAVENGE_TRACTOR_LOOSE')">TRACTOR LOOSE SCRAP (Safe, Credits +, Chaos ++)</button>`;
-        actionBtnHtml += `<button class="action-button full-width-btn" style="border-color:var(--warning); color:var(--warning); margin-top:10px;" onclick="handleSkirmishAction(${index}, 'SCAVENGE_SCAN_DATA')">SCAN FOR DATA CACHES (Encrypted Data, Notoriety +, Chaos ++)</button>`;
-        actionBtnHtml += `<button class="action-button full-width-btn" style="margin-top:10px;" onclick="handleSkirmishAction(${index}, 'SCAVENGE_RETREAT')">DISENGAGE AND FLEE WITH SALVAGE</button>`;
+
+        actionBtnHtml += `<button class="action-button full-width-btn" style="margin-top:10px; border-color:var(--success); color:var(--success);" onclick="handleSkirmishAction(${index}, 'SCAVENGE_RETREAT')">DISENGAGE AND FLEE WITH SALVAGE</button>`;
     }
 
-    // --- RENDER PANELS ---
-
-    // Left Panel (Portrait or tactical data)
     listEl.innerHTML = leftHtml;
-
-    // Right Body (Images and Text)
     detailEl.innerHTML = `
         <div style="text-align:center; padding: 20px;">
             <div style="font-size:50px; margin-bottom:15px; ${sk.phase === 'INITIAL' ? 'animation: shake 0.5s infinite;' : ''}">💥</div>
             <h3 style="color:var(--warning); margin-bottom:20px;">${mainTitle}</h3>
-            
             ${bodyImage}
-
             <p style="color:var(--text-color); font-size:14px; line-height:1.6; text-align:left; background:rgba(128,128,128,0.15); padding:15px; border-left: 3px solid var(--warning); border-radius: 4px;">
                 ${mainDesc}
             </p>
         </div>
     `;
-
-    // Actions
     actionsEl.innerHTML = actionBtnHtml;
 }
 
@@ -1972,18 +1964,24 @@ function openSkirmishUI(skirmish, index) {
 // --- ITERATIVE RESOLUTION ENGINE ---
 // ==========================================
 
+function _applySkirmishStrayFire(sk, reason) {
+    const riskChance = Math.min(0.85, 0.15 + (sk.chaosLevel * 0.08));
+    if (Math.random() < riskChance) {
+        const dmg = 8 + (sk.chaosLevel * 3);
+        if (typeof GameBus !== 'undefined') GameBus.emit('HULL_DAMAGED', { amount: dmg, reason: reason || "Warzone Crossfire" });
+        else playerHull -= dmg;
+        return dmg;
+    }
+    return 0;
+}
+
 function handleSkirmishAction(index, action) {
     let sk = activeSkirmishes[index];
     if (!sk) return;
 
     let logMsg = "";
-    
-    // Safety check for faction standing
     if (typeof playerFactionStanding === 'undefined') window.playerFactionStanding = {};
 
-    // ESCALATE CHAOS FOR EVERY TURN PASSING (Chaos increases payout mult)
-    if (sk.phase !== 'INITIAL') sk.chaosLevel++;
-    
     // --- 1. INITIAL PHASE APPROACH CHOICES ---
     if (action === 'APPROACH_CONCORD') {
         logMessage(`<span style="color:var(--accent-color); font-weight:bold;">[ WARZONE ]</span> Comms established with Admiral. State intent.`);
@@ -2006,95 +2004,135 @@ function handleSkirmishAction(index, action) {
         return;
     }
 
-    // --- 2. COMBATANT LOOP RESOLUTIONS ---
-
-    // A. Concord Paths
-    if (action === 'CONCORD_TACTICAL_STRIKE') {
-        const reward = Math.floor((1500 + Math.floor(Math.random() * 500)) * (1 + (sk.chaosLevel / 10)));
-        playerCredits += reward;
-        playerFactionStanding['CONCORD'] = (playerFactionStanding['CONCORD'] || 0) + 5;
-        sk.advantage += 2; // build up advantage
-        sk.chaosLevel++; // expedited chaos
-        logMsg = `<span style="color:var(--accent-color); font-weight:bold;">[ WARZONE ]</span> Crucial flank intercepted! Concord Command wired ${formatNumber(reward)}c. (+5 Rep)`;
-        if (typeof soundManager !== 'undefined') soundManager.playBuy();
-        if (logMsg) logMessage(logMsg);
-        openSkirmishUI(sk, index);
+    // --- 2. EXIT / FINALIZATION ACTIONS (Always permitted) ---
+    if (action === 'CONCORD_TRIGGER_BATTLE') {
+        launchSkirmishCombat(index, sk.factionB, `<span style="color:var(--success); font-weight:bold;">[ WARZONE ]</span> Final Assault initiated! Engaging opposing forces with tactical advantage (+${sk.advantage})!`, sk.advantage);
+        return;
     }
-    else if (action === 'CONCORD_HACK_TARGETING') {
-        // High Risk/Reward hack option
-        if (Math.random() < 0.8) { // 80% success
-            sk.advantage += 10; // MASSIVE Advantage
-            sk.chaosLevel += 3;
-            logMsg = `<span style="color:var(--success); font-weight:bold;">[ WARZONE ]</span> Cyber-warfare successful! Targeted arrays breached. (+10 Advantage)`;
-        } else { // 20% failure
-            sk.advantage -= 5;
-            const dmg = 35 + Math.floor(Math.random() * 20);
-            
-            // 👇 BUG FIX: Route to GameBus instead of subtracting playerHull directly
-            if (typeof GameBus !== 'undefined') GameBus.emit('HULL_DAMAGED', { amount: dmg, reason: "Aegis Cruiser counter-battery" });
-            
-            logMsg = `<span style="color:var(--danger); font-weight:bold;">[ WARZONE ]</span> Hack failed! We drew direct Concord counter-battery fire! Took ${dmg} damage!`;
-            if (playerHull <= 0) {
-                closeGenericModal();
-                return; // Game over triggers automatically via GameBus
-            }
+    if (action === 'ENEMY_FULL_ASSAULT') {
+        if (typeof updatePlayerNotoriety === 'function') updatePlayerNotoriety(15 + sk.investedRisk * 2);
+        launchSkirmishCombat(index, "CONCORD", `<span style="color:var(--danger); font-weight:bold;">[ WARZONE ]</span> You fired a full broadside into the Concord Admiral! Engaging Aegis defenders!`, sk.advantage);
+        return;
+    }
+    if (action === 'TACTICS_RETREAT') {
+        const repGain = Math.min(10, sk.turnsIn * 2);
+        if (sk.supportedSide && repGain > 0) {
+            playerFactionStanding[sk.supportedSide] = (playerFactionStanding[sk.supportedSide] || 0) + repGain;
         }
-        if (logMsg) logMessage(logMsg);
-        openSkirmishUI(sk, index);
+        logMsg = `<span style="color:var(--warning); font-weight:bold;">[ WARZONE ]</span> Breaking formation! Battle concludes behind us.${repGain > 0 ? ` (+${repGain} ${sk.supportedSide} Rep)` : ''}`;
+        closeAndCleanSkirmish(index, logMsg);
+        return;
     }
-    else if (action === 'CONCORD_TRIGGER_BATTLE') {
-        // Risk translates to notoriety when directly aiding law enforcement via warfare
-        if (typeof updatePlayerNotoriety === 'function') updatePlayerNotoriety(sk.investedRisk * 2); 
-        launchSkirmishCombat(index, sk.factionB, `<span style="color:var(--success); font-weight:bold;">[ WARZONE ]</span> Final Assault initiated! Engaging opposing forces with massive tactical advantage! (+${sk.advantage} Advantage)`, sk.advantage);
-        return; 
+    if (action === 'SCAVENGE_RETREAT') {
+        const cappedPts = Math.min(25, sk.salvagePoints);
+        const bonusCredits = Math.floor((300 * cappedPts) * (1 + (sk.chaosLevel / 10)));
+        playerCredits += bonusCredits;
+
+        const finalTechParts = Math.min(12, Math.floor(cappedPts * 0.6));
+        const spaceLeft = PLAYER_CARGO_CAPACITY - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
+        const actualQty = Math.min(finalTechParts, spaceLeft);
+
+        if (actualQty > 0) {
+            playerCargo['TECH_PARTS'] = (playerCargo['TECH_PARTS'] || 0) + actualQty;
+            logMsg = `<span style="color:var(--gold-text); font-weight:bold;">[ SCAVENGE ]</span> Evasive maneuvers successful! Slipped away with ${actualQty}x Tech Parts and collected ${formatNumber(bonusCredits)}c salvage payout!`;
+        } else {
+            logMsg = `<span style="color:var(--gold-text); font-weight:bold;">[ SCAVENGE ]</span> Evasive maneuvers successful! Collected ${formatNumber(bonusCredits)}c salvage payout!`;
+        }
+
+        if (typeof soundManager !== 'undefined') soundManager.playBuy();
+        closeAndCleanSkirmish(index, logMsg);
+        return;
     }
 
-    // B. Enemy/Eclipse/K'Tharr Paths
-    else if (action === 'ECLIPSE_HACK_NAV') {
-        const reward = Math.floor((2000 + Math.floor(Math.random() * 1000)) * (1 + (sk.chaosLevel / 10)));
-        playerCredits += reward;
-        if (typeof updatePlayerNotoriety === 'function') updatePlayerNotoriety(10); // Small notoriety per hack
-        sk.chaosLevel += 2; // expedited chaos
-        sk.salvagePoints += 10; // hacking builds salvage loot potential!
-        logMsg = `<span style="color:#9933FF; font-weight:bold;">[ WARZONE ]</span> Commsmatrix breached! High Operative sent you ${formatNumber(reward)}c for the isolation assist! (+10 Notoriety)`;
-        if (typeof soundManager !== 'undefined') soundManager.playBuy();
-        if (logMsg) logMessage(logMsg);
+    // --- 3. ENFORCE HARD TURN LIMIT ON LOOPABLE ACTIONS ---
+    if (sk.turnsIn >= (sk.maxTurns || 3)) {
         openSkirmishUI(sk, index);
+        return;
     }
-    else if (action === 'KTHARR_RAMMING_VECTOR') {
-        sk.advantage += 8; // Massive Advantage!
-        sk.chaosLevel += 5; // expedite chaos
-        const dmg = 15 + Math.floor(Math.random() * 10);
-        
-        // 👇 BUG FIX: Route to GameBus
-        if (typeof GameBus !== 'undefined') GameBus.emit('HULL_DAMAGED', { amount: dmg, reason: "Coordinated Ramming Impact" });
-        
-        logMsg = `<span style="color:var(--danger); font-weight:bold;">[ WARZONE ]</span> Coordinated ramming complete! Hull integrity compromised! (+8 Advantage, -${dmg} Hull)`;
+
+    sk.turnsIn++;
+    sk.chaosLevel++;
+
+    // --- 4. COMBATANT LOOP RESOLUTIONS ---
+    if (action === 'CONCORD_TACTICAL_STRIKE') {
+        const reward = Math.floor((750 + Math.floor(Math.random() * 450)) * (1 + (sk.chaosLevel / 10)));
+        playerCredits += reward;
+        playerFactionStanding['CONCORD'] = (playerFactionStanding['CONCORD'] || 0) + 4;
+        sk.advantage += 2;
+        const hitDmg = _applySkirmishStrayFire(sk, "Warzone Flank Crossfire");
         if (playerHull <= 0) {
+            window.activeHostileEncounter = false;
+            activeSkirmishes.splice(index, 1);
             closeGenericModal();
             return;
         }
-        if (logMsg) logMessage(logMsg);
+        logMsg = `<span style="color:var(--accent-color); font-weight:bold;">[ WARZONE ]</span> Crucial flank intercepted! Concord Command wired ${formatNumber(reward)}c (+4 Rep).${hitDmg > 0 ? ` <span style="color:var(--danger)">Stray plasma grazed hull (-${hitDmg} Hull)!</span>` : ''}`;
+        if (typeof soundManager !== 'undefined') soundManager.playBuy();
+        logMessage(logMsg);
         openSkirmishUI(sk, index);
     }
-    else if (action === 'ENEMY_FULL_ASSAULT') {
-        if (typeof updatePlayerNotoriety === 'function') updatePlayerNotoriety(15 + sk.investedRisk * 3); // Massive criminal notoriety
-        launchSkirmishCombat(index, "CONCORD", `<span style="color:var(--danger); font-weight:bold;">[ WARZONE ]</span> You fired a full broadside into the Concord Admiral! Launching standard space combat! (+15 Advantage)`, sk.advantage);
-        return; 
+    else if (action === 'CONCORD_HACK_TARGETING') {
+        if (Math.random() < 0.70) {
+            sk.advantage += 8;
+            sk.chaosLevel += 1;
+            logMsg = `<span style="color:var(--success); font-weight:bold;">[ WARZONE ]</span> Cyber-warfare successful! Hostile targeting arrays breached (+8 Advantage).`;
+        } else {
+            sk.advantage -= 4;
+            const dmg = 25 + Math.floor(Math.random() * 20);
+            if (typeof GameBus !== 'undefined') GameBus.emit('HULL_DAMAGED', { amount: dmg, reason: "Warzone Counter-Battery Fire" });
+            else playerHull -= dmg;
+            logMsg = `<span style="color:var(--danger); font-weight:bold;">[ WARZONE ]</span> Hack failed! Direct counter-battery fire hit for ${dmg} damage!`;
+            if (playerHull <= 0) {
+                window.activeHostileEncounter = false;
+                activeSkirmishes.splice(index, 1);
+                closeGenericModal();
+                return;
+            }
+        }
+        logMessage(logMsg);
+        openSkirmishUI(sk, index);
+    }
+    else if (action === 'ECLIPSE_HACK_NAV') {
+        const reward = Math.floor((950 + Math.floor(Math.random() * 550)) * (1 + (sk.chaosLevel / 10)));
+        playerCredits += reward;
+        if (typeof updatePlayerNotoriety === 'function') updatePlayerNotoriety(6);
+        sk.salvagePoints = Math.min(25, sk.salvagePoints + 6);
+        const hitDmg = _applySkirmishStrayFire(sk, "Concord Patrol Crossfire");
+        if (playerHull <= 0) {
+            window.activeHostileEncounter = false;
+            activeSkirmishes.splice(index, 1);
+            closeGenericModal();
+            return;
+        }
+        logMsg = `<span style="color:#9933FF; font-weight:bold;">[ WARZONE ]</span> Comms matrix breached! High Operative wired ${formatNumber(reward)}c (+6 Notoriety).${hitDmg > 0 ? ` <span style="color:var(--danger)">Patrol fire clipped hull (-${hitDmg} Hull)!</span>` : ''}`;
+        if (typeof soundManager !== 'undefined') soundManager.playBuy();
+        logMessage(logMsg);
+        openSkirmishUI(sk, index);
+    }
+    else if (action === 'KTHARR_RAMMING_VECTOR') {
+        sk.advantage += 8;
+        sk.chaosLevel += 2;
+        const dmg = 15 + Math.floor(Math.random() * 10);
+        if (typeof GameBus !== 'undefined') GameBus.emit('HULL_DAMAGED', { amount: dmg, reason: "Coordinated Ramming Impact" });
+        else playerHull -= dmg;
+        logMsg = `<span style="color:var(--danger); font-weight:bold;">[ WARZONE ]</span> Coordinated ramming complete! Hull integrity compromised (+8 Advantage, -${dmg} Hull).`;
+        if (playerHull <= 0) {
+            window.activeHostileEncounter = false;
+            activeSkirmishes.splice(index, 1);
+            closeGenericModal();
+            return;
+        }
+        logMessage(logMsg);
+        openSkirmishUI(sk, index);
     }
 
-    // --- 3. SCAVENGER LOOP RESOLUTIONS ---
-
+    // --- 5. SCAVENGER LOOP RESOLUTIONS ---
     else if (action === 'SCAVENGE_PULL_CRITICAL') {
-        // Failure chance is based on accumulated risk
-        const successChance = 0.60 - (sk.investedRisk / 100);
-        if (Math.random() < successChance) { 
-            const reward = Math.floor((3500 + Math.floor(Math.random() * 2000)) * (1 + (sk.chaosLevel / 10)));
+        const successChance = Math.max(0.20, 0.65 - (sk.investedRisk / 40));
+        if (Math.random() < successChance) {
+            const reward = Math.floor((2000 + Math.floor(Math.random() * 1200)) * (1 + (sk.chaosLevel / 10)));
             playerCredits += reward;
-            
-            // Set base message first, then append cargo result
-            logMsg = `<span style="color:var(--success); font-weight:bold;">[ SCAVENGE ]</span> Vault bypassed successfully! Picked up heavy salvage!`;
-            
+            logMsg = `<span style="color:var(--success); font-weight:bold;">[ SCAVENGE ]</span> Vault bypassed successfully (+${formatNumber(reward)}c)!`;
             if (currentCargoLoad + 1 <= PLAYER_CARGO_CAPACITY) {
                 playerCargo['VOID_CRYSTALS'] = (playerCargo['VOID_CRYSTALS'] || 0) + 1;
                 if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
@@ -2102,110 +2140,86 @@ function handleSkirmishAction(index, action) {
             } else {
                 logMsg += `<br><span style="color:var(--danger)">Cargo full! Left Void Crystal behind.</span>`;
             }
-            
-            sk.salvagePoints += 20; // Massive salvage buildup!
+            sk.salvagePoints = Math.min(25, sk.salvagePoints + 10);
             if (typeof soundManager !== 'undefined') soundManager.playGain();
         } else {
-            // Built-up risk converts to immediate critical damage!
-            const finalDmg = (35 + sk.investedRisk) * 2; 
-            
-            // Route to GameBus
+            const finalDmg = Math.min(60, 25 + (sk.investedRisk * 2));
             if (typeof GameBus !== 'undefined') GameBus.emit('HULL_DAMAGED', { amount: finalDmg, reason: "Warzone Reactor Eruption" });
-            
-            logMsg = `<span style="color:var(--danger); font-weight:bold;">[ SCAVENGE ]</span> Eruption! Built-up stray fire and reactor ignited simultaneously! Took ${finalDmg} damage!`;
+            else playerHull -= finalDmg;
+            logMsg = `<span style="color:var(--danger); font-weight:bold;">[ SCAVENGE ]</span> Eruption! Wreckage reactor detonated for ${finalDmg} damage!`;
             if (playerHull <= 0) {
+                window.activeHostileEncounter = false;
+                activeSkirmishes.splice(index, 1);
                 closeGenericModal();
                 return;
             }
         }
-        if (logMsg) logMessage(logMsg);
+        logMessage(logMsg);
         openSkirmishUI(sk, index);
     }
     else if (action === 'SCAVENGE_VOID_CACH') {
-        // VOID DIVER PERK OPTION
-        // 👇 BUG FIX: Check cargo capacity
         const spaceLeft = PLAYER_CARGO_CAPACITY - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
         const actualQty = Math.min(3, spaceLeft);
-        
         if (actualQty > 0) {
-            playerCargo['VOID_CRYSTALS'] = (playerCargo['VOID_CRYSTALS'] || 0) + actualQty; 
-            logMsg = `<span style="color:var(--success); font-weight:bold;">[ SCAVENGE ]</span> Perceptions shifted. Sliced out ${actualQty}x VOID CRYSTALS!`;
+            playerCargo['VOID_CRYSTALS'] = (playerCargo['VOID_CRYSTALS'] || 0) + actualQty;
+            logMsg = `<span style="color:var(--success); font-weight:bold;">[ SCAVENGE ]</span> Perceptions shifted. Sliced out ${actualQty}x VOID CRYSTALS and slipped free!`;
         } else {
             logMsg = `<span style="color:var(--danger); font-weight:bold;">[ SCAVENGE ]</span> Cargo hold full! Could not retrieve VOID CRYSTALS.`;
         }
         if (typeof soundManager !== 'undefined') soundManager.playGain();
-        closeAndCleanSkirmish(index, logMsg); 
+        closeAndCleanSkirmish(index, logMsg);
     }
     else if (action === 'SCAVENGE_TRACTOR_LOOSE') {
-        const scrap = (2 + Math.floor(Math.random() * 5)) * sk.chaosLevel; 
-        
-        // Cap the loot!
+        const scrap = 2 + Math.floor(Math.random() * 4);
         const spaceLeft = PLAYER_CARGO_CAPACITY - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
         const actualScrap = Math.min(scrap, spaceLeft);
-        
+        const hitDmg = _applySkirmishStrayFire(sk, "Warzone Debris Crossfire");
+        if (playerHull <= 0) {
+            window.activeHostileEncounter = false;
+            activeSkirmishes.splice(index, 1);
+            closeGenericModal();
+            return;
+        }
         if (actualScrap > 0) {
-            playerCargo['TECH_PARTS'] = (playerCargo['TECH_PARTS'] || 0) + Math.floor(actualScrap);
+            playerCargo['TECH_PARTS'] = (playerCargo['TECH_PARTS'] || 0) + actualScrap;
             if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
-            logMsg = `<span style="color:var(--gold-text); font-weight:bold;">[ SCAVENGE ]</span> Tractored ${Math.floor(actualScrap)}x Tech Parts. (+5 Salvage, +2 Risk)`;
+            logMsg = `<span style="color:var(--gold-text); font-weight:bold;">[ SCAVENGE ]</span> Tractored ${actualScrap}x Tech Parts (+5 Salvage).`;
         } else {
             logMsg = `<span style="color:var(--danger); font-weight:bold;">[ SCAVENGE ]</span> Cargo full! Left Tech Parts behind.`;
         }
-        
-        sk.salvagePoints += 5; // building salvage
-        sk.investedRisk += 2; // building risk
+        if (hitDmg > 0) logMsg += ` <span style="color:var(--danger)">Stray fire hit hull (-${hitDmg} Hull)!</span>`;
+
+        sk.salvagePoints = Math.min(25, sk.salvagePoints + 5);
+        sk.investedRisk += 2;
         if (typeof soundManager !== 'undefined') soundManager.playGain();
-        if (logMsg) logMessage(logMsg);
+        logMessage(logMsg);
         openSkirmishUI(sk, index);
     }
     else if (action === 'SCAVENGE_SCAN_DATA') {
-        const data = (1 + Math.floor(Math.random() * 2)) * sk.chaosLevel; // chaos mult!
-        
-        // 👇 BUG FIX: Check cargo capacity
+        const data = 1 + Math.floor(Math.random() * 2);
         const spaceLeft = PLAYER_CARGO_CAPACITY - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
         const actualQty = Math.min(data, spaceLeft);
-        
-        if (actualQty > 0) {
-            playerCargo['ENCRYPTED_DATA'] = (playerCargo['ENCRYPTED_DATA'] || 0) + Math.floor(actualQty);
-            logMsg = `<span style="color:var(--success); font-weight:bold;">[ SCAVENGE ]</span> Download successful! Salvaged ${Math.floor(actualQty)}x Encrypted Data Caches. (+8 Salvage, +4 Risk, +5 Notoriety)`;
-        } else {
-            logMsg = `<span style="color:var(--danger); font-weight:bold;">[ SCAVENGE ]</span> Download successful, but cargo hold is full! Data discarded. (+8 Salvage, +4 Risk, +5 Notoriety)`;
+        const hitDmg = _applySkirmishStrayFire(sk, "Warzone Scan Crossfire");
+        if (playerHull <= 0) {
+            window.activeHostileEncounter = false;
+            activeSkirmishes.splice(index, 1);
+            closeGenericModal();
+            return;
         }
-        
-        if (typeof updatePlayerNotoriety === 'function') updatePlayerNotoriety(5); // Notoriety per data scan
-        sk.salvagePoints += 8; // building salvage
-        sk.investedRisk += 4; // building risk
+        if (actualQty > 0) {
+            playerCargo['ENCRYPTED_DATA'] = (playerCargo['ENCRYPTED_DATA'] || 0) + actualQty;
+            logMsg = `<span style="color:var(--success); font-weight:bold;">[ SCAVENGE ]</span> Salvaged ${actualQty}x Encrypted Data Caches (+7 Salvage, +5 Notoriety).`;
+        } else {
+            logMsg = `<span style="color:var(--danger); font-weight:bold;">[ SCAVENGE ]</span> Cargo hold full! Data discarded (+5 Notoriety).`;
+        }
+        if (hitDmg > 0) logMsg += ` <span style="color:var(--danger)">Stray fire hit hull (-${hitDmg} Hull)!</span>`;
+
+        if (typeof updatePlayerNotoriety === 'function') updatePlayerNotoriety(5);
+        sk.salvagePoints = Math.min(25, sk.salvagePoints + 7);
+        sk.investedRisk += 4;
         if (typeof soundManager !== 'undefined') soundManager.playGain();
-        if (logMsg) logMessage(logMsg);
+        logMessage(logMsg);
         openSkirmishUI(sk, index);
-    }
-
-    // --- 4. DISENGAGE RESOLUTIONS (Loot Finalization) ---
-
-    else if (action === 'TACTICS_RETREAT') {
-        // Built up Rep payout
-        playerFactionStanding[sk.supportedSide] = (playerFactionStanding[sk.supportedSide] || 0) + (sk.turnsIn * 2); 
-        logMsg = `<span style="color:var(--warning); font-weight:bold;">[ WARZONE ]</span> Breaking formation! Battle concludes behind us. (+${sk.turnsIn * 2} Rep with supported side)`;
-        closeAndCleanSkirmish(index, logMsg);
-    }
-    else if (action === 'SCAVENGE_RETREAT') {
-        // SCAVENGE LOOT FINALIZATION 
-        const bonusCredits = (1500 * sk.salvagePoints) * (1 + (sk.chaosLevel / 10)); // chaos mult!
-        playerCredits += Math.floor(bonusCredits);
-        
-        // 👇 BUG FIX: Check cargo capacity for the final Tech Parts drop
-        const finalTechParts = Math.floor(sk.salvagePoints * 1.5);
-        const spaceLeft = PLAYER_CARGO_CAPACITY - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
-        const actualQty = Math.min(finalTechParts, spaceLeft);
-        
-        if (actualQty > 0) {
-            playerCargo['TECH_PARTS'] = (playerCargo['TECH_PARTS'] || 0) + actualQty;
-            logMsg = `<span style="color:var(--gold-text); font-weight:bold;">[ SCAVENGE ]</span> Evasive maneuvers successful! Slipped away with ${actualQty}x Tech Parts and collected ${formatNumber(Math.floor(bonusCredits))}c salvage payout!`;
-        } else {
-            logMsg = `<span style="color:var(--gold-text); font-weight:bold;">[ SCAVENGE ]</span> Evasive maneuvers successful! Cargo full, but collected ${formatNumber(Math.floor(bonusCredits))}c salvage payout!`;
-        }
-        
-        if (typeof soundManager !== 'undefined') soundManager.playBuy();
-        closeAndCleanSkirmish(index, logMsg);
     }
 }
 
@@ -2213,46 +2227,41 @@ function handleSkirmishAction(index, action) {
 // --- WARZONE HELPER FUNCTIONS ---
 // ==========================================
 
-// Helper to transition smoothly from the text event into direct space combat
 function launchSkirmishCombat(index, targetFaction, logMsg, bonusAdvantage = 0) {
     const sk = activeSkirmishes[index];
-    if (!sk) return; 
+    if (!sk) return;
 
-    // Safety check for faction standing
+    window.activeHostileEncounter = false;
     if (typeof playerFactionStanding === 'undefined') window.playerFactionStanding = {};
 
-    // 👇 BUG FIX: Map narrative faction strings to actual ship database keys
-    let specificEnemyId = 'BRUISER'; // Fallback
+    let specificEnemyId = 'BRUISER';
     if (targetFaction === 'ECLIPSE') specificEnemyId = 'STRIKER';
     else if (targetFaction === 'KTHARR') specificEnemyId = 'KTHARR_DESTROYER';
     else if (targetFaction === 'CONCORD') specificEnemyId = 'CONCORD_ENFORCER';
 
-    // Package data for the combat engine
     const specificEnemy = {
         x: sk.x, y: sk.y,
         shipClassKey: specificEnemyId,
-        customCombatBackground: 'assets/skirmish.jpeg', 
-        isSkirmishTarget: true, 
+        customCombatBackground: 'assets/skirmish.jpeg',
+        isSkirmishTarget: true,
         supportedFaction: sk.supportedSide,
-        combatBonusAdvantage: bonusAdvantage 
+        combatBonusAdvantage: bonusAdvantage
     };
 
     activeSkirmishes.splice(index, 1);
-    
-    // CLOSE MODAL AND TRIGGER PEW-PEW
+
     if (typeof closeGenericModal === 'function') closeGenericModal();
     if (logMsg) logMessage(logMsg);
     if (typeof startCombat === 'function') startCombat(specificEnemy);
 }
 
-// Helper to clean up the map and UI when a skirmish ends without combat (loot resolution or escape)
 function closeAndCleanSkirmish(index, logMsg) {
+    window.activeHostileEncounter = false;
     activeSkirmishes.splice(index, 1);
-    
-    // CLOSE MODAL AND UPDATE GALACTIC MAP
+
     if (typeof closeGenericModal === 'function') closeGenericModal();
     if (logMsg) logMessage(logMsg);
-    
+
     if (typeof renderUIStats === 'function') renderUIStats();
     if (typeof changeGameState === 'function') changeGameState(GAME_STATES.GALACTIC_MAP);
     if (typeof render === 'function') render();
