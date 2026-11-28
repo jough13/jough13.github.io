@@ -51,6 +51,16 @@ const LEGENDARY_BOUNTIES = {
 
 window.defeatedLegendaries = window.defeatedLegendaries || [];
 
+function _isLegendaryCurrentlyTracked(bossId) {
+    if (typeof playerActiveBounty !== 'undefined' && playerActiveBounty && playerActiveBounty.bossId === bossId) {
+        return true;
+    }
+    if (typeof activeEnemies !== 'undefined' && Array.isArray(activeEnemies)) {
+        return activeEnemies.some(e => e && e.isLegendary && (e.bossId === bossId || (e.id && String(e.id).startsWith(bossId + "_"))));
+    }
+    return false;
+}
+
 // 3. The Bounty Board UI
 function openLegendaryBounties() {
     openGenericModal("SEC-COM: HIGH VALUE TARGETS");
@@ -64,7 +74,8 @@ function openLegendaryBounties() {
 
     for (const bossId in LEGENDARY_BOUNTIES) {
         const boss = LEGENDARY_BOUNTIES[bossId];
-        
+        const isTracked = _isLegendaryCurrentlyTracked(boss.id);
+
         if (window.defeatedLegendaries.includes(boss.id)) {
             const row = document.createElement('div');
             row.className = 'trade-item-row';
@@ -75,9 +86,13 @@ function openLegendaryBounties() {
             const row = document.createElement('div');
             row.className = 'trade-item-row';
             row.style.cursor = 'pointer';
+            if (isTracked) {
+                row.style.background = 'rgba(255, 0, 0, 0.08)';
+                row.style.borderLeft = `3px solid ${boss.color}`;
+            }
             row.innerHTML = `
                 <div style="display:flex; flex-direction:column; gap: 4px;">
-                    <span style="color:${boss.color}; font-weight:bold; font-size:12px;">${boss.name}</span>
+                    <span style="color:${boss.color}; font-weight:bold; font-size:12px;">${boss.name} ${isTracked ? '<span style="color:var(--warning); font-size:9px;">[TRACKED]</span>' : ''}</span>
                     <span style="color:var(--gold-text); font-size:10px;">Bounty: ${formatNumber(boss.reward)}c</span>
                 </div>
             `;
@@ -115,7 +130,10 @@ function showLegendaryDetails(bossId) {
     const detailEl = document.getElementById('genericDetailContent');
     const actionsEl = document.getElementById('genericModalActions');
     const boss = LEGENDARY_BOUNTIES[bossId];
+    if (!boss) return;
+
     const weaponName = COMPONENTS_DATABASE[boss.exclusiveDrop]?.name || "Exotic Weapon";
+    const isTracked = _isLegendaryCurrentlyTracked(boss.id);
 
     detailEl.innerHTML = `
         <div style="text-align:center; padding: 20px;">
@@ -137,47 +155,62 @@ function showLegendaryDetails(bossId) {
         </div>
     `;
 
-    actionsEl.innerHTML = `
-        <button class="action-button danger-btn" style="box-shadow: 0 0 10px rgba(255,0,0,0.2);" onclick="trackLegendaryTarget('${bossId}')">
-            TRACK TARGET LOCATION
-        </button>
-        <button class="action-button" onclick="openLegendaryBounties()">CANCEL</button>
-    `;
+    actionsEl.innerHTML = isTracked
+        ? `
+            <button class="action-button" disabled style="border-color:var(--warning); color:var(--warning);">TARGET ALREADY TRACKED ON NAV-COMPUTER</button>
+            <button class="action-button" onclick="openLegendaryBounties()">BACK</button>
+        `
+        : `
+            <button class="action-button danger-btn" style="box-shadow: 0 0 10px rgba(255,0,0,0.2);" onclick="trackLegendaryTarget('${bossId}')">
+                TRACK TARGET LOCATION
+            </button>
+            <button class="action-button" onclick="openLegendaryBounties()">CANCEL</button>
+        `;
 }
 
 // 4. The Map Spawner
 function trackLegendaryTarget(bossId) {
     const boss = LEGENDARY_BOUNTIES[bossId];
-    
-    // Spawn them 5 to 10 tiles away from the player's current location!
+    if (!boss) return;
+
+    if (window.defeatedLegendaries.includes(boss.id) || _isLegendaryCurrentlyTracked(boss.id)) {
+        if (typeof showToast === 'function') showToast("TARGET ALREADY TRACKED", "warning");
+        return;
+    }
+
+    if (typeof activeEnemies === 'undefined') window.activeEnemies = [];
+
+    // Clean up any previously tracked standard or legendary bounty ship before spawning this one
+    if (typeof playerActiveBounty !== 'undefined' && playerActiveBounty && playerActiveBounty.id) {
+        activeEnemies = activeEnemies.filter(e => e && e.id !== playerActiveBounty.id);
+    }
+
     const angle = Math.random() * Math.PI * 2;
     const dist = 5 + Math.floor(Math.random() * 5);
     const bx = Math.floor(playerX + Math.cos(angle) * dist);
     const by = Math.floor(playerY + Math.sin(angle) * dist);
-    
-    if (typeof activeEnemies === 'undefined') window.activeEnemies = [];
-    
+
     const uniqueId = boss.id + "_" + Date.now();
-    
+
     activeEnemies.push({
         x: bx,
         y: by,
         id: uniqueId,
+        bossId: boss.id,
         type: 'BOSS',
-        char: '☠️', 
+        char: '☠️',
         color: boss.color,
         shipClassKey: boss.shipClassKey,
+        shipClass: boss.shipClassKey,
         isBoss: true,
+        isBountyTarget: true,
         name: boss.title,
-        
-        // --- Combat Hooks ---
         isLegendary: true,
         exclusiveDrop: boss.exclusiveDrop,
-        difficultyMultiplier: 1.5, 
-        reward: boss.reward 
+        difficultyMultiplier: 1.5,
+        reward: boss.reward
     });
-    
-    // Bind full boss metadata to Nav-Computer, Compass, and Save State!
+
     playerActiveBounty = {
         id: uniqueId,
         bossId: boss.id,
@@ -192,12 +225,12 @@ function trackLegendaryTarget(bossId) {
         reward: boss.reward,
         color: boss.color
     };
-    
-    // Invert the Y-axis output so it matches the HUD coordinates!
+
     logMessage(`<span style='color:${boss.color}; font-weight:bold;'>[ SEC-COM ALERT ]</span> ${boss.title} located at local coordinates [${bx}, ${-by}]. Updating Nav-Computer.`);
     if (typeof showToast === 'function') showToast("TARGET LOCATED ON MAP", "warning");
-    
+
     closeGenericModal();
     if (typeof changeGameState === 'function') changeGameState(GAME_STATES.GALACTIC_MAP);
     if (typeof render === 'function') render();
+    if (typeof autoSaveGame === 'function') autoSaveGame();
 }
