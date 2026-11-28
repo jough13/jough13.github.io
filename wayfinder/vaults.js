@@ -39,9 +39,24 @@ const VAULT_PUZZLES = [
 ];
 
 let currentVaultRoom = 0;
+let vaultTransitionTimer = null;
 
 // 3. Vault UI Engine
-function enterPrecursorVault() {
+function enterPrecursorVault(isXerxesCore = false) {
+    if (isXerxesCore && typeof xerxesVaultCleared !== 'undefined' && xerxesVaultCleared) {
+        if (typeof showToast === 'function') showToast("CORE VAULT ALREADY CLEARED", "info");
+        logMessage("<span style='color:#DDA0DD'>[ XERXES CORE ] The Precursor Vault is already empty.</span>");
+        return;
+    }
+
+    if (vaultTransitionTimer) {
+        clearTimeout(vaultTransitionTimer);
+        vaultTransitionTimer = null;
+    }
+
+    if (typeof _vaultIsXerxesCore !== 'undefined') _vaultIsXerxesCore = Boolean(isXerxesCore);
+    else window._vaultIsXerxesCore = Boolean(isXerxesCore);
+
     currentVaultRoom = 0;
     renderVaultRoom();
 }
@@ -49,51 +64,73 @@ function enterPrecursorVault() {
 function renderVaultRoom() {
     // Check for Victory!
     if (currentVaultRoom >= VAULT_PUZZLES.length) {
-        openGenericModal("VAULT SECURED");
-        document.getElementById('genericModalList').innerHTML = '';
-        document.getElementById('genericDetailContent').innerHTML = `
-            <div style="text-align:center; padding:40px 20px;">
-                <div style="font-size:60px; filter: drop-shadow(0 0 20px var(--success)); margin-bottom: 20px;">💠</div>
-                <h3 style="color:var(--success);">SYSTEMS OVERRIDDEN</h3>
-                <p style="color:var(--text-color); font-size:14px; line-height:1.6;">You have bypassed all security measures. The ancient technology is yours.</p>
-            </div>
-        `;
-        
+        const isXerxes = (typeof _vaultIsXerxesCore !== 'undefined' && _vaultIsXerxesCore) || Boolean(window._vaultIsXerxesCore);
+        if (isXerxes) {
+            xerxesVaultCleared = true;
+            if (typeof _vaultIsXerxesCore !== 'undefined') _vaultIsXerxesCore = false;
+            window._vaultIsXerxesCore = false;
+        }
+
         // Grant Massive Rewards
-        // Only grant the massive artifacts if there is cargo space!
         let spaceLeft = PLAYER_CARGO_CAPACITY - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
-        let lootedArt = false;
-        let lootedCore = false;
+        const lootNotes = [];
 
         if (spaceLeft >= 1) {
             playerCargo['PRECURSOR_ARTIFACT'] = (playerCargo['PRECURSOR_ARTIFACT'] || 0) + 1;
             spaceLeft--;
-            lootedArt = true;
+            lootNotes.push(`<span style="color:var(--gold-text); font-weight:bold;">+1x Precursor Artifact</span>`);
+        } else {
+            lootNotes.push(`<span style="color:var(--warning);">Precursor Artifact left behind (Cargo Hold Full)</span>`);
         }
-        
-        if (Math.random() > 0.4 && spaceLeft >= 1) {
-            playerCargo['VOID_ENGINE_CORE'] = (playerCargo['VOID_ENGINE_CORE'] || 0) + 1;
-            lootedCore = true;
-        }
-        
-        playerXP += 1500;
-        
-        if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
-        if (typeof checkLevelUp === 'function') checkLevelUp();
-        if (typeof soundManager !== 'undefined') soundManager.playGain();
 
-        document.getElementById('genericModalActions').innerHTML = `<button class="action-button full-width-btn" onclick="closeGenericModal(); if(typeof renderUIStats === 'function') renderUIStats();">EXTRACT LOOT & DEPART</button>`;
+        if (Math.random() > 0.4) {
+            if (spaceLeft >= 1) {
+                playerCargo['VOID_ENGINE_CORE'] = (playerCargo['VOID_ENGINE_CORE'] || 0) + 1;
+                lootNotes.push(`<span style="color:#DDA0DD; font-weight:bold;">+1x Void Engine Core</span>`);
+            } else {
+                lootNotes.push(`<span style="color:var(--warning);">Void Engine Core left behind (Cargo Hold Full)</span>`);
+            }
+        }
+
+        playerXP += 1500;
+        lootNotes.push(`<span style="color:var(--success); font-weight:bold;">+1,500 XP</span>`);
+
+        if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
+        if (typeof soundManager !== 'undefined') soundManager.playGain();
+        logMessage(`<span style="color:var(--success); font-weight:bold;">[ PRECURSOR VAULT SECURED ]</span> ${lootNotes.join(' | ')}`);
+        if (typeof addMilestone === 'function' && isXerxes) {
+            addMilestone("Cleared the Precursor Core Vault beneath Planet Xerxes.");
+        }
+
+        const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
+        if (typeof autoSaveGame === 'function') autoSaveGame();
+
+        if (!leveledUp) {
+            openGenericModal("VAULT SECURED");
+            document.getElementById('genericModalList').innerHTML = '';
+            document.getElementById('genericDetailContent').innerHTML = `
+                <div style="text-align:center; padding:40px 20px;">
+                    <div style="font-size:60px; filter: drop-shadow(0 0 20px var(--success)); margin-bottom: 20px;">💠</div>
+                    <h3 style="color:var(--success);">SYSTEMS OVERRIDDEN</h3>
+                    <p style="color:var(--text-color); font-size:14px; line-height:1.6;">You have bypassed all security measures. The ancient technology is yours.</p>
+                    <div style="margin-top:20px; padding:14px; background:rgba(0,0,0,0.4); border:1px solid var(--success); border-radius:4px; font-size:13px; line-height:1.7;">
+                        ${lootNotes.join('<br>')}
+                    </div>
+                </div>
+            `;
+            document.getElementById('genericModalActions').innerHTML = `<button class="action-button full-width-btn" onclick="closeGenericModal(); if(typeof renderUIStats === 'function') renderUIStats();">EXTRACT LOOT &amp; DEPART</button>`;
+        }
         return;
     }
 
     const room = VAULT_PUZZLES[currentVaultRoom];
     openGenericModal(`PRECURSOR VAULT: ${room.room}`);
-    
+
     const listEl = document.getElementById('genericModalList');
     const detailEl = document.getElementById('genericDetailContent');
     const actionsEl = document.getElementById('genericModalActions');
 
-    listEl.innerHTML = ''; // Hide left pane for immersive full-screen reading
+    listEl.innerHTML = '';
 
     detailEl.innerHTML = `
         <div style="text-align:center; padding: 20px;">
@@ -121,7 +158,6 @@ function renderVaultRoom() {
         <button class="action-button danger-btn" onclick="abortVault()">EVACUATE VAULT</button>
     `;
 
-    // Focus input automatically
     setTimeout(() => {
         const input = document.getElementById('vaultInput');
         if (input) input.focus();
@@ -131,13 +167,14 @@ function renderVaultRoom() {
 function submitVaultCipher() {
     const inputEl = document.getElementById('vaultInput');
     const feedbackEl = document.getElementById('vaultFeedback');
-    if (!inputEl || !feedbackEl) return;
+    if (!inputEl || !feedbackEl || inputEl.disabled) return;
 
     const guess = inputEl.value.trim().toLowerCase();
     if (guess === "") return;
 
     const room = VAULT_PUZZLES[currentVaultRoom];
-    
+    if (!room) return;
+
     let isCorrect = false;
     if (Array.isArray(room.answer)) {
         isCorrect = room.answer.includes(guess);
@@ -150,33 +187,41 @@ function submitVaultCipher() {
         feedbackEl.style.color = "var(--success)";
         feedbackEl.innerHTML = `[ CIPHER ACCEPTED ]<br><span style="color:var(--text-color); font-weight:normal;">${room.successText}</span>`;
         inputEl.disabled = true;
-        
-        setTimeout(() => {
+
+        if (vaultTransitionTimer) clearTimeout(vaultTransitionTimer);
+        vaultTransitionTimer = setTimeout(() => {
+            vaultTransitionTimer = null;
+            const modal = document.getElementById('genericModalOverlay');
+            if (!modal || modal.style.display === 'none') return; // Player evacuated or closed via X
             currentVaultRoom++;
             renderVaultRoom();
         }, 3000);
     } else {
         if (typeof soundManager !== 'undefined') soundManager.playError();
         if (typeof triggerHaptic === 'function') triggerHaptic(300);
-        
+
         feedbackEl.style.color = "var(--danger)";
         feedbackEl.innerHTML = `[ INCORRECT ] LETHAL DEFENSES ACTIVATED. HULL INTEGRITY -${room.penalty}`;
-        
-        // Clear the input so they can guess again quickly
         inputEl.value = "";
-        
-        // Pass the damage payload to GameBus!
+
         if (typeof GameBus !== 'undefined') {
             GameBus.emit('HULL_DAMAGED', { amount: room.penalty, reason: "Vault Defenses" });
         } else {
             playerHull -= room.penalty;
         }
-        
+
+        if (playerHull <= 0) return;
         if (typeof renderUIStats === 'function') renderUIStats();
     }
 }
 
 function abortVault() {
+    if (vaultTransitionTimer) {
+        clearTimeout(vaultTransitionTimer);
+        vaultTransitionTimer = null;
+    }
+    if (typeof _vaultIsXerxesCore !== 'undefined') _vaultIsXerxesCore = false;
+    window._vaultIsXerxesCore = false;
     logMessage("<span style='color:var(--warning)'>You retreat to your ship, leaving the vault's mysteries unsolved.</span>");
     closeGenericModal();
 }
