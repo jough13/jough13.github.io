@@ -243,12 +243,16 @@ function respawnPlayer() {
     currentSectorY = Math.floor(playerY / SECTOR_SIZE);
     currentSectorName = generateSectorName(currentSectorX, currentSectorY);
 
-    // 4. Clear Enemies & Combat State 
+    // 4. Clear Enemies, Combat & Active Rescue State 
     activeEnemies = []; // Wipe the galaxy map clean of old pursuers
     if (typeof EntityManager !== 'undefined') EntityManager.clear(); // Wipe neutral traffic from the death site
     currentCombatContext = null; // Tell the game the fight is over!
 
-    playerActiveBounty = null; 
+    playerActiveBounty = null;
+    isAwaitingRescue = false;
+    rescueTargetStation = null;
+    rescueFeePaid = 0;
+    freebieUsed = false;
 
     currentStationRecruits = null;
     currentStationBounties = [];
