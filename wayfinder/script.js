@@ -2803,7 +2803,9 @@ GameBus.on('TICK_PROCESSED', (tick) => {
     }
 
     if (typeof playerNotoriety !== 'undefined' && playerNotoriety > 0) {
-        if (!window.lastNotorietyDecayTime) window.lastNotorietyDecayTime = currentGameDate;
+        if (!window.lastNotorietyDecayTime || currentGameDate < window.lastNotorietyDecayTime) {
+            window.lastNotorietyDecayTime = currentGameDate;
+        }
         if (currentGameDate - window.lastNotorietyDecayTime >= 15.0) {
             if (typeof updatePlayerNotoriety === 'function') updatePlayerNotoriety(-1); 
             window.lastNotorietyDecayTime = currentGameDate;
@@ -2894,7 +2896,10 @@ GameBus.on('TICK_PROCESSED', (tick) => {
     if (tick.interrupt) return;
 
     // --- OUTPOST AUTOMATION ---
-    if (typeof worldStateDeltas !== 'undefined' && currentGameDate - (window.lastTollTick || 0) >= 10.0) {
+        if (window.lastTollTick === undefined || currentGameDate < window.lastTollTick) {
+        window.lastTollTick = currentGameDate;
+    }
+    if (typeof worldStateDeltas !== 'undefined' && currentGameDate - window.lastTollTick >= 10.0) {
         window.lastTollTick = currentGameDate;
         
         for (const key in worldStateDeltas) {
