@@ -522,9 +522,10 @@ function scoopHydrogen() {
             const util = COMPONENTS_DATABASE[playerShip.components.utility || "UTIL_NONE"];
             const hasHealthPhysicist = typeof playerPerks !== 'undefined' && playerPerks.has('HEALTH_PHYSICIST');
             
-            if ((!util || !util.stats || !util.stats.radImmunity) && !hasHealthPhysicist) { // [FIX]
+            if ((!util || !util.stats || !util.stats.radImmunity) && !hasHealthPhysicist) {
                 GameBus.emit('HULL_DAMAGED', { amount: 20, reason: "Melted in stellar corona" });
                 logMessage("<span style='color:var(--danger);'>Radiation shielding breached! Hull integrity compromised while scooping.</span>");
+                if (playerHull <= 0) return;
             } else if (hasHealthPhysicist) {
                 logMessage("<span style='color:var(--success);'>[ HEALTH PHYSICIST ] Shield harmonics calibrated for ionizing stellar radiation. Zero hull damage taken!</span>");
             }
