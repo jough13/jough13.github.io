@@ -691,7 +691,9 @@ function openColonyManagement(colonyId) {
 
             <div class="trade-math-area" style="background: rgba(0,0,0,0.3); border: 1px solid #333; padding: 10px; border-radius: 4px; margin-bottom: 14px;">
                 <div class="trade-stat-row"><span>Population:</span> <span style="color:var(--text-color); font-weight:bold;">${_colFormat(colony.population)} / ${_colFormat(maxPop)}</span></div>
-                <div class="trade-stat-row"><span>Growth Progress:</span> <span style="color:${colony.morale >= 50 ? 'var(--success)' : 'var(--warning)'}; font-size:10px;">${Math.floor(colony.growthProgress)}% to influx</span></div>
+                
+                <div class="trade-stat-row"><span>Growth Progress:</span> <span style="color:${(colony.morale >= 50 || colony.policy === 'AUTHORITARIAN') ? 'var(--success)' : 'var(--warning)'}; font-size:10px;">${Math.floor(colony.growthProgress)}% to influx</span></div>
+                
                 <div class="trade-stat-row" style="margin-top:6px;"><span>Morale:</span> <span style="color:${colony.morale >= 50 ? 'var(--success)' : 'var(--danger)'}; font-weight:bold;">${colony.morale}%</span></div>
                 <div class="trade-stat-row"><span>Defense Rating:</span> <span style="color:var(--accent-color); font-weight:bold;">${colony.defense}</span></div>
                 <div class="trade-stat-row" style="margin-top:6px; border-top:1px dashed #444; padding-top:5px;">
@@ -1488,7 +1490,7 @@ if (typeof GameBus !== 'undefined' && !window._coloniesTickRegistered) {
                         colony.storage['FOOD_SUPPLIES'] = (colony.storage['FOOD_SUPPLIES'] || 0) - foodConsumption;
                         if (colony.storage['FOOD_SUPPLIES'] <= 0) delete colony.storage['FOOD_SUPPLIES'];
 
-                        if (colony.morale >= 50 && colony.population < stats.popCap) {
+                        if ((colony.morale >= 50 || policy === 'AUTHORITARIAN') && colony.population < stats.popCap) {
                             let growthTick = 1 * stats.popGrowthMult;
                             if ((colony.storage['FOOD_SUPPLIES'] || 0) > foodConsumption * 10) growthTick += 1;
                             if (colony.morale > 90) growthTick += 2;
