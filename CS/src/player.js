@@ -61,6 +61,7 @@ export class Player {
     this.camera = engine.camera;
     this.world = world;
     this.audio = audio;
+    this.viewmodel = null;
 
     // Spatial state (feet position)
     const startX = 0;
@@ -170,17 +171,21 @@ export class Player {
     this._syncCamera(0);
   }
 
+  setViewmodel(viewmodel) {
+    this.viewmodel = viewmodel;
+  }
+
   _createGrappleVisuals() {
-    // 12-segment tether cable for subtle tension whip animation
+    // 12-segment tether cable for subtle tension whip animation (HDR cyan boost for selective bloom)
     this.tetherSegments = 12;
     const positions = new Float32Array((this.tetherSegments + 1) * 3);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
 
     const mat = new THREE.LineBasicMaterial({
-      color: 0x8be0ff,
+      color: new THREE.Color(0x8be0ff).multiplyScalar(1.65),
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
     });
 
     this.tetherLine = new THREE.Line(geo, mat);
@@ -190,7 +195,9 @@ export class Player {
 
     // Glowing amber grapple anchor node at the impact point
     const nodeGeo = new THREE.OctahedronGeometry(0.28, 0);
-    const nodeMat = new THREE.MeshBasicMaterial({ color: 0xff8c1a });
+    const nodeMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xff8c1a).multiplyScalar(2.1),
+    });
     this.anchorMarker = new THREE.Mesh(nodeGeo, nodeMat);
     this.anchorMarker.visible = false;
     this.engine.scene.add(this.anchorMarker);
@@ -224,7 +231,7 @@ export class Player {
         if (!this.spaceHeld) {
           this.spaceHeld = true;
           if (this.isGrappling) {
-            this._releaseGrapple(true); // Vault-cancel grapple
+            this._releaseGrapple(true); // Vault-cancel grapple!
           } else {
             this.jumpBufferTimer = CFG.jumpBufferTime;
           }
@@ -327,10 +334,6 @@ export class Player {
     }
   }
 
-  /**
-   * Optional Overdrive Orb pickup: kick-starts shield regen immediately and briefly
-   * boosts jet-glide efficiency and grapple cooldowns.
-   */
   collectOverdriveOrb() {
     this.timeSinceDamage = 99;
     this.shield = Math.min(this.maxShield, this.shield + 25);
@@ -402,12 +405,10 @@ export class Player {
   }
 
   update(dt) {
-    // Decay hit vignette, camera shake & overdrive timer
     if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - dt * 2.4);
     if (this.screenShake > 0) this.screenShake = Math.max(0, this.screenShake - dt * 1.9);
     if (this.overdriveTimer > 0) this.overdriveTimer = Math.max(0, this.overdriveTimer - dt);
 
-    // Smooth respawn if defeated
     if (this.isRespawning) {
       this.respawnTimer -= dt;
       if (this.respawnTimer <= 0) {
@@ -496,7 +497,6 @@ export class Player {
     this.position.addScaledVector(this.velocity, dt);
     this._resolveCollisions();
 
-    // Subtle landing feedback + snow thud audio
     if (!wasGrounded && this.grounded && prevVelY < -6.5) {
       this.landDip = Math.min(0.28, -prevVelY * 0.015);
       this.audio?.playLand(Math.min(1, -prevVelY / 18));
@@ -513,12 +513,51 @@ export class Player {
       }
     }
 
-    // 6. Update Camera & Grapple Tether Visuals
+    // 6. Sync world camera (tether mesh updates after ViewmodelRig so it locks to the left wrist winch)
     this._syncCamera(dt, moveR);
-    if (this.isGrappling) {
-      this._updateTetherMesh();
-    }
     this._updateHudSnapshot();
+  }
+
+  /**
+   * Called after ViewmodelRig.update() so the grapple tether locks cleanly to the left wrist winch
+   * on the exact same frame with zero lag.
+   */
+  updateTetherVisual() {
+    if (!this.isGrappling) return;
+
+    if (this.viewmodel) {
+      this.viewmodel.getWinchWorldPosition(this._tetherStart);
+    } else {
+      // Left-wrist fallback if no viewmodel is attached
+      this.camera.getWorldDirection(this._camDir);
+      this._camRight.crossVectors(this._camDir, this.camera.up).normalize();
+      this._camUp.crossVectors(this._camRight, this._camDir).normalize();
+
+      this._tetherStart
+        .copy(this.camera.position)
+        .addScaledVector(this._camRight, -0.34)
+        .addScaledVector(this._camUp, -0.24)
+        .addScaledVector(this._camDir, 0.45);
+    }
+
+    const extendT = Math.min(1.0, this.grappleTimer / 0.08);
+    this._tetherTip.lerpVectors(this._tetherStart, this.grappleAnchor, extendT);
+
+    const whipAmp = Math.max(0, 1.0 - this.grappleTimer * 4.5) * 0.25;
+    const attr = this.tetherLine.geometry.attributes.position;
+
+    for (let i = 0; i <= this.tetherSegments; i++) {
+      const t = i / this.tetherSegments;
+      const x = this._tetherStart.x + (this._tetherTip.x - this._tetherStart.x) * t;
+      const y = this._tetherStart.y + (this._tetherTip.y - this._tetherStart.y) * t;
+      const z = this._tetherStart.z + (this._tetherTip.z - this._tetherStart.z) * t;
+
+      const wave = Math.sin(t * Math.PI) * Math.sin(t * 14.0 - this.grappleTimer * 42.0) * whipAmp;
+      attr.setXYZ(i, x, y + wave, z);
+    }
+
+    attr.needsUpdate = true;
+    this.anchorMarker.rotation.y += 0.12;
   }
 
   _updateGrapplePhysics(dt) {
@@ -597,7 +636,6 @@ export class Player {
       this.velocity.x *= airDamp;
       this.velocity.z *= airDamp;
 
-      // Mid-air Jet-Glide (hold Space while airborne after initial jump burst)
       const canEngageGlide = this.spaceHeld && this.airTime > 0.16 && this.jetFuel > 0.5;
       if (canEngageGlide) {
         this.isGliding = true;
@@ -622,7 +660,6 @@ export class Player {
       }
     }
 
-    // Jump execution (coyote time + jump buffer + slide-hop boost)
     if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
       this.velocity.y = CFG.jumpVelocity;
       this.grounded = false;
@@ -640,7 +677,6 @@ export class Player {
   }
 
   _resolveCollisions() {
-    // 1. Keep player within the mountain-framed basin bounds
     const b = this.world.bounds;
     if (this.position.x < -b) { this.position.x = -b; this.velocity.x = Math.max(0, this.velocity.x); }
     else if (this.position.x > b) { this.position.x = b; this.velocity.x = Math.min(0, this.velocity.x); }
@@ -648,12 +684,10 @@ export class Player {
     if (this.position.z < -b) { this.position.z = -b; this.velocity.z = Math.max(0, this.velocity.z); }
     else if (this.position.z > b) { this.position.z = b; this.velocity.z = Math.min(0, this.velocity.z); }
 
-    // 2. Terrain height support
     let supportY = getTerrainHeight(this.position.x, this.position.z);
     const r = CFG.radius;
     const h = this.isSliding ? CFG.heightSliding : CFG.heightStanding;
 
-    // 3. Axis-aligned structure & boulder colliders
     const colliders = this.world.colliders;
     for (let i = 0; i < colliders.length; i++) {
       const c = colliders[i];
@@ -670,7 +704,6 @@ export class Player {
       const feetY = this.position.y;
       const headY = feetY + h;
 
-      // Walkable top surface check
       if (feetY >= c.maxY - 0.55 && this.velocity.y <= 0.1) {
         if (c.maxY > supportY) supportY = c.maxY;
         continue;
@@ -678,14 +711,12 @@ export class Player {
 
       if (headY <= c.minY || feetY >= c.maxY) continue;
 
-      // Ceiling bump
       if (this.velocity.y > 0 && headY - c.minY < 0.5) {
         this.position.y = c.minY - h;
         this.velocity.y = 0;
         continue;
       }
 
-      // Horizontal push-out along minimum penetration axis
       const penLeft = (this.position.x + r) - c.minX;
       const penRight = c.maxX - (this.position.x - r);
       const penFront = (this.position.z + r) - c.minZ;
@@ -707,7 +738,6 @@ export class Player {
       }
     }
 
-    // 4. Snap to terrain / platform support
     const groundSnapMargin = this.grounded && this.velocity.y <= 0 ? 0.32 : 0.04;
     if (this.position.y <= supportY + groundSnapMargin && this.velocity.y <= 0.1) {
       this.position.y = supportY;
@@ -719,12 +749,10 @@ export class Player {
   }
 
   _syncCamera(dt, moveR = 0) {
-    // Smooth eye height transition for sliding
     const targetEye = this.isSliding ? CFG.eyeSliding : CFG.eyeStanding;
     const eyeLerp = dt > 0 ? 1.0 - Math.exp(-14.0 * dt) : 1.0;
     this.currentEyeHeight += (targetEye - this.currentEyeHeight) * eyeLerp;
 
-    // Recover landing dip smoothly
     if (this.landDip > 0.001) {
       this.landDip *= Math.exp(-12.0 * dt);
     } else {
@@ -746,7 +774,6 @@ export class Player {
       }
     }
 
-    // Dynamic FOV punch for sprint, slide, and grapple speed sensation
     let targetFov = CFG.baseFov;
     if (this.isGrappling) targetFov = CFG.grappleFov;
     else if (this.isSliding) targetFov = CFG.slideFov;
@@ -760,13 +787,11 @@ export class Player {
       }
     }
 
-    // Subtle roll tilt when sliding or strafing
     const targetRoll = this.isSliding ? -0.042 : -moveR * 0.016;
     if (dt > 0) {
       this.currentRoll += (targetRoll - this.currentRoll) * (1.0 - Math.exp(-10.0 * dt));
     }
 
-    // Spring-damped camera recoil kick + smooth recovery to baseline aim
     if (dt > 0) {
       const k = 95.0;
       const d = 16.5;
@@ -786,37 +811,6 @@ export class Player {
       this.position.z
     );
     this.camera.rotation.set(finalPitch, this.yaw + this.recoilYaw + shakeY, this.currentRoll, 'YXZ');
-  }
-
-  _updateTetherMesh() {
-    this.camera.getWorldDirection(this._camDir);
-    this._camRight.crossVectors(this._camDir, this.camera.up).normalize();
-    this._camUp.crossVectors(this._camRight, this._camDir).normalize();
-
-    this._tetherStart
-      .copy(this.camera.position)
-      .addScaledVector(this._camRight, 0.34)
-      .addScaledVector(this._camUp, -0.26)
-      .addScaledVector(this._camDir, 0.45);
-
-    const extendT = Math.min(1.0, this.grappleTimer / 0.08);
-    this._tetherTip.lerpVectors(this._tetherStart, this.grappleAnchor, extendT);
-
-    const whipAmp = Math.max(0, 1.0 - this.grappleTimer * 4.5) * 0.25;
-    const attr = this.tetherLine.geometry.attributes.position;
-
-    for (let i = 0; i <= this.tetherSegments; i++) {
-      const t = i / this.tetherSegments;
-      const x = this._tetherStart.x + (this._tetherTip.x - this._tetherStart.x) * t;
-      const y = this._tetherStart.y + (this._tetherTip.y - this._tetherStart.y) * t;
-      const z = this._tetherStart.z + (this._tetherTip.z - this._tetherStart.z) * t;
-
-      const wave = Math.sin(t * Math.PI) * Math.sin(t * 14.0 - this.grappleTimer * 42.0) * whipAmp;
-      attr.setXYZ(i, x, y + wave, z);
-    }
-
-    attr.needsUpdate = true;
-    this.anchorMarker.rotation.y += 0.12;
   }
 
   _updateHudSnapshot() {
