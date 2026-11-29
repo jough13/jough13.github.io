@@ -578,3 +578,229 @@ html, body {
 #deploy-btn:active {
   transform: translateY(1px);
 }
+
+/* ===========================
+   SECTOR SIGNALS & HITMARKERS
+   =========================== */
+.signal-count {
+  color: var(--amber);
+  font-weight: 700;
+}
+
+.signal-count.clear {
+  color: var(--ice);
+}
+
+.hitmarker {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 2px;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.06s ease, background-color 0.06s ease;
+}
+
+.hm-tl { transform: translate(-115%, -340%) rotate(45deg); }
+.hm-tr { transform: translate(15%, -340%) rotate(-45deg); }
+.hm-bl { transform: translate(-115%, 240%) rotate(-45deg); }
+.hm-br { transform: translate(15%, 240%) rotate(45deg); }
+
+.reticle-wrap.hit .hitmarker {
+  opacity: 0.95;
+  background: #ffffff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.8);
+}
+
+.reticle-wrap.hit-crit .hitmarker {
+  opacity: 1;
+  width: 11px;
+  height: 2.5px;
+  background: var(--amber);
+  box-shadow: 0 0 10px var(--amber);
+}
+
+/* ===========================
+   FLOATING DAMAGE NUMBERS
+   =========================== */
+#damage-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 12;
+}
+
+.dmg-num {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #f4f9ff;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9), 0 0 2px rgba(0, 0, 0, 0.95);
+  will-change: transform, opacity;
+  white-space: nowrap;
+}
+
+.dmg-num.crit {
+  font-size: 21px;
+  color: #ff9c2a;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 14px rgba(255, 140, 26, 0.85);
+}
+
+/* ===========================
+   SHIELD, HEALTH & OVERDRIVE
+   =========================== */
+.hud-vitals {
+  position: absolute;
+  bottom: 24px;
+  left: 28px;
+  width: 248px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-left: 3px solid var(--ice);
+  padding: 10px 14px;
+  backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.hud-vitals.overdrive {
+  border-left-color: var(--amber);
+  box-shadow: 0 0 18px rgba(255, 140, 26, 0.24);
+}
+
+.vital-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vital-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+}
+
+.vital-head .label {
+  color: var(--text-muted);
+}
+
+.vital-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.vital-val.shield {
+  color: var(--ice);
+}
+
+.vital-track {
+  background: rgba(139, 224, 255, 0.12);
+  overflow: hidden;
+}
+
+.shield-track {
+  height: 9px;
+}
+
+.health-track {
+  height: 5px;
+}
+
+.vital-fill {
+  height: 100%;
+  width: 100%;
+  transition: width 0.08s linear;
+}
+
+.shield-fill {
+  background: linear-gradient(90deg, #4dbdf0 0%, var(--ice) 80%, #d4f4ff 100%);
+}
+
+.shield-fill.regen {
+  box-shadow: 0 0 10px rgba(139, 224, 255, 0.75);
+}
+
+.health-fill {
+  background: #d9e6f0;
+}
+
+.health-fill.low {
+  background: var(--amber);
+}
+
+.overdrive-row {
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 140, 26, 0.28);
+}
+
+.overdrive-row.active {
+  display: flex;
+}
+
+.overdrive-tag {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--amber);
+}
+
+.overdrive-track {
+  height: 3px;
+  background: rgba(255, 140, 26, 0.18);
+}
+
+.overdrive-fill {
+  height: 100%;
+  width: 100%;
+  background: var(--amber);
+  box-shadow: 0 0 8px var(--amber-glow);
+}
+
+/* ===========================
+   DAMAGE VIGNETTE & REDEPLOY
+   =========================== */
+#damage-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at center, transparent 52%, rgba(255, 78, 28, 0.42) 100%);
+  z-index: 9;
+}
+
+#redeploy-banner {
+  position: fixed;
+  top: 42%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 12px 24px;
+  background: rgba(11, 18, 26, 0.88);
+  border: 1px solid var(--amber);
+  color: var(--amber);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+  z-index: 15;
+}
+
+#redeploy-banner.visible {
+  opacity: 1;
+}
