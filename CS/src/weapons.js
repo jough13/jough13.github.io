@@ -530,11 +530,11 @@ export class WeaponSystem {
       }
     });
 
+    // Q is dedicated to Scanner Ping; swap weapons with 1, 2, or Mouse Wheel
     window.addEventListener('keydown', (e) => {
       if (!this.player.locked) return;
       if (e.code === 'Digit1') this.switchWeapon(0);
       else if (e.code === 'Digit2') this.switchWeapon(1);
-      else if (e.code === 'KeyQ' && !e.repeat) this.switchWeapon(1 - this.activeIndex);
       else if (e.code === 'KeyR' && !e.repeat) this.startReload();
     });
 
