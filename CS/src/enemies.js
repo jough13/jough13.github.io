@@ -55,13 +55,14 @@ const ENCOUNTER_ZONES = [
 ];
 
 export class CombatManager {
-  constructor(engine, world, player, fx) {
+  constructor(engine, world, player, fx, audio = null) {
     this.engine = engine;
     this.scene = engine.scene;
     this.camera = engine.camera;
     this.world = world;
     this.player = player;
     this.fx = fx;
+    this.audio = audio;
 
     this.enemies = [];
     this.canisters = [];
@@ -754,6 +755,12 @@ export class CombatManager {
     this.fx.spawnHitBurst(impactPoint, shotDir, isCrit);
     this.fx.spawnDamageNumber(impactPoint, dmg, isCrit);
 
+    if (isCrit) {
+      this.audio?.playHitCrit();
+    } else {
+      this.audio?.playHitArmor();
+    }
+
     // Weak-point hit staggers & interrupts charge-up (boss has brief stagger cooldown)
     if (isCrit && enemy.hp > 0) {
       const canStagger = !enemy.isBoss || enemy.staggerImmunity <= 0;
@@ -792,6 +799,10 @@ export class CombatManager {
       enemy.isBoss ? 15.0 : (enemy.type === 'strider' ? 7.5 : 5.2),
       enemy.type === 'strider' || enemy.isBoss
     );
+    this.audio?.playExplosion(
+      enemy.type === 'strider' || enemy.isBoss,
+      this.player.position.distanceTo(deathPos)
+    );
 
     const orbCount = enemy.isBoss ? 4 : (wasWeakPointKill ? 2 : 1);
     for (let i = 0; i < orbCount; i++) {
@@ -818,8 +829,9 @@ export class CombatManager {
     this.fx.spawnExplosion(center, blastRadius, true);
     this.fx.spawnDamageNumber(center, 0, true, 'THERMAL BLAST');
 
-    // Screen shake if player is near the explosion
+    // Distance-attenuated explosion boom & screen shake
     const playerDist = this.player.position.distanceTo(center);
+    this.audio?.playExplosion(true, playerDist);
     if (playerDist < 28) {
       this.player.addScreenShake((1.0 - playerDist / 28) * 0.42);
     }
