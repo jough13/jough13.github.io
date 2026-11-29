@@ -1,0 +1,704 @@
+import * as THREE from 'three';
+import { getTerrainHeight, getTerrainNormal } from './world.js';
+
+const DEG_TO_RAD = Math.PI / 180;
+const RAD_TO_DEG = 180 / Math.PI;
+const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+
+// Movement & mobility tuning (weighty, slick, Destiny + Lost Planet feel)
+const CFG = {
+  eyeStanding: 1.85,
+  eyeSliding: 0.96,
+  radius: 0.48,
+  heightStanding: 2.0,
+  heightSliding: 1.15,
+
+  walkSpeed: 9.2,
+  sprintSpeed: 14.8,
+  slideInitialBoost: 19.5,
+  slideMinSpeed: 5.5,
+  slideSlopeAccel: 18.0,
+
+  groundAccel: 58.0,
+  groundFriction: 9.5,
+  slideFriction: 1.45,
+  airAccel: 18.0,
+  airDrag: 0.55,
+
+  gravity: 25.0,
+  jumpVelocity: 10.6,
+  coyoteTime: 0.13,
+  jumpBufferTime: 0.13,
+
+  // Jet-glide thruster
+  jetMaxFuel: 100,
+  jetDrainRate: 46.0,
+  jetRechargeRate: 30.0,
+  jetRechargeDelay: 0.45,
+  jetLiftAccel: 31.5,
+  jetMaxUpSpeed: 5.2,
+  jetMinFallSpeed: -1.4,
+  jetHorizBoost: 11.5,
+
+  // Grapple hook
+  grappleRange: 45.0,
+  grapplePullSpeed: 29.0,
+  grappleAccel: 68.0,
+  grappleMaxTime: 2.5,
+  grappleCooldown: 0.3,
+  grappleDetachDist: 3.1,
+  grappleVaultBoost: 11.2,
+
+  baseFov: 76,
+  sprintFov: 82,
+  slideFov: 86,
+  grappleFov: 88,
+};
+
+export class Player {
+  constructor(engine, world) {
+    this.engine = engine;
+    this.camera = engine.camera;
+    this.world = world;
+
+    // Spatial state (feet position)
+    const startX = 0;
+    const startZ = 48;
+    const startY = getTerrainHeight(startX, startZ);
+    this.position = new THREE.Vector3(startX, startY, startZ);
+    this.velocity = new THREE.Vector3();
+
+    // Look state (yaw = 0 faces -Z toward the outpost gateway & orbital ring)
+    this.yaw = 0;
+    this.pitch = 0.04;
+    this.mouseSensitivity = 0.0021;
+
+    // Ground & posture state
+    this.grounded = true;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.airTime = 0;
+    this.currentEyeHeight = CFG.eyeStanding;
+    this.isSprinting = false;
+    this.isSliding = false;
+    this.slideCooldown = 0;
+
+    // Jet-glide state
+    this.jetFuel = CFG.jetMaxFuel;
+    this.jetRechargeTimer = 0;
+    this.isGliding = false;
+    this.spaceHeld = false;
+
+    // Grapple state
+    this.isGrappling = false;
+    this.grappleTimer = 0;
+    this.grappleCooldown = 0;
+    this.grappleAnchor = new THREE.Vector3();
+    this.grappleTargetInRange = false;
+    this.grappleTargetDist = 0;
+
+    // Camera polish state
+    this.currentFov = CFG.baseFov;
+    this.currentRoll = 0;
+    this.bobPhase = 0;
+    this.landDip = 0;
+
+    // Input state
+    this.keys = Object.create(null);
+    this.locked = false;
+
+    // Pre-allocated scratch vectors (zero per-frame GC allocations)
+    this._forward = new THREE.Vector3();
+    this._right = new THREE.Vector3();
+    this._wishDir = new THREE.Vector3();
+    this._camDir = new THREE.Vector3();
+    this._camRight = new THREE.Vector3();
+    this._camUp = new THREE.Vector3();
+    this._terrainNormal = new THREE.Vector3();
+    this._toAnchor = new THREE.Vector3();
+    this._tetherStart = new THREE.Vector3();
+    this._tetherTip = new THREE.Vector3();
+    this._rayHit = { point: new THREE.Vector3(), distance: 0 };
+
+    // Reusable HUD snapshot object
+    this.hudState = {
+      x: 0,
+      z: 0,
+      alt: 0,
+      headingDeg: 0,
+      cardinal: 'N',
+      fuelPct: 100,
+      isSprinting: false,
+      isSliding: false,
+      isGliding: false,
+      isGrappling: false,
+      grappleReady: false,
+      grappleDist: 0,
+    };
+
+    this._createGrappleVisuals();
+    this._bindEvents();
+    this._syncCamera(0);
+  }
+
+  _createGrappleVisuals() {
+    // 12-segment tether cable for subtle tension whip animation
+    this.tetherSegments = 12;
+    const positions = new Float32Array((this.tetherSegments + 1) * 3);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+    const mat = new THREE.LineBasicMaterial({
+      color: 0x8be0ff,
+      transparent: true,
+      opacity: 0.92,
+    });
+
+    this.tetherLine = new THREE.Line(geo, mat);
+    this.tetherLine.frustumCulled = false;
+    this.tetherLine.visible = false;
+    this.engine.scene.add(this.tetherLine);
+
+    // Glowing amber grapple anchor node at the impact point
+    const nodeGeo = new THREE.OctahedronGeometry(0.28, 0);
+    const nodeMat = new THREE.MeshBasicMaterial({ color: 0xff8c1a });
+    this.anchorMarker = new THREE.Mesh(nodeGeo, nodeMat);
+    this.anchorMarker.visible = false;
+    this.engine.scene.add(this.anchorMarker);
+  }
+
+  _bindEvents() {
+    document.addEventListener('pointerlockchange', () => {
+      this.locked = document.pointerLockElement === this.engine.renderer.domElement;
+      if (!this.locked) {
+        this._clearInputs();
+      }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!this.locked) return;
+      this.yaw -= e.movementX * this.mouseSensitivity;
+      this.pitch -= e.movementY * this.mouseSensitivity;
+      const maxPitch = 85 * DEG_TO_RAD;
+      if (this.pitch > maxPitch) this.pitch = maxPitch;
+      if (this.pitch < -maxPitch) this.pitch = -maxPitch;
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (!this.locked) return;
+
+      const code = e.code;
+      if (code === 'Space') {
+        e.preventDefault();
+        if (!this.spaceHeld) {
+          this.spaceHeld = true;
+          if (this.isGrappling) {
+            this._releaseGrapple(true); // Vault-cancel grapple!
+          } else {
+            this.jumpBufferTimer = CFG.jumpBufferTime;
+          }
+        }
+      } else if (code === 'KeyE' && !e.repeat) {
+        this._toggleGrapple();
+      } else if ((code === 'KeyC' || code === 'ControlLeft' || code === 'ControlRight') && !e.repeat) {
+        this._tryStartSlide();
+      }
+
+      this.keys[code] = true;
+    });
+
+    window.addEventListener('keyup', (e) => {
+      const code = e.code;
+      this.keys[code] = false;
+      if (code === 'Space') {
+        this.spaceHeld = false;
+        this.isGliding = false;
+      }
+      if (code === 'KeyC' || code === 'ControlLeft' || code === 'ControlRight') {
+        this.isSliding = false;
+      }
+    });
+
+    // Right-click fires/cancels Grapple Hook
+    window.addEventListener('mousedown', (e) => {
+      if (!this.locked) return;
+      if (e.button === 2) {
+        e.preventDefault();
+        this._toggleGrapple();
+      }
+    });
+
+    window.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  _clearInputs() {
+    for (const k in this.keys) this.keys[k] = false;
+    this.spaceHeld = false;
+    this.isSliding = false;
+    this.isGliding = false;
+    if (this.isGrappling) this._releaseGrapple(false);
+  }
+
+  requestPointerLock() {
+    try {
+      const res = this.engine.renderer.domElement.requestPointerLock();
+      if (res && typeof res.catch === 'function') {
+        res.catch(() => {});
+      }
+    } catch {
+      // Ignore rapid re-lock SecurityErrors right after ESC
+    }
+  }
+
+  _tryStartSlide() {
+    if (!this.grounded || this.isSliding || this.slideCooldown > 0) return;
+
+    const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    const wantsSprint = this.keys['ShiftLeft'] || this.keys['ShiftRight'];
+
+    if (wantsSprint || horizSpeed > CFG.walkSpeed * 0.85) {
+      this.isSliding = true;
+
+      // Boost along current horizontal velocity (or look forward if starting from rest)
+      if (horizSpeed > 0.5) {
+        const boost = Math.max(horizSpeed + 3.2, CFG.slideInitialBoost);
+        const scale = boost / horizSpeed;
+        this.velocity.x *= scale;
+        this.velocity.z *= scale;
+      } else {
+        this.velocity.x = -Math.sin(this.yaw) * CFG.slideInitialBoost;
+        this.velocity.z = -Math.cos(this.yaw) * CFG.slideInitialBoost;
+      }
+    }
+  }
+
+  _toggleGrapple() {
+    if (this.isGrappling) {
+      this._releaseGrapple(false);
+      return;
+    }
+    if (this.grappleCooldown > 0) return;
+
+    // Use live grapple lock target
+    this.camera.getWorldDirection(this._camDir);
+    if (this.world.raycastSurface(this.camera.position, this._camDir, CFG.grappleRange, this._rayHit)) {
+      this.isGrappling = true;
+      this.isSliding = false;
+      this.isGliding = false;
+      this.grounded = false;
+      this.grappleTimer = 0;
+      this.grappleAnchor.copy(this._rayHit.point);
+
+      // Small immediate upward lift so ground friction never snags launch
+      if (this.velocity.y < 3.5) this.velocity.y = 3.5;
+
+      this.tetherLine.visible = true;
+      this.anchorMarker.position.copy(this.grappleAnchor);
+      this.anchorMarker.visible = true;
+    }
+  }
+
+  _releaseGrapple(withVaultBoost) {
+    this.isGrappling = false;
+    this.grappleCooldown = CFG.grappleCooldown;
+    this.tetherLine.visible = false;
+    this.anchorMarker.visible = false;
+
+    if (withVaultBoost) {
+      this.velocity.y = Math.max(this.velocity.y + 4.5, CFG.grappleVaultBoost);
+      this.airTime = 0.05;
+    }
+  }
+
+  update(dt) {
+    if (!this.locked) {
+      this._updateHudSnapshot();
+      return;
+    }
+
+    if (this.grappleCooldown > 0) this.grappleCooldown -= dt;
+    if (this.slideCooldown > 0) this.slideCooldown -= dt;
+    if (this.jumpBufferTimer > 0) this.jumpBufferTimer -= dt;
+
+    // 1. Check grapple target availability in front of reticle
+    this.camera.getWorldDirection(this._camDir);
+    if (!this.isGrappling) {
+      this.grappleTargetInRange = this.world.raycastSurface(
+        this.camera.position,
+        this._camDir,
+        CFG.grappleRange,
+        this._rayHit
+      );
+      this.grappleTargetDist = this.grappleTargetInRange ? this._rayHit.distance : 0;
+    } else {
+      this.grappleTargetInRange = false;
+      this.grappleTargetDist = this.position.distanceTo(this.grappleAnchor);
+    }
+
+    // 2. Compute horizontal basis from yaw
+    this._forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    this._right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+
+    const moveF = (this.keys['KeyW'] ? 1 : 0) - (this.keys['KeyS'] ? 1 : 0);
+    const moveR = (this.keys['KeyD'] ? 1 : 0) - (this.keys['KeyA'] ? 1 : 0);
+
+    this._wishDir
+      .set(0, 0, 0)
+      .addScaledVector(this._forward, moveF)
+      .addScaledVector(this._right, moveR);
+    if (this._wishDir.lengthSq() > 0.0001) {
+      this._wishDir.normalize();
+    }
+
+    const shiftHeld = !!(this.keys['ShiftLeft'] || this.keys['ShiftRight']);
+    const crouchHeld = !!(this.keys['KeyC'] || this.keys['ControlLeft'] || this.keys['ControlRight']);
+    this.isSprinting = shiftHeld && moveF > 0 && !this.isSliding && !this.isGrappling;
+
+    // 3. Movement Modes: Grapple vs Standard Ground/Air
+    if (this.isGrappling) {
+      this._updateGrapplePhysics(dt);
+    } else {
+      this._updateLocomotion(dt, crouchHeld);
+    }
+
+    // 4. Integrate Position & Resolve World Collisions
+    const prevVelY = this.velocity.y;
+    const wasGrounded = this.grounded;
+
+    this.position.addScaledVector(this.velocity, dt);
+    this._resolveCollisions();
+
+    // Subtle landing feedback
+    if (!wasGrounded && this.grounded && prevVelY < -6.5) {
+      this.landDip = Math.min(0.28, -prevVelY * 0.015);
+    }
+
+    // 5. Recharge Jet Fuel when not actively gliding
+    if (!this.isGliding) {
+      if (this.jetRechargeTimer > 0) {
+        this.jetRechargeTimer -= dt;
+      } else {
+        const rate = this.grounded ? CFG.jetRechargeRate : CFG.jetRechargeRate * 0.38;
+        this.jetFuel = Math.min(CFG.jetMaxFuel, this.jetFuel + rate * dt);
+      }
+    }
+
+    // 6. Update Camera & Grapple Tether Visuals
+    this._syncCamera(dt, moveR);
+    if (this.isGrappling) {
+      this._updateTetherMesh();
+    }
+    this._updateHudSnapshot();
+  }
+
+  _updateGrapplePhysics(dt) {
+    this.grappleTimer += dt;
+    this.isGliding = false;
+
+    this._toAnchor.subVectors(this.grappleAnchor, this.position);
+    this._toAnchor.y -= 1.0; // Aim slightly toward chest/eye level
+    const dist = this._toAnchor.length();
+
+    if (dist < CFG.grappleDetachDist || this.grappleTimer >= CFG.grappleMaxTime) {
+      this._releaseGrapple(true);
+      return;
+    }
+
+    this._toAnchor.divideScalar(dist);
+
+    // Desired pull vector with a small upward arc so the player clears ledges cleanly
+    const desiredVx = this._toAnchor.x * CFG.grapplePullSpeed;
+    const desiredVy = this._toAnchor.y * CFG.grapplePullSpeed + 2.4;
+    const desiredVz = this._toAnchor.z * CFG.grapplePullSpeed;
+
+    const blend = 1.0 - Math.exp(-8.5 * dt);
+    this.velocity.x += (desiredVx - this.velocity.x) * blend;
+    this.velocity.y += (desiredVy - this.velocity.y) * blend;
+    this.velocity.z += (desiredVz - this.velocity.z) * blend;
+
+    // Slight mid-tether lateral steering so the grapple feels expressive
+    this.velocity.x += this._wishDir.x * 8.0 * dt;
+    this.velocity.z += this._wishDir.z * 8.0 * dt;
+  }
+
+  _updateLocomotion(dt, crouchHeld) {
+    if (this.grounded) {
+      this.coyoteTimer = CFG.coyoteTime;
+      this.airTime = 0;
+      this.isGliding = false;
+
+      if (this.isSliding) {
+        // Momentum slide: low friction + downhill slope acceleration!
+        const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+        getTerrainNormal(this.position.x, this.position.z, this._terrainNormal);
+
+        // Gravity projection along slope accelerates downhill slides
+        this.velocity.x += this._terrainNormal.x * CFG.slideSlopeAccel * dt;
+        this.velocity.z += this._terrainNormal.z * CFG.slideSlopeAccel * dt;
+
+        // Gentle carving control while sliding
+        this.velocity.x += this._wishDir.x * 9.0 * dt;
+        this.velocity.z += this._wishDir.z * 9.0 * dt;
+
+        const damp = Math.exp(-CFG.slideFriction * dt);
+        this.velocity.x *= damp;
+        this.velocity.z *= damp;
+
+        if (!crouchHeld || horizSpeed < CFG.slideMinSpeed) {
+          this.isSliding = false;
+          this.slideCooldown = 0.28;
+        }
+      } else {
+        // Snappy responsive ground movement
+        const targetSpeed = this.isSprinting ? CFG.sprintSpeed : CFG.walkSpeed;
+        const targetVx = this._wishDir.x * targetSpeed;
+        const targetVz = this._wishDir.z * targetSpeed;
+
+        const hasInput = this._wishDir.lengthSq() > 0.01;
+        const rate = hasInput ? CFG.groundAccel / targetSpeed * 1.4 : CFG.groundFriction;
+        const blend = 1.0 - Math.exp(-rate * dt);
+
+        this.velocity.x += (targetVx - this.velocity.x) * blend;
+        this.velocity.z += (targetVz - this.velocity.z) * blend;
+      }
+    } else {
+      this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+      this.airTime += dt;
+      this.isSliding = false;
+
+      // Air control
+      this.velocity.x += this._wishDir.x * CFG.airAccel * dt;
+      this.velocity.z += this._wishDir.z * CFG.airAccel * dt;
+
+      const airDamp = Math.exp(-CFG.airDrag * dt);
+      this.velocity.x *= airDamp;
+      this.velocity.z *= airDamp;
+
+      // Mid-air Jet-Glide (hold Space while airborne after initial jump burst)
+      const canEngageGlide = this.spaceHeld && this.airTime > 0.16 && this.jetFuel > 0.5;
+      if (canEngageGlide) {
+        this.isGliding = true;
+        this.jetFuel = Math.max(0, this.jetFuel - CFG.jetDrainRate * dt);
+        this.jetRechargeTimer = CFG.jetRechargeDelay;
+
+        // Arrest falling quickly and provide smooth controlled lift
+        if (this.velocity.y < CFG.jetMinFallSpeed) {
+          this.velocity.y += CFG.jetLiftAccel * 1.45 * dt;
+        } else {
+          this.velocity.y += (CFG.jetLiftAccel - CFG.gravity) * dt;
+        }
+        if (this.velocity.y > CFG.jetMaxUpSpeed) {
+          this.velocity.y = CFG.jetMaxUpSpeed;
+        }
+
+        // Gentle horizontal glide thrust
+        this.velocity.x += this._wishDir.x * CFG.jetHorizBoost * dt;
+        this.velocity.z += this._wishDir.z * CFG.jetHorizBoost * dt;
+      } else {
+        this.isGliding = false;
+        this.velocity.y -= CFG.gravity * dt;
+      }
+    }
+
+    // Jump execution (supports coyote time + jump buffering + slide-hop momentum!)
+    if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
+      this.velocity.y = CFG.jumpVelocity;
+      this.grounded = false;
+      this.coyoteTimer = 0;
+      this.jumpBufferTimer = 0;
+      this.airTime = 0;
+
+      if (this.isSliding) {
+        this.isSliding = false;
+        this.velocity.x *= 1.08;
+        this.velocity.z *= 1.08;
+      }
+    }
+  }
+
+  _resolveCollisions() {
+    // 1. Keep player within the mountain-framed basin bounds
+    const b = this.world.bounds;
+    if (this.position.x < -b) { this.position.x = -b; this.velocity.x = Math.max(0, this.velocity.x); }
+    else if (this.position.x > b) { this.position.x = b; this.velocity.x = Math.min(0, this.velocity.x); }
+
+    if (this.position.z < -b) { this.position.z = -b; this.velocity.z = Math.max(0, this.velocity.z); }
+    else if (this.position.z > b) { this.position.z = b; this.velocity.z = Math.min(0, this.velocity.z); }
+
+    // 2. Terrain height support
+    let supportY = getTerrainHeight(this.position.x, this.position.z);
+    const r = CFG.radius;
+    const h = this.isSliding ? CFG.heightSliding : CFG.heightStanding;
+
+    // 3. Axis-aligned structure & boulder colliders
+    const colliders = this.world.colliders;
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+
+      // Quick broadphase reject
+      if (
+        this.position.x + r <= c.minX ||
+        this.position.x - r >= c.maxX ||
+        this.position.z + r <= c.minZ ||
+        this.position.z - r >= c.maxZ
+      ) {
+        continue;
+      }
+
+      const feetY = this.position.y;
+      const headY = feetY + h;
+
+      // Walkable top surface check (step-up / landing on platforms & rooftops)
+      if (feetY >= c.maxY - 0.55 && this.velocity.y <= 0.1) {
+        if (c.maxY > supportY) supportY = c.maxY;
+        continue;
+      }
+
+      // Vertical overlap?
+      if (headY <= c.minY || feetY >= c.maxY) continue;
+
+      // Ceiling bump
+      if (this.velocity.y > 0 && headY - c.minY < 0.5) {
+        this.position.y = c.minY - h;
+        this.velocity.y = 0;
+        continue;
+      }
+
+      // Horizontal push-out along minimum penetration axis
+      const penLeft = (this.position.x + r) - c.minX;
+      const penRight = c.maxX - (this.position.x - r);
+      const penFront = (this.position.z + r) - c.minZ;
+      const penBack = c.maxZ - (this.position.z - r);
+
+      const minPen = Math.min(penLeft, penRight, penFront, penBack);
+      if (minPen === penLeft) {
+        this.position.x = c.minX - r;
+        if (this.velocity.x > 0) this.velocity.x = 0;
+      } else if (minPen === penRight) {
+        this.position.x = c.maxX + r;
+        if (this.velocity.x < 0) this.velocity.x = 0;
+      } else if (minPen === penFront) {
+        this.position.z = c.minZ - r;
+        if (this.velocity.z > 0) this.velocity.z = 0;
+      } else {
+        this.position.z = c.maxZ + r;
+        if (this.velocity.z < 0) this.velocity.z = 0;
+      }
+    }
+
+    // 4. Snap to terrain / platform support
+    const groundSnapMargin = this.grounded && this.velocity.y <= 0 ? 0.32 : 0.04;
+    if (this.position.y <= supportY + groundSnapMargin && this.velocity.y <= 0.1) {
+      this.position.y = supportY;
+      this.velocity.y = 0;
+      this.grounded = true;
+    } else {
+      this.grounded = false;
+    }
+  }
+
+  _syncCamera(dt, moveR = 0) {
+    // Smooth eye height transition for sliding
+    const targetEye = this.isSliding ? CFG.eyeSliding : CFG.eyeStanding;
+    const eyeLerp = dt > 0 ? 1.0 - Math.exp(-14.0 * dt) : 1.0;
+    this.currentEyeHeight += (targetEye - this.currentEyeHeight) * eyeLerp;
+
+    // Recover landing dip smoothly
+    if (this.landDip > 0.001) {
+      this.landDip *= Math.exp(-12.0 * dt);
+    } else {
+      this.landDip = 0;
+    }
+
+    // Subtle grounded head-bob
+    let bobOffset = 0;
+    if (this.grounded && !this.isSliding) {
+      const speed = Math.hypot(this.velocity.x, this.velocity.z);
+      if (speed > 0.6) {
+        this.bobPhase += dt * (this.isSprinting ? 11.8 : 8.4);
+        bobOffset = Math.sin(this.bobPhase) * (this.isSprinting ? 0.065 : 0.038);
+      }
+    }
+
+    // Dynamic FOV punch for sprint, slide, and grapple speed sensation
+    let targetFov = CFG.baseFov;
+    if (this.isGrappling) targetFov = CFG.grappleFov;
+    else if (this.isSliding) targetFov = CFG.slideFov;
+    else if (this.isSprinting) targetFov = CFG.sprintFov;
+
+    if (dt > 0) {
+      this.currentFov += (targetFov - this.currentFov) * (1.0 - Math.exp(-9.0 * dt));
+      if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
+        this.camera.fov = this.currentFov;
+        this.camera.updateProjectionMatrix();
+      }
+    }
+
+    // Subtle roll tilt when sliding or strafing
+    const targetRoll = this.isSliding ? -0.042 : -moveR * 0.016;
+    if (dt > 0) {
+      this.currentRoll += (targetRoll - this.currentRoll) * (1.0 - Math.exp(-10.0 * dt));
+    }
+
+    this.camera.position.set(
+      this.position.x,
+      this.position.y + this.currentEyeHeight - this.landDip + bobOffset,
+      this.position.z
+    );
+    this.camera.rotation.set(this.pitch, this.yaw, this.currentRoll, 'YXZ');
+  }
+
+  _updateTetherMesh() {
+    // Compute lower-right wrist origin in world space using camera basis vectors
+    this.camera.getWorldDirection(this._camDir);
+    this._camRight.crossVectors(this._camDir, this.camera.up).normalize();
+    this._camUp.crossVectors(this._camRight, this._camDir).normalize();
+
+    this._tetherStart
+      .copy(this.camera.position)
+      .addScaledVector(this._camRight, 0.34)
+      .addScaledVector(this._camUp, -0.26)
+      .addScaledVector(this._camDir, 0.45);
+
+    // Quick shoot-out interpolation over the first 0.08s
+    const extendT = Math.min(1.0, this.grappleTimer / 0.08);
+    this._tetherTip.lerpVectors(this._tetherStart, this.grappleAnchor, extendT);
+
+    // Subtle decaying energy-cable whip wave
+    const whipAmp = Math.max(0, 1.0 - this.grappleTimer * 4.5) * 0.25;
+    const attr = this.tetherLine.geometry.attributes.position;
+
+    for (let i = 0; i <= this.tetherSegments; i++) {
+      const t = i / this.tetherSegments;
+      const x = this._tetherStart.x + (this._tetherTip.x - this._tetherStart.x) * t;
+      const y = this._tetherStart.y + (this._tetherTip.y - this._tetherStart.y) * t;
+      const z = this._tetherStart.z + (this._tetherTip.z - this._tetherStart.z) * t;
+
+      const wave = Math.sin(t * Math.PI) * Math.sin(t * 14.0 - this.grappleTimer * 42.0) * whipAmp;
+      attr.setXYZ(i, x, y + wave, z);
+    }
+
+    attr.needsUpdate = true;
+    this.anchorMarker.rotation.y += 0.12;
+  }
+
+  _updateHudSnapshot() {
+    // Convert yaw (0 = North/-Z, -PI/2 = East/+X) into standard 0..359 compass degrees
+    let deg = ((-this.yaw * RAD_TO_DEG) % 360 + 360) % 360;
+    const cardinalIdx = Math.round(deg / 45) % 8;
+
+    const h = this.hudState;
+    h.x = Math.round(this.position.x);
+    h.z = Math.round(this.position.z);
+    h.alt = this.position.y;
+    h.headingDeg = Math.round(deg) % 360;
+    h.cardinal = CARDINALS[cardinalIdx];
+    h.fuelPct = (this.jetFuel / CFG.jetMaxFuel) * 100;
+    h.isSprinting = this.isSprinting;
+    h.isSliding = this.isSliding;
+    h.isGliding = this.isGliding;
+    h.isGrappling = this.isGrappling;
+    h.grappleReady = this.grappleTargetInRange;
+    h.grappleDist = this.grappleTargetDist;
+  }
+}
