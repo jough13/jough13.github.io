@@ -27,7 +27,6 @@ function smoothNoise2D(x, z) {
   const fx = x - ix;
   const fz = z - iz;
 
-  // Quintic Hermite interpolation for C2 smooth slopes
   const ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
   const uz = fz * fz * fz * (fz * (fz * 6 - 15) + 10);
 
@@ -68,24 +67,17 @@ function mulberry32(seed) {
  * player ground physics, POI placement, and grapple surface raymarcher.
  */
 export function getTerrainHeight(x, z) {
-  // Broad alpine basin undulations
   const nBroad = fbm2D(x * 0.0085 + 11.4, z * 0.0085 - 6.2, 4) - 0.5;
-
-  // Ridged glacial formations (sharp creases for stylized silhouettes)
   const nRidgeRaw = smoothNoise2D(x * 0.022 - 4.7, z * 0.022 + 9.1);
   const ridge = Math.pow(1.0 - Math.abs(nRidgeRaw * 2.0 - 1.0), 2.1);
-
-  // Subtle surface drift ripples
   const nDetail = smoothNoise2D(x * 0.075 + 2.3, z * 0.075 - 1.9) - 0.5;
 
   let h = nBroad * 22.0 + ridge * 9.5 + nDetail * 1.4 - 4.0;
 
-  // Carve a readable frozen basin clearing near the central outpost & spawn
   const distCenter = Math.hypot(x, z - 22);
   const clearingMask = Math.min(1.0, Math.max(0.0, (distCenter - 16) / 44));
   h = h * (0.28 + 0.72 * clearingMask);
 
-  // Natural mountain rim framing the frontier basin
   const radial = Math.hypot(x, z);
   const rimT = Math.max(0.0, (radial - 155) / 75);
   h += rimT * rimT * 46.0;
@@ -118,7 +110,7 @@ export function getTerrainNormal(x, z, outVec) {
 
 /**
  * Frontier world: procedural basin terrain, atmospheric sky dome, broken orbital ring,
- * weathered industrial ruins, glowing amber beacons, basalt formations, and drifting snow.
+ * cel-outlined weathered industrial ruins, glowing amber beacons, basalt formations, and drifting snow.
  */
 export class World {
   constructor(engine) {
@@ -126,12 +118,10 @@ export class World {
     this.scene = engine.scene;
     this.bounds = HALF_WORLD - 24;
 
-    // Physics & Grapple registries
-    this.colliders = [];      // Axis-aligned boxes: { minX, maxX, minY, maxY, minZ, maxZ }
-    this.grappleMeshes = [];  // Solid structure meshes for raycasting
-    this.beacons = [];        // Animated glowing amber landmark beacons
+    this.colliders = [];
+    this.grappleMeshes = [];
+    this.beacons = [];
 
-    // Reusable raycast scratch objects (zero per-frame allocations)
     this._raycaster = new THREE.Raycaster();
     this._rayHits = [];
     this._probePos = new THREE.Vector3();
@@ -188,16 +178,15 @@ export class World {
   }
 
   _buildSkyDomeAndOrbitalRing() {
-    // 1. Procedural gradient sky dome (matches horizon fog cleanly)
     const skyCanvas = document.createElement('canvas');
     skyCanvas.width = 32;
     skyCanvas.height = 256;
     const ctx = skyCanvas.getContext('2d');
     const g = ctx.createLinearGradient(0, 0, 0, 256);
-    g.addColorStop(0.0, '#132236');  // Deep arctic zenith
-    g.addColorStop(0.32, '#2d4b69'); // Cold upper atmosphere
-    g.addColorStop(0.50, '#7292ad'); // Mid horizon haze
-    g.addColorStop(0.56, '#8ea9be'); // Matches FogExp2 horizon color
+    g.addColorStop(0.0, '#132236');
+    g.addColorStop(0.32, '#2d4b69');
+    g.addColorStop(0.50, '#7292ad');
+    g.addColorStop(0.56, '#8ea9be');
     g.addColorStop(1.0, '#6a8296');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 32, 256);
@@ -219,7 +208,7 @@ export class World {
     const skyDome = new THREE.Mesh(skyGeo, skyMat);
     this.scene.add(skyDome);
 
-    // 2. Colossal Broken Orbital Ring slicing across the northern horizon
+    // Colossal Broken Orbital Ring slicing across the northern horizon
     const ringGroup = new THREE.Group();
     ringGroup.position.set(-140, -210, -760);
     ringGroup.rotation.set(0.38, -0.22, -0.44);
@@ -237,7 +226,6 @@ export class World {
       fog: false,
     });
 
-    // Three fractured megastructure arcs with deliberate shattered gaps
     const arcSegments = [
       { start: 0.12, length: 1.02, r: 940, tube: 19 },
       { start: 1.28, length: 0.56, r: 940, tube: 16 },
@@ -250,14 +238,12 @@ export class World {
       arcMesh.rotation.z = seg.start;
       ringGroup.add(arcMesh);
 
-      // Sunlit inner spine rim for dramatic readability
       const spineGeo = new THREE.TorusGeometry(seg.r - 17, 4.5, 6, 36, seg.length * 0.94);
       const spineMesh = new THREE.Mesh(spineGeo, ringMatHighlight);
       spineMesh.rotation.z = seg.start + 0.02;
       ringGroup.add(spineMesh);
     }
 
-    // Floating shattered ring debris chunks near the fracture gap
     const rng = mulberry32(4041);
     const chunkGeo = new THREE.BoxGeometry(1, 1, 1);
     for (let i = 0; i < 28; i++) {
@@ -317,7 +303,6 @@ export class World {
     }
     geo.computeVertexNormals();
 
-    // Stylized vertex colors: crisp snow flats, icy ash basins, dark basalt cliffs
     const normals = geo.attributes.normal;
     const colors = new Float32Array(pos.count * 3);
 
@@ -330,9 +315,7 @@ export class World {
       const y = pos.getY(i);
       const ny = normals.getY(i);
 
-      // Rock shows through strongly on steep slopes
       const rockMix = Math.min(1.0, Math.max(0.0, (0.86 - ny) / 0.24));
-      // Lower valleys shift toward frozen glacial ash
       const ashMix = Math.min(1.0, Math.max(0.0, (-y - 0.5) / 6.0));
 
       tmp.copy(colSnow).lerp(colIceAsh, ashMix * 0.72).lerp(colSlate, rockMix);
@@ -349,7 +332,7 @@ export class World {
   }
 
   /**
-   * Helper: spawns a solid industrial box, adds shadows, registers grapple target & AABB collider.
+   * Helper: spawns a cel-outlined industrial box, adds shadows, registers grapple target & AABB collider.
    */
   _addSolidBox(x, y, z, w, h, d, material, registerCollider = true) {
     const geo = new THREE.BoxGeometry(w, h, d);
@@ -370,6 +353,14 @@ export class World {
         maxZ: z + d * 0.5,
       });
     }
+
+    this.engine.applyCelOutline(mesh, {
+      thickness: 0.065,
+      useFog: true,
+      distScale: 0.012,
+      edgeLines: true,
+      edgeThreshold: 30,
+    });
     return mesh;
   }
 
@@ -380,29 +371,22 @@ export class World {
     const groundY = getTerrainHeight(x, z);
     const baseH = 2.6;
 
-    // Heavy armored plinth (walkable & grappleable)
     this._addSolidBox(x, groundY + baseH * 0.5 - 0.5, z, 5.4, baseH, 5.4, this.matHullDark);
-
-    // Industrial pylon spine
     this._addSolidBox(x, groundY + towerHeight * 0.5, z, 1.9, towerHeight, 1.9, this.matHullLight);
 
-    // Upper gantry ring/platform you can grapple onto
     const deckY = groundY + towerHeight - 1.2;
     this._addSolidBox(x, deckY, z, 5.2, 0.9, 5.2, this.matHullAccent);
 
-    // Glowing amber thermal core
     const coreGeo = new THREE.OctahedronGeometry(1.15, 0);
     const coreMesh = new THREE.Mesh(coreGeo, this.matAmberEmissive);
     coreMesh.position.set(x, deckY + 2.3, z);
     this.scene.add(coreMesh);
 
-    // Outer frame ring around core
     const haloGeo = new THREE.TorusGeometry(1.85, 0.14, 6, 18);
     const haloMesh = new THREE.Mesh(haloGeo, this.matHullDark);
     haloMesh.position.copy(coreMesh.position);
     this.scene.add(haloMesh);
 
-    // Subtle warm local point light for snow glow
     const light = new THREE.PointLight(AMBER_HEX, 28, 34, 1.7);
     light.position.set(x, deckY + 2.6, z);
     this.scene.add(light);
@@ -417,7 +401,7 @@ export class World {
   }
 
   _buildOutpostAndRuins() {
-    // 1. FRONTIER GATEWAY ARCH (directly ahead of player spawn at z = 6)
+    // 1. FRONTIER GATEWAY ARCH
     const archZ = 6;
     const archSpan = 16;
     const archY = Math.max(getTerrainHeight(-archSpan * 0.5, archZ), getTerrainHeight(archSpan * 0.5, archZ));
@@ -425,19 +409,18 @@ export class World {
     this._addSolidBox(archSpan * 0.5, archY + 6.5, archZ, 3.6, 15, 4.2, this.matHullDark);
     this._addSolidBox(0, archY + 13.8, archZ, archSpan + 5.6, 2.8, 4.6, this.matHullLight);
 
-    // Glowing amber strip along the gateway lintel
     const strip = new THREE.Mesh(new THREE.BoxGeometry(11, 0.45, 4.85), this.matAmberEmissive);
     strip.position.set(0, archY + 13.8, archZ);
     this.scene.add(strip);
 
-    // 2. SUNKEN BUNKER & OVERLOOK PLATFORM (East of gateway)
+    // 2. SUNKEN BUNKER & OVERLOOK PLATFORM
     const bx = 26, bz = -14;
     const by = getTerrainHeight(bx, bz);
     this._addSolidBox(bx, by + 2.4, bz, 12, 6.4, 9, this.matHullLight);
     this._addSolidBox(bx, by + 5.9, bz, 13.2, 0.8, 10.2, this.matHullDark);
     this._addSolidBox(bx - 7.5, by + 1.0, bz + 2, 3.5, 3.0, 4.5, this.matHullAccent);
 
-    // 3. RUINED RELAY SPIRE (North centerpiece landmark at x = -6, z = -76)
+    // 3. RUINED RELAY SPIRE
     const sx = -6, sz = -76;
     const sy = getTerrainHeight(sx, sz);
     this._addSolidBox(sx, sy + 14, sz, 11, 32, 11, this.matHullDark);
@@ -446,7 +429,7 @@ export class World {
     this._addSolidBox(sx + 8, sy + 33, sz, 13, 1.8, 2.4, this.matHullLight);
     this._addAmberBeacon(sx, sz - 12, 13);
 
-    // 4. COLLAPSED AQUEDUCT / ELEVATED CATWALK PILLARS (West canyon approach)
+    // 4. COLLAPSED AQUEDUCT / ELEVATED CATWALK PILLARS
     const pillars = [
       { x: -34, z: -18, h: 15 },
       { x: -52, z: -32, h: 20 },
@@ -459,12 +442,12 @@ export class World {
       this._addSolidBox(p.x, py + p.h, p.z, 7.2, 1.3, 7.2, this.matHullLight);
     }
 
-    // 5. THERMAL BEACON LANDMARKS across the basin for visual navigation
-    this._addAmberBeacon(24, -14, 15);    // Near-East Outpost Beacon
-    this._addAmberBeacon(-66, -42, 17);   // West Ridge Beacon
-    this._addAmberBeacon(68, -74, 19);    // Northeast Basin Beacon
-    this._addAmberBeacon(-22, 92, 14);    // South Perimeter Relay
-    this._addAmberBeacon(52, 42, 15);     // Southeast Outcrop Beacon
+    // 5. THERMAL BEACON LANDMARKS across the basin
+    this._addAmberBeacon(24, -14, 15);
+    this._addAmberBeacon(-66, -42, 17);
+    this._addAmberBeacon(68, -74, 19);
+    this._addAmberBeacon(-22, 92, 14);
+    this._addAmberBeacon(52, 42, 15);
 
     // 6. SCATTERED INDUSTRIAL DEBRIS & CARGO CONTAINERS
     const rng = mulberry32(9021);
@@ -474,10 +457,8 @@ export class World {
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
 
-      // Keep spawn corridor clear
       if (Math.hypot(x, z - 48) < 18) continue;
 
-      // Keep handcrafted POI setpiece pads clear
       let insidePOI = false;
       for (let p = 0; p < POI_LIST.length; p++) {
         if (Math.hypot(x - POI_LIST[p].x, z - POI_LIST[p].z) < POI_LIST[p].flatR + 7) {
@@ -506,10 +487,8 @@ export class World {
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
 
-      // Keep spawn area clean
       if (Math.hypot(x, z - 48) < 22) continue;
 
-      // Keep handcrafted POI setpiece pads clear
       let insidePOI = false;
       for (let p = 0; p < POI_LIST.length; p++) {
         if (Math.hypot(x - POI_LIST[p].x, z - POI_LIST[p].z) < POI_LIST[p].flatR + 7) {
@@ -533,8 +512,13 @@ export class World {
 
       this.scene.add(rock);
       this.grappleMeshes.push(rock);
+      this.engine.applyCelOutline(rock, {
+        thickness: 0.07,
+        useFog: true,
+        distScale: 0.01,
+        edgeLines: false,
+      });
 
-      // Register conservative inner AABB for solid collision
       const rx = sx * 0.68;
       const rz = sz * 0.68;
       this.colliders.push({
@@ -580,16 +564,9 @@ export class World {
     this.scene.add(this.snowPoints);
   }
 
-  /**
-   * High-performance hybrid raycast for the Grapple Hook and Weapons:
-   * 1. Raycasts lightweight industrial/rock structure meshes.
-   * 2. Analytically raymarches + binary-refines the procedural terrain heightfield.
-   * Writes the closest hit into `outHit` ({ point: Vector3, distance: number }) with zero allocations.
-   */
   raycastSurface(origin, direction, maxDist, outHit) {
     let bestDist = Infinity;
 
-    // 1. Structure & rock meshes
     this._raycaster.set(origin, direction);
     this._raycaster.near = 1.2;
     this._raycaster.far = maxDist;
@@ -601,7 +578,6 @@ export class World {
       outHit.point.copy(this._rayHits[0].point);
     }
 
-    // 2. Fast analytical terrain raymarch (up to bestDist)
     const limit = Math.min(maxDist, bestDist);
     const step = 1.0;
     let prevT = 1.0;
@@ -612,7 +588,6 @@ export class World {
       const pz = origin.z + direction.z * t;
 
       if (py <= getTerrainHeight(px, pz)) {
-        // Binary refine surface intersection between prevT and t
         let lo = prevT;
         let hi = t;
         for (let k = 0; k < 6; k++) {
@@ -644,9 +619,6 @@ export class World {
     return false;
   }
 
-  /**
-   * Animates drifting snow around the player, shifts sky tint, and pulses amber beacons.
-   */
   update(dt, focusPos, atmosphereShift = 0) {
     this._elapsed += dt;
 
@@ -654,7 +626,6 @@ export class World {
       this.skyMat.color.copy(this._skyDayTint).lerp(this._skyStormTint, atmosphereShift);
     }
 
-    // Animate amber beacons
     for (let i = 0; i < this.beacons.length; i++) {
       const b = this.beacons[i];
       const wave = Math.sin(this._elapsed * 2.2 + b.phase);
@@ -666,7 +637,6 @@ export class World {
       b.light.intensity = 24 + wave * 6;
     }
 
-    // Wrap drifting snow particles cleanly inside a moving volume around the player
     const attr = this.snowPoints.geometry.attributes.position;
     const arr = attr.array;
     const r = this.snowRadius;
