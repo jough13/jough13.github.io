@@ -7,6 +7,7 @@ const WEAPON_SPECS = [
     name: 'VANGUARD-7',
     role: 'KINETIC SCOUT',
     type: 'hitscan',
+    damage: 24,
     magSize: 16,
     fireInterval: 0.25,     // Rhythmic ~240 RPM deliberate cadence
     reloadTime: 1.5,
@@ -26,6 +27,7 @@ const WEAPON_SPECS = [
     name: 'HELIOS-4',
     role: 'THERMAL REVOLVER',
     type: 'projectile',
+    damage: 54,
     boltSpeed: 135,         // Fast visible thermal plasma bolt
     magSize: 6,
     fireInterval: 0.56,     // Heavy, punchy hand-cannon cadence
@@ -47,12 +49,14 @@ const MAX_BOLTS = 8;
 const MAX_PARTICLES = 180;
 
 export class WeaponSystem {
-  constructor(engine, world, player) {
+  constructor(engine, world, player, combat = null, fx = null) {
     this.engine = engine;
     this.scene = engine.scene;
     this.camera = engine.camera;
     this.world = world;
     this.player = player;
+    this.combat = combat;
+    this.fx = fx;
 
     // Ensure camera is in scene graph so child viewmodels & muzzle light render
     if (!this.camera.parent) {
@@ -73,12 +77,15 @@ export class WeaponSystem {
     this.swapProgress = 0;
     this.swapDuration = 0.28;
 
-    // Firing & reload timers
+    // Firing, reload & hitmarker timers
     this.triggerHeld = false;
     this.fireCooldown = 0;
     this.isReloading = false;
     this.reloadTimer = 0;
     this.fireFlashTimer = 0;
+    this.hitmarkerTimer = 0;
+    this.hitmarkerCrit = false;
+    this._autoReloadPending = false;
 
     // Helios-4 thermal state
     this.heliosHeat = 0;
@@ -110,7 +117,15 @@ export class WeaponSystem {
     this._ventWorld = new THREE.Vector3();
     this._tmpA = new THREE.Vector3();
     this._tmpB = new THREE.Vector3();
+    this._prevBoltPos = new THREE.Vector3();
     this._rayHit = { point: new THREE.Vector3(), distance: 0 };
+    this._combatHit = {
+      target: null,
+      targetType: '',
+      isWeakPoint: false,
+      point: new THREE.Vector3(),
+      distance: 0,
+    };
 
     // Reusable HUD snapshot
     this.hudState = {
@@ -123,6 +138,8 @@ export class WeaponSystem {
       reloadProgress: 0,
       heat: 0,
       firingPulse: false,
+      hitmarkerActive: false,
+      hitmarkerCrit: false,
     };
 
     this._createMaterials();
@@ -247,7 +264,6 @@ export class WeaponSystem {
 
     // Top rail & hooded cyan iron/holo sight
     box(0.044, 0.016, 0.30, this.matDark, 0, 0.068, -0.08);
-    // Sight side wings
     box(0.010, 0.046, 0.075, this.matDark, -0.026, 0.092, -0.04);
     box(0.010, 0.046, 0.075, this.matDark, 0.026, 0.092, -0.04);
     box(0.062, 0.009, 0.075, this.matDark, 0, 0.114, -0.04);
@@ -460,6 +476,7 @@ export class WeaponSystem {
         distTraveled: 0,
         maxDist: 100,
         willHit: false,
+        damage: 54,
       });
     }
   }
@@ -474,7 +491,6 @@ export class WeaponSystem {
     this.pGravity = new Float32Array(MAX_PARTICLES);
     this.pCursor = 0;
 
-    // Park all particles off-world initially
     for (let i = 0; i < MAX_PARTICLES; i++) {
       this.pPos[i * 3 + 1] = -9999;
       this.pLife[i] = 0;
@@ -559,7 +575,7 @@ export class WeaponSystem {
   }
 
   startReload() {
-    if (this.isSwapping || this.isReloading) return;
+    if (this.isSwapping || this.isReloading || this.player.isRespawning) return;
     const w = this.weapons[this.activeIndex];
     if (w.ammo >= w.spec.magSize) return;
 
@@ -576,7 +592,13 @@ export class WeaponSystem {
   }
 
   _tryFire() {
-    if (!this.player.locked || this.isSwapping || this.isReloading || this.fireCooldown > 0) {
+    if (
+      !this.player.locked ||
+      this.player.isRespawning ||
+      this.isSwapping ||
+      this.isReloading ||
+      this.fireCooldown > 0
+    ) {
       return;
     }
 
@@ -608,31 +630,44 @@ export class WeaponSystem {
       .addScaledVector(this._camUp, spreadY)
       .normalize();
 
-    // Raycast terrain + structures from reticle center
-    const didHit = this.world.raycastSurface(
+    // Raycast world geometry AND combat targets from reticle center
+    const hitWorld = this.world.raycastSurface(
       this.camera.position,
       this._shotDir,
       spec.maxRange,
       this._rayHit
     );
+    const worldDist = hitWorld ? this._rayHit.distance : spec.maxRange;
 
-    if (didHit) {
+    const hitCombat = this.combat
+      ? this.combat.raycastTarget(this.camera.position, this._shotDir, worldDist, this._combatHit)
+      : false;
+
+    if (hitCombat) {
+      this._tmpA.copy(this._combatHit.point);
+    } else if (hitWorld) {
       this._tmpA.copy(this._rayHit.point);
     } else {
       this._tmpA.copy(this.camera.position).addScaledVector(this._shotDir, spec.maxRange);
     }
 
     if (spec.type === 'hitscan') {
-      // VANGUARD-7: instant crisp kinetic tracer + cyan-white sparks
+      // VANGUARD-7: instant kinetic tracer + armor/weak-point hit registration
       this._spawnTracer(this._muzzleWorld, this._tmpA, spec.accentHex);
-      if (didHit) {
+      if (hitCombat) {
+        const res = this.combat.applyHit(this._combatHit, spec.damage, this._shotDir);
+        if (res.hit) {
+          this.hitmarkerTimer = res.isCrit ? 0.19 : 0.11;
+          this.hitmarkerCrit = res.isCrit;
+        }
+      } else if (hitWorld) {
         this._spawnImpactSparks(this._tmpA, this._shotDir, false);
       }
       this.boltReciprocate = 1.0;
     } else {
-      // HELIOS-4: visible fast glowing plasma bolt + thermal cylinder advance
-      this._spawnPlasmaBolt(this._muzzleWorld, this._tmpA, spec.boltSpeed, didHit);
-      this.heliosCylinderTarget += Math.PI / 3; // Rotate 1 of 6 chambers
+      // HELIOS-4: fast thermal plasma bolt aimed at crosshair target, with live flight collision
+      this._spawnPlasmaBolt(this._muzzleWorld, this._tmpA, spec.boltSpeed, hitWorld || hitCombat, spec.damage);
+      this.heliosCylinderTarget += Math.PI / 3;
       this.heliosHeat = Math.min(1.0, this.heliosHeat + 0.28);
     }
 
@@ -652,10 +687,7 @@ export class WeaponSystem {
     const fScale = 0.85 + Math.random() * 0.35;
     w.parts.flash.scale.setScalar(fScale);
 
-    // Auto-reload cleanly after firing last round in magazine
     if (w.ammo === 0) {
-      // Tiny delay handled naturally by fireCooldown before reload starts if player holds trigger,
-      // or immediate smooth feel on next click; let's trigger auto-reload smoothly after a short beat:
       this._autoReloadPending = true;
     }
   }
@@ -679,7 +711,7 @@ export class WeaponSystem {
     }
   }
 
-  _spawnPlasmaBolt(start, target, speed, willHit) {
+  _spawnPlasmaBolt(start, target, speed, willHit, damage = 54) {
     for (let i = 0; i < this.bolts.length; i++) {
       const b = this.bolts[i];
       if (!b.active) {
@@ -687,15 +719,22 @@ export class WeaponSystem {
         b.pos.copy(start);
         b.target.copy(target);
         b.dir.subVectors(target, start);
-        b.maxDist = b.dir.length();
-        if (b.maxDist < 0.01) {
+        const aimDist = b.dir.length();
+        if (aimDist < 0.01) {
           b.active = false;
           return;
         }
-        b.dir.divideScalar(b.maxDist);
+        b.dir.divideScalar(aimDist);
+
+        // Compute world stop distance along the actual muzzle-to-target ray
+        const hitW = this.world.raycastSurface(start, b.dir, 190, this._rayHit);
+        b.maxDist = hitW ? this._rayHit.distance : 190;
+        b.willHit = hitW;
+        if (hitW) b.target.copy(this._rayHit.point);
+
         b.speed = speed;
+        b.damage = damage;
         b.distTraveled = 0;
-        b.willHit = willHit;
 
         b.mesh.position.copy(start);
         b.mesh.lookAt(target);
@@ -709,7 +748,6 @@ export class WeaponSystem {
     const count = isThermal ? 20 : 12;
     const baseSpeed = isThermal ? 8.2 : 6.2;
 
-    // Slight bounce back along reverse shot direction + upward pop
     const bx = -incomingDir.x * 0.65;
     const by = Math.max(0.35, -incomingDir.y * 0.5 + 0.55);
     const bz = -incomingDir.z * 0.65;
@@ -729,7 +767,6 @@ export class WeaponSystem {
       this.pVel[i3 + 2] = (bz + (Math.random() - 0.5) * 1.5) * spd;
 
       if (isThermal) {
-        // Hot orange-gold plasma sparks
         const hot = Math.random();
         this.pBaseCol[i3] = 1.0;
         this.pBaseCol[i3 + 1] = 0.48 + hot * 0.44;
@@ -737,7 +774,6 @@ export class WeaponSystem {
         this.pLife[idx] = 0.28 + Math.random() * 0.28;
         this.pGravity[idx] = 13.5;
       } else {
-        // Bright cyan-white kinetic sparks & ice shards
         const bright = Math.random();
         this.pBaseCol[i3] = 0.55 + bright * 0.45;
         this.pBaseCol[i3 + 1] = 0.88 + bright * 0.12;
@@ -784,6 +820,7 @@ export class WeaponSystem {
     // Timers
     if (this.fireCooldown > 0) this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     if (this.fireFlashTimer > 0) this.fireFlashTimer = Math.max(0, this.fireFlashTimer - dt);
+    if (this.hitmarkerTimer > 0) this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
 
     // Trigger auto-reload shortly after emptying a magazine
     if (this._autoReloadPending && this.fireCooldown <= 0.05) {
@@ -791,7 +828,7 @@ export class WeaponSystem {
       this.startReload();
     }
 
-    // Slow-auto hold support (still strictly paced by fireInterval)
+    // Slow-auto hold support (strictly paced by fireInterval)
     if (this.triggerHeld && this.player.locked && !this.isReloading && !this.isSwapping) {
       if (this.fireCooldown <= 0) {
         this._tryFire();
@@ -833,11 +870,9 @@ export class WeaponSystem {
         reloadDropY = -0.06 * envelope;
         reloadRoll = 0.28 * envelope;
         reloadPitch = 0.14 * envelope;
-        // Magazine drops down mid-reload and clicks back up
         const magOut = Math.sin(Math.max(0, Math.min(1, (reloadProg - 0.12) / 0.72)) * Math.PI);
         w.parts.magazine.position.y = w.parts.magBaseY - magOut * 0.24;
       } else {
-        // Helios-4 tilts sideways and swings out its glowing cylinder
         reloadDropY = -0.05 * envelope;
         reloadRoll = 0.52 * envelope;
         reloadPitch = 0.18 * envelope;
@@ -858,13 +893,8 @@ export class WeaponSystem {
       }
     }
 
-    // Update weapon-specific mechanical animations
     this._updateWeaponMechanics(dt);
-
-    // Update procedural viewmodel sway, walk bob, slide cant, jump inertia & recoil
     this._updateViewmodelTransform(dt, swapDropY + reloadDropY, swapTiltX + reloadPitch, reloadRoll);
-
-    // Update muzzle flash, tracers, plasma bolts & sparks
     this._updateVFX(dt);
 
     // Refresh HUD state snapshot
@@ -878,10 +908,11 @@ export class WeaponSystem {
     h.reloadProgress = reloadProg;
     h.heat = w.spec.id === 'helios' ? this.heliosHeat : 0;
     h.firingPulse = this.fireFlashTimer > 0;
+    h.hitmarkerActive = this.hitmarkerTimer > 0;
+    h.hitmarkerCrit = this.hitmarkerCrit;
   }
 
   _updateWeaponMechanics(dt) {
-    // Vanguard bolt kick recovery
     const vanParts = this.weapons[0].parts;
     if (this.boltReciprocate > 0.001) {
       this.boltReciprocate *= Math.exp(-20.0 * dt);
@@ -890,7 +921,6 @@ export class WeaponSystem {
       vanParts.bolt.position.z = vanParts.boltBaseZ;
     }
 
-    // Helios cylinder smooth rotation, thermal glow & heat venting
     const helParts = this.weapons[1].parts;
     this.heliosCylinderAngle += (this.heliosCylinderTarget - this.heliosCylinderAngle) * (1.0 - Math.exp(-16.0 * dt));
     helParts.cylinderSpin.rotation.z = this.heliosCylinderAngle;
@@ -951,7 +981,6 @@ export class WeaponSystem {
     this.recoilPitch *= Math.exp(-12.5 * dt);
     this.recoilRoll *= recDamp;
 
-    // Apply combined transform to weaponRig
     this.weaponRig.position.set(
       spec.basePos.x + this.swayX + bobX - this.slideTilt * 0.035,
       spec.basePos.y + this.swayY + bobY + this.airOffsetY + extraY - this.slideTilt * 0.025,
@@ -991,14 +1020,27 @@ export class WeaponSystem {
       }
     }
 
-    // 3. Thermal plasma bolts in flight
+    // 3. Thermal plasma bolts in flight (live collision against enemies & canisters)
     for (let i = 0; i < this.bolts.length; i++) {
       const b = this.bolts[i];
       if (!b.active) continue;
 
       const step = b.speed * dt;
-      b.distTraveled += step;
+      this._prevBoltPos.copy(b.pos);
 
+      if (this.combat && this.combat.raycastTarget(this._prevBoltPos, b.dir, step + 0.55, this._combatHit)) {
+        b.active = false;
+        b.mesh.visible = false;
+        const res = this.combat.applyHit(this._combatHit, b.damage, b.dir);
+        if (res.hit) {
+          this.hitmarkerTimer = res.isCrit ? 0.22 : 0.13;
+          this.hitmarkerCrit = res.isCrit;
+        }
+        this._spawnImpactSparks(this._combatHit.point, b.dir, true);
+        continue;
+      }
+
+      b.distTraveled += step;
       if (b.distTraveled >= b.maxDist) {
         b.active = false;
         b.mesh.visible = false;
@@ -1030,7 +1072,6 @@ export class WeaponSystem {
         continue;
       }
 
-      // Integrate velocity + drag
       const drag = Math.exp(-3.2 * dt);
       this.pVel[i3] *= drag;
       this.pVel[i3 + 1] = this.pVel[i3 + 1] * drag - this.pGravity[i] * dt;
@@ -1040,7 +1081,6 @@ export class WeaponSystem {
       this.pPos[i3 + 1] += this.pVel[i3 + 1] * dt;
       this.pPos[i3 + 2] += this.pVel[i3 + 2] * dt;
 
-      // Fade additive color cleanly toward 0
       const fade = 1.0 - this.pAge[i] / life;
       this.pCol[i3] = this.pBaseCol[i3] * fade;
       this.pCol[i3 + 1] = this.pBaseCol[i3 + 1] * fade;
