@@ -15,7 +15,7 @@ const MAX_MARKERS = 22;
 
 /**
  * Setpiece POIs, Scanner Ping & Atmospheric Storytelling Manager:
- * - Handcrafted Setpiece POIs (Crashed Orbital Freighter, Frozen Relay Tower, Sunken Relic Vault)
+ * - Handcrafted Cel-Outlined Setpiece POIs (Crashed Orbital Freighter, Frozen Relay Tower, Sunken Relic Vault)
  * - 5 Interactive Data Beacons + Non-intrusive Field Log Decryption
  * - 3 Relay Terminals -> Central Monolith Activation -> Twilight Shift + Guardian Climax
  * - Expanding Wireframe Scanner Ping (Q / Tab) + Projected HUD Diamond Markers + Audio & Viewmodel Hooks
@@ -187,6 +187,14 @@ export class POIManager {
       mesh.receiveShadow = true;
       this.world.grappleMeshes.push(mesh);
     }
+
+    this.engine.applyCelOutline(mesh, {
+      thickness: 0.065,
+      useFog: true,
+      distScale: 0.012,
+      edgeLines: true,
+      edgeThreshold: 30,
+    });
     return mesh;
   }
 
@@ -310,6 +318,13 @@ export class POIManager {
     dish.rotation.x = Math.PI * 0.5;
     dishGroup.add(dish);
     this.world.grappleMeshes.push(dish);
+    this.engine.applyCelOutline(dish, {
+      thickness: 0.065,
+      useFog: true,
+      distScale: 0.012,
+      edgeLines: true,
+      edgeThreshold: 26,
+    });
 
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.32, 7.5, 6), this.matHullSlate);
     mast.position.set(0, 3.5, 2.2);
@@ -367,6 +382,13 @@ export class POIManager {
     spire.rotation.set(0.08, 0.25, -0.11);
     root.add(spire);
     this._registerStructure(spire, true);
+    this.engine.applyCelOutline(spire, {
+      thickness: 0.085,
+      useFog: true,
+      distScale: 0.012,
+      edgeLines: true,
+      edgeThreshold: 24,
+    });
 
     // Glowing cyan pulse seams carved into the monolith
     const matPulse = new THREE.MeshStandardMaterial({
@@ -486,6 +508,7 @@ export class POIManager {
       light.position.y = 1.6;
 
       group.add(base, core, ring, light);
+      this.engine.applyCelOutline(base, { thickness: 0.025, useFog: true, edgeLines: true });
       this.scene.add(group);
 
       this.dataBeacons.push({
@@ -548,6 +571,7 @@ export class POIManager {
       light.position.set(0, 4.8, 0);
 
       group.add(pedestal, antenna, screen, orb, light);
+      this.engine.applyCelOutline(group, { thickness: 0.032, useFog: true, edgeLines: true });
       this.scene.add(group);
 
       this.world.colliders.push({
@@ -572,7 +596,6 @@ export class POIManager {
   }
 
   _initScannerVisuals() {
-    // Expanding translucent cyan wireframe pulse sphere
     const sphereGeo = new THREE.IcosahedronGeometry(1, 2);
     this.scanSphereMat = new THREE.MeshBasicMaterial({
       color: CYAN_HEX,
@@ -587,7 +610,6 @@ export class POIManager {
     this.scanSphere.frustumCulled = false;
     this.scene.add(this.scanSphere);
 
-    // Expanding warm amber horizontal ground-sweep ring
     const ringGeo = new THREE.RingGeometry(0.96, 1.0, 64);
     ringGeo.rotateX(-Math.PI * 0.5);
     this.scanRingMat = new THREE.MeshBasicMaterial({
@@ -705,7 +727,6 @@ export class POIManager {
       target.light.intensity = 28;
       this.fx.spawnHitBurst(target.position, this._tmpA.set(0, -1, 0), true);
 
-      // Connect glowing conduit beam straight to the Central Monolith
       const beam = this.monolithParts.conduitBeams[target.id];
       const arr = beam.geometry.attributes.position.array;
       arr[0] = target.position.x;
