@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>COLD SIGNAL // Frontier Sandbox</title>
+  <link rel="stylesheet" href="./style.css" />
+
+  <!-- Three.js r170 ES Module Import Map (zero build tools required) -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- WebGL Viewport -->
+  <div id="viewport"></div>
+
+  <!-- Diegetic Frontier HUD -->
+  <div id="hud" class="hud-hidden">
+    <!-- Top Compass & Telemetry Strip -->
+    <header class="hud-top">
+      <div class="telemetry-block">
+        <span class="label">SECTOR 04</span>
+        <span class="value" id="hud-coords">X +000 // Z +000</span>
+      </div>
+
+      <div class="compass-box">
+        <span class="compass-cardinal" id="hud-cardinal">N</span>
+        <span class="compass-divider">|</span>
+        <span class="compass-deg" id="hud-heading">000°</span>
+      </div>
+
+      <div class="telemetry-block right">
+        <span class="label">ALTITUDE</span>
+        <span class="value" id="hud-alt">00.0 M</span>
+      </div>
+    </header>
+
+    <!-- Center Reticle & Grapple Range Indicator -->
+    <div class="reticle-wrap" id="reticle">
+      <div class="reticle-bracket tl"></div>
+      <div class="reticle-bracket tr"></div>
+      <div class="reticle-dot"></div>
+      <div class="reticle-bracket bl"></div>
+      <div class="reticle-bracket br"></div>
+      <div class="grapple-readout" id="hud-grapple-text"></div>
+    </div>
+
+    <!-- Bottom Mobility & Jet Fuel Telemetry -->
+    <footer class="hud-bottom">
+      <div class="state-badges">
+        <span class="badge" id="badge-sprint">SPRINT</span>
+        <span class="badge" id="badge-slide">SLIDE</span>
+        <span class="badge" id="badge-glide">GLIDE</span>
+        <span class="badge" id="badge-grapple">TETHER</span>
+      </div>
+
+      <div class="fuel-module">
+        <div class="fuel-header">
+          <span class="label">THRUSTER // THERMAL CELL</span>
+          <span class="fuel-pct" id="hud-fuel-pct">100%</span>
+        </div>
+        <div class="fuel-track">
+          <div class="fuel-fill" id="hud-fuel-bar"></div>
+          <div class="fuel-ticks"></div>
+        </div>
+      </div>
+
+      <div class="mini-hints">
+        <span>[SHIFT] SPRINT</span>
+        <span>[C] SLIDE</span>
+        <span>[SPACE] JUMP / GLIDE</span>
+        <span>[RMB / E] GRAPPLE</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Title / Pointer Lock Overlay -->
+  <div id="overlay">
+    <div class="overlay-card">
+      <div class="signal-tag">
+        <span class="pulse-dot"></span>
+        SIGNAL DETECTED // BASIN RELAY 04
+      </div>
+      <h1>COLD SIGNAL</h1>
+      <p class="subtitle">PHASE 01 &mdash; FRONTIER MOVEMENT &amp; WORLD SANDBOX</p>
+
+      <div class="controls-grid">
+        <div><kbd>W A S D</kbd> Move</div>
+        <div><kbd>SHIFT</kbd> Sprint</div>
+        <div><kbd>C</kbd> / <kbd>CTRL</kbd> Momentum Slide</div>
+        <div><kbd>SPACE</kbd> Jump &amp; Hold to Jet-Glide</div>
+        <div><kbd>RMB</kbd> / <kbd>E</kbd> Grapple Hook (45m)</div>
+        <div><kbd>ESC</kbd> Release Cursor</div>
+      </div>
+
+      <button id="deploy-btn" type="button">CLICK TO DEPLOY</button>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
