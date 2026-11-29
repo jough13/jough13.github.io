@@ -66,7 +66,7 @@ export class CombatManager {
 
     this.enemies = [];
     this.canisters = [];
-    this.hitMeshes = []; // Flat list of alive raycastable hitboxes
+    this.hitMeshes = [];
     this.bossEnemy = null;
     this._onBossDefeated = null;
 
@@ -146,9 +146,11 @@ export class CombatManager {
     const coreGeo = new THREE.SphereGeometry(0.19, 8, 8);
     const haloGeo = new THREE.SphereGeometry(0.36, 8, 8);
 
-    const coreMat = new THREE.MeshBasicMaterial({ color: 0xfff0cc });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xfff0cc).multiplyScalar(2.0),
+    });
     const haloMat = new THREE.MeshBasicMaterial({
-      color: 0xff5a1f,
+      color: new THREE.Color(0xff5a1f).multiplyScalar(1.7),
       transparent: true,
       opacity: 0.58,
       blending: THREE.AdditiveBlending,
@@ -244,13 +246,16 @@ export class CombatManager {
       new THREE.PlaneGeometry(1.75, 0.17),
       new THREE.MeshBasicMaterial({ color: 0x0b131c, side: THREE.DoubleSide })
     );
+    bg.userData.noOutline = true;
+
     const fill = new THREE.Mesh(
       new THREE.PlaneGeometry(1.66, 0.10),
       new THREE.MeshBasicMaterial({ color: AMBER_HEX, side: THREE.DoubleSide })
     );
     fill.position.z = 0.01;
-    group.add(bg, fill);
+    fill.userData.noOutline = true;
 
+    group.add(bg, fill);
     return { group, fill };
   }
 
@@ -290,7 +295,7 @@ export class CombatManager {
       alive: true,
       aggro: false,
       yaw: Math.random() * Math.PI * 2,
-      state: 'patrol', // patrol | chase | charge | stagger
+      state: 'patrol',
       stateTimer: 1.4 + Math.random() * 1.4,
       fireCooldown: 1.5 + Math.random(),
       staggerTimer: 0,
@@ -318,29 +323,26 @@ export class CombatManager {
     upperBody.position.y = 2.05;
     root.add(upperBody);
 
-    // Heavy armored torso & sloping carapace hood
     addBox(upperBody, 1.75, 1.38, 1.35, this.matSlateArmor, 0, 0.52, 0, false);
     addBox(upperBody, 1.98, 0.45, 1.15, this.matDarkFrame, 0, 1.15, -0.05, false);
-    // Shoulder pauldrons
     addBox(upperBody, 0.56, 0.72, 1.05, this.matSlateArmor, -1.16, 0.72, 0.04, false);
     addBox(upperBody, 0.56, 0.72, 1.05, this.matSlateArmor, 1.16, 0.72, 0.04, false);
-    // Sensor visor head block
     addBox(upperBody, 0.72, 0.42, 0.68, this.matDarkFrame, 0, 1.45, 0.14, false);
+
     const visor = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.11, 0.12), this.matThrusterIce);
     visor.position.set(0, 1.47, 0.46);
     upperBody.add(visor);
 
-    // WEAK POINT 1: Glowing Amber Chest Core (front)
+    // WEAK POINT 1: Glowing Amber Chest Core
     const chestCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 1), matWeakCore);
     chestCore.position.set(0, 0.46, 0.72);
     this._tagHitbox(chestCore, enemy, 'enemy', true);
     upperBody.add(chestCore);
     enemy.hitboxes.push(chestCore);
 
-    // WEAK POINT 2: Exposed Amber Thermal Back Vent (rear)
+    // WEAK POINT 2: Exposed Amber Thermal Back Vent
     const backVent = addBox(upperBody, 0.86, 0.68, 0.36, matWeakCore, 0, 0.58, -0.78, true);
 
-    // Twin arm plasma cannons + glowing charge muzzle spheres
     const muzzleLeft = new THREE.Object3D();
     muzzleLeft.position.set(-1.18, 0.25, 1.15);
     upperBody.add(muzzleLeft);
@@ -352,15 +354,18 @@ export class CombatManager {
     addBox(upperBody, 0.36, 0.36, 1.25, this.matDarkFrame, 1.18, 0.25, 0.52, false);
 
     const chargeOrbGeo = new THREE.SphereGeometry(0.24, 8, 8);
-    const chargeMat = new THREE.MeshBasicMaterial({ color: 0xffa033 });
+    const chargeMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xffa033).multiplyScalar(2.0),
+    });
     const chargeOrbL = new THREE.Mesh(chargeOrbGeo, chargeMat);
     const chargeOrbR = new THREE.Mesh(chargeOrbGeo, chargeMat);
     chargeOrbL.visible = false;
     chargeOrbR.visible = false;
+    chargeOrbL.userData.noOutline = true;
+    chargeOrbR.userData.noOutline = true;
     muzzleLeft.add(chargeOrbL);
     muzzleRight.add(chargeOrbR);
 
-    // Pelvis & articulated bipedal legs
     addBox(root, 1.15, 0.42, 0.86, this.matDarkFrame, 0, 1.85, 0, false);
 
     const legLeft = new THREE.Group();
@@ -393,6 +398,7 @@ export class CombatManager {
       hpBar,
     };
 
+    this.engine.applyCelOutline(root, { thickness: 0.042, useFog: true, edgeLines: true });
     this.scene.add(root);
     this.enemies.push(enemy);
   }
@@ -429,7 +435,7 @@ export class CombatManager {
       alive: true,
       aggro: false,
       yaw: Math.random() * Math.PI * 2,
-      state: 'patrol', // patrol | reposition | charge | volley | stagger
+      state: 'patrol',
       stateTimer: 1.5 + Math.random() * 1.2,
       fireCooldown: 1.6 + Math.random() * 0.8,
       volleyLeft: 0,
@@ -457,16 +463,13 @@ export class CombatManager {
       return m;
     };
 
-    // Angular armored central hull & side cowlings
     addBox(1.32, 0.78, 1.48, this.matWaspHull, 0, 0, 0);
     addBox(1.56, 0.34, 1.05, this.matDarkFrame, 0, 0.38, -0.08);
-    // Four swept industrial thruster fins
     addBox(0.95, 0.14, 0.44, this.matDarkFrame, -1.05, 0.16, -0.22, 0, 0.22, 0.28);
     addBox(0.95, 0.14, 0.44, this.matDarkFrame, 1.05, 0.16, -0.22, 0, -0.22, -0.28);
     addBox(0.75, 0.12, 0.36, this.matWaspHull, -0.92, -0.24, -0.15, 0, 0.15, -0.32);
     addBox(0.75, 0.12, 0.36, this.matWaspHull, 0.92, -0.24, -0.15, 0, -0.15, 0.32);
 
-    // Subtle icy hover thruster pads underneath
     const thrusterL = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.12, 0.14, 8), this.matThrusterIce);
     thrusterL.position.set(-0.62, -0.42, -0.1);
     const thrusterR = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.12, 0.14, 8), this.matThrusterIce);
@@ -489,6 +492,7 @@ export class CombatManager {
 
     enemy.parts = { body, optic, muzzle, hpBar };
 
+    this.engine.applyCelOutline(root, { thickness: 0.034, useFog: true, edgeLines: true });
     this.scene.add(root);
     this.enemies.push(enemy);
   }
@@ -537,14 +541,18 @@ export class CombatManager {
     group.add(band);
     canister.hitboxes.push(band);
 
+    this.engine.applyCelOutline(group, {
+      thickness: 0.026,
+      useFog: true,
+      edgeLines: true,
+      includeWeakPoints: true,
+    });
     this.scene.add(group);
     this.canisters.push(canister);
   }
 
   /**
    * CLIMACTIC SETPIECE BOSS: APEX WARDEN (RELIC COLOSSUS)
-   * Heavy scaled-up guardian walker with 3 glowing amber weak points (chest reactor + twin shoulder vents),
-   * telegraphed 5-orb thermal fan salvo, escort Frost-Wasps, and arena fuel canisters.
    */
   spawnVaultGuardian(x, z, onDefeated = null) {
     if (this.bossEnemy && this.bossEnemy.alive) return;
@@ -604,13 +612,11 @@ export class CombatManager {
     upperBody.position.y = 3.6;
     root.add(upperBody);
 
-    // Massive brutalist armored carapace & heavy shoulder shields
     addBox(upperBody, 3.4, 2.5, 2.5, this.matSlateArmor, 0, 1.0, 0, false);
     addBox(upperBody, 4.1, 0.9, 2.1, this.matDarkFrame, 0, 2.2, -0.1, false);
     addBox(upperBody, 1.2, 1.8, 2.2, this.matSlateArmor, -2.35, 1.3, 0.1, false);
     addBox(upperBody, 1.2, 1.8, 2.2, this.matSlateArmor, 2.35, 1.3, 0.1, false);
 
-    // Armored head cowling with wide cyan optic visor
     addBox(upperBody, 1.4, 0.78, 1.25, this.matDarkFrame, 0, 2.75, 0.35, false);
     const visor = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.2, 0.2), this.matThrusterIce);
     visor.position.set(0, 2.78, 0.94);
@@ -627,7 +633,6 @@ export class CombatManager {
     addBox(upperBody, 0.85, 1.05, 0.95, matWeakCore, -1.55, 2.95, -0.45, true);
     addBox(upperBody, 0.85, 1.05, 0.95, matWeakCore, 1.55, 2.95, -0.45, true);
 
-    // Heavy twin siege cannons + charge telegraph spheres
     const muzzleLeft = new THREE.Object3D();
     muzzleLeft.position.set(-2.35, 0.45, 2.25);
     upperBody.add(muzzleLeft);
@@ -639,15 +644,18 @@ export class CombatManager {
     addBox(upperBody, 0.72, 0.72, 2.4, this.matDarkFrame, 2.35, 0.45, 1.05, false);
 
     const orbGeo = new THREE.SphereGeometry(0.45, 10, 10);
-    const orbMat = new THREE.MeshBasicMaterial({ color: 0xffa033 });
+    const orbMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xffa033).multiplyScalar(2.0),
+    });
     const chargeOrbL = new THREE.Mesh(orbGeo, orbMat);
     const chargeOrbR = new THREE.Mesh(orbGeo, orbMat);
     chargeOrbL.visible = false;
     chargeOrbR.visible = false;
+    chargeOrbL.userData.noOutline = true;
+    chargeOrbR.userData.noOutline = true;
     muzzleLeft.add(chargeOrbL);
     muzzleRight.add(chargeOrbR);
 
-    // Pelvis & reinforced hydraulic legs
     addBox(root, 2.3, 0.8, 1.7, this.matDarkFrame, 0, 3.25, 0, false);
 
     const legLeft = new THREE.Group();
@@ -669,6 +677,7 @@ export class CombatManager {
 
     boss.parts = { upperBody, legLeft, legRight, muzzleLeft, muzzleRight, chargeOrbL, chargeOrbR, hpBar };
 
+    this.engine.applyCelOutline(root, { thickness: 0.072, useFog: true, edgeLines: true });
     this.scene.add(root);
     this.enemies.push(boss);
     this.bossEnemy = boss;
@@ -699,9 +708,6 @@ export class CombatManager {
     }
   }
 
-  /**
-   * Raycasts active enemies and fuel canisters. Writes result into `outHit` with zero allocations.
-   */
   raycastTarget(origin, direction, maxDist, outHit) {
     if (this.hitMeshes.length === 0) return false;
 
@@ -723,10 +729,6 @@ export class CombatManager {
     return true;
   }
 
-  /**
-   * Applies weapon damage, sparks, floating damage numbers, weak-point stagger, or canister blast.
-   * Returns { hit: boolean, isCrit: boolean } for HUD hitmarker feedback.
-   */
   applyHit(hit, baseDamage, shotDir) {
     if (!hit || !hit.target || !hit.target.alive) {
       return { hit: false, isCrit: false };
@@ -761,7 +763,6 @@ export class CombatManager {
       this.audio?.playHitArmor();
     }
 
-    // Weak-point hit staggers & interrupts charge-up (boss has brief stagger cooldown)
     if (isCrit && enemy.hp > 0) {
       const canStagger = !enemy.isBoss || enemy.staggerImmunity <= 0;
       if (canStagger) {
@@ -776,7 +777,6 @@ export class CombatManager {
       }
     }
 
-    // Update world health bar
     const ratio = Math.max(0, enemy.hp / enemy.maxHp);
     enemy.parts.hpBar.group.visible = ratio < 0.999 && ratio > 0;
     enemy.parts.hpBar.fill.scale.x = Math.max(0.001, ratio);
@@ -794,15 +794,13 @@ export class CombatManager {
     const deathPos = this._tmpA.copy(enemy.position);
     deathPos.y += enemy.isBoss ? 3.8 : (enemy.type === 'strider' ? 2.1 : 0.2);
 
+    const isBig = enemy.type === 'strider' || enemy.isBoss;
     this.fx.spawnExplosion(
       deathPos,
       enemy.isBoss ? 15.0 : (enemy.type === 'strider' ? 7.5 : 5.2),
-      enemy.type === 'strider' || enemy.isBoss
+      isBig
     );
-    this.audio?.playExplosion(
-      enemy.type === 'strider' || enemy.isBoss,
-      this.player.position.distanceTo(deathPos)
-    );
+    this.audio?.playExplosion(isBig, this.player.position.distanceTo(deathPos));
 
     const orbCount = enemy.isBoss ? 4 : (wasWeakPointKill ? 2 : 1);
     for (let i = 0; i < orbCount; i++) {
@@ -829,14 +827,12 @@ export class CombatManager {
     this.fx.spawnExplosion(center, blastRadius, true);
     this.fx.spawnDamageNumber(center, 0, true, 'THERMAL BLAST');
 
-    // Distance-attenuated explosion boom & screen shake
     const playerDist = this.player.position.distanceTo(center);
     this.audio?.playExplosion(true, playerDist);
     if (playerDist < 28) {
       this.player.addScreenShake((1.0 - playerDist / 28) * 0.42);
     }
 
-    // Splash damage & stagger nearby enemies
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (!e.alive) continue;
@@ -851,7 +847,6 @@ export class CombatManager {
       }
     }
 
-    // Chain-reaction fuse on adjacent canisters
     for (let i = 0; i < this.canisters.length; i++) {
       const other = this.canisters[i];
       if (!other.alive || other.fuseTimer >= 0) continue;
@@ -950,7 +945,6 @@ export class CombatManager {
     this._elapsed += dt;
     this.player.getCenterPosition(this._playerCenter);
 
-    // 1. Chain-detonation canister fuses
     for (let i = 0; i < this.canisters.length; i++) {
       const c = this.canisters[i];
       if (c.alive && c.fuseTimer >= 0) {
@@ -959,7 +953,6 @@ export class CombatManager {
       }
     }
 
-    // 2. Update alive enemies
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (!e.alive) continue;
@@ -977,13 +970,9 @@ export class CombatManager {
       }
     }
 
-    // 3. Update enemy plasma projectiles
     this._updateProjectiles(dt);
-
-    // 4. Update Overdrive Orbs (bounce + magnetize + pickup)
     this._updateOrbs(dt);
 
-    // 5. Sync Boss HUD bar
     if (this.bossEnemy && this.bossEnemy.alive) {
       this.hudState.bossActive = true;
       this.hudState.bossHpPct = Math.max(0, (this.bossEnemy.hp / this.bossEnemy.maxHp) * 100);
@@ -1142,7 +1131,6 @@ export class CombatManager {
           e.parts.chargeOrbR.visible = false;
           e.root.updateMatrixWorld(true);
 
-          // Readable 5-orb horizontal thermal fan (slide or jet-glide to dodge cleanly)
           const baseAngle = Math.atan2(dx, dz);
           for (let k = -2; k <= 2; k++) {
             const ang = baseAngle + k * 0.14;
