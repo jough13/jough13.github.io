@@ -1,6 +1,8 @@
 import { Engine } from './engine.js';
 import { World } from './world.js';
 import { Player } from './player.js';
+import { EffectsManager } from './particles.js';
+import { CombatManager } from './enemies.js';
 import { WeaponSystem } from './weapons.js';
 
 // Bootstrap core systems
@@ -8,7 +10,9 @@ const viewport = document.getElementById('viewport');
 const engine = new Engine(viewport);
 const world = new World(engine);
 const player = new Player(engine, world);
-const weapons = new WeaponSystem(engine, world, player);
+const fx = new EffectsManager(engine);
+const combat = new CombatManager(engine, world, player, fx);
+const weapons = new WeaponSystem(engine, world, player, combat, fx);
 
 // Cache HUD & Overlay DOM references
 const ui = {
@@ -16,6 +20,7 @@ const ui = {
   deployBtn: document.getElementById('deploy-btn'),
   hud: document.getElementById('hud'),
   coords: document.getElementById('hud-coords'),
+  signals: document.getElementById('hud-signals'),
   alt: document.getElementById('hud-alt'),
   heading: document.getElementById('hud-heading'),
   cardinal: document.getElementById('hud-cardinal'),
@@ -27,6 +32,16 @@ const ui = {
   badgeSlide: document.getElementById('badge-slide'),
   badgeGlide: document.getElementById('badge-glide'),
   badgeGrapple: document.getElementById('badge-grapple'),
+  // Vitals & Overdrive HUD
+  vitalsPanel: document.getElementById('hud-vitals'),
+  shieldBar: document.getElementById('hud-shield-bar'),
+  shieldVal: document.getElementById('hud-shield-val'),
+  healthBar: document.getElementById('hud-health-bar'),
+  healthVal: document.getElementById('hud-health-val'),
+  overdriveRow: document.getElementById('hud-overdrive-row'),
+  overdriveBar: document.getElementById('hud-overdrive-bar'),
+  damageVignette: document.getElementById('damage-vignette'),
+  redeployBanner: document.getElementById('redeploy-banner'),
   // Weapon HUD
   weaponPanel: document.getElementById('hud-weapon-panel'),
   slot0: document.getElementById('weapon-slot-0'),
@@ -42,11 +57,14 @@ const ui = {
 // Cached HUD strings to prevent redundant DOM writes each frame
 const hudCache = {
   coords: '',
+  signals: '',
   alt: '',
   heading: '',
   cardinal: '',
   grappleText: '',
   fuelText: '',
+  shieldVal: '',
+  healthVal: '',
   weaponName: '',
   weaponRole: '',
   ammoCur: '',
@@ -59,11 +77,20 @@ function formatSignedCoord(n) {
   return sign + String(Math.abs(n)).padStart(3, '0');
 }
 
-function updateHUD(pState, wState) {
+function updateHUD(pState, wState, cState) {
   const coordsStr = `X ${formatSignedCoord(pState.x)} // Z ${formatSignedCoord(pState.z)}`;
   if (coordsStr !== hudCache.coords) {
     hudCache.coords = coordsStr;
     ui.coords.textContent = coordsStr;
+  }
+
+  const sigStr = cState.hostilesRemaining > 0
+    ? `HOSTILES: ${String(cState.hostilesRemaining).padStart(2, '0')} / ${String(cState.totalHostiles).padStart(2, '0')}`
+    : 'SECTOR CLEAR';
+  if (sigStr !== hudCache.signals) {
+    hudCache.signals = sigStr;
+    ui.signals.textContent = sigStr;
+    ui.signals.classList.toggle('clear', cState.hostilesRemaining === 0);
   }
 
   const altStr = `${pState.alt.toFixed(1)} M`;
@@ -83,10 +110,12 @@ function updateHUD(pState, wState) {
     ui.cardinal.textContent = pState.cardinal;
   }
 
-  // Reticle: grapple state + subtle firing kick bloom
+  // Reticle: grapple state, firing bloom, and crisp hitmarker ticks
   ui.reticle.classList.toggle('grapple-ready', pState.grappleReady && !pState.isGrappling);
   ui.reticle.classList.toggle('grapple-active', pState.isGrappling);
   ui.reticle.classList.toggle('firing', wState.firingPulse);
+  ui.reticle.classList.toggle('hit', wState.hitmarkerActive && !wState.hitmarkerCrit);
+  ui.reticle.classList.toggle('hit-crit', wState.hitmarkerActive && wState.hitmarkerCrit);
 
   let gText = '';
   if (pState.isGrappling) {
@@ -115,6 +144,33 @@ function updateHUD(pState, wState) {
   ui.badgeGlide.classList.toggle('active', pState.isGliding);
   ui.badgeGrapple.classList.toggle('active', pState.isGrappling);
   ui.badgeGrapple.classList.toggle('amber', pState.isGrappling);
+
+  // Shield, Health & Overdrive HUD
+  const shStr = String(Math.ceil(pState.shieldPct)).padStart(3, '0');
+  if (shStr !== hudCache.shieldVal) {
+    hudCache.shieldVal = shStr;
+    ui.shieldVal.textContent = shStr;
+  }
+  ui.shieldBar.style.width = `${pState.shieldPct.toFixed(1)}%`;
+  ui.shieldBar.classList.toggle('regen', pState.shieldRegen);
+
+  const hpStr = String(Math.ceil(pState.healthPct)).padStart(3, '0');
+  if (hpStr !== hudCache.healthVal) {
+    hudCache.healthVal = hpStr;
+    ui.healthVal.textContent = hpStr;
+  }
+  ui.healthBar.style.width = `${pState.healthPct.toFixed(1)}%`;
+  ui.healthBar.classList.toggle('low', pState.healthPct < 35);
+
+  const hasOverdrive = pState.overdrivePct > 0.5;
+  ui.vitalsPanel.classList.toggle('overdrive', hasOverdrive);
+  ui.overdriveRow.classList.toggle('active', hasOverdrive);
+  if (hasOverdrive) {
+    ui.overdriveBar.style.width = `${pState.overdrivePct.toFixed(1)}%`;
+  }
+
+  ui.damageVignette.style.opacity = pState.damageFlash.toFixed(2);
+  ui.redeployBanner.classList.toggle('visible', pState.isRespawning);
 
   // Weapon & Ammo HUD
   const isThermal = wState.activeIndex === 1;
@@ -145,7 +201,6 @@ function updateHUD(pState, wState) {
 
   ui.ammoCur.classList.toggle('low', wState.ammo <= Math.ceil(wState.magSize * 0.25));
 
-  // Secondary bar shows Reload Progress while reloading, Thermal Heat on Helios, or Ammo ratio on Vanguard
   let barPct = 0;
   let statusStr = 'READY';
   if (wState.isReloading) {
@@ -190,10 +245,15 @@ function animate(now) {
 
   player.update(dt);
   weapons.update(dt);
+  combat.update(dt);
   world.update(dt, player.position);
   engine.updateSunTracking(player.position);
 
-  updateHUD(player.hudState, weapons.hudState);
+  // Ensure camera world matrix is current before projecting floating damage numbers
+  engine.camera.updateMatrixWorld();
+  fx.update(dt);
+
+  updateHUD(player.hudState, weapons.hudState, combat.hudState);
   engine.render();
 }
 
