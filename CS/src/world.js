@@ -5,6 +5,13 @@ const TERRAIN_SEGMENTS = 176;
 const HALF_WORLD = WORLD_SIZE * 0.5;
 const AMBER_HEX = 0xff8c1a;
 
+export const POI_SITES = {
+  freighter:  { x: 76,  z: 26,  flatR: 22, blendR: 42, targetY: -1.2 },
+  relayTower: { x: -82, z: 24,  flatR: 15, blendR: 34, targetY: 4.2 },
+  relicVault: { x: 36,  z: -56, flatR: 20, blendR: 40, targetY: -2.4 },
+};
+const POI_LIST = [POI_SITES.freighter, POI_SITES.relayTower, POI_SITES.relicVault];
+
 /**
  * Fast deterministic 2D hash for seeded procedural terrain.
  */
@@ -58,7 +65,7 @@ function mulberry32(seed) {
 
 /**
  * Exact analytical terrain height function used identically by the mesh generator,
- * player ground physics, and grapple surface raymarcher.
+ * player ground physics, POI placement, and grapple surface raymarcher.
  */
 export function getTerrainHeight(x, z) {
   // Broad alpine basin undulations
@@ -82,6 +89,17 @@ export function getTerrainHeight(x, z) {
   const radial = Math.hypot(x, z);
   const rimT = Math.max(0.0, (radial - 155) / 75);
   h += rimT * rimT * 46.0;
+
+  // Blend smooth flat pads into the procedural terrain for handcrafted setpiece POIs
+  for (let i = 0; i < POI_LIST.length; i++) {
+    const p = POI_LIST[i];
+    const d = Math.hypot(x - p.x, z - p.z);
+    if (d < p.blendR) {
+      const t = Math.max(0.0, Math.min(1.0, (d - p.flatR) / (p.blendR - p.flatR)));
+      const smooth = t * t * (3.0 - 2.0 * t);
+      h = p.targetY + (h - p.targetY) * smooth;
+    }
+  }
 
   return h;
 }
@@ -194,6 +212,10 @@ export class World {
       fog: false,
       depthWrite: false,
     });
+    this.skyMat = skyMat;
+    this._skyDayTint = new THREE.Color(0xffffff);
+    this._skyStormTint = new THREE.Color(0x4b6a8c);
+
     const skyDome = new THREE.Mesh(skyGeo, skyMat);
     this.scene.add(skyDome);
 
@@ -364,7 +386,7 @@ export class World {
     // Industrial pylon spine
     this._addSolidBox(x, groundY + towerHeight * 0.5, z, 1.9, towerHeight, 1.9, this.matHullLight);
 
-    // Upper gantry ring/platform you can grapple onto!
+    // Upper gantry ring/platform you can grapple onto
     const deckY = groundY + towerHeight - 1.2;
     this._addSolidBox(x, deckY, z, 5.2, 0.9, 5.2, this.matHullAccent);
 
@@ -412,18 +434,16 @@ export class World {
     const bx = 26, bz = -14;
     const by = getTerrainHeight(bx, bz);
     this._addSolidBox(bx, by + 2.4, bz, 12, 6.4, 9, this.matHullLight);
-    this._addSolidBox(bx, by + 5.9, bz, 13.2, 0.8, 10.2, this.matHullDark); // Rooftop lip
-    this._addSolidBox(bx - 7.5, by + 1.0, bz + 2, 3.5, 3.0, 4.5, this.matHullAccent); // Stepping crate
+    this._addSolidBox(bx, by + 5.9, bz, 13.2, 0.8, 10.2, this.matHullDark);
+    this._addSolidBox(bx - 7.5, by + 1.0, bz + 2, 3.5, 3.0, 4.5, this.matHullAccent);
 
     // 3. RUINED RELAY SPIRE (North centerpiece landmark at x = -6, z = -76)
     const sx = -6, sz = -76;
     const sy = getTerrainHeight(sx, sz);
     this._addSolidBox(sx, sy + 14, sz, 11, 32, 11, this.matHullDark);
-    this._addSolidBox(sx, sy + 24, sz, 15, 1.4, 15, this.matHullLight); // Mid grapple deck
+    this._addSolidBox(sx, sy + 24, sz, 15, 1.4, 15, this.matHullLight);
     this._addSolidBox(sx, sy + 35, sz, 6.5, 14, 6.5, this.matHullAccent);
-    // Cantilevered broken antenna boom
     this._addSolidBox(sx + 8, sy + 33, sz, 13, 1.8, 2.4, this.matHullLight);
-    // Beacon crowning the Relay Spire
     this._addAmberBeacon(sx, sz - 12, 13);
 
     // 4. COLLAPSED AQUEDUCT / ELEVATED CATWALK PILLARS (West canyon approach)
@@ -457,6 +477,16 @@ export class World {
       // Keep spawn corridor clear
       if (Math.hypot(x, z - 48) < 18) continue;
 
+      // Keep handcrafted POI setpiece pads clear
+      let insidePOI = false;
+      for (let p = 0; p < POI_LIST.length; p++) {
+        if (Math.hypot(x - POI_LIST[p].x, z - POI_LIST[p].z) < POI_LIST[p].flatR + 7) {
+          insidePOI = true;
+          break;
+        }
+      }
+      if (insidePOI) continue;
+
       const y = getTerrainHeight(x, z);
       const w = 2.8 + rng() * 4.5;
       const h = 2.0 + rng() * 3.8;
@@ -478,6 +508,16 @@ export class World {
 
       // Keep spawn area clean
       if (Math.hypot(x, z - 48) < 22) continue;
+
+      // Keep handcrafted POI setpiece pads clear
+      let insidePOI = false;
+      for (let p = 0; p < POI_LIST.length; p++) {
+        if (Math.hypot(x - POI_LIST[p].x, z - POI_LIST[p].z) < POI_LIST[p].flatR + 7) {
+          insidePOI = true;
+          break;
+        }
+      }
+      if (insidePOI) continue;
 
       const y = getTerrainHeight(x, z);
       const sx = 2.6 + rng() * 5.8;
@@ -541,7 +581,7 @@ export class World {
   }
 
   /**
-   * High-performance hybrid raycast for the Grapple Hook:
+   * High-performance hybrid raycast for the Grapple Hook and Weapons:
    * 1. Raycasts lightweight industrial/rock structure meshes.
    * 2. Analytically raymarches + binary-refines the procedural terrain heightfield.
    * Writes the closest hit into `outHit` ({ point: Vector3, distance: number }) with zero allocations.
@@ -605,10 +645,14 @@ export class World {
   }
 
   /**
-   * Animates drifting snow around the player and gently pulses amber beacons.
+   * Animates drifting snow around the player, shifts sky tint, and pulses amber beacons.
    */
-  update(dt, focusPos) {
+  update(dt, focusPos, atmosphereShift = 0) {
     this._elapsed += dt;
+
+    if (this.skyMat) {
+      this.skyMat.color.copy(this._skyDayTint).lerp(this._skyStormTint, atmosphereShift);
+    }
 
     // Animate amber beacons
     for (let i = 0; i < this.beacons.length; i++) {
@@ -642,7 +686,6 @@ export class World {
       let y = arr[idx + 1] - (fallSpeed + (seed % 1.2)) * dt;
       let z = arr[idx + 2] + (windZ + Math.cos(this._elapsed * 0.7 + seed) * 0.9) * dt;
 
-      // Wrap relative to focusPos so snow density stays constant everywhere
       if (x < focusPos.x - r) x += span;
       else if (x > focusPos.x + r) x -= span;
 
