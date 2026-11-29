@@ -14,14 +14,14 @@ const DECRYPT_DURATION = 0.85;
 const MAX_MARKERS = 22;
 
 /**
- * Phase 4 Manager:
+ * Phase 4 & 5 Manager:
  * - Handcrafted Setpiece POIs (Crashed Orbital Freighter, Frozen Relay Tower, Sunken Relic Vault)
  * - 5 Interactive Data Beacons + Non-intrusive Field Log Decryption
  * - 3 Relay Terminals -> Central Monolith Activation -> Twilight Shift + Guardian Climax
- * - Expanding Wireframe Scanner Ping (Q / Tab) + Projected HUD Diamond Markers
+ * - Expanding Wireframe Scanner Ping (Q / Tab) + Projected HUD Diamond Markers + Audio Hooks
  */
 export class POIManager {
-  constructor(engine, world, player, combat, fx) {
+  constructor(engine, world, player, combat, fx, audio = null) {
     this.engine = engine;
     this.scene = engine.scene;
     this.camera = engine.camera;
@@ -29,6 +29,7 @@ export class POIManager {
     this.player = player;
     this.combat = combat;
     this.fx = fx;
+    this.audio = audio;
 
     this.elapsed = 0;
 
@@ -198,10 +199,9 @@ export class POIManager {
 
     const root = new THREE.Group();
     root.position.set(site.x, baseY, site.z);
-    root.rotation.y = -0.58; // Angled dramatically toward the basin center
+    root.rotation.y = -0.58;
     this.scene.add(root);
 
-    // Tilted main hull spine (grappleable; walkable deck colliders added below as clean steps)
     const hullTilt = new THREE.Group();
     hullTilt.position.set(0, 3.2, 0);
     hullTilt.rotation.z = 0.24;
@@ -217,10 +217,8 @@ export class POIManager {
     for (let i = 0; i < 6; i++) {
       const zOff = -4.5 + i * 3.1;
       const archH = 7.4 + (i % 2) * 0.7;
-      // Left rib & right rib curving inward
       this._addBox(hullTilt, 1.0, archH, 0.95, this.matHullRust, -5.2, 3.0, zOff, 0, 0, -0.22, false);
       this._addBox(hullTilt, 1.0, archH, 0.95, this.matHullRust, 5.2, 3.0, zOff, 0, 0, 0.22, false);
-      // Cross-beam overhead (prime grapple anchor!)
       if (i !== 2) {
         this._addBox(hullTilt, 9.2, 0.85, 0.9, this.matHullSlate, 0, 6.4, zOff, 0, 0, 0, false);
       }
@@ -229,13 +227,13 @@ export class POIManager {
     // Sheared dorsal engine nacelle buried beside the main hull
     this._addBox(root, 4.8, 4.2, 10.5, this.matHullSlate, -11.5, 1.4, 4.0, 0.12, 0.35, -0.28, true);
 
-    // Stepped walkable interior deck platforms (clean AABBs so player can climb/slide inside the wreck)
+    // Stepped walkable interior deck platforms
     const deckSteps = [
       { z: -13.5, y: 1.2, w: 7.4, h: 2.8, d: 6.0 },
       { z: -7.5,  y: 2.3, w: 7.6, h: 3.2, d: 6.5 },
       { z: -1.0,  y: 3.4, w: 7.6, h: 3.6, d: 6.8 },
       { z: 5.5,   y: 4.5, w: 7.6, h: 4.0, d: 6.8 },
-      { z: 12.0,  y: 6.2, w: 8.6, h: 4.8, d: 7.2 }, // Elevated bow overlook where Beacon #2 sits
+      { z: 12.0,  y: 6.2, w: 8.6, h: 4.8, d: 7.2 },
     ];
     for (const s of deckSteps) {
       this._addBox(root, s.w, s.h, s.d, this.matHullSlate, 0, s.y - s.h * 0.5, s.z, 0, 0, 0, true);
@@ -287,7 +285,7 @@ export class POIManager {
     // Central insulated cable conduit
     this._addBox(root, 1.8, 36, 1.8, this.matHullLight, 0, 18, 0, 0, 0, 0, true);
 
-    // Tiered grappleable steel catwalk platforms (with glowing amber edge strips for readability)
+    // Tiered grappleable steel catwalk platforms
     const tiers = [
       { y: 8.5,  size: 10.6 },
       { y: 16.5, size: 9.8 },
@@ -296,7 +294,6 @@ export class POIManager {
     ];
     for (const t of tiers) {
       this._addBox(root, t.size, 0.9, t.size, this.matHullLight, 0, t.y, 0, 0, 0, 0, true);
-      // Frost drift cap on north side + amber guide beacon trim
       const trim = new THREE.Mesh(new THREE.BoxGeometry(t.size + 0.2, 0.25, 0.35), this.matAmber);
       trim.position.set(0, t.y + 0.2, t.size * 0.5);
       root.add(trim);
@@ -348,7 +345,7 @@ export class POIManager {
     this._addBox(root, 20, 1.4, 20, this.matRelicObsidian, 0, -0.3, 0, 0, 0, 0, true);
     this._addBox(root, 13, 1.5, 13, this.matHullSlate, 0, 0.7, 0, 0, 0, 0, true);
 
-    // Four flanking angular vault buttress pylons (great cover + grapple perches for the climax!)
+    // Four flanking angular vault buttress pylons
     const buttresses = [
       { x: -12.5, z: -10.5, ry: 0.75 },
       { x: 12.5,  z: -10.5, ry: -0.75 },
@@ -364,8 +361,7 @@ export class POIManager {
     }
 
     // Half-buried tilted geometric central monolith spire
-    const spireMat = this.matRelicObsidian;
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 3.8, 22, 6), spireMat);
+    const spire = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 3.8, 22, 6), this.matRelicObsidian);
     spire.position.set(0, 9.2, 0);
     spire.rotation.set(0.08, 0.25, -0.11);
     root.add(spire);
@@ -455,16 +451,15 @@ export class POIManager {
     const tSite = POI_SITES.relayTower;
     const vSite = POI_SITES.relicVault;
 
-    // Exact world placements (including elevated grapple decks on Freighter & Relay Tower)
     const freighterBowX = fSite.x + Math.sin(-0.58) * 11.2;
     const freighterBowZ = fSite.z + Math.cos(-0.58) * 11.2;
 
     const specs = [
-      { x: 6.5,  z: 14.0, yOffset: 0.0,  entry: LORE_ENTRIES[0] }, // 1. Near Gateway Arch
-      { x: freighterBowX, z: freighterBowZ, yOffset: 6.2, entry: LORE_ENTRIES[1] }, // 2. Crashed Freighter Bow Deck
-      { x: tSite.x + 2.2, z: tSite.z + 2.2, yOffset: 24.45, entry: LORE_ENTRIES[2] }, // 3. Frozen Relay Tower Upper Deck
-      { x: -11.5, z: -64.0, yOffset: 0.0, entry: LORE_ENTRIES[3] }, // 4. Ruined Relay Spire Approach
-      { x: vSite.x, z: vSite.z + 11.5, yOffset: 0.4, entry: LORE_ENTRIES[4] }, // 5. Sunken Relic Vault Steps
+      { x: 6.5,           z: 14.0,          yOffset: 0.0,   entry: LORE_ENTRIES[0] },
+      { x: freighterBowX, z: freighterBowZ, yOffset: 6.2,   entry: LORE_ENTRIES[1] },
+      { x: tSite.x + 2.2, z: tSite.z + 2.2, yOffset: 24.45, entry: LORE_ENTRIES[2] },
+      { x: -11.5,         z: -64.0,         yOffset: 0.0,   entry: LORE_ENTRIES[3] },
+      { x: vSite.x,       z: vSite.z + 11.5, yOffset: 0.4,  entry: LORE_ENTRIES[4] },
     ];
 
     for (let i = 0; i < specs.length; i++) {
@@ -480,7 +475,6 @@ export class POIManager {
         roughness: 0.25,
       });
 
-      // Sleek tripod data pylon
       const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.52, 0.9, 6), this.matHullSlate);
       base.position.y = 0.45;
       const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), matCore);
@@ -528,7 +522,6 @@ export class POIManager {
       const group = new THREE.Group();
       group.position.set(s.x, y, s.z);
 
-      // Heavy industrial relay console pedestal
       const pedestal = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 1.1), this.matHullSlate);
       pedestal.position.y = 1.1;
       pedestal.castShadow = true;
@@ -556,7 +549,6 @@ export class POIManager {
       group.add(pedestal, antenna, screen, orb, light);
       this.scene.add(group);
 
-      // Register console collider so player doesn't clip through it
       this.world.colliders.push({
         minX: s.x - 0.85, maxX: s.x + 0.85,
         minY: y, maxY: y + 2.3,
@@ -664,6 +656,8 @@ export class POIManager {
     this.scanRing.position.set(this.scanOrigin.x, this.player.position.y + 0.65, this.scanOrigin.z);
     this.scanRing.scale.setScalar(1.0);
     this.scanRing.visible = true;
+
+    this.audio?.playScannerPing();
   }
 
   _handleInteractPress() {
@@ -671,18 +665,15 @@ export class POIManager {
 
     const target = this.nearestInteractable;
     if (target) {
-      // If looking at the same already-decrypted log currently open, F dismisses it cleanly
       if (target.type === 'beacon' && this.activeLog && this.activeLog.id === target.entry.id) {
         this.activeLog = null;
         return;
       }
-      // Begin brief decryption / override sequence
       this.decryptingTarget = target;
       this.decryptTimer = 0;
       return;
     }
 
-    // Anywhere else: pressing F dismisses the open field log without interrupting movement
     if (this.activeLog) {
       this.activeLog = null;
     }
@@ -698,13 +689,13 @@ export class POIManager {
         target.light.intensity = 5;
         this.fx.spawnPickupBurst(target.position);
       }
+      this.audio?.playDecryptComplete();
       this.activeLog = target.entry;
       this.logAutoFadeTimer = 28.0;
     } else if (target.type === 'relay' && !target.activated) {
       target.activated = true;
       this.relaysActivated += 1;
 
-      // Switch relay visuals from amber standby to locked ice-cyan
       target.matLamp.color.setHex(CYAN_HEX);
       target.matLamp.emissive.setHex(0x28c8ff);
       target.matLamp.emissiveIntensity = 3.0;
@@ -724,11 +715,10 @@ export class POIManager {
       beam.geometry.attributes.position.needsUpdate = true;
       beam.visible = true;
 
-      // Radio toast feedback
       const tx = RELAY_TRANSMISSIONS[Math.min(2, this.relaysActivated - 1)];
       this._showToast(tx.header, tx.detail, 5.5);
+      this.audio?.playRelayActivate(this.relaysActivated);
 
-      // All 3 relays bridged -> Awaken Central Monolith + Twilight Shift + Guardian Climax!
       if (this.relaysActivated >= 3 && !this.monolithAwakened) {
         this._awakenMonolith();
       }
@@ -740,15 +730,13 @@ export class POIManager {
     this.monolithParts.skyBeam.visible = true;
     this.monolithParts.pingRevealTimer = 14.0;
 
-    // Dramatic sky & lighting shift into electric arctic twilight
     this.engine.setAtmosphereTarget(1.0);
     this.player.addScreenShake(0.35);
+    this.audio?.playMonolithAwaken();
 
-    // Burst energy at the monolith
     this._tmpA.set(this.monolithPos.x, this.monolithPos.y + 12, this.monolithPos.z);
     this.fx.spawnExplosion(this._tmpA, 18.0, true);
 
-    // Spawn the climactic Apex Warden guardian setpiece in front of the Sunken Relic Vault
     this.combat.spawnVaultGuardian(this.monolithPos.x, this.monolithPos.z + 18, () => {
       this.onGuardianDefeated();
     });
@@ -756,8 +744,9 @@ export class POIManager {
 
   onGuardianDefeated() {
     this.sectorComplete = true;
-    this.engine.setAtmosphereTarget(0.35); // Calm post-storm aurora twilight
+    this.engine.setAtmosphereTarget(0.35);
     this._showToast('VAULT WARDEN NEUTRALIZED', 'MONOLITH CARRIER WAVE STABILIZED', 6.5);
+    this.audio?.playDecryptComplete();
     this.activeLog = CLIMAX_LOG;
     this.logAutoFadeTimer = 34.0;
   }
@@ -779,19 +768,11 @@ export class POIManager {
       if (this.logAutoFadeTimer <= 0) this.activeLog = null;
     }
 
-    // 1. Animate setpiece ambience (flickering freighter lights, monolith rings, beacons)
     this._updateSetpieceAnimations(dt);
-
-    // 2. Update expanding Scanner Ping wave & sweep reveal timers
     this._updateScannerWave(dt);
-
-    // 3. Find nearest interactable Data Beacon or Relay Terminal
     this._updateInteractions(dt);
-
-    // 4. Project highlighted HUD diamond markers
     this._updateHudMarkers();
 
-    // 5. Refresh HUD snapshot
     const h = this.hudState;
     h.relaysOnline = this.relaysActivated;
     h.logsFound = this.logsDecrypted;
@@ -807,7 +788,6 @@ export class POIManager {
   }
 
   _updateSetpieceAnimations(dt) {
-    // Freighter & tower hazard light flicker
     for (let i = 0; i < this.flickerLights.length; i++) {
       const fl = this.flickerLights[i];
       const t = this.elapsed * 3.4 + fl.phase;
@@ -817,7 +797,6 @@ export class POIManager {
       fl.mat.emissiveIntensity = 0.4 + 2.4 * strobe * jitter;
     }
 
-    // Sunken Relic Vault Monolith pulse (accelerates as more relays come online)
     if (this.monolithParts) {
       const mp = this.monolithParts;
       const power = this.monolithAwakened ? 2.6 : 0.65 + this.relaysActivated * 0.45;
@@ -837,7 +816,6 @@ export class POIManager {
       if (mp.pingRevealTimer > 0) mp.pingRevealTimer = Math.max(0, mp.pingRevealTimer - dt);
     }
 
-    // Data Beacons float & spin
     for (let i = 0; i < this.dataBeacons.length; i++) {
       const b = this.dataBeacons[i];
       b.core.rotation.y += dt * (b.decrypted ? 0.6 : 1.9);
@@ -847,7 +825,6 @@ export class POIManager {
       if (b.pingRevealTimer > 0) b.pingRevealTimer = Math.max(0, b.pingRevealTimer - dt);
     }
 
-    // Relay Terminals pulse
     for (let i = 0; i < this.relayTerminals.length; i++) {
       const r = this.relayTerminals[i];
       r.orb.rotation.y += dt * (r.activated ? 2.6 : 0.9);
@@ -857,7 +834,6 @@ export class POIManager {
   }
 
   _updateScannerWave(dt) {
-    // Decrement enemy ping timers
     const enemies = this.combat.enemies;
     for (let i = 0; i < enemies.length; i++) {
       if (enemies[i].pingRevealTimer > 0) {
@@ -873,7 +849,6 @@ export class POIManager {
     const ease = 1.0 - Math.pow(1.0 - t, 2.2);
     this.scanRadius = 1.0 + ease * SCAN_MAX_RADIUS;
 
-    // Expand wireframe sphere & terrain-hugging amber ring
     this.scanSphere.scale.setScalar(this.scanRadius);
     this.scanRing.scale.setScalar(this.scanRadius * 1.03);
 
@@ -881,7 +856,6 @@ export class POIManager {
     this.scanSphereMat.opacity = Math.max(0, fade * 0.34);
     this.scanRingMat.opacity = Math.max(0, fade * 0.65);
 
-    // Sweep-reveal targets as the scanner ring passes over them
     const sweepCheck = (pos, obj) => {
       const d = pos.distanceTo(this.scanOrigin);
       if (d >= prevRadius - 4 && d <= this.scanRadius) {
@@ -912,7 +886,6 @@ export class POIManager {
   }
 
   _updateInteractions(dt) {
-    // Find closest Beacon or unactivated Relay within INTERACT_RANGE
     let best = null;
     let bestDist = INTERACT_RANGE;
 
@@ -937,11 +910,9 @@ export class POIManager {
 
     this.nearestInteractable = best;
 
-    // Progress active decryption / override bar
     if (this.decryptingTarget) {
       const d = this.decryptingTarget.position.distanceTo(this.player.position);
       if (d > INTERACT_RANGE + 2.2) {
-        // Walked away before completion
         this.decryptingTarget = null;
         this.decryptTimer = 0;
       } else {
@@ -969,7 +940,7 @@ export class POIManager {
       h.decryptPct = 0;
       h.promptText = best.type === 'relay'
         ? `ACTIVATE ${best.label}`
-        : (best.decrypted ? `RE-READ: ${best.entry.title}` : `DECRYPT DATA BEACON`);
+        : (best.decrypted ? `RE-READ: ${best.entry.title}` : 'DECRYPT DATA BEACON');
     } else {
       h.promptVisible = false;
       h.decrypting = false;
@@ -992,7 +963,6 @@ export class POIManager {
       const dist = this._projVec.distanceTo(this.player.position);
       this._projVec.project(this.camera);
 
-      // Skip markers behind camera or outside viewport bounds
       if (
         this._projVec.z > 1.0 ||
         this._projVec.x < -0.96 || this._projVec.x > 0.96 ||
@@ -1024,7 +994,6 @@ export class POIManager {
       }
     };
 
-    // 1. Pinged Data Beacons
     for (let i = 0; i < this.dataBeacons.length; i++) {
       const b = this.dataBeacons[i];
       if (b.pingRevealTimer <= 0) continue;
@@ -1037,7 +1006,6 @@ export class POIManager {
       );
     }
 
-    // 2. Pinged Relay Terminals
     for (let i = 0; i < this.relayTerminals.length; i++) {
       const r = this.relayTerminals[i];
       if (r.pingRevealTimer <= 0 || r.activated) continue;
@@ -1050,7 +1018,6 @@ export class POIManager {
       );
     }
 
-    // 3. Pinged (or freshly awakened) Central Monolith
     if (this.monolithParts && this.monolithParts.pingRevealTimer > 0) {
       const alpha = Math.min(1, this.monolithParts.pingRevealTimer / 1.5);
       pushMarker(
@@ -1061,7 +1028,6 @@ export class POIManager {
       );
     }
 
-    // 4. Pinged Alive Enemies
     const enemies = this.combat.enemies;
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
@@ -1072,7 +1038,6 @@ export class POIManager {
       pushMarker(e.position.x, e.position.y + yOff, e.position.z, 'kind-hostile', label, alpha);
     }
 
-    // Hide unused pooled markers
     for (let i = cursor; i < MAX_MARKERS; i++) {
       this.markers[i].el.style.display = 'none';
     }
