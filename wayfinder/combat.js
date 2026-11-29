@@ -896,7 +896,7 @@ function renderCombatView() {
     // 🚨 DYNAMIC SKIRMISH BACKGROUND
     let wrapperStyle = "width: 100%; display: flex; flex-direction: column; gap: 20px; padding: 10px 20px; box-sizing: border-box;";
     if (currentCombatContext.isSkirmishTarget) {
-        wrapperStyle += ` background-image: linear-gradient(rgba(0,0,0,0.6), rgba(0,0,0,0.8)), url('assets/skirmish.jpeg'); background-size: cover; background-position: center; border-radius: 8px; border: 1px solid #444;`;
+        wrapperStyle += ` background-image: linear-gradient(rgba(0,0,0,0.6), rgba(0,0,0,0.8)), url('assets/skirmish.png'); background-size: cover; background-position: center; border-radius: 8px; border: 1px solid #444;`;
     }
 
     // 🚨 ENEMY SUBSYSTEM STATUS DISPLAY
@@ -1788,7 +1788,7 @@ function deployCombatDrone() {
 
 function openSkirmishUI(skirmish, index) {
     if (typeof openGenericModal === 'function') {
-        openGenericModal("ACTIVE WARZONE", 'assets/skirmish.jpeg');
+        openGenericModal("ACTIVE WARZONE", 'assets/skirmish.png');
     }
 
     const listEl = document.getElementById('genericModalList');
@@ -1844,7 +1844,7 @@ function openSkirmishUI(skirmish, index) {
     } else if (sk.supportedSide === 'CONCORD') {
         leftHtml = `
             <div style="text-align:center; padding-top:20px;">
-                <img src="assets/concord_admiral.jpeg" style="width: 100%; height: auto; border-bottom: 3px solid var(--accent-color, #00AAFF); max-width: 150px;" alt="Concord Admiral">
+                <img src="assets/concord_admiral.png" style="width: 100%; height: auto; border-bottom: 3px solid var(--accent-color, #00AAFF); max-width: 150px;" alt="Concord Admiral">
                 <div style="font-size:10px; color:#888; letter-spacing:2px; margin-top:10px;">COMMAND LINK</div>
                 <h4 style="color:var(--concord-color, #00AAFF); margin:5px 0; text-transform:uppercase;">ADMIRAL</h4>
                 <div style="font-size:12px; color:var(--text-color); margin-top:5px; background:rgba(0,0,0,0.3); padding:8px; line-height:1.6;">
@@ -1918,7 +1918,7 @@ function openSkirmishUI(skirmish, index) {
 
     } else if (sk.phase === 'COMBAT_TACTICS') {
         mainTitle = turnsLeft > 0 ? `TACTICAL ENGAGEMENT (${turnsLeft} TURN${turnsLeft === 1 ? '' : 'S'} LEFT)` : "BATTLE REACHING CLIMAX";
-        const sceneImage = sk.factionB === 'ECLIPSE' ? 'assets/skirmish_1.jpeg' : 'assets/skirmish_3.png';
+        const sceneImage = sk.factionB === 'ECLIPSE' ? 'assets/skirmish_1.png' : 'assets/skirmish_3.png';
         bodyImage = `<img src="${sceneImage}" style="width: 100%; height: auto; border: 1px solid rgba(128,128,128,0.3); margin-bottom:15px; border-radius:4px;" alt="Tactical Scene">`;
 
         if (sk.supportedSide === 'CONCORD') {
@@ -2270,7 +2270,7 @@ function launchSkirmishCombat(index, targetFaction, logMsg, bonusAdvantage = 0) 
     const specificEnemy = {
         x: sk.x, y: sk.y,
         shipClassKey: specificEnemyId,
-        customCombatBackground: 'assets/skirmish.jpeg',
+        customCombatBackground: 'assets/skirmish.png',
         isSkirmishTarget: true,
         supportedFaction: sk.supportedSide,
         combatBonusAdvantage: bonusAdvantage
