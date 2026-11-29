@@ -4,6 +4,7 @@ import { Player } from './player.js';
 import { EffectsManager } from './particles.js';
 import { CombatManager } from './enemies.js';
 import { WeaponSystem } from './weapons.js';
+import { POIManager } from './poi.js';
 
 // Bootstrap core systems
 const viewport = document.getElementById('viewport');
@@ -12,6 +13,7 @@ const world = new World(engine);
 const player = new Player(engine, world);
 const fx = new EffectsManager(engine);
 const combat = new CombatManager(engine, world, player, fx);
+const poi = new POIManager(engine, world, player, combat, fx);
 const weapons = new WeaponSystem(engine, world, player, combat, fx);
 
 // Cache HUD & Overlay DOM references
@@ -41,6 +43,7 @@ const ui = {
   overdriveRow: document.getElementById('hud-overdrive-row'),
   overdriveBar: document.getElementById('hud-overdrive-bar'),
   damageVignette: document.getElementById('damage-vignette'),
+  scannerVignette: document.getElementById('scanner-vignette'),
   redeployBanner: document.getElementById('redeploy-banner'),
   // Weapon HUD
   weaponPanel: document.getElementById('hud-weapon-panel'),
@@ -52,9 +55,29 @@ const ui = {
   ammoMax: document.getElementById('hud-ammo-max'),
   weaponBar: document.getElementById('hud-weapon-bar'),
   weaponStatus: document.getElementById('hud-weapon-status'),
+  // Phase 4: Objective, Scanner, Interact, Field Log & Boss Bar
+  objText: document.getElementById('hud-objective-text'),
+  objRelays: document.getElementById('hud-relays'),
+  objLogs: document.getElementById('hud-logs'),
+  scanStatus: document.getElementById('hud-scan-status'),
+  interactPrompt: document.getElementById('interact-prompt'),
+  interactText: document.getElementById('interact-text'),
+  decryptTrack: document.getElementById('decrypt-track'),
+  decryptFill: document.getElementById('decrypt-fill'),
+  fieldLog: document.getElementById('field-log'),
+  logCode: document.getElementById('log-code'),
+  logTitle: document.getElementById('log-title'),
+  logMeta: document.getElementById('log-meta'),
+  logBody: document.getElementById('log-body'),
+  toast: document.getElementById('signal-toast'),
+  toastHeader: document.getElementById('toast-header'),
+  toastDetail: document.getElementById('toast-detail'),
+  bossWrap: document.getElementById('boss-bar-wrap'),
+  bossName: document.getElementById('boss-name'),
+  bossFill: document.getElementById('boss-fill'),
 };
 
-// Cached HUD strings to prevent redundant DOM writes each frame
+// Cached HUD strings to avoid redundant DOM writes each frame
 const hudCache = {
   coords: '',
   signals: '',
@@ -70,6 +93,13 @@ const hudCache = {
   ammoCur: '',
   ammoMax: '',
   weaponStatus: '',
+  objText: '',
+  objRelays: '',
+  objLogs: '',
+  scanStatus: '',
+  interactText: '',
+  activeLogId: '',
+  toastHeader: '',
 };
 
 function formatSignedCoord(n) {
@@ -77,7 +107,7 @@ function formatSignedCoord(n) {
   return sign + String(Math.abs(n)).padStart(3, '0');
 }
 
-function updateHUD(pState, wState, cState) {
+function updateHUD(pState, wState, cState, poiState) {
   const coordsStr = `X ${formatSignedCoord(pState.x)} // Z ${formatSignedCoord(pState.z)}`;
   if (coordsStr !== hudCache.coords) {
     hudCache.coords = coordsStr;
@@ -110,7 +140,7 @@ function updateHUD(pState, wState, cState) {
     ui.cardinal.textContent = pState.cardinal;
   }
 
-  // Reticle: grapple state, firing bloom, and crisp hitmarker ticks
+  // Reticle: grapple state, firing bloom, and hitmarkers
   ui.reticle.classList.toggle('grapple-ready', pState.grappleReady && !pState.isGrappling);
   ui.reticle.classList.toggle('grapple-active', pState.isGrappling);
   ui.reticle.classList.toggle('firing', wState.firingPulse);
@@ -129,8 +159,7 @@ function updateHUD(pState, wState, cState) {
   }
 
   // Jet Fuel bar
-  const pctInt = Math.round(pState.fuelPct);
-  const fuelStr = `${pctInt}%`;
+  const fuelStr = `${Math.round(pState.fuelPct)}%`;
   if (fuelStr !== hudCache.fuelText) {
     hudCache.fuelText = fuelStr;
     ui.fuelPct.textContent = fuelStr;
@@ -138,14 +167,14 @@ function updateHUD(pState, wState, cState) {
   ui.fuelBar.style.width = `${pState.fuelPct.toFixed(1)}%`;
   ui.fuelBar.classList.toggle('low', pState.fuelPct < 25);
 
-  // Mobility state badges
+  // Mobility badges
   ui.badgeSprint.classList.toggle('active', pState.isSprinting);
   ui.badgeSlide.classList.toggle('active', pState.isSliding);
   ui.badgeGlide.classList.toggle('active', pState.isGliding);
   ui.badgeGrapple.classList.toggle('active', pState.isGrappling);
   ui.badgeGrapple.classList.toggle('amber', pState.isGrappling);
 
-  // Shield, Health & Overdrive HUD
+  // Shield, Health & Overdrive
   const shStr = String(Math.ceil(pState.shieldPct)).padStart(3, '0');
   if (shStr !== hudCache.shieldVal) {
     hudCache.shieldVal = shStr;
@@ -170,6 +199,7 @@ function updateHUD(pState, wState, cState) {
   }
 
   ui.damageVignette.style.opacity = pState.damageFlash.toFixed(2);
+  ui.scannerVignette.style.opacity = (poiState.scanFlash * 0.65).toFixed(2);
   ui.redeployBanner.classList.toggle('visible', pState.isRespawning);
 
   // Weapon & Ammo HUD
@@ -192,13 +222,11 @@ function updateHUD(pState, wState, cState) {
     hudCache.ammoCur = ammoCurStr;
     ui.ammoCur.textContent = ammoCurStr;
   }
-
   const ammoMaxStr = `/ ${String(wState.magSize).padStart(2, '0')}`;
   if (ammoMaxStr !== hudCache.ammoMax) {
     hudCache.ammoMax = ammoMaxStr;
     ui.ammoMax.textContent = ammoMaxStr;
   }
-
   ui.ammoCur.classList.toggle('low', wState.ammo <= Math.ceil(wState.magSize * 0.25));
 
   let barPct = 0;
@@ -213,11 +241,82 @@ function updateHUD(pState, wState, cState) {
     barPct = (wState.ammo / wState.magSize) * 100;
     statusStr = wState.ammo === 0 ? 'EMPTY [R]' : 'CHAMBERED';
   }
-
   ui.weaponBar.style.width = `${barPct.toFixed(1)}%`;
   if (statusStr !== hudCache.weaponStatus) {
     hudCache.weaponStatus = statusStr;
     ui.weaponStatus.textContent = statusStr;
+  }
+
+  // Phase 4: Frontier Objective & Scanner Status
+  let objStr = 'BRIDGE 3 VALLEY RELAYS TO POWER THE MONOLITH';
+  if (poiState.sectorComplete) {
+    objStr = 'MONOLITH SIGNAL RESTORED // FREE EXPLORATION';
+  } else if (poiState.monolithAwakened) {
+    objStr = 'DEFEAT THE APEX WARDEN AT THE RELIC VAULT';
+  }
+  if (objStr !== hudCache.objText) {
+    hudCache.objText = objStr;
+    ui.objText.textContent = objStr;
+  }
+
+  const relaysStr = `RELAYS ${poiState.relaysOnline}/${poiState.relaysTotal}`;
+  if (relaysStr !== hudCache.objRelays) {
+    hudCache.objRelays = relaysStr;
+    ui.objRelays.textContent = relaysStr;
+  }
+
+  const logsStr = `LOGS ${poiState.logsFound}/${poiState.logsTotal}`;
+  if (logsStr !== hudCache.objLogs) {
+    hudCache.objLogs = logsStr;
+    ui.objLogs.textContent = logsStr;
+  }
+
+  const scanStr = poiState.scanActive
+    ? 'SCANNER: SWEEPING...'
+    : (poiState.scanReadyPct >= 100 ? '[Q] SCANNER READY' : `SCANNER ${Math.round(poiState.scanReadyPct)}%`);
+  if (scanStr !== hudCache.scanStatus) {
+    hudCache.scanStatus = scanStr;
+    ui.scanStatus.textContent = scanStr;
+    ui.scanStatus.classList.toggle('ready', poiState.scanReadyPct >= 100 && !poiState.scanActive);
+  }
+
+  // Interact / Decryption Prompt
+  ui.interactPrompt.classList.toggle('visible', poiState.promptVisible);
+  if (poiState.promptText !== hudCache.interactText) {
+    hudCache.interactText = poiState.promptText;
+    ui.interactText.textContent = poiState.promptText;
+  }
+  ui.decryptTrack.classList.toggle('active', poiState.decrypting);
+  if (poiState.decrypting) {
+    ui.decryptFill.style.width = `${poiState.decryptPct.toFixed(1)}%`;
+  }
+
+  // Non-intrusive Field Log Overlay (player stays mobile while reading)
+  const log = poiState.activeLog;
+  ui.fieldLog.classList.toggle('visible', !!log);
+  if (log && log.id !== hudCache.activeLogId) {
+    hudCache.activeLogId = log.id;
+    ui.logCode.textContent = log.code;
+    ui.logTitle.textContent = log.title;
+    ui.logMeta.textContent = `${log.author} // ${log.timestamp}`;
+    ui.logBody.innerHTML = log.body.map((p) => `<p>${p}</p>`).join('');
+  } else if (!log) {
+    hudCache.activeLogId = '';
+  }
+
+  // Relay / Event Radio Toast
+  ui.toast.classList.toggle('visible', poiState.toastVisible);
+  if (poiState.toastVisible && poiState.toastHeader !== hudCache.toastHeader) {
+    hudCache.toastHeader = poiState.toastHeader;
+    ui.toastHeader.textContent = poiState.toastHeader;
+    ui.toastDetail.textContent = poiState.toastDetail;
+  }
+
+  // Climactic Guardian Boss Health Bar
+  ui.bossWrap.classList.toggle('visible', cState.bossActive);
+  if (cState.bossActive) {
+    ui.bossName.textContent = cState.bossName;
+    ui.bossFill.style.width = `${cState.bossHpPct.toFixed(1)}%`;
   }
 }
 
@@ -246,14 +345,16 @@ function animate(now) {
   player.update(dt);
   weapons.update(dt);
   combat.update(dt);
-  world.update(dt, player.position);
+  engine.updateAtmosphere(dt);
+  world.update(dt, player.position, engine.atmosphereShift);
   engine.updateSunTracking(player.position);
 
-  // Ensure camera world matrix is current before projecting floating damage numbers
+  // Ensure camera world matrix is current before projecting scanner markers & damage numbers
   engine.camera.updateMatrixWorld();
+  poi.update(dt);
   fx.update(dt);
 
-  updateHUD(player.hudState, weapons.hudState, combat.hudState);
+  updateHUD(player.hudState, weapons.hudState, combat.hudState, poi.hudState);
   engine.render();
 }
 
