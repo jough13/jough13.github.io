@@ -49,7 +49,7 @@ const MAX_BOLTS = 8;
 const MAX_PARTICLES = 180;
 
 export class WeaponSystem {
-  constructor(engine, world, player, combat = null, fx = null) {
+  constructor(engine, world, player, combat = null, fx = null, audio = null) {
     this.engine = engine;
     this.scene = engine.scene;
     this.camera = engine.camera;
@@ -57,6 +57,7 @@ export class WeaponSystem {
     this.player = player;
     this.combat = combat;
     this.fx = fx;
+    this.audio = audio;
 
     // Ensure camera is in scene graph so child viewmodels & muzzle light render
     if (!this.camera.parent) {
@@ -563,6 +564,7 @@ export class WeaponSystem {
     this.swapProgress = 0;
     this.isReloading = false;
     this.reloadTimer = 0;
+    this.audio?.playWeaponSwap();
   }
 
   _setVisibleWeapon(index) {
@@ -581,6 +583,7 @@ export class WeaponSystem {
 
     this.isReloading = true;
     this.reloadTimer = 0;
+    this.audio?.playReload(w.spec.id);
 
     // Helios-4 dumps accumulated cylinder heat in a thermal purge burst
     if (w.spec.id === 'helios' && this.heliosHeat > 0.12) {
@@ -653,6 +656,7 @@ export class WeaponSystem {
 
     if (spec.type === 'hitscan') {
       // VANGUARD-7: instant kinetic tracer + armor/weak-point hit registration
+      this.audio?.playVanguardShot();
       this._spawnTracer(this._muzzleWorld, this._tmpA, spec.accentHex);
       if (hitCombat) {
         const res = this.combat.applyHit(this._combatHit, spec.damage, this._shotDir);
@@ -666,6 +670,7 @@ export class WeaponSystem {
       this.boltReciprocate = 1.0;
     } else {
       // HELIOS-4: fast thermal plasma bolt aimed at crosshair target, with live flight collision
+      this.audio?.playHeliosShot(this.heliosHeat);
       this._spawnPlasmaBolt(this._muzzleWorld, this._tmpA, spec.boltSpeed, hitWorld || hitCombat, spec.damage);
       this.heliosCylinderTarget += Math.PI / 3;
       this.heliosHeat = Math.min(1.0, this.heliosHeat + 0.28);
