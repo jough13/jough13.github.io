@@ -197,6 +197,16 @@ html, body {
   transform: translate(-50%, -50%) scale(1.4);
 }
 
+/* Reticle Firing Bloom */
+.reticle-wrap.firing {
+  width: 44px;
+  height: 44px;
+}
+
+.reticle-wrap.firing .reticle-bracket {
+  border-color: var(--ice);
+}
+
 .grapple-readout {
   position: absolute;
   top: calc(100% + 10px);
@@ -327,6 +337,133 @@ html, body {
   letter-spacing: 0.1em;
   color: rgba(230, 242, 250, 0.55);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+/* ===========================
+   WEAPON & AMMO HUD
+   =========================== */
+.hud-weapon {
+  position: absolute;
+  bottom: 24px;
+  right: 28px;
+  width: 248px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-right: 3px solid var(--ice);
+  padding: 10px 14px;
+  backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  transition: border-color 0.18s ease;
+}
+
+.hud-weapon.thermal {
+  border-right-color: var(--amber);
+}
+
+.weapon-slots {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+}
+
+.weapon-slot {
+  color: rgba(142, 166, 184, 0.48);
+  padding: 2px 5px;
+  border: 1px solid transparent;
+  transition: all 0.15s ease;
+}
+
+.weapon-slot.active {
+  color: var(--text-main);
+  border-color: var(--ice-dim);
+  background: rgba(139, 224, 255, 0.12);
+}
+
+.hud-weapon.thermal .weapon-slot.active {
+  border-color: var(--amber-glow);
+  background: rgba(255, 140, 26, 0.15);
+  color: #ffd3a6;
+}
+
+.weapon-main {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.weapon-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.weapon-name {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--text-main);
+}
+
+.weapon-role {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--ice);
+}
+
+.hud-weapon.thermal .weapon-role {
+  color: var(--amber);
+}
+
+.ammo-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.ammo-cur {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-main);
+}
+
+.ammo-cur.low {
+  color: var(--amber);
+}
+
+.ammo-max {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.weapon-bar-track {
+  height: 4px;
+  background: rgba(139, 224, 255, 0.12);
+  overflow: hidden;
+}
+
+.weapon-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: var(--ice);
+  transition: width 0.08s linear, background-color 0.15s ease;
+}
+
+.hud-weapon.thermal .weapon-bar-fill {
+  background: var(--amber);
+}
+
+.weapon-footer {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
 }
 
 /* ===========================
