@@ -41,6 +41,61 @@
       </div>
     </header>
 
+    <!-- Subtle Frontier Objective & Scanner Telemetry -->
+    <div class="hud-objective">
+      <div class="obj-title" id="hud-objective-text">BRIDGE 3 VALLEY RELAYS TO POWER THE MONOLITH</div>
+      <div class="obj-counters">
+        <span id="hud-relays">RELAYS 0/3</span>
+        <span class="obj-sep">//</span>
+        <span id="hud-logs">LOGS 0/5</span>
+        <span class="obj-sep">//</span>
+        <span class="scan-status ready" id="hud-scan-status">[Q] SCANNER READY</span>
+      </div>
+    </div>
+
+    <!-- Climactic Boss Bar (hidden until Apex Warden awakens) -->
+    <div class="boss-bar-wrap" id="boss-bar-wrap">
+      <div class="boss-header">
+        <span class="boss-tag">CONTAINMENT GUARDIAN</span>
+        <span class="boss-name" id="boss-name">APEX WARDEN // RELIC COLOSSUS</span>
+      </div>
+      <div class="boss-track">
+        <div class="boss-fill" id="boss-fill"></div>
+      </div>
+    </div>
+
+    <!-- Projected Scanner Diamond Markers & Scanner Vignette -->
+    <div id="scanner-vignette"></div>
+    <div id="scanner-layer"></div>
+
+    <!-- Relay / Event Radio Toast -->
+    <div class="signal-toast" id="signal-toast">
+      <div class="toast-header" id="toast-header"></div>
+      <div class="toast-detail" id="toast-detail"></div>
+    </div>
+
+    <!-- Context Interact / Decryption Prompt -->
+    <div class="interact-prompt" id="interact-prompt">
+      <div class="interact-row">
+        <kbd>F</kbd>
+        <span id="interact-text">DECRYPT DATA BEACON</span>
+      </div>
+      <div class="decrypt-track" id="decrypt-track">
+        <div class="decrypt-fill" id="decrypt-fill"></div>
+      </div>
+    </div>
+
+    <!-- Non-Intrusive Field Log Overlay (player keeps moving & looking around while reading) -->
+    <article class="field-log" id="field-log">
+      <div class="log-header">
+        <span class="log-code" id="log-code">SIGNAL LOG 01</span>
+        <span class="log-dismiss">[F] DISMISS</span>
+      </div>
+      <h2 class="log-title" id="log-title"></h2>
+      <div class="log-meta" id="log-meta"></div>
+      <div class="log-body" id="log-body"></div>
+    </article>
+
     <!-- Center Reticle, Hitmarkers & Grapple Range Indicator -->
     <div class="reticle-wrap" id="reticle">
       <div class="reticle-bracket tl"></div>
@@ -80,6 +135,8 @@
         <span>[C] SLIDE</span>
         <span>[SPACE] JUMP / GLIDE</span>
         <span>[RMB / E] GRAPPLE</span>
+        <span>[Q / TAB] SCANNER</span>
+        <span>[F] INTERACT</span>
       </div>
     </footer>
 
@@ -154,7 +211,7 @@
         SIGNAL DETECTED // BASIN RELAY 04
       </div>
       <h1>COLD SIGNAL</h1>
-      <p class="subtitle">PHASE 03 &mdash; TACTICAL COMBAT &amp; FRONTIER SKIRMISHES</p>
+      <p class="subtitle">PHASE 04 &mdash; SETPIECES, SCANNER &amp; FRONTIER SIGNAL</p>
 
       <div class="controls-grid">
         <div><kbd>W A S D</kbd> Move</div>
@@ -165,6 +222,8 @@
         <div><kbd>LMB</kbd> Fire Weapon</div>
         <div><kbd>1</kbd> / <kbd>2</kbd> / <kbd>WHEEL</kbd> Swap Weapon</div>
         <div><kbd>R</kbd> Reload / Vent Heat</div>
+        <div><kbd>Q</kbd> / <kbd>TAB</kbd> Scanner Ping</div>
+        <div><kbd>F</kbd> Decrypt Log / Activate Relay</div>
         <div><kbd>ESC</kbd> Release Cursor</div>
       </div>
 
