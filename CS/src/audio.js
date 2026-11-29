@@ -3,7 +3,7 @@
  * - Dynamic pink/brown noise arctic wind (responds to altitude, speed, and storm shift)
  * - Sparse, moody low-volume sci-fi synth drone
  * - Stride-synced snow footsteps, slide scrape, jet-glide hum, grapple clank & motorized zip
- * - Distinct weapon synthesis, crystalline crit chimes, armor clinks, explosions & sonar ping
+ * - Distinct weapon synthesis, ADS shoulder click, crystalline crit chimes, armor clinks, explosions & sonar ping
  */
 export class AudioSystem {
   constructor() {
@@ -14,12 +14,10 @@ export class AudioSystem {
     this.muted = false;
     this.masterVolume = 0.72;
 
-    // Pre-generated noise buffers (created once on unlock)
     this.whiteBuf = null;
     this.pinkBuf = null;
     this.brownBuf = null;
 
-    // Continuous ambient & foley voice handles
     this.windGain = null;
     this.windFilter = null;
     this.howlGain = null;
@@ -54,7 +52,6 @@ export class AudioSystem {
 
       this.ctx = new AudioCtx();
 
-      // Gentle master limiter so layered explosions + shots never clip
       this.compressor = this.ctx.createDynamicsCompressor();
       this.compressor.threshold.value = -14;
       this.compressor.knee.value = 18;
@@ -96,7 +93,6 @@ export class AudioSystem {
   _createNoiseBuffers() {
     const sr = this.ctx.sampleRate;
 
-    // 1. White noise (2s)
     const wLen = sr * 2;
     this.whiteBuf = this.ctx.createBuffer(1, wLen, sr);
     const wData = this.whiteBuf.getChannelData(0);
@@ -104,7 +100,6 @@ export class AudioSystem {
       wData[i] = Math.random() * 2 - 1;
     }
 
-    // 2. Pink noise via Paul Kellet filter (4s seamless)
     const pLen = sr * 4;
     this.pinkBuf = this.ctx.createBuffer(1, pLen, sr);
     const pData = this.pinkBuf.getChannelData(0);
@@ -121,7 +116,6 @@ export class AudioSystem {
       b6 = white * 0.115926;
     }
 
-    // 3. Brown noise (4s deep low-end rumble & wind bed)
     const bLen = sr * 4;
     this.brownBuf = this.ctx.createBuffer(1, bLen, sr);
     const bData = this.brownBuf.getChannelData(0);
@@ -142,7 +136,6 @@ export class AudioSystem {
   }
 
   _initAmbientSoundscape() {
-    // 1. Wide brown-noise arctic wind bed
     const windSrc = this._makeLoopingNoise(this.brownBuf);
     this.windFilter = this.ctx.createBiquadFilter();
     this.windFilter.type = 'lowpass';
@@ -156,7 +149,6 @@ export class AudioSystem {
     this.windFilter.connect(this.windGain);
     this.windGain.connect(this.compressor);
 
-    // 2. High-altitude howling pink-noise whistle band
     const howlSrc = this._makeLoopingNoise(this.pinkBuf);
     this.howlFilter = this.ctx.createBiquadFilter();
     this.howlFilter.type = 'bandpass';
@@ -170,7 +162,6 @@ export class AudioSystem {
     this.howlFilter.connect(this.howlGain);
     this.howlGain.connect(this.compressor);
 
-    // 3. Sparse, lonely sci-fi synth drone (open D2 + A2 fifth + subtle sub-octave)
     this.droneFilter = this.ctx.createBiquadFilter();
     this.droneFilter.type = 'lowpass';
     this.droneFilter.frequency.value = 240;
@@ -181,16 +172,16 @@ export class AudioSystem {
 
     this.droneSub = this.ctx.createOscillator();
     this.droneSub.type = 'sine';
-    this.droneSub.frequency.value = 55.0; // A1 sub floor
+    this.droneSub.frequency.value = 55.0;
 
     this.droneOscA = this.ctx.createOscillator();
     this.droneOscA.type = 'triangle';
-    this.droneOscA.frequency.value = 110.0; // A2
+    this.droneOscA.frequency.value = 110.0;
     this.droneOscA.detune.value = -5;
 
     this.droneOscB = this.ctx.createOscillator();
     this.droneOscB.type = 'sine';
-    this.droneOscB.frequency.value = 164.81; // E3 open fifth
+    this.droneOscB.frequency.value = 164.81;
     this.droneOscB.detune.value = 6;
 
     const subGain = this.ctx.createGain();
@@ -213,7 +204,6 @@ export class AudioSystem {
   }
 
   _initContinuousFoley() {
-    // 1. Snow-slide hiss bed
     const slideSrc = this._makeLoopingNoise(this.pinkBuf);
     this.slideFilter = this.ctx.createBiquadFilter();
     this.slideFilter.type = 'bandpass';
@@ -227,7 +217,6 @@ export class AudioSystem {
     this.slideFilter.connect(this.slideGain);
     this.slideGain.connect(this.compressor);
 
-    // 2. Jet-glide thruster hum + air rush
     const glideNoise = this._makeLoopingNoise(this.brownBuf);
     this.glideFilter = this.ctx.createBiquadFilter();
     this.glideFilter.type = 'bandpass';
@@ -251,7 +240,6 @@ export class AudioSystem {
     this.glideGain.connect(this.compressor);
     this.glideOsc.start();
 
-    // 3. Grapple motorized tether zip
     this.grappleOsc = this.ctx.createOscillator();
     this.grappleOsc.type = 'sawtooth';
     this.grappleOsc.frequency.value = 260;
@@ -270,16 +258,12 @@ export class AudioSystem {
     this.grappleOsc.start();
   }
 
-  /**
-   * Smoothly modulates continuous wind, sci-fi drone, slide hiss, jet-glide, and grapple zip.
-   */
   update(dt, state) {
     if (!this.ctx || !this.unlocked || this.ctx.state !== 'running') return;
 
     this._elapsed += dt;
     const now = this.ctx.currentTime;
 
-    // 1. Dynamic howling frontier wind (scales with altitude, speed, and Monolith storm shift)
     const altNorm = Math.max(0, Math.min(1, (state.altitude + 2) / 36));
     const speedNorm = Math.max(0, Math.min(1, state.speed / 22));
     const gust = 0.5 + 0.5 * Math.sin(this._elapsed * 0.27) * Math.cos(this._elapsed * 0.13);
@@ -295,25 +279,21 @@ export class AudioSystem {
     this.howlGain.gain.setTargetAtTime(howlVol, now, 0.22);
     this.howlFilter.frequency.setTargetAtTime(howlFreq, now, 0.25);
 
-    // 2. Sparse breathing sci-fi drone (fades gently in and out for lonely frontier mood)
     const breath = 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(this._elapsed * 0.16));
     const droneVol = (0.024 + storm * 0.032) * breath;
     const droneCut = 175 + breath * 135 + storm * 120;
     this.droneGain.gain.setTargetAtTime(droneVol, now, 0.35);
     this.droneFilter.frequency.setTargetAtTime(droneCut, now, 0.35);
 
-    // 3. Snow-slide hiss
     const slideTarget = state.isSliding ? Math.min(0.24, 0.06 + speedNorm * 0.22) : 0;
     this.slideGain.gain.setTargetAtTime(slideTarget, now, 0.04);
     this.slideFilter.frequency.setTargetAtTime(1150 + speedNorm * 1350, now, 0.06);
 
-    // 4. Jet-glide thruster
     const glideTarget = state.isGliding ? 0.17 : 0;
     this.glideGain.gain.setTargetAtTime(glideTarget, now, 0.05);
     this.glideOsc.frequency.setTargetAtTime(state.isGliding ? 96 + speedNorm * 34 : 78, now, 0.08);
     this.glideFilter.frequency.setTargetAtTime(state.isGliding ? 520 + speedNorm * 260 : 300, now, 0.08);
 
-    // 5. Grapple motorized tether zip
     const grappleTarget = state.isGrappling ? 0.11 : 0;
     this.grappleGain.gain.setTargetAtTime(grappleTarget, now, 0.03);
     this.grappleOsc.frequency.setTargetAtTime(state.isGrappling ? 290 + speedNorm * 220 : 180, now, 0.05);
@@ -328,7 +308,6 @@ export class AudioSystem {
     const now = this.ctx.currentTime;
     const pitchVar = 0.88 + Math.random() * 0.24;
 
-    // Crisp granular snow crunch (bandpass pink noise burst)
     const src = this.ctx.createBufferSource();
     src.buffer = this.pinkBuf;
     const filter = this.ctx.createBiquadFilter();
@@ -348,7 +327,6 @@ export class AudioSystem {
     gain.connect(this.compressor);
     src.start(now, Math.random() * 2.5, 0.11);
 
-    // Subtle heavy boot heel thump
     const osc = this.ctx.createOscillator();
     osc.type = 'sine';
     osc.frequency.setValueAtTime((isSprinting ? 98 : 82) * pitchVar, now);
@@ -369,7 +347,6 @@ export class AudioSystem {
     const now = this.ctx.currentTime;
     const clamped = Math.max(0.25, Math.min(1, intensity));
 
-    // Heavy snow impact crunch + boot thud
     const src = this.ctx.createBufferSource();
     src.buffer = this.brownBuf;
     const filter = this.ctx.createBiquadFilter();
@@ -443,7 +420,6 @@ export class AudioSystem {
     if (!this._ready()) return;
     const now = this.ctx.currentTime;
 
-    // 1. Metallic claw clank (inharmonic square + triangle transient)
     const freqs = [540, 815, 1340];
     for (let i = 0; i < freqs.length; i++) {
       const osc = this.ctx.createOscillator();
@@ -461,7 +437,6 @@ export class AudioSystem {
       osc.stop(now + 0.1);
     }
 
-    // 2. Pneumatic cable launch snap
     const src = this.ctx.createBufferSource();
     src.buffer = this.whiteBuf;
     const filter = this.ctx.createBiquadFilter();
@@ -501,15 +476,11 @@ export class AudioSystem {
   // WEAPON SFX
   // =========================================================================
 
-  /**
-   * [1] VANGUARD-7 — Crisp, punchy mechanical kinetic crack + bolt clack.
-   */
   playVanguardShot() {
     if (!this._ready()) return;
     const now = this.ctx.currentTime;
     const pv = 0.96 + Math.random() * 0.08;
 
-    // Layer 1: High-punch bandpass muzzle crack
     const crack = this.ctx.createBufferSource();
     crack.buffer = this.whiteBuf;
     const crackFilter = this.ctx.createBiquadFilter();
@@ -527,7 +498,6 @@ export class AudioSystem {
     crackGain.connect(this.compressor);
     crack.start(now, Math.random() * 0.8, 0.15);
 
-    // Layer 2: Tight mid-low kinetic body punch
     const body = this.ctx.createOscillator();
     body.type = 'triangle';
     body.frequency.setValueAtTime(230 * pv, now);
@@ -542,7 +512,6 @@ export class AudioSystem {
     body.start(now);
     body.stop(now + 0.1);
 
-    // Layer 3: Delayed metallic bolt reciprocation click
     const bolt = this.ctx.createOscillator();
     bolt.type = 'square';
     bolt.frequency.setValueAtTime(1650 * pv, now + 0.04);
@@ -559,15 +528,11 @@ export class AudioSystem {
     bolt.stop(now + 0.085);
   }
 
-  /**
-   * [2] HELIOS-4 — Deep resonant thermal sci-fi thump + plasma discharge + cylinder tick.
-   */
   playHeliosShot(heat = 0) {
     if (!this._ready()) return;
     const now = this.ctx.currentTime;
     const pv = 0.96 + Math.random() * 0.07;
 
-    // Layer 1: Massive resonant sub-bass thump
     const sub = this.ctx.createOscillator();
     sub.type = 'sine';
     sub.frequency.setValueAtTime(175 * pv, now);
@@ -582,7 +547,6 @@ export class AudioSystem {
     sub.start(now);
     sub.stop(now + 0.32);
 
-    // Layer 2: Resonant thermal sawtooth harmonic sweep
     const plasma = this.ctx.createOscillator();
     plasma.type = 'sawtooth';
     plasma.frequency.setValueAtTime((420 + heat * 160) * pv, now);
@@ -604,7 +568,6 @@ export class AudioSystem {
     plasma.start(now);
     plasma.stop(now + 0.26);
 
-    // Layer 3: Sizzling thermal burst noise
     const sizzle = this.ctx.createBufferSource();
     sizzle.buffer = this.pinkBuf;
     const sFilter = this.ctx.createBiquadFilter();
@@ -627,7 +590,6 @@ export class AudioSystem {
     const now = this.ctx.currentTime;
 
     if (weaponId === 'helios') {
-      // Thermal pressure hiss + cylinder latch clicks
       const steam = this.ctx.createBufferSource();
       steam.buffer = this.pinkBuf;
       const filter = this.ctx.createBiquadFilter();
@@ -645,7 +607,6 @@ export class AudioSystem {
       this._click(now + 0.05, 620, 0.08);
       this._click(now + 1.55, 880, 0.11);
     } else {
-      // Mag eject click -> mag seat clack -> bolt rack
       this._click(now + 0.12, 520, 0.08);
       this._click(now + 0.92, 680, 0.11);
       this._click(now + 1.22, 1180, 0.09);
@@ -657,6 +618,25 @@ export class AudioSystem {
     const now = this.ctx.currentTime;
     this._click(now, 440, 0.06);
     this._click(now + 0.09, 760, 0.07);
+  }
+
+  playAdsToggle(entering = true) {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(entering ? 520 : 390, now);
+    osc.frequency.exponentialRampToValueAtTime(entering ? 840 : 250, now + 0.045);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.045, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+
+    osc.connect(g);
+    g.connect(this.compressor);
+    osc.start(now);
+    osc.stop(now + 0.06);
   }
 
   _click(time, freq, vol) {
@@ -679,9 +659,6 @@ export class AudioSystem {
   // COMBAT, EXPLOSION & DISCOVERY SFX
   // =========================================================================
 
-  /**
-   * Metallic clink on armored enemy hits.
-   */
   playHitArmor() {
     if (!this._ready()) return;
     const now = this.ctx.currentTime;
@@ -705,15 +682,11 @@ export class AudioSystem {
     }
   }
 
-  /**
-   * Crisp crystalline chime on glowing amber weak-point crits!
-   */
   playHitCrit() {
     if (!this._ready()) return;
     const now = this.ctx.currentTime;
     const pv = 0.98 + Math.random() * 0.05;
 
-    // Sparkling harmonic crystal bell (E6 + B6 + subtle shimmer)
     const tones = [
       { f: 1318.5 * pv, vol: 0.16, dur: 0.24 },
       { f: 1975.5 * pv, vol: 0.12, dur: 0.30 },
@@ -738,16 +711,12 @@ export class AudioSystem {
     }
   }
 
-  /**
-   * Distance-attenuated chunky thermal explosion for canisters and destroyed mechs.
-   */
   playExplosion(isBig = true, distance = 12) {
     if (!this._ready()) return;
     const now = this.ctx.currentTime;
     const atten = Math.max(0.14, Math.min(1.0, 1.0 - distance / 110));
     const dur = isBig ? 0.95 : 0.55;
 
-    // Deep brown-noise shock boom
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.brownBuf;
     const filter = this.ctx.createBiquadFilter();
@@ -764,7 +733,6 @@ export class AudioSystem {
     nGain.connect(this.compressor);
     noise.start(now, Math.random() * 2.0, dur + 0.05);
 
-    // Sub-bass pressure punch
     const sub = this.ctx.createOscillator();
     sub.type = 'sine';
     sub.frequency.setValueAtTime(isBig ? 96 : 112, now);
@@ -780,13 +748,10 @@ export class AudioSystem {
     sub.stop(now + 0.62);
   }
 
-  /**
-   * Warm ascending harmonic chime when collecting Overdrive Orbs.
-   */
   playOrbPickup() {
     if (!this._ready()) return;
     const now = this.ctx.currentTime;
-    const notes = [440, 554.37, 659.25, 880]; // A major shimmer
+    const notes = [440, 554.37, 659.25, 880];
 
     for (let i = 0; i < notes.length; i++) {
       const t = now + i * 0.048;
@@ -830,14 +795,10 @@ export class AudioSystem {
     osc.stop(now + 0.38);
   }
 
-  /**
-   * Deep sonar sweep on Scanner Ping (Q / Tab).
-   */
   playScannerPing() {
     if (!this._ready()) return;
     const now = this.ctx.currentTime;
 
-    // Deep resonant ping carrier
     const main = this.ctx.createOscillator();
     main.type = 'sine';
     main.frequency.setValueAtTime(290, now);
@@ -854,7 +815,6 @@ export class AudioSystem {
     main.start(now);
     main.stop(now + 1.5);
 
-    // Ethereal high sonar shimmer echo
     const ping = this.ctx.createOscillator();
     ping.type = 'triangle';
     ping.frequency.setValueAtTime(1046.5, now + 0.08);
@@ -874,7 +834,7 @@ export class AudioSystem {
   playDecryptComplete() {
     if (!this._ready()) return;
     const now = this.ctx.currentTime;
-    const seq = [587.33, 880, 1174.66]; // D5 -> A5 -> D6 clean data chime
+    const seq = [587.33, 880, 1174.66];
     for (let i = 0; i < seq.length; i++) {
       const t = now + i * 0.075;
       const osc = this.ctx.createOscillator();
@@ -919,7 +879,6 @@ export class AudioSystem {
     if (!this._ready()) return;
     const now = this.ctx.currentTime;
 
-    // Deep sci-fi horn resonance swell across the valley
     const freqs = [55, 82.41, 110.2, 220.4];
     for (let i = 0; i < freqs.length; i++) {
       const osc = this.ctx.createOscillator();
