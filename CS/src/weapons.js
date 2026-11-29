@@ -19,7 +19,7 @@ const WEAPON_SPECS = [
     kickPitch: 0.09,
     accentHex: 0x6ee7ff,
     flashColor: 0x8be0ff,
-    basePos: new THREE.Vector3(0.18, -0.155, -0.33),
+    basePos: new THREE.Vector3(0.175, -0.155, -0.355),
   },
   {
     id: 'helios',
@@ -40,7 +40,7 @@ const WEAPON_SPECS = [
     kickPitch: 0.26,
     accentHex: 0xff8c1a,
     flashColor: 0xff9429,
-    basePos: new THREE.Vector3(0.17, -0.15, -0.32),
+    basePos: new THREE.Vector3(0.168, -0.15, -0.345),
   },
 ];
 
@@ -49,7 +49,7 @@ const MAX_BOLTS = 8;
 const MAX_PARTICLES = 180;
 
 export class WeaponSystem {
-  constructor(engine, world, player, combat = null, fx = null, audio = null) {
+  constructor(engine, world, player, combat = null, fx = null, audio = null, viewmodel = null) {
     this.engine = engine;
     this.scene = engine.scene;
     this.camera = engine.camera;
@@ -58,11 +58,7 @@ export class WeaponSystem {
     this.combat = combat;
     this.fx = fx;
     this.audio = audio;
-
-    // Ensure camera is in scene graph so child viewmodels & muzzle light render
-    if (!this.camera.parent) {
-      this.scene.add(this.camera);
-    }
+    this.viewmodel = viewmodel;
 
     // Per-weapon mutable runtime state
     this.weapons = WEAPON_SPECS.map((spec) => ({
@@ -114,6 +110,7 @@ export class WeaponSystem {
     this._camRight = new THREE.Vector3();
     this._camUp = new THREE.Vector3();
     this._shotDir = new THREE.Vector3();
+    this._vmPos = new THREE.Vector3();
     this._muzzleWorld = new THREE.Vector3();
     this._ventWorld = new THREE.Vector3();
     this._tmpA = new THREE.Vector3();
@@ -180,35 +177,38 @@ export class WeaponSystem {
       gradientMap: grad,
     });
 
+    // High-emissive sights & thermal core bloom cleanly via UnrealBloomPass
     this.matCyanGlow = new THREE.MeshStandardMaterial({
       color: 0x6ee7ff,
-      emissive: 0x45d6ff,
-      emissiveIntensity: 2.4,
+      emissive: 0x38d4ff,
+      emissiveIntensity: 2.8,
       roughness: 0.25,
     });
 
     this.matAmberGlow = new THREE.MeshStandardMaterial({
       color: 0xff8c1a,
       emissive: 0xff7700,
-      emissiveIntensity: 1.6,
+      emissiveIntensity: 2.2,
       roughness: 0.3,
     });
 
     this.matHeliosCore = new THREE.MeshStandardMaterial({
       color: 0xff9e3b,
       emissive: 0xff6a00,
-      emissiveIntensity: 1.4,
+      emissiveIntensity: 1.8,
       roughness: 0.25,
     });
   }
 
   _buildViewmodels() {
-    // Rig hierarchy: camera -> weaponRoot -> weaponRig -> [vanguardGroup, heliosGroup]
-    this.weaponRoot = new THREE.Group();
-    this.weaponRig = new THREE.Group();
-    this.weaponRig.scale.setScalar(0.42);
-    this.weaponRoot.add(this.weaponRig);
-    this.camera.add(this.weaponRoot);
+    // Mount weapons into the dual-pass ViewmodelRig (zero clipping into world geometry)
+    if (this.viewmodel) {
+      this.weaponRig = this.viewmodel.weaponRig;
+    } else {
+      this.weaponRig = new THREE.Group();
+      this.weaponRig.scale.setScalar(0.44);
+      this.engine.viewmodelCamera.add(this.weaponRig);
+    }
 
     this.weapons[0].parts = this._buildVanguardModel();
     this.weapons[0].mesh = this.weapons[0].parts.group;
@@ -260,28 +260,32 @@ export class WeaponSystem {
     // Reciprocating side charging bolt
     const bolt = box(0.024, 0.022, 0.075, this.matGunmetal, 0.048, 0.028, -0.02);
 
-    // Detachable forward scout magazine (animated during reload)
+    // Detachable forward scout magazine (tracked by left hand during reload)
     const magazine = box(0.052, 0.165, 0.082, this.matDark, 0, -0.14, -0.16, -0.14);
+
+    // Left-hand forend grip anchor
+    const foregripAnchor = new THREE.Object3D();
+    foregripAnchor.position.set(-0.025, -0.042, -0.33);
+    g.add(foregripAnchor);
 
     // Top rail & hooded cyan iron/holo sight
     box(0.044, 0.016, 0.30, this.matDark, 0, 0.068, -0.08);
     box(0.010, 0.046, 0.075, this.matDark, -0.026, 0.092, -0.04);
     box(0.010, 0.046, 0.075, this.matDark, 0.026, 0.092, -0.04);
     box(0.062, 0.009, 0.075, this.matDark, 0, 0.114, -0.04);
-    // Glowing cyan iron-sight posts & center reticle pip
+
     box(0.006, 0.024, 0.012, this.matCyanGlow, -0.016, 0.086, -0.04);
     box(0.006, 0.024, 0.012, this.matCyanGlow, 0.016, 0.086, -0.04);
     box(0.006, 0.006, 0.006, this.matCyanGlow, 0, 0.094, -0.04);
-    // Front cyan sight blade + subtle side telemetry strip
     box(0.007, 0.026, 0.016, this.matCyanGlow, 0, 0.078, -0.44);
     box(0.008, 0.014, 0.11, this.matCyanGlow, -0.044, 0.032, -0.08);
 
-    // Muzzle anchor & stylized flash mesh
+    // Muzzle anchor & HDR flash mesh
     const muzzle = new THREE.Object3D();
     muzzle.position.set(0, 0.024, -0.71);
     g.add(muzzle);
 
-    const flash = this._createMuzzleFlashMesh(0x8be0ff, 0.16);
+    const flash = this._createMuzzleFlashMesh(0x8be0ff, 0.18);
     muzzle.add(flash);
 
     return {
@@ -292,6 +296,7 @@ export class WeaponSystem {
       boltBaseZ: -0.02,
       magazine,
       magBaseY: -0.14,
+      foregripAnchor,
     };
   }
 
@@ -311,15 +316,12 @@ export class WeaponSystem {
 
     // Heavy lower frame & rear receiver bridge
     box(0.082, 0.078, 0.17, this.matDark, 0, -0.018, 0.03);
-    // Top strap over cylinder
     box(0.078, 0.026, 0.25, this.matMid, 0, 0.076, -0.08);
-    // Chunky angled grip with amber pommel accent
     box(0.064, 0.165, 0.078, this.matDark, 0, -0.12, 0.095, 0.30);
     box(0.068, 0.02, 0.082, this.matAmberGlow, 0, -0.19, 0.115, 0.30);
-    // Exposed hammer spur
     box(0.024, 0.036, 0.044, this.matGunmetal, 0, 0.056, 0.105, -0.45);
 
-    // Swing-out cylinder pivot group (swings left on reload, rotates 60° per shot)
+    // Swing-out cylinder pivot group
     const cylinderPivot = new THREE.Group();
     cylinderPivot.position.set(-0.044, 0.008, -0.095);
     g.add(cylinderPivot);
@@ -328,7 +330,6 @@ export class WeaponSystem {
     cylinderSpin.position.set(0.044, 0.01, 0);
     cylinderPivot.add(cylinderSpin);
 
-    // Glowing thermal inner core
     const thermalCore = new THREE.Mesh(
       new THREE.CylinderGeometry(0.045, 0.045, 0.128, 12),
       this.matHeliosCore
@@ -336,7 +337,6 @@ export class WeaponSystem {
     thermalCore.rotation.x = Math.PI * 0.5;
     cylinderSpin.add(thermalCore);
 
-    // Armored hexagonal cage ribs around glowing core so amber energy gleams through
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       const rib = new THREE.Mesh(
@@ -348,10 +348,10 @@ export class WeaponSystem {
       cylinderSpin.add(rib);
     }
 
-    // Thick industrial barrel & heavy under-lug heat sink
+    // Thick industrial barrel & under-lug heat sink
     box(0.074, 0.082, 0.28, this.matLight, 0, 0.026, -0.32);
     box(0.058, 0.048, 0.24, this.matDark, 0, -0.036, -0.30);
-    // Barrel bore recess
+
     const bore = new THREE.Mesh(
       new THREE.CylinderGeometry(0.022, 0.022, 0.04, 8),
       this.matAmberGlow
@@ -360,12 +360,15 @@ export class WeaponSystem {
     bore.position.set(0, 0.036, -0.455);
     g.add(bore);
 
-    // Side thermal cooling louvers (glowing amber strips)
     box(0.080, 0.012, 0.15, this.matHeliosCore, 0, 0.012, -0.31);
-    // Rear & front glowing amber iron sights
     box(0.010, 0.020, 0.014, this.matAmberGlow, -0.020, 0.098, 0.02);
     box(0.010, 0.020, 0.014, this.matAmberGlow, 0.020, 0.098, 0.02);
     box(0.009, 0.026, 0.020, this.matAmberGlow, 0, 0.082, -0.42);
+
+    // Left-hand lower revolver support anchor
+    const supportAnchor = new THREE.Object3D();
+    supportAnchor.position.set(-0.085, -0.145, 0.06);
+    g.add(supportAnchor);
 
     // Heat-vent anchor above the cylinder
     const ventAnchor = new THREE.Object3D();
@@ -377,7 +380,7 @@ export class WeaponSystem {
     muzzle.position.set(0, 0.036, -0.49);
     g.add(muzzle);
 
-    const flash = this._createMuzzleFlashMesh(0xff9c33, 0.24);
+    const flash = this._createMuzzleFlashMesh(0xff9c33, 0.26);
     muzzle.add(flash);
 
     return {
@@ -387,13 +390,14 @@ export class WeaponSystem {
       ventAnchor,
       cylinderPivot,
       cylinderSpin,
+      supportAnchor,
     };
   }
 
   _createMuzzleFlashMesh(colorHex, size) {
     const group = new THREE.Group();
     const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
+      color: new THREE.Color(colorHex).multiplyScalar(2.4), // HDR boost for selective bloom
       map: this.engine.textures.particle,
       transparent: true,
       opacity: 0.95,
@@ -413,6 +417,7 @@ export class WeaponSystem {
   }
 
   _initMuzzleLight() {
+    // World-space muzzle light illuminates nearby snow, walls, and enemies
     this.muzzleLight = new THREE.PointLight(0x8be0ff, 0, 14, 1.8);
     this.muzzleLight.position.set(0.18, -0.12, -0.62);
     this.camera.add(this.muzzleLight);
@@ -426,7 +431,7 @@ export class WeaponSystem {
       geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
 
       const mat = new THREE.LineBasicMaterial({
-        color: 0x8be0ff,
+        color: new THREE.Color(0x8be0ff).multiplyScalar(1.9), // HDR cyan bloom
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
@@ -450,12 +455,12 @@ export class WeaponSystem {
     haloGeo.rotateX(Math.PI * 0.5);
 
     const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xfff0c2,
+      color: new THREE.Color(0xfff0c2).multiplyScalar(2.4), // HDR core blooms crisply
     });
     const haloMat = new THREE.MeshBasicMaterial({
-      color: 0xff8c1a,
+      color: new THREE.Color(0xff8c1a).multiplyScalar(1.8),
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.62,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -574,6 +579,10 @@ export class WeaponSystem {
     }
     const spec = this.weapons[index].spec;
     this.muzzleLight.color.setHex(spec.flashColor);
+    if (this.viewmodel) {
+      this.viewmodel.vmMuzzleLight.color.setHex(spec.flashColor);
+      this.viewmodel.setActiveWeapon(spec.id);
+    }
   }
 
   startReload() {
@@ -587,9 +596,10 @@ export class WeaponSystem {
 
     // Helios-4 dumps accumulated cylinder heat in a thermal purge burst
     if (w.spec.id === 'helios' && this.heliosHeat > 0.12) {
-      this.camera.updateMatrixWorld(true);
-      w.parts.ventAnchor.getWorldPosition(this._ventWorld);
-      this._spawnBurst(this._ventWorld, 12, 1.0, 0.56, 0.14, 2.8, -1.6, 0.55);
+      this.engine.syncViewmodelCamera();
+      w.parts.ventAnchor.getWorldPosition(this._vmPos);
+      this.engine.viewmodelToWorld(this._vmPos, this._ventWorld);
+      this._spawnBurst(this._ventWorld, 12, 1.4, 0.78, 0.20, 2.8, -1.6, 0.55);
       this.heliosHeat *= 0.25;
     }
   }
@@ -616,11 +626,13 @@ export class WeaponSystem {
     this.fireCooldown = spec.fireInterval;
     this.fireFlashTimer = 0.085;
 
-    // Update camera/viewmodel world matrices so muzzle position is frame-exact
+    // Project muzzle tip from FOV 60 viewmodelScene onto exact world camera pixel
     this.camera.updateMatrixWorld(true);
-    w.parts.muzzle.getWorldPosition(this._muzzleWorld);
+    this.engine.syncViewmodelCamera();
+    w.parts.muzzle.getWorldPosition(this._vmPos);
+    this.engine.viewmodelToWorld(this._vmPos, this._muzzleWorld);
 
-    // Compute aimed shot direction with tiny crisp weapon dispersion
+    // Compute aimed shot direction from world reticle center
     this.camera.getWorldDirection(this._camDir);
     this._camRight.crossVectors(this._camDir, this.camera.up).normalize();
     this._camUp.crossVectors(this._camRight, this._camDir).normalize();
@@ -633,7 +645,7 @@ export class WeaponSystem {
       .addScaledVector(this._camUp, spreadY)
       .normalize();
 
-    // Raycast world geometry AND combat targets from reticle center
+    // Raycast world geometry AND combat targets
     const hitWorld = this.world.raycastSurface(
       this.camera.position,
       this._shotDir,
@@ -655,9 +667,8 @@ export class WeaponSystem {
     }
 
     if (spec.type === 'hitscan') {
-      // VANGUARD-7: instant kinetic tracer + armor/weak-point hit registration
-      this.audio?.playVanguardShot();
       this._spawnTracer(this._muzzleWorld, this._tmpA, spec.accentHex);
+      this.audio?.playVanguardShot();
       if (hitCombat) {
         const res = this.combat.applyHit(this._combatHit, spec.damage, this._shotDir);
         if (res.hit) {
@@ -669,9 +680,8 @@ export class WeaponSystem {
       }
       this.boltReciprocate = 1.0;
     } else {
-      // HELIOS-4: fast thermal plasma bolt aimed at crosshair target, with live flight collision
-      this.audio?.playHeliosShot(this.heliosHeat);
       this._spawnPlasmaBolt(this._muzzleWorld, this._tmpA, spec.boltSpeed, hitWorld || hitCombat, spec.damage);
+      this.audio?.playHeliosShot(this.heliosHeat);
       this.heliosCylinderTarget += Math.PI / 3;
       this.heliosHeat = Math.min(1.0, this.heliosHeat + 0.28);
     }
@@ -684,9 +694,12 @@ export class WeaponSystem {
     const yawKick = (Math.random() - 0.5) * 2.0 * spec.recoilYaw;
     this.player.applyRecoil(spec.recoilPitch, yawKick);
 
-    // Muzzle flash light & sprite
-    this.muzzleFlashTimer = 0.048;
+    // Dual-scene muzzle flash lights & barrel sprite
+    this.muzzleFlashTimer = 0.05;
     this.muzzleLight.intensity = spec.id === 'helios' ? 14 : 9;
+    if (this.viewmodel) {
+      this.viewmodel.vmMuzzleLight.intensity = spec.id === 'helios' ? 7.5 : 5.0;
+    }
     w.parts.flash.visible = true;
     w.parts.flash.rotation.z = Math.random() * Math.PI * 2;
     const fScale = 0.85 + Math.random() * 0.35;
@@ -708,8 +721,8 @@ export class WeaponSystem {
         arr[0] = start.x; arr[1] = start.y; arr[2] = start.z;
         arr[3] = end.x;   arr[4] = end.y;   arr[5] = end.z;
         tr.line.geometry.attributes.position.needsUpdate = true;
-        tr.line.material.color.setHex(colorHex);
-        tr.line.material.opacity = 0.9;
+        tr.line.material.color.setHex(colorHex).multiplyScalar(1.9);
+        tr.line.material.opacity = 0.92;
         tr.line.visible = true;
         return;
       }
@@ -731,7 +744,6 @@ export class WeaponSystem {
         }
         b.dir.divideScalar(aimDist);
 
-        // Compute world stop distance along the actual muzzle-to-target ray
         const hitW = this.world.raycastSurface(start, b.dir, 190, this._rayHit);
         b.maxDist = hitW ? this._rayHit.distance : 190;
         b.willHit = hitW;
@@ -773,16 +785,16 @@ export class WeaponSystem {
 
       if (isThermal) {
         const hot = Math.random();
-        this.pBaseCol[i3] = 1.0;
-        this.pBaseCol[i3 + 1] = 0.48 + hot * 0.44;
-        this.pBaseCol[i3 + 2] = 0.08 + hot * 0.25;
+        this.pBaseCol[i3] = 1.5;
+        this.pBaseCol[i3 + 1] = 0.72 + hot * 0.66;
+        this.pBaseCol[i3 + 2] = 0.12 + hot * 0.35;
         this.pLife[idx] = 0.28 + Math.random() * 0.28;
         this.pGravity[idx] = 13.5;
       } else {
         const bright = Math.random();
-        this.pBaseCol[i3] = 0.55 + bright * 0.45;
-        this.pBaseCol[i3 + 1] = 0.88 + bright * 0.12;
-        this.pBaseCol[i3 + 2] = 1.0;
+        this.pBaseCol[i3] = 0.75 + bright * 0.65;
+        this.pBaseCol[i3 + 1] = 1.15 + bright * 0.25;
+        this.pBaseCol[i3 + 2] = 1.45;
         this.pLife[idx] = 0.20 + Math.random() * 0.22;
         this.pGravity[idx] = 16.0;
       }
@@ -822,18 +834,15 @@ export class WeaponSystem {
   }
 
   update(dt) {
-    // Timers
     if (this.fireCooldown > 0) this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     if (this.fireFlashTimer > 0) this.fireFlashTimer = Math.max(0, this.fireFlashTimer - dt);
     if (this.hitmarkerTimer > 0) this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
 
-    // Trigger auto-reload shortly after emptying a magazine
     if (this._autoReloadPending && this.fireCooldown <= 0.05) {
       this._autoReloadPending = false;
       this.startReload();
     }
 
-    // Slow-auto hold support (strictly paced by fireInterval)
     if (this.triggerHeld && this.player.locked && !this.isReloading && !this.isSwapping) {
       if (this.fireCooldown <= 0) {
         this._tryFire();
@@ -872,13 +881,13 @@ export class WeaponSystem {
       const envelope = Math.sin(reloadProg * Math.PI);
 
       if (w.spec.id === 'vanguard') {
-        reloadDropY = -0.06 * envelope;
+        reloadDropY = -0.055 * envelope;
         reloadRoll = 0.28 * envelope;
         reloadPitch = 0.14 * envelope;
         const magOut = Math.sin(Math.max(0, Math.min(1, (reloadProg - 0.12) / 0.72)) * Math.PI);
         w.parts.magazine.position.y = w.parts.magBaseY - magOut * 0.24;
       } else {
-        reloadDropY = -0.05 * envelope;
+        reloadDropY = -0.045 * envelope;
         reloadRoll = 0.52 * envelope;
         reloadPitch = 0.18 * envelope;
         const swing = Math.sin(Math.max(0, Math.min(1, (reloadProg - 0.10) / 0.78)) * Math.PI);
@@ -902,7 +911,7 @@ export class WeaponSystem {
     this._updateViewmodelTransform(dt, swapDropY + reloadDropY, swapTiltX + reloadPitch, reloadRoll);
     this._updateVFX(dt);
 
-    // Refresh HUD state snapshot
+    // Refresh HUD snapshot
     const h = this.hudState;
     h.activeIndex = this.activeIndex;
     h.name = w.spec.name;
@@ -933,16 +942,17 @@ export class WeaponSystem {
     if (this.heliosHeat > 0) {
       this.heliosHeat = Math.max(0, this.heliosHeat - dt * 0.22);
     }
-    this.matHeliosCore.emissiveIntensity = 1.25 + this.heliosHeat * 2.8;
+    this.matHeliosCore.emissiveIntensity = 1.65 + this.heliosHeat * 3.0;
 
-    // Emit rising thermal heat-vent wisps when Helios cylinder is hot & equipped
+    // Emit rising thermal heat-vent wisps projected into world space
     if (this.activeIndex === 1 && this.heliosHeat > 0.16 && !this.isSwapping) {
       this.ventAccum += dt * (4 + this.heliosHeat * 14);
       if (this.ventAccum >= 1.0) {
         this.ventAccum -= 1.0;
-        this.camera.updateMatrixWorld(true);
-        helParts.ventAnchor.getWorldPosition(this._ventWorld);
-        this._spawnBurst(this._ventWorld, 1, 1.0, 0.58, 0.16, 0.75, -1.8, 0.42);
+        this.engine.syncViewmodelCamera();
+        helParts.ventAnchor.getWorldPosition(this._vmPos);
+        this.engine.viewmodelToWorld(this._vmPos, this._ventWorld);
+        this._spawnBurst(this._ventWorld, 1, 1.35, 0.78, 0.20, 0.75, -1.8, 0.42);
       }
     }
   }
@@ -1000,12 +1010,15 @@ export class WeaponSystem {
   }
 
   _updateVFX(dt) {
-    // 1. Muzzle flash decay
+    // 1. Muzzle flash decay (world + viewmodel lights)
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer -= dt;
-      this.muzzleLight.intensity *= Math.exp(-38.0 * dt);
+      const decay = Math.exp(-38.0 * dt);
+      this.muzzleLight.intensity *= decay;
+      if (this.viewmodel) this.viewmodel.vmMuzzleLight.intensity *= decay;
       if (this.muzzleFlashTimer <= 0) {
         this.muzzleLight.intensity = 0;
+        if (this.viewmodel) this.viewmodel.vmMuzzleLight.intensity = 0;
         this.weapons[0].parts.flash.visible = false;
         this.weapons[1].parts.flash.visible = false;
       }
@@ -1021,11 +1034,11 @@ export class WeaponSystem {
         tr.line.visible = false;
       } else {
         const t = 1.0 - tr.age / tr.life;
-        tr.line.material.opacity = t * t * 0.9;
+        tr.line.material.opacity = t * t * 0.92;
       }
     }
 
-    // 3. Thermal plasma bolts in flight (live collision against enemies & canisters)
+    // 3. Thermal plasma bolts in flight
     for (let i = 0; i < this.bolts.length; i++) {
       const b = this.bolts[i];
       if (!b.active) continue;
