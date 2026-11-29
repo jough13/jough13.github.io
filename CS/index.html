@@ -25,7 +25,7 @@
     <!-- Top Compass & Telemetry Strip -->
     <header class="hud-top">
       <div class="telemetry-block">
-        <span class="label">SECTOR 04</span>
+        <span class="label">SECTOR 04 // <span class="signal-count" id="hud-signals">HOSTILES: 09 / 09</span></span>
         <span class="value" id="hud-coords">X +000 // Z +000</span>
       </div>
 
@@ -41,11 +41,15 @@
       </div>
     </header>
 
-    <!-- Center Reticle & Grapple Range Indicator -->
+    <!-- Center Reticle, Hitmarkers & Grapple Range Indicator -->
     <div class="reticle-wrap" id="reticle">
       <div class="reticle-bracket tl"></div>
       <div class="reticle-bracket tr"></div>
       <div class="reticle-dot"></div>
+      <div class="hitmarker hm-tl"></div>
+      <div class="hitmarker hm-tr"></div>
+      <div class="hitmarker hm-bl"></div>
+      <div class="hitmarker hm-br"></div>
       <div class="reticle-bracket bl"></div>
       <div class="reticle-bracket br"></div>
       <div class="grapple-readout" id="hud-grapple-text"></div>
@@ -78,6 +82,41 @@
         <span>[RMB / E] GRAPPLE</span>
       </div>
     </footer>
+
+    <!-- Damage Vignette & Floating Damage Numbers -->
+    <div id="damage-vignette"></div>
+    <div id="damage-layer"></div>
+    <div id="redeploy-banner">SIGNAL INTERRUPTED // REDEPLOYING AT BASIN RELAY</div>
+
+    <!-- Bottom-Left Shield, Health & Overdrive Telemetry -->
+    <aside class="hud-vitals" id="hud-vitals">
+      <div class="vital-row">
+        <div class="vital-head">
+          <span class="label">SHIELD</span>
+          <span class="vital-val shield" id="hud-shield-val">100</span>
+        </div>
+        <div class="vital-track shield-track">
+          <div class="vital-fill shield-fill" id="hud-shield-bar"></div>
+        </div>
+      </div>
+
+      <div class="vital-row">
+        <div class="vital-head">
+          <span class="label">INTEGRITY</span>
+          <span class="vital-val" id="hud-health-val">100</span>
+        </div>
+        <div class="vital-track health-track">
+          <div class="vital-fill health-fill" id="hud-health-bar"></div>
+        </div>
+      </div>
+
+      <div class="overdrive-row" id="hud-overdrive-row">
+        <span class="overdrive-tag">OVERDRIVE BOOST</span>
+        <div class="overdrive-track">
+          <div class="overdrive-fill" id="hud-overdrive-bar"></div>
+        </div>
+      </div>
+    </aside>
 
     <!-- Bottom-Right Weapon & Ammo Telemetry -->
     <aside class="hud-weapon" id="hud-weapon-panel">
@@ -115,7 +154,7 @@
         SIGNAL DETECTED // BASIN RELAY 04
       </div>
       <h1>COLD SIGNAL</h1>
-      <p class="subtitle">PHASE 02 &mdash; FRONTIER GUNPLAY &amp; MOVEMENT SANDBOX</p>
+      <p class="subtitle">PHASE 03 &mdash; TACTICAL COMBAT &amp; FRONTIER SKIRMISHES</p>
 
       <div class="controls-grid">
         <div><kbd>W A S D</kbd> Move</div>
