@@ -80,7 +80,7 @@ html, body {
   border-left: 1px solid var(--panel-border);
   border-right: 3px solid var(--amber);
   text-align: right;
-  min-width: 145px;
+  min-width: 185px;
 }
 
 .telemetry-block .label {
@@ -128,7 +128,7 @@ html, body {
 }
 
 /* ===========================
-   CENTER RETICLE
+   CENTER RETICLE & HITMARKERS
    =========================== */
 .reticle-wrap {
   position: absolute;
@@ -167,7 +167,6 @@ html, body {
 .reticle-bracket.bl { bottom: 0; left: 0; border-bottom-width: 2px; border-left-width: 2px; }
 .reticle-bracket.br { bottom: 0; right: 0; border-bottom-width: 2px; border-right-width: 2px; }
 
-/* Grapple Ready State */
 .reticle-wrap.grapple-ready {
   width: 26px;
   height: 26px;
@@ -182,7 +181,6 @@ html, body {
   box-shadow: 0 0 8px var(--amber-glow);
 }
 
-/* Grapple Active State */
 .reticle-wrap.grapple-active {
   width: 22px;
   height: 22px;
@@ -197,7 +195,6 @@ html, body {
   transform: translate(-50%, -50%) scale(1.4);
 }
 
-/* Reticle Firing Bloom */
 .reticle-wrap.firing {
   width: 44px;
   height: 44px;
@@ -230,6 +227,46 @@ html, body {
   color: var(--ice);
 }
 
+.signal-count {
+  color: var(--amber);
+  font-weight: 700;
+}
+
+.signal-count.clear {
+  color: var(--ice);
+}
+
+.hitmarker {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 2px;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.06s ease, background-color 0.06s ease;
+}
+
+.hm-tl { transform: translate(-115%, -340%) rotate(45deg); }
+.hm-tr { transform: translate(15%, -340%) rotate(-45deg); }
+.hm-bl { transform: translate(-115%, 240%) rotate(-45deg); }
+.hm-br { transform: translate(15%, 240%) rotate(45deg); }
+
+.reticle-wrap.hit .hitmarker {
+  opacity: 0.95;
+  background: #ffffff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.8);
+}
+
+.reticle-wrap.hit-crit .hitmarker {
+  opacity: 1;
+  width: 11px;
+  height: 2.5px;
+  background: var(--amber);
+  box-shadow: 0 0 10px var(--amber);
+}
+
 /* ===========================
    BOTTOM FUEL & STATE HUD
    =========================== */
@@ -242,7 +279,7 @@ html, body {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  width: min(380px, 90vw);
+  width: min(440px, 90vw);
 }
 
 .state-badges {
@@ -274,7 +311,7 @@ html, body {
 }
 
 .fuel-module {
-  width: 100%;
+  width: min(380px, 100%);
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
   padding: 8px 12px;
@@ -332,7 +369,7 @@ html, body {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 12px;
+  gap: 8px 12px;
   font-size: 10px;
   letter-spacing: 0.1em;
   color: rgba(230, 242, 250, 0.55);
@@ -467,193 +504,6 @@ html, body {
 }
 
 /* ===========================
-   DEPLOY / PAUSE OVERLAY
-   =========================== */
-#overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: radial-gradient(circle at center, rgba(16, 26, 38, 0.55) 0%, rgba(9, 15, 22, 0.82) 100%);
-  backdrop-filter: blur(3px);
-  transition: opacity 0.25s ease;
-}
-
-#overlay.hidden {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.overlay-card {
-  width: min(500px, 92vw);
-  background: rgba(12, 20, 29, 0.86);
-  border: 1px solid var(--panel-border);
-  border-top: 3px solid var(--amber);
-  padding: 32px 34px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
-}
-
-.signal-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  letter-spacing: 0.18em;
-  color: var(--amber);
-  margin-bottom: 12px;
-}
-
-.pulse-dot {
-  width: 8px;
-  height: 8px;
-  background: var(--amber);
-  box-shadow: 0 0 10px var(--amber);
-  animation: pulse 1.8s infinite ease-in-out;
-}
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.35; transform: scale(0.75); }
-}
-
-.overlay-card h1 {
-  font-size: 36px;
-  letter-spacing: 0.18em;
-  font-weight: 700;
-  color: var(--text-main);
-  margin-bottom: 6px;
-}
-
-.overlay-card .subtitle {
-  font-size: 11px;
-  letter-spacing: 0.16em;
-  color: var(--ice);
-  margin-bottom: 24px;
-}
-
-.controls-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px 18px;
-  font-size: 12px;
-  color: var(--text-muted);
-  border-top: 1px solid rgba(139, 224, 255, 0.16);
-  border-bottom: 1px solid rgba(139, 224, 255, 0.16);
-  padding: 18px 0;
-  margin-bottom: 24px;
-}
-
-.controls-grid kbd {
-  display: inline-block;
-  padding: 2px 6px;
-  margin-right: 4px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-main);
-  background: rgba(139, 224, 255, 0.12);
-  border: 1px solid rgba(139, 224, 255, 0.32);
-}
-
-#deploy-btn {
-  width: 100%;
-  padding: 14px 20px;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.2em;
-  color: #0b121a;
-  background: var(--amber);
-  border: none;
-  cursor: pointer;
-  transition: background-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
-}
-
-#deploy-btn:hover {
-  background: #ffa03f;
-  box-shadow: 0 0 22px var(--amber-glow);
-}
-
-#deploy-btn:active {
-  transform: translateY(1px);
-}
-
-/* ===========================
-   SECTOR SIGNALS & HITMARKERS
-   =========================== */
-.signal-count {
-  color: var(--amber);
-  font-weight: 700;
-}
-
-.signal-count.clear {
-  color: var(--ice);
-}
-
-.hitmarker {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 8px;
-  height: 2px;
-  background: #ffffff;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.06s ease, background-color 0.06s ease;
-}
-
-.hm-tl { transform: translate(-115%, -340%) rotate(45deg); }
-.hm-tr { transform: translate(15%, -340%) rotate(-45deg); }
-.hm-bl { transform: translate(-115%, 240%) rotate(-45deg); }
-.hm-br { transform: translate(15%, 240%) rotate(45deg); }
-
-.reticle-wrap.hit .hitmarker {
-  opacity: 0.95;
-  background: #ffffff;
-  box-shadow: 0 0 6px rgba(255, 255, 255, 0.8);
-}
-
-.reticle-wrap.hit-crit .hitmarker {
-  opacity: 1;
-  width: 11px;
-  height: 2.5px;
-  background: var(--amber);
-  box-shadow: 0 0 10px var(--amber);
-}
-
-/* ===========================
-   FLOATING DAMAGE NUMBERS
-   =========================== */
-#damage-layer {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-  z-index: 12;
-}
-
-.dmg-num {
-  position: absolute;
-  top: 0;
-  left: 0;
-  font-family: var(--font-mono);
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: #f4f9ff;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9), 0 0 2px rgba(0, 0, 0, 0.95);
-  will-change: transform, opacity;
-  white-space: nowrap;
-}
-
-.dmg-num.crit {
-  font-size: 21px;
-  color: #ff9c2a;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 14px rgba(255, 140, 26, 0.85);
-}
-
-/* ===========================
    SHIELD, HEALTH & OVERDRIVE
    =========================== */
 .hud-vitals {
@@ -772,8 +622,36 @@ html, body {
 }
 
 /* ===========================
-   DAMAGE VIGNETTE & REDEPLOY
+   FLOATING DAMAGE & VIGNETTES
    =========================== */
+#damage-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 12;
+}
+
+.dmg-num {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #f4f9ff;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9), 0 0 2px rgba(0, 0, 0, 0.95);
+  will-change: transform, opacity;
+  white-space: nowrap;
+}
+
+.dmg-num.crit {
+  font-size: 21px;
+  color: #ff9c2a;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 14px rgba(255, 140, 26, 0.85);
+}
+
 #damage-vignette {
   position: fixed;
   inset: 0;
@@ -1149,4 +1027,129 @@ html, body {
   font-size: 11.5px;
   line-height: 1.55;
   color: #cfe0ed;
+}
+
+/* ===========================
+   AUDIO MUTE INDICATOR
+   =========================== */
+.audio-status {
+  color: var(--ice);
+  font-weight: 700;
+}
+
+.audio-status.muted {
+  color: var(--amber);
+}
+
+/* ===========================
+   DEPLOY / PAUSE OVERLAY
+   =========================== */
+#overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at center, rgba(16, 26, 38, 0.55) 0%, rgba(9, 15, 22, 0.82) 100%);
+  backdrop-filter: blur(3px);
+  transition: opacity 0.25s ease;
+}
+
+#overlay.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.overlay-card {
+  width: min(520px, 92vw);
+  background: rgba(12, 20, 29, 0.86);
+  border: 1px solid var(--panel-border);
+  border-top: 3px solid var(--amber);
+  padding: 32px 34px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.signal-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  color: var(--amber);
+  margin-bottom: 12px;
+}
+
+.pulse-dot {
+  width: 8px;
+  height: 8px;
+  background: var(--amber);
+  box-shadow: 0 0 10px var(--amber);
+  animation: pulse 1.8s infinite ease-in-out;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+
+.overlay-card h1 {
+  font-size: 36px;
+  letter-spacing: 0.18em;
+  font-weight: 700;
+  color: var(--text-main);
+  margin-bottom: 6px;
+}
+
+.overlay-card .subtitle {
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  color: var(--ice);
+  margin-bottom: 24px;
+}
+
+.controls-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 18px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border-top: 1px solid rgba(139, 224, 255, 0.16);
+  border-bottom: 1px solid rgba(139, 224, 255, 0.16);
+  padding: 18px 0;
+  margin-bottom: 24px;
+}
+
+.controls-grid kbd {
+  display: inline-block;
+  padding: 2px 6px;
+  margin-right: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-main);
+  background: rgba(139, 224, 255, 0.12);
+  border: 1px solid rgba(139, 224, 255, 0.32);
+}
+
+#deploy-btn {
+  width: 100%;
+  padding: 14px 20px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: #0b121a;
+  background: var(--amber);
+  border: none;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+}
+
+#deploy-btn:hover {
+  background: #ffa03f;
+  box-shadow: 0 0 22px var(--amber-glow);
+}
+
+#deploy-btn:active {
+  transform: translateY(1px);
 }
