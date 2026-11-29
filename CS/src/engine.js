@@ -160,7 +160,7 @@ function createSoftParticleTexture() {
 }
 
 /**
- * Core rendering engine: WebGLRenderer, Scene, Camera, Lighting, and Shadow Tracking.
+ * Core rendering engine: WebGLRenderer, Scene, Camera, Lighting, Atmosphere Shift & Shadow Tracking.
  */
 export class Engine {
   constructor(container) {
@@ -202,6 +202,18 @@ export class Engine {
     // Scratch vectors to avoid per-frame allocations
     this._sunDir = new THREE.Vector3(0.58, 0.62, 0.52).normalize();
     this._sunOffset = this._sunDir.clone().multiplyScalar(140);
+
+    // Atmospheric shift state (0 = arctic daylight, 1 = Monolith twilight storm)
+    this.atmosphereShift = 0;
+    this.atmosphereTarget = 0;
+    this._dayFogColor = new THREE.Color(0x8ea9be);
+    this._stormFogColor = new THREE.Color(0x1f3147);
+    this._dayHemiSky = new THREE.Color(0xaad2f2);
+    this._stormHemiSky = new THREE.Color(0x3b7aa6);
+    this._dayHemiGround = new THREE.Color(0x3b4d63);
+    this._stormHemiGround = new THREE.Color(0x17212e);
+    this._daySunColor = new THREE.Color(0xfff1dc);
+    this._stormSunColor = new THREE.Color(0x9bd4ff);
 
     this._setupLighting();
     window.addEventListener('resize', () => this.onResize());
@@ -255,6 +267,27 @@ export class Engine {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  setAtmosphereTarget(value) {
+    this.atmosphereTarget = Math.max(0, Math.min(1, value));
+  }
+
+  updateAtmosphere(dt) {
+    if (Math.abs(this.atmosphereShift - this.atmosphereTarget) < 0.0005) return;
+    this.atmosphereShift += (this.atmosphereTarget - this.atmosphereShift) * (1.0 - Math.exp(-0.9 * dt));
+    const s = this.atmosphereShift;
+
+    this.scene.fog.color.copy(this._dayFogColor).lerp(this._stormFogColor, s);
+    this.scene.background.copy(this.scene.fog.color);
+    this.scene.fog.density = 0.0036 + s * 0.0014;
+
+    this.hemiLight.color.copy(this._dayHemiSky).lerp(this._stormHemiSky, s);
+    this.hemiLight.groundColor.copy(this._dayHemiGround).lerp(this._stormHemiGround, s);
+    this.hemiLight.intensity = 0.92 - s * 0.14;
+
+    this.sunLight.color.copy(this._daySunColor).lerp(this._stormSunColor, s);
+    this.sunLight.intensity = 2.05 - s * 0.55;
   }
 
   render() {
