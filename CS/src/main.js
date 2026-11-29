@@ -5,16 +5,18 @@ import { EffectsManager } from './particles.js';
 import { CombatManager } from './enemies.js';
 import { WeaponSystem } from './weapons.js';
 import { POIManager } from './poi.js';
+import { AudioSystem } from './audio.js';
 
 // Bootstrap core systems
 const viewport = document.getElementById('viewport');
 const engine = new Engine(viewport);
+const audio = new AudioSystem();
 const world = new World(engine);
-const player = new Player(engine, world);
+const player = new Player(engine, world, audio);
 const fx = new EffectsManager(engine);
-const combat = new CombatManager(engine, world, player, fx);
-const poi = new POIManager(engine, world, player, combat, fx);
-const weapons = new WeaponSystem(engine, world, player, combat, fx);
+const combat = new CombatManager(engine, world, player, fx, audio);
+const poi = new POIManager(engine, world, player, combat, fx, audio);
+const weapons = new WeaponSystem(engine, world, player, combat, fx, audio);
 
 // Cache HUD & Overlay DOM references
 const ui = {
@@ -24,6 +26,7 @@ const ui = {
   coords: document.getElementById('hud-coords'),
   signals: document.getElementById('hud-signals'),
   alt: document.getElementById('hud-alt'),
+  audioStatus: document.getElementById('hud-audio-status'),
   heading: document.getElementById('hud-heading'),
   cardinal: document.getElementById('hud-cardinal'),
   reticle: document.getElementById('reticle'),
@@ -77,6 +80,16 @@ const ui = {
   bossFill: document.getElementById('boss-fill'),
 };
 
+// Reusable audio telemetry object (zero per-frame allocations)
+const audioState = {
+  altitude: 0,
+  speed: 0,
+  isSliding: false,
+  isGliding: false,
+  isGrappling: false,
+  atmosphereShift: 0,
+};
+
 // Cached HUD strings to avoid redundant DOM writes each frame
 const hudCache = {
   coords: '',
@@ -105,6 +118,12 @@ const hudCache = {
 function formatSignedCoord(n) {
   const sign = n < 0 ? '-' : '+';
   return sign + String(Math.abs(n)).padStart(3, '0');
+}
+
+function syncAudioBadge() {
+  if (!ui.audioStatus) return;
+  ui.audioStatus.textContent = audio.muted ? '[M] AUDIO MUTED' : '[M] AUDIO ON';
+  ui.audioStatus.classList.toggle('muted', audio.muted);
 }
 
 function updateHUD(pState, wState, cState, poiState) {
@@ -247,7 +266,7 @@ function updateHUD(pState, wState, cState, poiState) {
     ui.weaponStatus.textContent = statusStr;
   }
 
-  // Phase 4: Frontier Objective & Scanner Status
+  // Objective & Scanner Status
   let objStr = 'BRIDGE 3 VALLEY RELAYS TO POWER THE MONOLITH';
   if (poiState.sectorComplete) {
     objStr = 'MONOLITH SIGNAL RESTORED // FREE EXPLORATION';
@@ -291,7 +310,7 @@ function updateHUD(pState, wState, cState, poiState) {
     ui.decryptFill.style.width = `${poiState.decryptPct.toFixed(1)}%`;
   }
 
-  // Non-intrusive Field Log Overlay (player stays mobile while reading)
+  // Non-intrusive Field Log Overlay
   const log = poiState.activeLog;
   ui.fieldLog.classList.toggle('visible', !!log);
   if (log && log.id !== hudCache.activeLogId) {
@@ -304,7 +323,7 @@ function updateHUD(pState, wState, cState, poiState) {
     hudCache.activeLogId = '';
   }
 
-  // Relay / Event Radio Toast
+  // Radio Toast
   ui.toast.classList.toggle('visible', poiState.toastVisible);
   if (poiState.toastVisible && poiState.toastHeader !== hudCache.toastHeader) {
     hudCache.toastHeader = poiState.toastHeader;
@@ -320,10 +339,24 @@ function updateHUD(pState, wState, cState, poiState) {
   }
 }
 
-// Pointer lock triggers
-ui.deployBtn.addEventListener('click', () => player.requestPointerLock());
+// Unlock AudioContext cleanly on first pointer-lock user gesture
+function deployAndUnlockAudio() {
+  audio.unlock();
+  syncAudioBadge();
+  player.requestPointerLock();
+}
+
+ui.deployBtn.addEventListener('click', deployAndUnlockAudio);
 ui.overlay.addEventListener('click', (e) => {
-  if (e.target === ui.overlay) player.requestPointerLock();
+  if (e.target === ui.overlay) deployAndUnlockAudio();
+});
+
+// Global Mute Toggle (M)
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM' && !e.repeat) {
+    audio.toggleMute();
+    syncAudioBadge();
+  }
 });
 
 document.addEventListener('pointerlockchange', () => {
@@ -349,7 +382,15 @@ function animate(now) {
   world.update(dt, player.position, engine.atmosphereShift);
   engine.updateSunTracking(player.position);
 
-  // Ensure camera world matrix is current before projecting scanner markers & damage numbers
+  // Update procedural wind, drone, and continuous movement foley
+  audioState.altitude = player.position.y;
+  audioState.speed = Math.hypot(player.velocity.x, player.velocity.z);
+  audioState.isSliding = player.isSliding;
+  audioState.isGliding = player.isGliding;
+  audioState.isGrappling = player.isGrappling;
+  audioState.atmosphereShift = engine.atmosphereShift;
+  audio.update(dt, audioState);
+
   engine.camera.updateMatrixWorld();
   poi.update(dt);
   fx.update(dt);
@@ -358,4 +399,5 @@ function animate(now) {
   engine.render();
 }
 
+syncAudioBadge();
 requestAnimationFrame(animate);
