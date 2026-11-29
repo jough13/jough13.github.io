@@ -4,9 +4,47 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
+const OUTLINE_VERT = /* glsl */ `
+  attribute vec3 aSmoothNormal;
+  uniform float uThickness;
+  uniform float uDistScale;
+  varying float vFogDepth;
+
+  void main() {
+    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+    vec3 worldNormal = normalize(mat3(modelMatrix) * aSmoothNormal);
+    vec4 mvOrigin = viewMatrix * worldPos;
+    float camDist = max(0.0, -mvOrigin.z);
+
+    // Distance-aware world extrusion keeps silhouettes readable across the basin
+    float thickness = uThickness * (1.0 + camDist * uDistScale);
+    worldPos.xyz += worldNormal * thickness;
+
+    vec4 mvPosition = viewMatrix * worldPos;
+    vFogDepth = -mvPosition.z;
+    gl_Position = projectionMatrix * mvPosition;
+  }
+`;
+
+const OUTLINE_FRAG = /* glsl */ `
+  uniform vec3 uColor;
+  uniform vec3 uFogColor;
+  uniform float uFogDensity;
+  uniform float uUseFog;
+  varying float vFogDepth;
+
+  void main() {
+    vec3 col = uColor;
+    if (uUseFog > 0.5) {
+      float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
+      col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+    }
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
 /**
  * Generates a crisp 3-step nearest-filter gradient texture for MeshToonMaterial.
- * Uses RGBAFormat for universal WebGL2 alignment safety.
  */
 export function createToonGradientMap() {
   const data = new Uint8Array([
@@ -24,7 +62,7 @@ export function createToonGradientMap() {
 }
 
 /**
- * Generates procedural offscreen <canvas> textures so the game uses zero external assets.
+ * Generates procedural offscreen <canvas> textures (zero external assets).
  */
 export function createProceduralTextures() {
   return {
@@ -157,8 +195,9 @@ function createSoftParticleTexture() {
 /**
  * Core rendering engine:
  * - World Scene + FogExp2 + Shadow-tracking Sun
- * - Separate Viewmodel Scene & Camera (FOV 60, near 0.02, far 10, zero fog) rendered after depth clear
- * - HDR HalfFloat EffectComposer with calibrated Selective UnrealBloomPass & OutputPass
+ * - Separate Viewmodel Scene & Camera (FOV 60, near 0.02, far 10, zero fog)
+ * - HDR HalfFloat EffectComposer with Selective UnrealBloomPass & OutputPass
+ * - Borderlands-style Smooth-Normal Inverted-Hull Cel Outline & Ink Crease System
  */
 export class Engine {
   constructor(container) {
@@ -169,7 +208,6 @@ export class Engine {
     const height = window.innerHeight;
     const dpr = Math.min(window.devicePixelRatio, 2);
 
-    // WebGL Renderer
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
@@ -179,7 +217,6 @@ export class Engine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    // Calibrated so crisp daylight snow stays below 0.88 HDR bloom threshold while reading bright post-tonemap
     this.renderer.toneMappingExposure = 1.14;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.autoClear = false;
@@ -194,7 +231,7 @@ export class Engine {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
-    // 2. Dedicated Viewmodel Scene & Camera (no fog, tight near/far, zero world clipping)
+    // 2. Dedicated Viewmodel Scene & Camera
     this.viewmodelScene = new THREE.Scene();
     this.viewmodelCamera = new THREE.PerspectiveCamera(60, width / height, 0.02, 10);
     this.viewmodelCamera.rotation.order = 'YXZ';
@@ -203,6 +240,24 @@ export class Engine {
     // Shared stylized assets
     this.toonGradient = createToonGradientMap();
     this.textures = createProceduralTextures();
+
+    // Cel-outline caches (shared GPU buffers + auto-synced fog uniforms)
+    this._outlineGeoCache = new WeakMap();
+    this._edgeGeoCache = new WeakMap();
+    this._outlineMatCache = new Map();
+    this._fogOutlineMats = [];
+    this._worldEdgeMat = new THREE.LineBasicMaterial({
+      color: 0x0f1722,
+      transparent: true,
+      opacity: 0.48,
+      fog: true,
+    });
+    this._vmEdgeMat = new THREE.LineBasicMaterial({
+      color: 0x0b1119,
+      transparent: true,
+      opacity: 0.58,
+      fog: false,
+    });
 
     // Scratch vectors (zero per-frame allocations)
     this._sunDir = new THREE.Vector3(0.58, 0.62, 0.52).normalize();
@@ -227,7 +282,6 @@ export class Engine {
   }
 
   _setupLighting() {
-    // World lighting (calibrated below 0.88 linear on sunlit snow so only true emissives bloom)
     this.hemiLight = new THREE.HemisphereLight(0xaad2f2, 0x3b4d63, 0.76);
     this.scene.add(this.hemiLight);
 
@@ -250,7 +304,6 @@ export class Engine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Matching stylized lighting inside viewmodelScene (responds to player look direction & storm shift)
     this.viewmodelHemiLight = new THREE.HemisphereLight(0xaad2f2, 0x3b4d63, 0.82);
     this.viewmodelScene.add(this.viewmodelHemiLight);
 
@@ -260,7 +313,6 @@ export class Engine {
   }
 
   _setupPostProcessing(width, height, dpr) {
-    // Explicit HDR HalfFloat MSAA render target preserves emissive values > 1.0 cleanly
     const renderTarget = new THREE.WebGLRenderTarget(width * dpr, height * dpr, {
       type: THREE.HalfFloatType,
       samples: 4,
@@ -270,44 +322,182 @@ export class Engine {
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(width, height);
 
-    // Pass 1: Main frontier world scene
     this.worldPass = new RenderPass(this.scene, this.camera);
     this.worldPass.clear = true;
     this.composer.addPass(this.worldPass);
 
-    // Pass 2: Clear depth buffer ONLY, then draw first-person arms & weapons on top (zero clipping)
     this.viewmodelPass = new RenderPass(this.viewmodelScene, this.viewmodelCamera);
     this.viewmodelPass.clear = false;
     this.viewmodelPass.clearDepth = true;
     this.composer.addPass(this.viewmodelPass);
 
-    // Pass 3: Selective HDR Bloom (high threshold keeps snow crisp; amber cores, cyan seams & sights glow)
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
-      0.45, // Subtle stylized bloom strength
-      0.36, // Tight halo radius
-      0.88  // High threshold for selective emissive bloom
+      0.45,
+      0.36,
+      0.88
     );
     this.composer.addPass(this.bloomPass);
 
-    // Pass 4: ACES Filmic tone mapping + sRGB output conversion
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
   }
 
+  // =========================================================================
+  // BORDERLANDS-STYLE CEL OUTLINE & INK CREASE SYSTEM
+  // =========================================================================
+
   /**
-   * Aligns viewmodelCamera rotation with the world camera while staying at origin
-   * so directional sunlight illuminates arms/weapons realistically as the player turns.
+   * Computes averaged smooth normals per shared spatial vertex so inverted-hull extrusion
+   * NEVER splits hard box/cylinder corners. Cached per source BufferGeometry.
    */
+  _getSmoothOutlineGeometry(sourceGeo) {
+    let cached = this._outlineGeoCache.get(sourceGeo);
+    if (cached) return cached;
+
+    const geo = sourceGeo.clone();
+    const pos = geo.attributes.position;
+    let norm = geo.attributes.normal;
+    if (!norm) {
+      geo.computeVertexNormals();
+      norm = geo.attributes.normal;
+    }
+
+    const sums = new Map();
+    const count = pos.count;
+    const keys = new Array(count);
+
+    for (let i = 0; i < count; i++) {
+      const kx = Math.round(pos.getX(i) * 1000);
+      const ky = Math.round(pos.getY(i) * 1000);
+      const kz = Math.round(pos.getZ(i) * 1000);
+      const key = `${kx},${ky},${kz}`;
+      keys[i] = key;
+
+      let acc = sums.get(key);
+      if (!acc) {
+        acc = [0, 0, 0];
+        sums.set(key, acc);
+      }
+      acc[0] += norm.getX(i);
+      acc[1] += norm.getY(i);
+      acc[2] += norm.getZ(i);
+    }
+
+    const smooth = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const acc = sums.get(keys[i]);
+      const len = Math.hypot(acc[0], acc[1], acc[2]) || 1.0;
+      smooth[i * 3] = acc[0] / len;
+      smooth[i * 3 + 1] = acc[1] / len;
+      smooth[i * 3 + 2] = acc[2] / len;
+    }
+
+    geo.setAttribute('aSmoothNormal', new THREE.BufferAttribute(smooth, 3));
+    this._outlineGeoCache.set(sourceGeo, geo);
+    return geo;
+  }
+
+  _getEdgeGeometry(sourceGeo, thresholdAngle = 24) {
+    let cached = this._edgeGeoCache.get(sourceGeo);
+    if (cached) return cached;
+
+    cached = new THREE.EdgesGeometry(sourceGeo, thresholdAngle);
+    this._edgeGeoCache.set(sourceGeo, cached);
+    return cached;
+  }
+
+  _getOutlineMaterial(thickness, useFog, distScale, colorHex = 0x0c131d) {
+    const key = `${thickness.toFixed(4)}_${useFog ? 1 : 0}_${distScale.toFixed(4)}_${colorHex}`;
+    let mat = this._outlineMatCache.get(key);
+    if (mat) return mat;
+
+    mat = new THREE.ShaderMaterial({
+      vertexShader: OUTLINE_VERT,
+      fragmentShader: OUTLINE_FRAG,
+      side: THREE.BackSide,
+      uniforms: {
+        uThickness: { value: thickness },
+        uDistScale: { value: distScale },
+        uColor: { value: new THREE.Color(colorHex) },
+        uFogColor: { value: this.scene.fog.color.clone() },
+        uFogDensity: { value: this.scene.fog.density },
+        uUseFog: { value: useFog ? 1.0 : 0.0 },
+      },
+    });
+
+    this._outlineMatCache.set(key, mat);
+    if (useFog) this._fogOutlineMats.push(mat);
+    return mat;
+  }
+
+  /**
+   * Applies Borderlands-style silhouette outlines (+ optional hard-edge ink creases) to a mesh or group.
+   * Automatically skips emissive cores, sights, transparent effects, and weak points (unless included).
+   * Attached as child meshes so non-recursive weapon/grapple raycasts remain untouched.
+   */
+  applyCelOutline(root, options = {}) {
+    const {
+      thickness = 0.04,
+      useFog = true,
+      distScale = useFog ? 0.016 : 0.0,
+      color = 0x0c131d,
+      edgeLines = true,
+      edgeThreshold = 26,
+      includeWeakPoints = false,
+      hull = true,
+    } = options;
+
+    const targets = [];
+    root.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry || !obj.material) return;
+      if (obj.userData.isOutline || obj.userData.noOutline) return;
+      if (obj.userData.isWeakPoint && !includeWeakPoints) return;
+
+      const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+      if (!mat || mat.transparent) return;
+      if (mat.emissiveIntensity && mat.emissiveIntensity > 0.5) return;
+
+      targets.push(obj);
+    });
+
+    const outlineMat = hull ? this._getOutlineMaterial(thickness, useFog, distScale, color) : null;
+    const lineMat = edgeLines ? (useFog ? this._worldEdgeMat : this._vmEdgeMat) : null;
+
+    for (let i = 0; i < targets.length; i++) {
+      const mesh = targets[i];
+
+      if (hull && outlineMat) {
+        const outGeo = this._getSmoothOutlineGeometry(mesh.geometry);
+        const outMesh = new THREE.Mesh(outGeo, outlineMat);
+        outMesh.userData.isOutline = true;
+        outMesh.castShadow = false;
+        outMesh.receiveShadow = false;
+        mesh.add(outMesh);
+      }
+
+      if (edgeLines && lineMat) {
+        const edgeGeo = this._getEdgeGeometry(mesh.geometry, edgeThreshold);
+        const lines = new THREE.LineSegments(edgeGeo, lineMat);
+        lines.userData.isOutline = true;
+        lines.scale.setScalar(1.002);
+        mesh.add(lines);
+      }
+    }
+  }
+
+  setViewmodelFov(fov) {
+    if (Math.abs(this.viewmodelCamera.fov - fov) > 0.04) {
+      this.viewmodelCamera.fov = fov;
+      this.viewmodelCamera.updateProjectionMatrix();
+    }
+  }
+
   syncViewmodelCamera() {
     this.viewmodelCamera.quaternion.copy(this.camera.quaternion);
     this.viewmodelCamera.updateMatrixWorld(true);
   }
 
-  /**
-   * Maps a point in viewmodelScene space (FOV 60) onto the exact matching screen pixel
-   * in world camera space (FOV 76..88) with zero allocations. Used for tracers, bolts, and grapple tether.
-   */
   viewmodelToWorld(vmWorldPos, outWorldPos) {
     const dist = Math.max(0.25, vmWorldPos.length());
     this._projScratch.copy(vmWorldPos).project(this.viewmodelCamera);
@@ -366,13 +556,19 @@ export class Engine {
     this.sunLight.color.copy(this._daySunColor).lerp(this._stormSunColor, s);
     this.sunLight.intensity = 1.72 - s * 0.48;
 
-    // Mirror atmospheric lighting onto first-person armored rig
     this.viewmodelHemiLight.color.copy(this.hemiLight.color);
     this.viewmodelHemiLight.groundColor.copy(this.hemiLight.groundColor);
     this.viewmodelHemiLight.intensity = 0.82 - s * 0.14;
 
     this.viewmodelSunLight.color.copy(this.sunLight.color);
     this.viewmodelSunLight.intensity = 1.65 - s * 0.45;
+
+    // Keep distant cel outlines synced with atmospheric storm fog
+    for (let i = 0; i < this._fogOutlineMats.length; i++) {
+      const u = this._fogOutlineMats[i].uniforms;
+      u.uFogColor.value.copy(this.scene.fog.color);
+      u.uFogDensity.value = this.scene.fog.density;
+    }
   }
 
   render() {
