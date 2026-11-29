@@ -56,10 +56,11 @@ const CFG = {
 };
 
 export class Player {
-  constructor(engine, world) {
+  constructor(engine, world, audio = null) {
     this.engine = engine;
     this.camera = engine.camera;
     this.world = world;
+    this.audio = audio;
 
     // Spatial state (feet position)
     const startX = 0;
@@ -223,7 +224,7 @@ export class Player {
         if (!this.spaceHeld) {
           this.spaceHeld = true;
           if (this.isGrappling) {
-            this._releaseGrapple(true); // Vault-cancel grapple!
+            this._releaseGrapple(true); // Vault-cancel grapple
           } else {
             this.jumpBufferTimer = CFG.jumpBufferTime;
           }
@@ -308,6 +309,7 @@ export class Player {
     this.addScreenShake(0.18);
     this.applyRecoil(0.015, (Math.random() - 0.5) * 0.02);
 
+    const prevShield = this.shield;
     if (this.shield > 0) {
       const absorbed = Math.min(this.shield, amount);
       this.shield -= absorbed;
@@ -316,6 +318,7 @@ export class Player {
     } else {
       this.health = Math.max(0, this.health - amount);
     }
+    this.audio?.playPlayerHit(prevShield > 0 && this.shield <= 0);
 
     if (this.health <= 0) {
       this.isRespawning = true;
@@ -332,6 +335,7 @@ export class Player {
     this.timeSinceDamage = 99;
     this.shield = Math.min(this.maxShield, this.shield + 25);
     this.overdriveTimer = this.overdriveDuration;
+    this.audio?.playOrbPickup();
   }
 
   _tryStartSlide() {
@@ -342,6 +346,7 @@ export class Player {
 
     if (wantsSprint || horizSpeed > CFG.walkSpeed * 0.85) {
       this.isSliding = true;
+      this.audio?.playSlideStart();
 
       if (horizSpeed > 0.5) {
         const boost = Math.max(horizSpeed + 3.2, CFG.slideInitialBoost);
@@ -377,6 +382,7 @@ export class Player {
       this.tetherLine.visible = true;
       this.anchorMarker.position.copy(this.grappleAnchor);
       this.anchorMarker.visible = true;
+      this.audio?.playGrappleFire();
     }
   }
 
@@ -387,6 +393,7 @@ export class Player {
       : CFG.grappleCooldown;
     this.tetherLine.visible = false;
     this.anchorMarker.visible = false;
+    this.audio?.playGrappleRelease(withVaultBoost);
 
     if (withVaultBoost) {
       this.velocity.y = Math.max(this.velocity.y + 4.5, CFG.grappleVaultBoost);
@@ -489,9 +496,10 @@ export class Player {
     this.position.addScaledVector(this.velocity, dt);
     this._resolveCollisions();
 
-    // Subtle landing feedback
+    // Subtle landing feedback + snow thud audio
     if (!wasGrounded && this.grounded && prevVelY < -6.5) {
       this.landDip = Math.min(0.28, -prevVelY * 0.015);
+      this.audio?.playLand(Math.min(1, -prevVelY / 18));
     }
 
     // 5. Recharge Jet Fuel when not actively gliding
@@ -621,6 +629,7 @@ export class Player {
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       this.airTime = 0;
+      this.audio?.playJump();
 
       if (this.isSliding) {
         this.isSliding = false;
@@ -722,12 +731,17 @@ export class Player {
       this.landDip = 0;
     }
 
-    // Subtle grounded head-bob
+    // Subtle grounded head-bob + stride-synced snow footsteps
     let bobOffset = 0;
     if (this.grounded && !this.isSliding) {
       const speed = Math.hypot(this.velocity.x, this.velocity.z);
       if (speed > 0.6) {
+        const prevStep = Math.floor((this.bobPhase + Math.PI * 0.5) / (Math.PI * 2));
         this.bobPhase += dt * (this.isSprinting ? 11.8 : 8.4);
+        const nextStep = Math.floor((this.bobPhase + Math.PI * 0.5) / (Math.PI * 2));
+        if (nextStep !== prevStep) {
+          this.audio?.playFootstep(this.isSprinting);
+        }
         bobOffset = Math.sin(this.bobPhase) * (this.isSprinting ? 0.065 : 0.038);
       }
     }
