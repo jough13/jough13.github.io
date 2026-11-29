@@ -3,6 +3,7 @@ import { World } from './world.js';
 import { Player } from './player.js';
 import { EffectsManager } from './particles.js';
 import { CombatManager } from './enemies.js';
+import { ViewmodelRig } from './viewmodel.js';
 import { WeaponSystem } from './weapons.js';
 import { POIManager } from './poi.js';
 import { AudioSystem } from './audio.js';
@@ -15,8 +16,10 @@ const world = new World(engine);
 const player = new Player(engine, world, audio);
 const fx = new EffectsManager(engine);
 const combat = new CombatManager(engine, world, player, fx, audio);
-const poi = new POIManager(engine, world, player, combat, fx, audio);
-const weapons = new WeaponSystem(engine, world, player, combat, fx, audio);
+const viewmodel = new ViewmodelRig(engine, player);
+player.setViewmodel(viewmodel);
+const poi = new POIManager(engine, world, player, combat, fx, audio, viewmodel);
+const weapons = new WeaponSystem(engine, world, player, combat, fx, audio, viewmodel);
 
 // Cache HUD & Overlay DOM references
 const ui = {
@@ -58,7 +61,7 @@ const ui = {
   ammoMax: document.getElementById('hud-ammo-max'),
   weaponBar: document.getElementById('hud-weapon-bar'),
   weaponStatus: document.getElementById('hud-weapon-status'),
-  // Phase 4: Objective, Scanner, Interact, Field Log & Boss Bar
+  // Objective, Scanner, Interact, Field Log & Boss Bar
   objText: document.getElementById('hud-objective-text'),
   objRelays: document.getElementById('hud-relays'),
   objLogs: document.getElementById('hud-logs'),
@@ -375,14 +378,23 @@ function animate(now) {
   const dt = Math.min((now - lastTime) / 1000, MAX_DT);
   lastTime = now;
 
+  // 1. Player locomotion & world camera update
   player.update(dt);
+  engine.camera.updateMatrixWorld(true);
+  engine.syncViewmodelCamera();
+
+  // 2. Weapons & First-Person Armored Rig (tether anchors cleanly after left-wrist pose updates)
   weapons.update(dt);
+  viewmodel.update(dt, weapons);
+  player.updateTetherVisual();
+
+  // 3. World, Combat & Atmospheric Lighting
   combat.update(dt);
   engine.updateAtmosphere(dt);
   world.update(dt, player.position, engine.atmosphereShift);
   engine.updateSunTracking(player.position);
 
-  // Update procedural wind, drone, and continuous movement foley
+  // 4. Procedural Wind, Drone & Movement Foley
   audioState.altitude = player.position.y;
   audioState.speed = Math.hypot(player.velocity.x, player.velocity.z);
   audioState.isSliding = player.isSliding;
@@ -391,7 +403,7 @@ function animate(now) {
   audioState.atmosphereShift = engine.atmosphereShift;
   audio.update(dt, audioState);
 
-  engine.camera.updateMatrixWorld();
+  // 5. POIs, Projected Markers, VFX & Dual-Pass Bloom Render
   poi.update(dt);
   fx.update(dt);
 
