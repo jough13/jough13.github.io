@@ -40,7 +40,7 @@ const ui = {
   badgeSlide: document.getElementById('badge-slide'),
   badgeGlide: document.getElementById('badge-glide'),
   badgeGrapple: document.getElementById('badge-grapple'),
-  // Vitals & Overdrive HUD
+  // Vitals, Overdrive & Vignettes
   vitalsPanel: document.getElementById('hud-vitals'),
   shieldBar: document.getElementById('hud-shield-bar'),
   shieldVal: document.getElementById('hud-shield-val'),
@@ -50,6 +50,7 @@ const ui = {
   overdriveBar: document.getElementById('hud-overdrive-bar'),
   damageVignette: document.getElementById('damage-vignette'),
   scannerVignette: document.getElementById('scanner-vignette'),
+  adsVignette: document.getElementById('ads-vignette'),
   redeployBanner: document.getElementById('redeploy-banner'),
   // Weapon HUD
   weaponPanel: document.getElementById('hud-weapon-panel'),
@@ -162,12 +163,17 @@ function updateHUD(pState, wState, cState, poiState) {
     ui.cardinal.textContent = pState.cardinal;
   }
 
-  // Reticle: grapple state, firing bloom, and hitmarkers
+  // Reticle: grapple state, firing bloom, hitmarkers, and iron-sight ADS fade
   ui.reticle.classList.toggle('grapple-ready', pState.grappleReady && !pState.isGrappling);
   ui.reticle.classList.toggle('grapple-active', pState.isGrappling);
   ui.reticle.classList.toggle('firing', wState.firingPulse);
   ui.reticle.classList.toggle('hit', wState.hitmarkerActive && !wState.hitmarkerCrit);
   ui.reticle.classList.toggle('hit-crit', wState.hitmarkerActive && wState.hitmarkerCrit);
+  ui.reticle.classList.toggle('ads-active', wState.adsBlend > 0.35);
+
+  if (ui.adsVignette) {
+    ui.adsVignette.style.opacity = (wState.adsBlend * 0.72).toFixed(2);
+  }
 
   let gText = '';
   if (pState.isGrappling) {
@@ -383,7 +389,7 @@ function animate(now) {
   engine.camera.updateMatrixWorld(true);
   engine.syncViewmodelCamera();
 
-  // 2. Weapons & First-Person Armored Rig (tether anchors cleanly after left-wrist pose updates)
+  // 2. Weapons, ADS & First-Person Armored Rig (tether anchors cleanly after left-wrist pose updates)
   weapons.update(dt);
   viewmodel.update(dt, weapons);
   player.updateTetherVisual();
