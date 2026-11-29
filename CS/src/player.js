@@ -103,6 +103,14 @@ export class Player {
     this.bobPhase = 0;
     this.landDip = 0;
 
+    // Weapon sway & camera recoil recovery state
+    this.lookDeltaX = 0;
+    this.lookDeltaY = 0;
+    this.recoilPitch = 0;
+    this.recoilYaw = 0;
+    this.recoilVelPitch = 0;
+    this.recoilVelYaw = 0;
+
     // Input state
     this.keys = Object.create(null);
     this.locked = false;
@@ -177,6 +185,8 @@ export class Player {
 
     window.addEventListener('mousemove', (e) => {
       if (!this.locked) return;
+      this.lookDeltaX += e.movementX;
+      this.lookDeltaY += e.movementY;
       this.yaw -= e.movementX * this.mouseSensitivity;
       this.pitch -= e.movementY * this.mouseSensitivity;
       const maxPitch = 85 * DEG_TO_RAD;
@@ -248,6 +258,18 @@ export class Player {
     } catch {
       // Ignore rapid re-lock SecurityErrors right after ESC
     }
+  }
+
+  applyRecoil(pitchKick, yawKick) {
+    this.recoilVelPitch += pitchKick * 18.0;
+    this.recoilVelYaw += yawKick * 18.0;
+  }
+
+  consumeLookDeltas(out) {
+    out.x = this.lookDeltaX;
+    out.y = this.lookDeltaY;
+    this.lookDeltaX = 0;
+    this.lookDeltaY = 0;
   }
 
   _tryStartSlide() {
@@ -645,7 +667,23 @@ export class Player {
       this.position.y + this.currentEyeHeight - this.landDip + bobOffset,
       this.position.z
     );
-    this.camera.rotation.set(this.pitch, this.yaw, this.currentRoll, 'YXZ');
+    // Spring-damped camera recoil kick + smooth recovery to baseline aim
+    if (dt > 0) {
+      const k = 95.0; // Spring stiffness
+      const d = 16.5; // Damping
+      this.recoilVelPitch += (-k * this.recoilPitch - d * this.recoilVelPitch) * dt;
+      this.recoilVelYaw += (-k * this.recoilYaw - d * this.recoilVelYaw) * dt;
+      this.recoilPitch += this.recoilVelPitch * dt;
+      this.recoilYaw += this.recoilVelYaw * dt;
+    }
+
+    const finalPitch = Math.max(-85 * DEG_TO_RAD, Math.min(85 * DEG_TO_RAD, this.pitch + this.recoilPitch));
+    this.camera.position.set(
+      this.position.x,
+      this.position.y + this.currentEyeHeight - this.landDip + bobOffset,
+      this.position.z
+    );
+    this.camera.rotation.set(finalPitch, this.yaw + this.recoilYaw, this.currentRoll, 'YXZ');
   }
 
   _updateTetherMesh() {
