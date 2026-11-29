@@ -111,6 +111,20 @@ export class Player {
     this.recoilVelPitch = 0;
     this.recoilVelYaw = 0;
 
+    // Zero-survival Shield / Health & Overdrive Momentum state
+    this.maxShield = 100;
+    this.shield = 100;
+    this.maxHealth = 100;
+    this.health = 100;
+    this.timeSinceDamage = 99;
+    this.shieldRegenActive = false;
+    this.overdriveTimer = 0;
+    this.overdriveDuration = 6.0;
+    this.damageFlash = 0;
+    this.screenShake = 0;
+    this.isRespawning = false;
+    this.respawnTimer = 0;
+
     // Input state
     this.keys = Object.create(null);
     this.locked = false;
@@ -142,6 +156,12 @@ export class Player {
       isGrappling: false,
       grappleReady: false,
       grappleDist: 0,
+      shieldPct: 100,
+      healthPct: 100,
+      shieldRegen: false,
+      overdrivePct: 0,
+      damageFlash: 0,
+      isRespawning: false,
     };
 
     this._createGrappleVisuals();
@@ -272,6 +292,48 @@ export class Player {
     this.lookDeltaY = 0;
   }
 
+  getCenterPosition(outVec) {
+    return outVec.set(this.position.x, this.position.y + 1.15, this.position.z);
+  }
+
+  addScreenShake(intensity) {
+    this.screenShake = Math.min(0.55, this.screenShake + intensity);
+  }
+
+  takeDamage(amount) {
+    if (this.isRespawning) return;
+
+    this.timeSinceDamage = 0;
+    this.damageFlash = Math.min(1.0, this.damageFlash + 0.65);
+    this.addScreenShake(0.18);
+    this.applyRecoil(0.015, (Math.random() - 0.5) * 0.02);
+
+    if (this.shield > 0) {
+      const absorbed = Math.min(this.shield, amount);
+      this.shield -= absorbed;
+      const overflow = amount - absorbed;
+      if (overflow > 0) this.health = Math.max(0, this.health - overflow);
+    } else {
+      this.health = Math.max(0, this.health - amount);
+    }
+
+    if (this.health <= 0) {
+      this.isRespawning = true;
+      this.respawnTimer = 2.0;
+      if (this.isGrappling) this._releaseGrapple(false);
+    }
+  }
+
+  /**
+   * Optional Overdrive Orb pickup: kick-starts shield regen immediately and briefly
+   * boosts jet-glide efficiency and grapple cooldowns.
+   */
+  collectOverdriveOrb() {
+    this.timeSinceDamage = 99;
+    this.shield = Math.min(this.maxShield, this.shield + 25);
+    this.overdriveTimer = this.overdriveDuration;
+  }
+
   _tryStartSlide() {
     if (!this.grounded || this.isSliding || this.slideCooldown > 0) return;
 
@@ -281,7 +343,6 @@ export class Player {
     if (wantsSprint || horizSpeed > CFG.walkSpeed * 0.85) {
       this.isSliding = true;
 
-      // Boost along current horizontal velocity (or look forward if starting from rest)
       if (horizSpeed > 0.5) {
         const boost = Math.max(horizSpeed + 3.2, CFG.slideInitialBoost);
         const scale = boost / horizSpeed;
@@ -295,13 +356,13 @@ export class Player {
   }
 
   _toggleGrapple() {
+    if (this.isRespawning) return;
     if (this.isGrappling) {
       this._releaseGrapple(false);
       return;
     }
     if (this.grappleCooldown > 0) return;
 
-    // Use live grapple lock target
     this.camera.getWorldDirection(this._camDir);
     if (this.world.raycastSurface(this.camera.position, this._camDir, CFG.grappleRange, this._rayHit)) {
       this.isGrappling = true;
@@ -311,7 +372,6 @@ export class Player {
       this.grappleTimer = 0;
       this.grappleAnchor.copy(this._rayHit.point);
 
-      // Small immediate upward lift so ground friction never snags launch
       if (this.velocity.y < 3.5) this.velocity.y = 3.5;
 
       this.tetherLine.visible = true;
@@ -322,7 +382,9 @@ export class Player {
 
   _releaseGrapple(withVaultBoost) {
     this.isGrappling = false;
-    this.grappleCooldown = CFG.grappleCooldown;
+    this.grappleCooldown = this.overdriveTimer > 0
+      ? CFG.grappleCooldown * 0.45
+      : CFG.grappleCooldown;
     this.tetherLine.visible = false;
     this.anchorMarker.visible = false;
 
@@ -333,6 +395,43 @@ export class Player {
   }
 
   update(dt) {
+    // Decay hit vignette, camera shake & overdrive timer
+    if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - dt * 2.4);
+    if (this.screenShake > 0) this.screenShake = Math.max(0, this.screenShake - dt * 1.9);
+    if (this.overdriveTimer > 0) this.overdriveTimer = Math.max(0, this.overdriveTimer - dt);
+
+    // Smooth respawn if defeated
+    if (this.isRespawning) {
+      this.respawnTimer -= dt;
+      if (this.respawnTimer <= 0) {
+        this.isRespawning = false;
+        this.shield = this.maxShield;
+        this.health = this.maxHealth;
+        this.jetFuel = CFG.jetMaxFuel;
+        this.velocity.set(0, 0, 0);
+        this.position.set(0, getTerrainHeight(0, 48), 48);
+        this.yaw = 0;
+        this.pitch = 0.04;
+      }
+      this._syncCamera(dt, 0);
+      this._updateHudSnapshot();
+      return;
+    }
+
+    // Auto-regenerating Shield & Health after 4.0s out of damage
+    this.timeSinceDamage += dt;
+    if (this.timeSinceDamage >= 4.0 && (this.shield < this.maxShield || this.health < this.maxHealth)) {
+      this.shieldRegenActive = true;
+      const regenBoost = this.overdriveTimer > 0 ? 1.45 : 1.0;
+      if (this.shield < this.maxShield) {
+        this.shield = Math.min(this.maxShield, this.shield + 28.0 * regenBoost * dt);
+      } else {
+        this.health = Math.min(this.maxHealth, this.health + 18.0 * dt);
+      }
+    } else {
+      this.shieldRegenActive = false;
+    }
+
     if (!this.locked) {
       this._updateHudSnapshot();
       return;
@@ -400,7 +499,8 @@ export class Player {
       if (this.jetRechargeTimer > 0) {
         this.jetRechargeTimer -= dt;
       } else {
-        const rate = this.grounded ? CFG.jetRechargeRate : CFG.jetRechargeRate * 0.38;
+        const baseRate = this.grounded ? CFG.jetRechargeRate : CFG.jetRechargeRate * 0.38;
+        const rate = this.overdriveTimer > 0 ? baseRate * 1.85 : baseRate;
         this.jetFuel = Math.min(CFG.jetMaxFuel, this.jetFuel + rate * dt);
       }
     }
@@ -418,7 +518,7 @@ export class Player {
     this.isGliding = false;
 
     this._toAnchor.subVectors(this.grappleAnchor, this.position);
-    this._toAnchor.y -= 1.0; // Aim slightly toward chest/eye level
+    this._toAnchor.y -= 1.0;
     const dist = this._toAnchor.length();
 
     if (dist < CFG.grappleDetachDist || this.grappleTimer >= CFG.grappleMaxTime) {
@@ -428,7 +528,6 @@ export class Player {
 
     this._toAnchor.divideScalar(dist);
 
-    // Desired pull vector with a small upward arc so the player clears ledges cleanly
     const desiredVx = this._toAnchor.x * CFG.grapplePullSpeed;
     const desiredVy = this._toAnchor.y * CFG.grapplePullSpeed + 2.4;
     const desiredVz = this._toAnchor.z * CFG.grapplePullSpeed;
@@ -438,7 +537,6 @@ export class Player {
     this.velocity.y += (desiredVy - this.velocity.y) * blend;
     this.velocity.z += (desiredVz - this.velocity.z) * blend;
 
-    // Slight mid-tether lateral steering so the grapple feels expressive
     this.velocity.x += this._wishDir.x * 8.0 * dt;
     this.velocity.z += this._wishDir.z * 8.0 * dt;
   }
@@ -450,15 +548,12 @@ export class Player {
       this.isGliding = false;
 
       if (this.isSliding) {
-        // Momentum slide: low friction + downhill slope acceleration!
         const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
         getTerrainNormal(this.position.x, this.position.z, this._terrainNormal);
 
-        // Gravity projection along slope accelerates downhill slides
         this.velocity.x += this._terrainNormal.x * CFG.slideSlopeAccel * dt;
         this.velocity.z += this._terrainNormal.z * CFG.slideSlopeAccel * dt;
 
-        // Gentle carving control while sliding
         this.velocity.x += this._wishDir.x * 9.0 * dt;
         this.velocity.z += this._wishDir.z * 9.0 * dt;
 
@@ -471,7 +566,6 @@ export class Player {
           this.slideCooldown = 0.28;
         }
       } else {
-        // Snappy responsive ground movement
         const targetSpeed = this.isSprinting ? CFG.sprintSpeed : CFG.walkSpeed;
         const targetVx = this._wishDir.x * targetSpeed;
         const targetVz = this._wishDir.z * targetSpeed;
@@ -488,7 +582,6 @@ export class Player {
       this.airTime += dt;
       this.isSliding = false;
 
-      // Air control
       this.velocity.x += this._wishDir.x * CFG.airAccel * dt;
       this.velocity.z += this._wishDir.z * CFG.airAccel * dt;
 
@@ -500,10 +593,10 @@ export class Player {
       const canEngageGlide = this.spaceHeld && this.airTime > 0.16 && this.jetFuel > 0.5;
       if (canEngageGlide) {
         this.isGliding = true;
-        this.jetFuel = Math.max(0, this.jetFuel - CFG.jetDrainRate * dt);
+        const drainMult = this.overdriveTimer > 0 ? 0.62 : 1.0;
+        this.jetFuel = Math.max(0, this.jetFuel - CFG.jetDrainRate * drainMult * dt);
         this.jetRechargeTimer = CFG.jetRechargeDelay;
 
-        // Arrest falling quickly and provide smooth controlled lift
         if (this.velocity.y < CFG.jetMinFallSpeed) {
           this.velocity.y += CFG.jetLiftAccel * 1.45 * dt;
         } else {
@@ -513,7 +606,6 @@ export class Player {
           this.velocity.y = CFG.jetMaxUpSpeed;
         }
 
-        // Gentle horizontal glide thrust
         this.velocity.x += this._wishDir.x * CFG.jetHorizBoost * dt;
         this.velocity.z += this._wishDir.z * CFG.jetHorizBoost * dt;
       } else {
@@ -522,7 +614,7 @@ export class Player {
       }
     }
 
-    // Jump execution (supports coyote time + jump buffering + slide-hop momentum!)
+    // Jump execution (coyote time + jump buffer + slide-hop boost)
     if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
       this.velocity.y = CFG.jumpVelocity;
       this.grounded = false;
@@ -557,7 +649,6 @@ export class Player {
     for (let i = 0; i < colliders.length; i++) {
       const c = colliders[i];
 
-      // Quick broadphase reject
       if (
         this.position.x + r <= c.minX ||
         this.position.x - r >= c.maxX ||
@@ -570,13 +661,12 @@ export class Player {
       const feetY = this.position.y;
       const headY = feetY + h;
 
-      // Walkable top surface check (step-up / landing on platforms & rooftops)
+      // Walkable top surface check
       if (feetY >= c.maxY - 0.55 && this.velocity.y <= 0.1) {
         if (c.maxY > supportY) supportY = c.maxY;
         continue;
       }
 
-      // Vertical overlap?
       if (headY <= c.minY || feetY >= c.maxY) continue;
 
       // Ceiling bump
@@ -662,32 +752,29 @@ export class Player {
       this.currentRoll += (targetRoll - this.currentRoll) * (1.0 - Math.exp(-10.0 * dt));
     }
 
-    this.camera.position.set(
-      this.position.x,
-      this.position.y + this.currentEyeHeight - this.landDip + bobOffset,
-      this.position.z
-    );
     // Spring-damped camera recoil kick + smooth recovery to baseline aim
     if (dt > 0) {
-      const k = 95.0; // Spring stiffness
-      const d = 16.5; // Damping
+      const k = 95.0;
+      const d = 16.5;
       this.recoilVelPitch += (-k * this.recoilPitch - d * this.recoilVelPitch) * dt;
       this.recoilVelYaw += (-k * this.recoilYaw - d * this.recoilVelYaw) * dt;
       this.recoilPitch += this.recoilVelPitch * dt;
       this.recoilYaw += this.recoilVelYaw * dt;
     }
 
-    const finalPitch = Math.max(-85 * DEG_TO_RAD, Math.min(85 * DEG_TO_RAD, this.pitch + this.recoilPitch));
+    const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake * 0.08 : 0;
+    const shakeY = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake * 0.08 : 0;
+    const finalPitch = Math.max(-85 * DEG_TO_RAD, Math.min(85 * DEG_TO_RAD, this.pitch + this.recoilPitch + shakeX));
+
     this.camera.position.set(
       this.position.x,
       this.position.y + this.currentEyeHeight - this.landDip + bobOffset,
       this.position.z
     );
-    this.camera.rotation.set(finalPitch, this.yaw + this.recoilYaw, this.currentRoll, 'YXZ');
+    this.camera.rotation.set(finalPitch, this.yaw + this.recoilYaw + shakeY, this.currentRoll, 'YXZ');
   }
 
   _updateTetherMesh() {
-    // Compute lower-right wrist origin in world space using camera basis vectors
     this.camera.getWorldDirection(this._camDir);
     this._camRight.crossVectors(this._camDir, this.camera.up).normalize();
     this._camUp.crossVectors(this._camRight, this._camDir).normalize();
@@ -698,11 +785,9 @@ export class Player {
       .addScaledVector(this._camUp, -0.26)
       .addScaledVector(this._camDir, 0.45);
 
-    // Quick shoot-out interpolation over the first 0.08s
     const extendT = Math.min(1.0, this.grappleTimer / 0.08);
     this._tetherTip.lerpVectors(this._tetherStart, this.grappleAnchor, extendT);
 
-    // Subtle decaying energy-cable whip wave
     const whipAmp = Math.max(0, 1.0 - this.grappleTimer * 4.5) * 0.25;
     const attr = this.tetherLine.geometry.attributes.position;
 
@@ -721,7 +806,6 @@ export class Player {
   }
 
   _updateHudSnapshot() {
-    // Convert yaw (0 = North/-Z, -PI/2 = East/+X) into standard 0..359 compass degrees
     let deg = ((-this.yaw * RAD_TO_DEG) % 360 + 360) % 360;
     const cardinalIdx = Math.round(deg / 45) % 8;
 
@@ -738,5 +822,11 @@ export class Player {
     h.isGrappling = this.isGrappling;
     h.grappleReady = this.grappleTargetInRange;
     h.grappleDist = this.grappleTargetDist;
+    h.shieldPct = (this.shield / this.maxShield) * 100;
+    h.healthPct = (this.health / this.maxHealth) * 100;
+    h.shieldRegen = this.shieldRegenActive;
+    h.overdrivePct = (this.overdriveTimer / this.overdriveDuration) * 100;
+    h.damageFlash = this.damageFlash;
+    h.isRespawning = this.isRespawning;
   }
 }
