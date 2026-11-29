@@ -105,6 +105,10 @@ export class Player {
     this.bobPhase = 0;
     this.landDip = 0;
 
+    // ADS optical zoom & sensitivity state
+    this.adsBlend = 0;
+    this.adsTargetFov = CFG.baseFov;
+
     // Weapon sway & camera recoil recovery state
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
@@ -175,6 +179,11 @@ export class Player {
     this.viewmodel = viewmodel;
   }
 
+  setAdsState(adsBlend, adsFov) {
+    this.adsBlend = adsBlend;
+    this.adsTargetFov = adsFov;
+  }
+
   _createGrappleVisuals() {
     // 12-segment tether cable for subtle tension whip animation (HDR cyan boost for selective bloom)
     this.tetherSegments = 12;
@@ -213,10 +222,11 @@ export class Player {
 
     window.addEventListener('mousemove', (e) => {
       if (!this.locked) return;
+      const sensScale = 1.0 - this.adsBlend * 0.42;
       this.lookDeltaX += e.movementX;
       this.lookDeltaY += e.movementY;
-      this.yaw -= e.movementX * this.mouseSensitivity;
-      this.pitch -= e.movementY * this.mouseSensitivity;
+      this.yaw -= e.movementX * this.mouseSensitivity * sensScale;
+      this.pitch -= e.movementY * this.mouseSensitivity * sensScale;
       const maxPitch = 85 * DEG_TO_RAD;
       if (this.pitch > maxPitch) this.pitch = maxPitch;
       if (this.pitch < -maxPitch) this.pitch = -maxPitch;
@@ -257,10 +267,10 @@ export class Player {
       }
     });
 
-    // Right-click fires/cancels Grapple Hook
+    // Middle-click (or E) fires/cancels Grapple Hook; Right-click is dedicated to Iron-Sight ADS
     window.addEventListener('mousedown', (e) => {
       if (!this.locked) return;
-      if (e.button === 2) {
+      if (e.button === 1) {
         e.preventDefault();
         this._toggleGrapple();
       }
@@ -481,7 +491,7 @@ export class Player {
 
     const shiftHeld = !!(this.keys['ShiftLeft'] || this.keys['ShiftRight']);
     const crouchHeld = !!(this.keys['KeyC'] || this.keys['ControlLeft'] || this.keys['ControlRight']);
-    this.isSprinting = shiftHeld && moveF > 0 && !this.isSliding && !this.isGrappling;
+    this.isSprinting = shiftHeld && moveF > 0 && !this.isSliding && !this.isGrappling && this.adsBlend < 0.2;
 
     // 3. Movement Modes: Grapple vs Standard Ground/Air
     if (this.isGrappling) {
@@ -528,7 +538,6 @@ export class Player {
     if (this.viewmodel) {
       this.viewmodel.getWinchWorldPosition(this._tetherStart);
     } else {
-      // Left-wrist fallback if no viewmodel is attached
       this.camera.getWorldDirection(this._camDir);
       this._camRight.crossVectors(this._camDir, this.camera.up).normalize();
       this._camUp.crossVectors(this._camRight, this._camDir).normalize();
@@ -613,7 +622,8 @@ export class Player {
           this.slideCooldown = 0.28;
         }
       } else {
-        const targetSpeed = this.isSprinting ? CFG.sprintSpeed : CFG.walkSpeed;
+        const walkSteadied = CFG.walkSpeed * (1.0 - this.adsBlend * 0.24);
+        const targetSpeed = this.isSprinting ? CFG.sprintSpeed : walkSteadied;
         const targetVx = this._wishDir.x * targetSpeed;
         const targetVz = this._wishDir.z * targetSpeed;
 
@@ -759,7 +769,7 @@ export class Player {
       this.landDip = 0;
     }
 
-    // Subtle grounded head-bob + stride-synced snow footsteps
+    // Subtle grounded head-bob (heavily steadied during ADS) + stride-synced snow footsteps
     let bobOffset = 0;
     if (this.grounded && !this.isSliding) {
       const speed = Math.hypot(this.velocity.x, this.velocity.z);
@@ -770,24 +780,26 @@ export class Player {
         if (nextStep !== prevStep) {
           this.audio?.playFootstep(this.isSprinting);
         }
-        bobOffset = Math.sin(this.bobPhase) * (this.isSprinting ? 0.065 : 0.038);
+        bobOffset = Math.sin(this.bobPhase) * (this.isSprinting ? 0.065 : 0.038) * (1.0 - this.adsBlend * 0.85);
       }
     }
 
-    let targetFov = CFG.baseFov;
-    if (this.isGrappling) targetFov = CFG.grappleFov;
-    else if (this.isSliding) targetFov = CFG.slideFov;
-    else if (this.isSprinting) targetFov = CFG.sprintFov;
+    // Dynamic FOV blending between mobility modes and iron-sight ADS zoom
+    let baseFov = CFG.baseFov;
+    if (this.isGrappling) baseFov = CFG.grappleFov;
+    else if (this.isSliding) baseFov = CFG.slideFov;
+    else if (this.isSprinting) baseFov = CFG.sprintFov;
+    const targetFov = baseFov + (this.adsTargetFov - baseFov) * this.adsBlend;
 
     if (dt > 0) {
-      this.currentFov += (targetFov - this.currentFov) * (1.0 - Math.exp(-9.0 * dt));
+      this.currentFov += (targetFov - this.currentFov) * (1.0 - Math.exp(-12.0 * dt));
       if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
         this.camera.fov = this.currentFov;
         this.camera.updateProjectionMatrix();
       }
     }
 
-    const targetRoll = this.isSliding ? -0.042 : -moveR * 0.016;
+    const targetRoll = this.isSliding ? -0.042 : -moveR * 0.016 * (1.0 - this.adsBlend * 0.75);
     if (dt > 0) {
       this.currentRoll += (targetRoll - this.currentRoll) * (1.0 - Math.exp(-10.0 * dt));
     }
