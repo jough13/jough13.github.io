@@ -231,9 +231,11 @@ function closeGenericModal() {
         miningInterval = null;
     }
 
-    // Wipe all modal contexts so keyboard input never gets stuck
+    // Wipe all modal contexts so keyboard input and tick listeners never get stuck
     if (typeof anomalyContext !== 'undefined') anomalyContext = null;
     if (typeof boardingContext !== 'undefined') boardingContext = null;
+    if (typeof raidContext !== 'undefined') raidContext = null;
+    if (typeof pendingExtortionEnemy !== 'undefined') pendingExtortionEnemy = null;
     if (typeof currentTradeContext !== 'undefined') currentTradeContext = null;
     if (typeof currentOutfitContext !== 'undefined') currentOutfitContext = null;
     if (typeof currentMissionContext !== 'undefined') currentMissionContext = null;
