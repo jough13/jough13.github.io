@@ -1541,9 +1541,9 @@ window.PerkUtils = PerkUtils;
                 const beforeCounts = {};
                 reqKeys.forEach(k => { beforeCounts[k] = (typeof playerCargo !== 'undefined' && playerCargo[k]) ? playerCargo[k] : 0; });
 
-                origExecCraft.apply(this, arguments);
+                const craftedOk = origExecCraft.apply(this, arguments);
 
-                if (rec && reqKeys.length > 0 && hasPlayerPerk('REFINERY_EFFICIENCY')) {
+                if (craftedOk && rec && reqKeys.length > 0 && hasPlayerPerk('REFINERY_EFFICIENCY')) {
                     const consumedSomething = reqKeys.some(k => ((playerCargo[k] || 0) < beforeCounts[k]));
                     if (consumedSomething && Math.random() < 0.25) {
                         const refundKey = reqKeys[Math.floor(Math.random() * reqKeys.length)];
@@ -1553,6 +1553,7 @@ window.PerkUtils = PerkUtils;
                         }
                     }
                 }
+                return craftedOk;
             };
             window._perksCraftingHooked = true;
         }
