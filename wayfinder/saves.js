@@ -1,47 +1,61 @@
+// --- START OF FILE saves.js ---
+
 // ==========================================
 // === SAVE SYSTEM & AUTO-LOGIN LOGIC ===
 // ==========================================
 
 let currentCampaignId = null;
 
+function _saveEscapeHtml(value) {
+    if (typeof _scriptEscapeHtml === 'function') return _scriptEscapeHtml(value);
+    if (typeof UI !== 'undefined' && typeof UI.escapeHtml === 'function') return UI.escapeHtml(value);
+    return String(value === undefined || value === null ? "" : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 // --- START GAME (Starts Autosave Timer) ---
 function startGame(seedString) {
-     playerName = document.getElementById('playerNameInput').value || "Captain";
+    const nameInput = document.getElementById('playerNameInput');
+    const rawName = (nameInput && nameInput.value) ? nameInput.value : "Captain";
+    playerName = rawName.replace(/[<>"'`&]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24) || "Captain";
 
-     // Generate a unique ID for this specific character/playthrough
-     currentCampaignId = "cmp_" + Date.now();
+    // Generate a unique ID for this specific character/playthrough
+    currentCampaignId = "cmp_" + Date.now();
 
-     if (seedString && !isNaN(parseInt(seedString))) {
-         WORLD_SEED = parseInt(seedString);
-     } else if (seedString) {
-         let hash = 0;
-         for (let i = 0; i < seedString.length; i++) {
-             const char = seedString.charCodeAt(i);
-             hash = ((hash << 5) - hash) + char;
-             hash |= 0;
-         }
-         WORLD_SEED = hash;
-     } else {
-         WORLD_SEED = Math.floor(Math.random() * 99999999);
-     }
+    if (seedString && !isNaN(parseInt(seedString))) {
+        WORLD_SEED = parseInt(seedString);
+    } else if (seedString) {
+        let hash = 0;
+        for (let i = 0; i < seedString.length; i++) {
+            const char = seedString.charCodeAt(i);
+            hash = ((hash << 5) - hash) + char;
+            hash |= 0;
+        }
+        WORLD_SEED = hash;
+    } else {
+        WORLD_SEED = Math.floor(Math.random() * 99999999);
+    }
 
-     const titleOverlay = document.getElementById('titleOverlay');
-     titleOverlay.style.opacity = '0';
-     setTimeout(() => { titleOverlay.style.display = 'none'; }, 500);
+    const titleOverlay = document.getElementById('titleOverlay');
+    if (titleOverlay) {
+        titleOverlay.style.opacity = '0';
+        setTimeout(() => { titleOverlay.style.display = 'none'; }, 500);
+    }
 
-     currentGameState = GAME_STATES.GALACTIC_MAP;
+    currentGameState = GAME_STATES.GALACTIC_MAP;
 
     visitedSectors.add(`${currentSectorX},${currentSectorY}`);
     if (typeof handleInteraction === 'function') handleInteraction();
 
-     logMessage(`World Seed: ${WORLD_SEED}`);
-     logMessage('Welcome, Wayfinder! Use WASD to move.');
+    logMessage(`World Seed: ${WORLD_SEED}`);
+    logMessage('Welcome, Wayfinder! Use WASD to move.');
 
-     // --- Start Autosave Timer ---
-     if (autoSaveInterval) clearInterval(autoSaveInterval);
-     autoSaveInterval = setInterval(autoSaveGame, AUTOSAVE_DELAY);
-     autoSaveGame(); // Initial save so "Continue" works immediately
- }
+    // Start Autosave Timer
+    if (typeof autoSaveInterval !== 'undefined' && autoSaveInterval) clearInterval(autoSaveInterval);
+    window.autoSaveInterval = setInterval(autoSaveGame, typeof AUTOSAVE_DELAY !== 'undefined' ? AUTOSAVE_DELAY : 60000);
+    autoSaveGame(); // Initial save so "Continue" works immediately
+}
 
 // --- SAVE FUNCTIONS ---
 
@@ -49,7 +63,7 @@ function startGame(seedString) {
 function saveGame() {
     performSave('MANUAL');
     logMessage("Game Saved Manually.");
-    showToast("GAME PROGRESS SAVED", "success");
+    if (typeof showToast === 'function') showToast("GAME PROGRESS SAVED", "success");
 }
 
 // 2. Auto Save
@@ -65,57 +79,55 @@ function performSave(saveType) {
     if (!currentCampaignId) currentCampaignId = "cmp_" + Date.now();
     const safeSaveType = (saveType === 'MANUAL') ? 'MANUAL' : 'AUTO';
 
-    // BUG FIX: Extract dynamically generated components and commodities (IDs end with _numbers)
+    // Only serialize procedural PROC_ modules (prevents overwriting static items like HYDROGEN_3!)
     let customComponents = {};
     if (typeof COMPONENTS_DATABASE !== 'undefined') {
         Object.keys(COMPONENTS_DATABASE).forEach(k => {
-            if (k.match(/_\d+$/)) customComponents[k] = COMPONENTS_DATABASE[k];
+            if (k.startsWith('PROC_')) customComponents[k] = COMPONENTS_DATABASE[k];
         });
     }
     let customCommodities = {};
     if (typeof COMMODITIES !== 'undefined') {
         Object.keys(COMMODITIES).forEach(k => {
-            if (k.match(/_\d+$/)) customCommodities[k] = COMMODITIES[k];
+            if (k.startsWith('PROC_')) customCommodities[k] = COMMODITIES[k];
         });
     }
 
     const saveFile = {
         version: GAME_VERSION,
         realTimestamp: Date.now(),
-        campaignId: currentCampaignId, 
+        campaignId: currentCampaignId,
         saveType: safeSaveType,
-        
+
         coreState: GameState,
-        
+
         // Metadata / Collections
         playerName, playerPfp, playerLevel, currentSectorName, playerCrew,
         playerFactionStanding,
         playerPerks: Array.from(playerPerks),
-        concordEscortJumps: window.concordEscortJumps || 0, 
+        concordEscortJumps: window.concordEscortJumps || 0,
         playerHasColonyCharter: typeof playerHasColonyCharter !== 'undefined' ? playerHasColonyCharter : false,
         playerColonies: typeof playerColonies !== 'undefined' ? playerColonies : {},
-        playerActiveMission, playerActiveBounty, currentStationBounties, activeMarketTrend, 
+        playerActiveMission, playerActiveBounty, currentStationBounties, activeMarketTrend,
         mystery_wayfinder_progress, mystery_wayfinder_finalLocation,
         mystery_first_nexus_location, mystery_nexus_activated, xerxesPuzzleLevel, xerxesVaultCleared,
         worldStateDeltas: worldStateDeltas || {},
         activeProbes: window.activeProbes || [],
-        
-        // Inject missing progression flags and procedural databases
+
         defeatedLegendaries: window.defeatedLegendaries || [],
         hasEclipseMerc: window.hasEclipseMerc || false,
         isAwaitingRescue: typeof isAwaitingRescue !== 'undefined' ? isAwaitingRescue : false,
         rescueTargetStation: typeof rescueTargetStation !== 'undefined' ? rescueTargetStation : null,
         rescueFeePaid: typeof rescueFeePaid !== 'undefined' ? rescueFeePaid : 0,
         freebieUsed: typeof freebieUsed !== 'undefined' ? freebieUsed : false,
-        
-        // 👇 BUG FIX: Save Trade and Mission session globals!
+
         playerCargoCostBasis: window.playerCargoCostBasis || {},
         MISSIONS_DATABASE: typeof MISSIONS_DATABASE !== 'undefined' ? MISSIONS_DATABASE : {},
         _stationMissionLastRefresh: window._stationMissionLastRefresh || {},
-        
+
         customComponents: customComponents,
         customCommodities: customCommodities,
-        
+
         // Sets
         visitedSectors: Array.from(visitedSectors),
         scannedObjectTypes: Array.from(scannedObjectTypes),
@@ -128,33 +140,26 @@ function performSave(saveType) {
         const slotPrefix = safeSaveType === 'MANUAL' ? 'wayfinder_manual_' : 'wayfinder_auto_';
         localStorage.setItem(slotPrefix + currentCampaignId, JSON.stringify(saveFile));
     } catch (error) {
-        // Did we hit the 5MB browser limit?
         if (error.name === 'QuotaExceededError' || error.message.toLowerCase().includes('quota')) {
             console.warn("Storage quota exceeded! Forcing aggressive garbage collection...");
             logMessage("<span style='color:var(--warning)'>WARNING: Memory banks full. Purging old navigational data to save game...</span>");
-            
-            // Force aggressive purge of non-critical tiles
+
             const keys = Object.keys(worldStateDeltas);
-            
-            // Sort by oldest interaction time so we delete the oldest memories first
             keys.sort((a, b) => (worldStateDeltas[a].lastInteraction || 0) - (worldStateDeltas[b].lastInteraction || 0));
-            
+
             let purged = 0;
-            for(let i = 0; i < keys.length; i++) {
+            for (let i = 0; i < keys.length; i++) {
                 const key = keys[i];
                 const delta = worldStateDeltas[key];
-                
+
                 if (key === 'CRAFTING_BONUSES' || delta.activated || delta.isUnique || delta.hasColony || delta.isDiscoveredWormhole || delta.isPlayerOwned || delta.cleared) continue;
-                
+
                 delete worldStateDeltas[key];
                 purged++;
-                
-                // Delete up to 50% of stored tiles to free up massive space
-                if (purged > keys.length / 2) break; 
+                if (purged > keys.length / 2) break;
             }
-            
-            try { 
-                // Try saving one more time with the slimmed-down data
+
+            try {
                 saveFile.worldStateDeltas = worldStateDeltas;
                 localStorage.setItem(slotPrefix + currentCampaignId, JSON.stringify(saveFile));
                 logMessage("<span style='color:var(--success)'>Emergency purge successful. Game saved.</span>");
@@ -199,12 +204,12 @@ function triggerGameOver(reason) {
 
     // 3. Stop the game loop / interaction
     changeGameState(GAME_STATES.GAME_OVER);
-    
+
     // 4. Update UI
-    document.getElementById('deathReason').innerHTML = `Cause of Death: <span style="color:#ff5555">${_scriptEscapeHtml(reason || "Unknown")}</span>`;
+    document.getElementById('deathReason').innerHTML = `Cause of Death: <span style="color:#ff5555">${_saveEscapeHtml(reason || "Unknown")}</span>`;
     document.getElementById('deathLevel').textContent = playerLevel;
     document.getElementById('deathCreditPenalty').textContent = `-${typeof formatNumber === 'function' ? formatNumber(creditPenalty) : creditPenalty}c`;
-    
+
     // 5. Show Screen
     document.getElementById('gameOverOverlay').style.display = 'flex';
 }
@@ -215,7 +220,7 @@ function respawnPlayer() {
 
     // 1. Apply Penalty
     playerCredits = Math.floor(playerCredits * 0.75);
-    playerXP = Math.max(0, playerXP - 100); 
+    playerXP = Math.max(0, playerXP - 100);
 
     // 2. Reset Stats
     playerHull = typeof MAX_PLAYER_HULL !== 'undefined' ? MAX_PLAYER_HULL : 100;
@@ -223,19 +228,17 @@ function respawnPlayer() {
     playerFuel = typeof MAX_FUEL !== 'undefined' ? MAX_FUEL : 220;
 
     playerAbilityCooldown = 0;
-    
+
     // Purge stealth state so you don't instantly melt on respawn
     isSilentRunning = false;
     stealthHeat = 0;
 
     // 3. Move to Starbase Alpha (Safe Zone)
-    // We use the coordinates defined in your locations.js
     playerX = MAP_WIDTH - 7;
     playerY = MAP_HEIGHT - 5;
-    
-    // --- RESET WORLD CACHE ---
-    // This forces the map to stop looking at your death-site and load the Starbase area
-    chunkManager.loadedChunks = {}; 
+
+    // Reset World Cache so the map loads Starbase Alpha cleanly
+    chunkManager.loadedChunks = {};
     chunkManager.lastChunkKey = null;
     chunkManager.lastChunkRef = null;
 
@@ -243,10 +246,10 @@ function respawnPlayer() {
     currentSectorY = Math.floor(playerY / SECTOR_SIZE);
     currentSectorName = generateSectorName(currentSectorX, currentSectorY);
 
-    // 4. Clear Enemies, Combat & Active Rescue State 
-    activeEnemies = []; // Wipe the galaxy map clean of old pursuers
-    if (typeof EntityManager !== 'undefined') EntityManager.clear(); // Wipe neutral traffic from the death site
-    currentCombatContext = null; // Tell the game the fight is over!
+    // 4. Clear Enemies, Combat & Active Rescue State
+    activeEnemies = [];
+    if (typeof EntityManager !== 'undefined') EntityManager.clear();
+    currentCombatContext = null;
 
     playerActiveBounty = null;
     isAwaitingRescue = false;
@@ -259,31 +262,29 @@ function respawnPlayer() {
 
     // 5. Reset UI and State
     document.getElementById('gameOverOverlay').style.display = 'none';
-    
-    // Ensure we switch back to the map state
     changeGameState(GAME_STATES.GALACTIC_MAP);
-    
+
     logMessage(`<span style="color:#00FF00">CLONE ACTIVATED. Welcome back, Commander.</span>`);
-    
-    // Force immediate render and interaction check
-    handleInteraction(); 
+
+    // Pass fromLoad: true so waking up as a clone at Starbase Alpha doesn't ambush you with a Customs Scan
+    handleInteraction({ fromLoad: true });
     render();
-    
-     autoSaveGame();
+
+    autoSaveGame();
 
     // Stumble Protection: Prevent accidental movement for 500ms after transition
     lastInputTime = Date.now() + 500;
 }
 
 function quitToTitle() {
-    location.reload(); // Simplest way to "Quit"
+    try { sessionStorage.setItem('wayfinder_skip_autologin', 'true'); } catch (e) {}
+    location.reload();
 }
 
 function addMilestone(message) {
     if (typeof currentGameDate === 'undefined') return;
     const dateStr = currentGameDate.toFixed(2);
-    GameState.player.milestones.unshift(`[SD ${dateStr}] ${message}`); // Newest at top
-    // Keep it from getting too massive in the save file
+    GameState.player.milestones.unshift(`[SD ${dateStr}] ${message}`);
     if (GameState.player.milestones.length > 100) GameState.player.milestones.pop();
 }
 
@@ -303,8 +304,6 @@ function loadGame() {
     }
 }
 
-// --- LOAD LOGIC ---
-
 function loadGameData(jsonString) {
     if (!jsonString) return;
 
@@ -322,19 +321,16 @@ function loadGameData(jsonString) {
         chunkManager.initializeStaticLocations();
         systemCache = {};
 
-        // Purge current session memory before unpacking the save file!
-        // This prevents entities and lore from the aborted session leaking into the loaded game.
+        // Purge current session memory before unpacking the save file
         if (typeof activeEnemies !== 'undefined') activeEnemies = [];
         if (typeof EntityManager !== 'undefined') EntityManager.clear();
         if (typeof activePlayerDrones !== 'undefined') activePlayerDrones = [];
         if (typeof activeDistressCalls !== 'undefined') activeDistressCalls = [];
         if (typeof window.activeSkirmishes !== 'undefined') window.activeSkirmishes = [];
 
-        // Reset stealth and heat
         isSilentRunning = false;
         stealthHeat = 0;
 
-        // Lock all lore entries (the save file will re-unlock them below)
         if (typeof LORE_DATABASE !== 'undefined') {
             Object.keys(LORE_DATABASE).forEach(k => {
                 if (LORE_DATABASE[k]) LORE_DATABASE[k].unlocked = false;
@@ -346,6 +342,11 @@ function loadGameData(jsonString) {
         if (savedState.version !== GAME_VERSION) {
             console.warn(`Version mismatch: ${savedState.version} vs ${GAME_VERSION}`);
         }
+
+        // Clear optional session keys so they never leak from one save slot into another
+        delete GameState.ship.name;
+        delete GameState.player.lastPayday;
+        delete GameState.player.lastColonyHaulerDispatch;
 
         // --- 1. CORE STATE RESTORATION (Defer playerCargo Proxy until metadata & lore are restored) ---
         let loadedCargoObj = {};
@@ -408,11 +409,16 @@ function loadGameData(jsonString) {
         window.MISSIONS_DATABASE = savedState.MISSIONS_DATABASE || {};
         window._stationMissionLastRefresh = savedState._stationMissionLastRefresh || {};
 
+        // Only restore procedural PROC_ entries (automatically heals older saves that serialized HYDROGEN_3!)
         if (savedState.customComponents && typeof COMPONENTS_DATABASE !== 'undefined') {
-            Object.assign(COMPONENTS_DATABASE, savedState.customComponents);
+            Object.keys(savedState.customComponents).forEach(k => {
+                if (k.startsWith('PROC_')) COMPONENTS_DATABASE[k] = savedState.customComponents[k];
+            });
         }
         if (savedState.customCommodities && typeof COMMODITIES !== 'undefined') {
-            Object.assign(COMMODITIES, savedState.customCommodities);
+            Object.keys(savedState.customCommodities).forEach(k => {
+                if (k.startsWith('PROC_')) COMMODITIES[k] = savedState.customCommodities[k];
+            });
         }
 
         xerxesPuzzleLevel = savedState.xerxesPuzzleLevel || 0;
@@ -461,10 +467,18 @@ function loadGameData(jsonString) {
         window.activeProbes = savedState.activeProbes || [];
         if (typeof activeEnemies !== 'undefined') {
             window.activeProbes.forEach(probe => {
+                const env = (typeof ProbeUtils !== 'undefined' && typeof ProbeUtils.getEnvironmentProfile === 'function')
+                    ? ProbeUtils.getEnvironmentProfile(probe.x, probe.y)
+                    : null;
                 activeEnemies = activeEnemies.filter(e => e.id !== probe.id);
                 activeEnemies.push({
-                    x: probe.x, y: probe.y, id: probe.id,
-                    char: '📡', color: '#00FF00', name: "Active Probe", isProbe: true
+                    x: probe.x,
+                    y: probe.y,
+                    id: probe.id,
+                    char: '📡',
+                    color: (env && env.color) ? env.color : '#00FF00',
+                    name: probe.envLabel ? `Active Probe (${probe.envLabel})` : "Active Probe",
+                    isProbe: true
                 });
             });
         }
@@ -531,8 +545,6 @@ function loadGameData(jsonString) {
         }
 
         // --- 9. RESUME GAME ---
-
-        // Clear ALL contexts to prevent soft-locks on auto-login
         currentTradeContext = null;
         currentCombatContext = null;
         currentOutfitContext = null;
@@ -542,7 +554,8 @@ function loadGameData(jsonString) {
         window.activeHostileEncounter = false;
 
         changeGameState(GAME_STATES.GALACTIC_MAP);
-        handleInteraction();
+        // Pass fromLoad: true so loading a save at Starbase Alpha doesn't trigger a Customs Scan
+        handleInteraction({ fromLoad: true });
         if (typeof renderMissionTracker === 'function') renderMissionTracker();
         render();
 
@@ -563,7 +576,7 @@ document.addEventListener('DOMContentLoaded', () => {
     chunkManager.initializeStaticLocations();
 
     // 2. Setup Canvas
-    setupCanvas(); 
+    setupCanvas();
 
     // 3. Setup DOM
     initializeDOMElements();
@@ -572,7 +585,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const savedTheme = localStorage.getItem('wayfinderTheme');
     if (savedTheme === 'light') {
         document.body.classList.add('light-mode');
-        document.getElementById('themeButton').textContent = "Dark Mode";
+        const themeBtn = document.getElementById('themeButton');
+        if (themeBtn) themeBtn.textContent = "Dark Mode";
     }
 
     cachedAccentColor = getThemeColor('--accent-color', '#00E0E0');
@@ -583,59 +597,60 @@ document.addEventListener('DOMContentLoaded', () => {
     // 6. Check Save State
     checkSaveStateAndRenderTitle();
 
-    // --- 7. FIX: REVEAL THE GAME (ANTI-FLASH) ---
-    // Small timeout ensures the browser has painted the styles before we fade in
+    // 7. Reveal the game (anti-flash)
     setTimeout(() => {
         document.body.classList.add('loaded');
-    }, 50); 
+    }, 50);
 });
 
 // --- HELPER FUNCTIONS ---
 
-// Updated function accepts 'forceMenu' to prevent auto-login after deleting a save
 function checkSaveStateAndRenderTitle(forceMenu = false) {
     const autoLoginEnabled = localStorage.getItem('wayfinderAutoLogin') === 'true';
+    let skipAutoLogin = false;
+    try {
+        skipAutoLogin = sessionStorage.getItem('wayfinder_skip_autologin') === 'true';
+        if (skipAutoLogin) sessionStorage.removeItem('wayfinder_skip_autologin');
+    } catch (e) {}
 
     // 1. Gather ALL saves from the browser
     let allSaves = [];
     for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        // Includes legacy keys to seamlessly migrate your current game!
         if (key.startsWith('wayfinder_manual_') || key.startsWith('wayfinder_auto_') || key.startsWith('wayfinder_save_') || key === 'wayfinderSaveData' || key === 'wayfinderAutoSave') {
             try {
                 const parsed = JSON.parse(localStorage.getItem(key));
                 allSaves.push({ key: key, raw: localStorage.getItem(key), data: parsed });
-            } catch(e) {}
+            } catch (e) {}
         }
     }
 
     // 2. Sort by most recently played
     allSaves.sort((a, b) => (b.data.realTimestamp || 0) - (a.data.realTimestamp || 0));
 
-    // Get Elements
     const titleOverlay = document.getElementById('titleOverlay');
     const newGameCont = document.getElementById('newGameContainer');
     const saveSelectCont = document.getElementById('saveSelectContainer');
     const bootEl = document.getElementById('systemBoot');
 
-    // 3. AUTO-LOGIN (Loads the most recently played character)
-    if (!forceMenu && autoLoginEnabled && allSaves.length > 0) {
+    // 3. AUTO-LOGIN (Loads the most recently played character unless returning to menu)
+    if (!forceMenu && !skipAutoLogin && autoLoginEnabled && allSaves.length > 0) {
         console.log("Auto-login enabled. Loading most recent commander...");
         try {
             initializeGame();
-            loadGameData(allSaves[0].raw); 
+            loadGameData(allSaves[0].raw);
             if (titleOverlay) {
                 titleOverlay.style.display = 'none';
                 titleOverlay.style.opacity = '0';
             }
-            return; 
+            return;
         } catch (e) {
             console.warn("Auto-login failed. Disabling.", e);
             localStorage.setItem('wayfinderAutoLogin', 'false');
         }
     }
 
-    const loadingDelay = forceMenu ? 2000 : 3000;
+    const loadingDelay = (forceMenu || skipAutoLogin) ? 1000 : 3000;
 
     setTimeout(() => {
         if (bootEl) bootEl.style.display = 'none';
@@ -648,7 +663,7 @@ function checkSaveStateAndRenderTitle(forceMenu = false) {
             }
         } else {
             if (saveSelectCont) saveSelectCont.style.display = 'none';
-            if (typeof playIntroVideo === 'function') playIntroVideo(); 
+            if (typeof playIntroVideo === 'function') playIntroVideo();
         }
     }, loadingDelay);
 }
@@ -657,7 +672,6 @@ function deleteSave(key) {
     showConfirmationModal(
         "WARNING: Protocol 77-Alpha. Deleting this save file is permanent and cannot be undone. Proceed?",
         () => {
-            // This code only runs if they click "CONFIRM DELETION"
             localStorage.removeItem(key);
             logMessage("Save file purge complete.");
             checkSaveStateAndRenderTitle(true);
@@ -667,39 +681,41 @@ function deleteSave(key) {
 
 function renderSaveSlots(savesArray) {
     const list = document.getElementById('saveList');
+    if (!list) return;
     list.innerHTML = '';
 
     savesArray.forEach(saveObj => {
         const data = saveObj.data;
         const type = data.saveType || 'AUTO';
-        
+
         const card = document.createElement('div');
         card.className = 'save-slot-card';
-        
+
         const contentDiv = document.createElement('div');
         contentDiv.className = 'save-card-content';
-        
+
         const typeLabel = type === 'AUTO' ? '<span class="save-type-badge auto-badge">AUTOSAVE</span>' : '<span class="save-type-badge">MANUAL</span>';
         const dateStr = new Date(data.realTimestamp || Date.now()).toLocaleDateString() + " " + new Date(data.realTimestamp || Date.now()).toLocaleTimeString();
-        const pfpSrc = data.playerPfp || 'assets/pfp_01.png';
+        const pfpSrc = _saveEscapeHtml(data.playerPfp || 'assets/pfp_01.png');
+        const safeName = _saveEscapeHtml(data.playerName || 'Captain');
+        const safeSector = _saveEscapeHtml(data.currentSectorName || 'Deep Space');
 
         contentDiv.innerHTML = `
             <img src="${pfpSrc}" class="save-pfp-icon" alt="Cmdr">
             <div class="save-info">
-                <div class="save-name">${data.playerName} ${typeLabel}</div>
-                <div class="save-meta">Lvl ${data.playerLevel} | ${data.currentSectorName || 'Deep Space'}</div>
+                <div class="save-name">${safeName} ${typeLabel}</div>
+                <div class="save-meta">Lvl ${data.playerLevel || 1} | ${safeSector}</div>
                 <div class="save-meta">${dateStr}</div>
             </div>
         `;
-        
+
         contentDiv.onclick = () => {
-            // 👇 BUG FIX: Explicitly apply the player's preference on user interaction!
             if (typeof soundManager !== 'undefined') {
                 const savedPref = localStorage.getItem('wayfinder_audio_pref');
                 const wantsAudio = savedPref === null ? true : (savedPref === 'true');
                 soundManager.setMuteState(wantsAudio);
             }
-            
+
             initializeGame();
             loadGameData(saveObj.raw);
             if (typeof hideTitleScreen === 'function') hideTitleScreen();
@@ -707,11 +723,11 @@ function renderSaveSlots(savesArray) {
 
         const deleteBtn = document.createElement('button');
         deleteBtn.className = 'save-delete-btn';
-        deleteBtn.innerHTML = '&times;'; 
+        deleteBtn.innerHTML = '&times;';
         deleteBtn.title = "Delete Save";
-        
+
         deleteBtn.onclick = (e) => {
-            e.stopPropagation(); 
+            e.stopPropagation();
             if (typeof deleteSave === 'function') deleteSave(saveObj.key);
         };
 
@@ -730,23 +746,29 @@ function setupAutoLoginUI() {
         });
     }
 
-    // UI Buttons
-    document.getElementById('showNewGameBtn').addEventListener('click', () => {
-        document.getElementById('saveSelectContainer').style.display = 'none';
-        document.getElementById('newGameContainer').style.display = 'block';
-        document.getElementById('backToSavesBtn').style.display = 'inline-block';
-    });
+    const showNewBtn = document.getElementById('showNewGameBtn');
+    if (showNewBtn) {
+        showNewBtn.addEventListener('click', () => {
+            document.getElementById('saveSelectContainer').style.display = 'none';
+            document.getElementById('newGameContainer').style.display = 'block';
+            document.getElementById('backToSavesBtn').style.display = 'inline-block';
+        });
+    }
 
-    document.getElementById('backToSavesBtn').addEventListener('click', () => {
-        document.getElementById('newGameContainer').style.display = 'none';
-        document.getElementById('saveSelectContainer').style.display = 'block';
-    });
-    
-    // Main Menu Button (In System Menu)
+    const backBtn = document.getElementById('backToSavesBtn');
+    if (backBtn) {
+        backBtn.addEventListener('click', () => {
+            document.getElementById('newGameContainer').style.display = 'none';
+            document.getElementById('saveSelectContainer').style.display = 'block';
+        });
+    }
+
+    // Main Menu Button (In System Menu) — sets skip flag so Auto-Login doesn't trap the user
     const mainMenuBtn = document.getElementById('mainMenuButton');
     if (mainMenuBtn) {
         mainMenuBtn.addEventListener('click', () => {
-            location.reload(); // Simplest way to return to title logic
+            try { sessionStorage.setItem('wayfinder_skip_autologin', 'true'); } catch (e) {}
+            location.reload();
         });
     }
 }
@@ -758,26 +780,22 @@ function showConfirmationModal(message, onConfirm) {
     const yesBtn = document.getElementById('confirmYesBtn');
     const noBtn = document.getElementById('confirmNoBtn');
 
-    // Set the text
     msgEl.textContent = message;
-    
-    // Show the modal
     overlay.style.display = 'flex';
 
-    // Define Button Actions
-    // Note: We overwrite .onclick to ensure we don't stack multiple listeners
     yesBtn.onclick = () => {
-        onConfirm(); // Run the delete logic
-        overlay.style.display = 'none'; // Close modal
+        onConfirm();
+        overlay.style.display = 'none';
     };
 
     noBtn.onclick = () => {
-        overlay.style.display = 'none'; // Just close
+        overlay.style.display = 'none';
     };
 }
 
 function hideTitleScreen() {
     const titleOverlay = document.getElementById('titleOverlay');
+    if (!titleOverlay) return;
     titleOverlay.style.opacity = '0';
     setTimeout(() => {
         titleOverlay.style.display = 'none';
@@ -785,18 +803,20 @@ function hideTitleScreen() {
 }
 
 // --- UNIVERSAL OVERLAY CLOSER ---
-['tradeOverlay', 'cargoOverlay', 'codexOverlay', 'levelUpOverlay', 'genericModalOverlay', 'stationOverlay'].forEach(id => {
+['tradeOverlay', 'cargoOverlay', 'codexOverlay', 'levelUpOverlay', 'genericModalOverlay', 'stationOverlay', 'xerxesOverlay'].forEach(id => {
     const el = document.getElementById(id);
     if (el) {
         el.addEventListener('click', (e) => {
-            // Only close if clicking the dark background itself
             if (e.target === el) {
                 if (id === 'tradeOverlay' || id === 'genericModalOverlay') closeGenericModal();
                 else if (id === 'cargoOverlay') closeCargoModal();
                 else if (id === 'codexOverlay') toggleCodex(false);
                 else if (id === 'stationOverlay') closeStationView();
+                else if (id === 'xerxesOverlay' && typeof closeXerxesView === 'function') closeXerxesView();
                 // levelUpOverlay intentionally excluded; player MUST pick a perk!
             }
         });
     }
 });
+
+// --- END OF FILE saves.js ---
