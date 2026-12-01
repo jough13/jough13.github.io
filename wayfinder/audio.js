@@ -257,8 +257,10 @@ class SoundManager {
     _syncVolumeSliders() {
         const masterEl = document.getElementById('masterVolSlider');
         const musicEl = document.getElementById('musicVolSlider');
+        const sfxEl = document.getElementById('sfxVolSlider');
         if (masterEl) masterEl.value = String(this.masterVolume);
         if (musicEl) musicEl.value = String(this.musicVolume);
+        if (sfxEl) sfxEl.value = String(this.sfxVolume);
     }
 
     _saveStationPref() {
@@ -331,6 +333,7 @@ class SoundManager {
         if (this.sfxGain && this.ctx) {
             this.sfxGain.gain.setTargetAtTime(this.sfxVolume, this.ctx.currentTime, 0.04);
         }
+        this._syncVolumeSliders();
         try { localStorage.setItem('wayfinder_sfx_vol', String(this.sfxVolume)); } catch (e) {}
     }
 
@@ -1731,10 +1734,16 @@ window.soundManager = soundManager;
                         return;
                     }
 
-                    // Yield to 'R' Repair when docked with a damaged hull
+                    // Yield to 'R' Repair/Rearm when docked with a damaged hull or missing ammo
                     const loc = typeof getCombinedLocationData === 'function' ? getCombinedLocationData(playerX, playerY) : null;
-                    if (loc && typeof playerHull !== 'undefined' && typeof MAX_PLAYER_HULL !== 'undefined' && playerHull < MAX_PLAYER_HULL) {
-                        return;
+                    if (loc) {
+                        const curWep = (typeof COMPONENTS_DATABASE !== 'undefined' && typeof playerShip !== 'undefined' && playerShip.components)
+                            ? COMPONENTS_DATABASE[playerShip.components.weapon]
+                            : null;
+                        const needsAmmo = Boolean(curWep && curWep.stats && curWep.stats.maxAmmo && (playerShip.ammo[playerShip.components.weapon] || 0) < curWep.stats.maxAmmo);
+                        if ((typeof playerHull !== 'undefined' && typeof MAX_PLAYER_HULL !== 'undefined' && playerHull < MAX_PLAYER_HULL) || needsAmmo) {
+                            return;
+                        }
                     }
 
                     soundManager.nextRadioStation(e.shiftKey);
