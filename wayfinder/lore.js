@@ -1512,6 +1512,7 @@ if (typeof GameRegistry !== 'undefined') {
             const origStartCombat = window.startCombat;
             window.startCombat = function(specificEnemyEntity = null) {
                 origStartCombat.apply(this, arguments);
+                if (specificEnemyEntity && specificEnemyEntity.isProbe) return;
                 safeUnlock("FACTION_PIRATES_VOID_VULTURES");
                 if (specificEnemyEntity && specificEnemyEntity.shipClassKey) {
                     const key = specificEnemyEntity.shipClassKey.toUpperCase();
