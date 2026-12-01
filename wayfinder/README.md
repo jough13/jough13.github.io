@@ -7,13 +7,23 @@
 
 ---
 
+## 🌠 Galactic Lore Primer (Stardate 2458.0)
+
+Nearly three centuries after the first Terran diaspora arks folded spacetime past Sol, humanity's frontier is divided between uneasy powers. At the center stands the **Concord Dominion**—a heavily armed bureaucracy policing the Core trade lanes from **Starbase Alpha** and the **Aegis Dyson Sphere**. Beyond its borders, the **Eclipse Cartel** operates an encrypted **Shadow Network** across the western rim, while the martial **K'tharr Ascendancy** tempers war-hulks in the volcanic forges of the east.
+
+Scattered across the dark between stars lie the silent ruins of an older civilization—the **Architects of the First Chord**, known today only as the **Precursors**. Before they vanished in the face of an entropic cataclysm called **The Silence**, they left behind encrypted spires beneath rogue worlds like **Planet Xerxes**, crystalline monoliths, and shattered **Star Map Fragments** pointing toward a dormant construct: **The First Nexus**.
+
+You are a licensed Wayfinder with a Light Freighter, 1,000 credits, and an open star-chart. How you survive the black is up to you.
+
+---
+
 ## ▶️ Running Locally
 
 Wayfinder requires no build step, package manager, or backend server:
 
 1. Clone or download the repository folder (preserving the `assets/` directory).
 2. Open `index.html` directly in any modern desktop or mobile browser—or serve the folder via a lightweight local static server (e.g., `npx serve .` or `python -m http.server`) for optimal audio/video autoplay handling.
-3. Choose a **Captain Name**, **Portrait**, and optional **World Seed** (or roll a curated Lore Seed) to initialize your galaxy.
+3. Choose a **Captain Name**, **Portrait**, and optional **World Seed** (or click **Roll Lore Seed**) to initialize your galaxy.
 
 ---
 
@@ -22,9 +32,9 @@ Wayfinder requires no build step, package manager, or backend server:
 Space beyond Sol Sector is unforgiving. Keep these fundamentals in mind on your first flights out of **Starbase Alpha**:
 
 1. **Watch Your Fuel:** Moving across space, evasive maneuvers, orbital bombardments, and wormhole jumps all consume hydrogen. Scoop fuel from **Stars (`*`)** or **Nebulae (`~`)** with **`H`**, skim **Gas/Ice Giants** inside star systems, or press **`N`** (Nav-Computer Ping) to locate the nearest safe harbor. If you run completely dry, press **`Z`** to summon **The Fuel Rats**.
-2. **Scan Everything:** Press **`V`** on stars for spectroscopic Deep Scans, **`O`** for the Astrometric Observatory (long-exposure sector plates), and **`P`** for a 5–10 tile Active Sensor Ping. Scanning grants XP, Codex entries, Planetary Data, and occasional **Encrypted Engrams**.
+2. **Scan Everything:** Press **`V`** on stars for spectroscopic Deep Scans (H-R Diagram & absorption lines), **`O`** for the Astrometric Observatory (long-exposure sector plates), and **`P`** for a 5–10 tile Active Sensor Ping. Scanning grants XP, Codex entries, Planetary Data, and occasional **Encrypted Engrams**.
 3. **Know the Factions & Customs:** Concord hubs run contraband sweeps when you dock. Use **Silent Running (`Q`)**, **Sensor Decoys**, shielded **Eclipse Cargo Bays**, or **The Forger** to manage Concord Notoriety—and fence foreign contraband at **Shadow Brokers** for up to **300% street value**.
-4. **Build Manufacturer Set Synergies:** Equip **3 or more ship components** from the same manufacturer (`CONCORD`, `KTHARR`, `ECLIPSE`, or `FRONTIER`) to activate a permanent **Set Synergy Bonus**.
+4. **Build Synergies & Masteries:** Equip **3+ ship components** from the same manufacturer (`CONCORD`, `KTHARR`, `ECLIPSE`, or `FRONTIER`) to activate a **Set Synergy Bonus**, and pick **3+ Captain Perks** in the same discipline to unlock a permanent **Discipline Mastery Doctrine**.
 5. **Respect Stealth Heat & Radiation:** Silent Running (`Q`) hides you from patrols and ambushes, but builds Reactor Heat; exceeding **5 Heat** scorches your own hull. Hot **O/B-Class Stars**, **Radiation Belts**, and **Irradiated Worlds** require a **Radiological Dosimeter** or the **Health Physicist** perk for safe passage.
 
 ---
@@ -33,11 +43,11 @@ Space beyond Sol Sector is unforgiving. Keep these fundamentals in mind on your 
 
 | Faction | Region / Hubs | Philosophy & Perks |
 | :--- | :--- | :--- |
-| **Concord Dominion** (Blue) | Sol Core (`Starbase Alpha`, `Aegis Dyson Sphere`, `Cygnus Prime`, `Ceti Alpha Shipyards`, `Kepler Listening Post`, `Helios Refinery`, `Solitude Research Platform`) | Central interstellar government. Enforces customs and bounties.<br>**20+ Rep:** Aegis Armory · **30+ Rep:** Aegis Gunship · **50+ Rep:** Aegis Dreadnought & 15% market discount. |
-| **Eclipse Cartel** (Purple) | Western Rim (`Station Umbra`, `Port Erebus`) | Decentralized smuggling syndicate operating the Shadow Network, Identity Forgers, and Mercenary Dens.<br>**15+ Rep:** Eclipse Corsair · **30+ Rep:** Night-Runner · **50+ Rep:** Pirate Truce & 15% discount. |
-| **K'tharr Ascendancy** (Green) | Eastern Frontier (`Karak-Tor`, `Fortress Drakon`) | Martial warrior empire centered on volcanic forges and gladiatorial Proving Grounds.<br>**15+ Rep:** Heavy Disruptors · **30+ Rep:** K'tharr Blood-Barge · **50+ Rep:** Living Hull Biotech. |
-| **The Fuel Rats Collective** (Amber) | Nomadic / Northern Frontier (`Port Nomad`) | Neutral rescue pilots sworn to aid stranded captains anywhere in the void.<br>**5+ Rep:** Free VIP hull repairs on rescue & rescue gear · **10+ Rep:** Fuel Rats Salvage Tug. |
-| **Free Systems** (Gold) | Scattered Frontier (`The Rusty Anchor`, `Planet Xerxes`, `Valkyrie Drift`, `Frothy Moon Outpost`, `The Sunken Compass`, `The Archivist's Vault`) | Independent ports, observatories, salvage bazaars, and lawless outposts operating beyond major-power jurisdiction. |
+| **Concord Dominion** (Blue) | Sol Core (`Starbase Alpha`, `Aegis Dyson Sphere`, `Cygnus Prime`, `Ceti Alpha Shipyards`, `Kepler Listening Post`, `Helios Refinery`, `Solitude Research Platform`) | Central interstellar government enforcing customs and SEC-COM warrants.<br>**20+ Rep:** Aegis Armory · **30+ Rep:** Aegis Gunship · **35+ Rep:** Auxiliary Waiver · **50+ Rep:** Aegis Dreadnought & 15% market discount. |
+| **Eclipse Cartel** (Purple) | Western Rim (`Station Umbra`, `Port Erebus`) | Decentralized smuggling syndicate running Shadow Brokers, Identity Forgers, and Mercenary Dens.<br>**15+ Rep:** Eclipse Corsair · **30+ Rep:** Night-Runner · **50+ Rep:** Cartel Pirate Truce & 15% discount. |
+| **K'tharr Ascendancy** (Green) | Eastern Frontier (`Karak-Tor`, `Fortress Drakon`) | Martial warrior empire centered on volcanic forges, Blood Pits, and gladiatorial Proving Grounds.<br>**15+ Rep:** Heavy Disruptors · **30+ Rep:** K'tharr Blood-Barge · **50+ Rep:** Living Hull Biotech. |
+| **The Fuel Rats Collective** (Amber) | Nomadic / Northern Frontier (`Port Nomad`) | Neutral rescue pilots sworn to aid stranded captains anywhere in the void.<br>**5+ Rep:** Free VIP hull repairs & sanctuary servicing · **10+ Rep:** Fuel Rats Salvage Tug. |
+| **Free Systems** (Gold) | Scattered Frontier (`The Rusty Anchor`, `Planet Xerxes`, `Valkyrie Drift`, `Frothy Moon Outpost`, `The Sunken Compass`, `The Archivist's Vault`) | Independent ports, lunar observatories, salvage bazaars, and lawless outposts beyond major-power jurisdiction. |
 
 ---
 
@@ -45,24 +55,25 @@ Space beyond Sol Sector is unforgiving. Keep these fundamentals in mind on your 
 
 ### Navigation (Galactic Map)
 * **`W` / `A` / `S` / `D`** or **Arrow Keys**: Move Starship
-* **`Spacebar`** or **`.` (Period)**: Hold Position / Wait Turn (cycles time, shields, and incoming rescue tugs)
+* **`Spacebar`** or **`.` (Period)**: Hold Position / Wait Turn (cycles shields, stealth cooling, and incoming rescue tugs)
 
 ### Sensors, Mining & Space Operations
 * **`E` / `Enter`**: Interact / Dock at Station / Enter Star System / Land on Planet / Board Derelict
 * **`H`**: Scoop Hydrogen (at Stars `*` or Nebulae `~`)
-* **`M`**: Launch Asteroid Mining Laser Minigame (at Asteroid Fields `%`)
+* **`M`**: Launch Asteroid Mining Laser Minigame (`Space` or `Enter` fires laser inside the green/gold seam)
 * **`T`**: Access Subspace Routing (at Wormholes `W` or Stabilized Stargates `Ω`)
-* **`V`**: Deep Stellar Scan (at Stars `*` — spectroscopy, H-R Diagram, XP & Engram chance)
+* **`V`**: Deep Stellar Scan (at Stars `*` — spectroscopy, absorption spectrum, H-R Diagram, XP & Engram chance)
 * **`O`**: Open Deep Space Astrometric Observatory (long-range optical scan & deep-sky plates)
 * **`P`**: Active Telemetry Ping (costs 5 Fuel; reveals nearby Derelicts, Wormholes & Cartel Outposts)
 * **`N`**: Smart Nav-Computer Ping (prioritizes Rescues → Bounties → Contracts → Nearest Safe Harbor)
 * **`Q`**: Toggle Silent Running (Stealth Mode — watch Reactor Heat!)
-* **`U`**: Open Shipboard Engineering Workbench (Crafting, Smelting, Prototypes & Permanent Upgrades)
+* **`U`**: Open Shipboard Engineering Workbench (Crafting, Batch Synthesis, Prototypes & Permanent Upgrades)
+* **`1`–`9`**: Quick-open Colony Management when hovering over a Star System containing your settlements
 * **`Z`**: Broadcast Fuel Rats Distress Beacon (when critically low on fuel)
-* **`X`**: Self-Destruct (Emergency Core Overload)
+* **`X`**: Self-Destruct (or contextual secondary action on certain deep-space POIs/landmarks)
 
 ### Subspace Radio & Audio
-* **`R`**: Cycle Subspace Radio Stations (when not repairing a damaged hull while docked)
+* **`R`**: Cycle Subspace Radio Stations (yields to station repair/rearm when docked and damaged/low-ammo)
 * **`Shift + R`**: Skip Track (on multi-track music stations)
 * **`Alt + R`**: Open Interactive Subspace Radio Receiver & 3-Channel Audio Mixer
 
@@ -83,10 +94,10 @@ Space beyond Sol Sector is unforgiving. Keep these fundamentals in mind on your 
 
 ### System, Menus & Utility
 * **`I`**: Open Cargo Manifest (sort, filter, activate items, deploy drones, field-decrypt)
-* **`J`**: Open Galactic Codex & Lore Archives (with Category Mastery buffs)
+* **`J`**: Open Galactic Codex & Lore Archives (searchable, with Category Mastery buffs)
 * **`L`** / **`Escape`**: Leave System Map / Return to Orbit / Close Active Modal
 * **`F6` / `F7`**: Quick Manual Save / Load Manual Save
-* **`` ` `` (Backtick / Tilde)**: Open Developer Debug Console
+* **`` ` `` (Backtick)**: Open Omega Override Developer Debug Console
 
 ---
 
@@ -100,66 +111,86 @@ Space beyond Sol Sector is unforgiving. Keep these fundamentals in mind on your 
 | **`§`** | Black Market / Shadow Node | Lawless ports, Shadow Brokers, and illicit goods. |
 | **`O`** | Planet / Megastructure | Orbit, scan, orbital extract, land, or manage settlements. |
 | **`*`** | Star System | Enter solar system (`E`), Deep Scan (`V`), or Fuel Scoop (`H`). |
-| **`%`** | Asteroid Field | Laser phase-alignment mining (`M`) for Minerals, Platinum & Rare Metals. |
+| **`%`** | Asteroid Field | Laser phase-alignment mining (`M`) across 5 spectral asteroid classes. |
 | **`~`** | Gas Nebula | Fuel scoop (`H`), slip pursuers, and trigger nebula anomalies. |
 | **`B`** | Micro-Singularity (Black Hole) | Lethal gravity well—slingshot safely with a Precursor Nav-Core or Void Diver. |
 | **`W` / `Ω`** | Wormhole / Player Stargate | Fast-travel network (`T`). Stargates offer 0% structural risk. |
 | **`?`** | Spatial Anomaly | Frequency containment minigame or deep-space astrophysics observation. |
-| **`D`** | Derelict Vessel | Scan databanks, salvage Tech Parts, or breach airlock (firefight minigame). |
+| **`D`** | Derelict Vessel | 6 wreck archetypes—scan databanks, salvage, slice safe, or breach airlock. |
 | **`^`** | Hidden Cartel Outpost | Marine & Mech planetary ground assault—raze for loot or claim as a Shadow Port. |
-| **`Ψ`** | Precursor Monolith / Unique Landmark | Harmonic attunement, lore revelations, and rare Precursor artifacts. |
+| **`Ψ` `❖` `◈`** | Unique Deep-Space Landmarks | Precursor Monoliths, Sanctuary of the Void, Choir Spire Alpha, Silentium Relay Zero, CSS Hesperia, K'tharr Blood-Cairn, Whispering Prism. |
 | **`&`** | The First Nexus | Endgame Precursor megastructure located via the **Wayfinder Core**. |
 | **`P` `$` `C` `M` `N` `¤` `F` `T` `+` `!` `E`** | Deep-Space POIs | Escape Pod, Wagering Relay, Cargo Cache, Space Mine, Nav-Buoy, Research Sat, Fuel Barge, Time Capsule, Repair Buoy, Dead-Drop, Echo Beacon. |
-| **`V` / `☠️` / `⚔️`** | Hostiles / Bosses / Warzones | Roaming patrols/pirates, Legendary Bounties, and multi-phase Sector Warzones. |
+| **`V` / `☠️` / `⚔️`** | Hostiles / Bosses / Warzones | Roaming patrols/pirates, 5 Legendary Bounties, and multi-phase Sector Warzones. |
+| **`R` / `d` / `📡`** | Friendly Craft & Probes | Fuel Rats Rescue Tug, Automated Mining Drone, and Autonomous Telemetry Probe. |
 | **`✧` / `❄️`** | USS / Cryo-Comet | Unidentified Signal Sources and harvestable interstellar comets. |
 
 ---
 
 ## 🚀 Core Gameplay Systems
 
-* **Infinite Procedural Universe:** Seeded chunk generation (`chunkManager`) with dynamic macro-sector naming, shifting Faction War Fronts, radiation belts, and memory-safe garbage collection.
-* **Dynamic Economy & Smuggling:** Time-gated station restocks, local refinery supply chains, galactic Boom/Surplus market trends, cost-basis profit tracking, bulk legal cargo liquidation, charted Galactic Trade Intel, Shadow Broker smuggling runs, Cryptarch decryption/relic appraisal, and Identity Forger services.
-* **Modular Ship Outfitting & R&D:** 15 playable ship classes with unique Chassis Traits and Combat Protocols, 60+ components across 5 slots, 3-piece Manufacturer Set Synergies, procedural `PROC_` module crafting at the R&D Calibration Bench, and hardwired Legendary Boss prototype drops.
-* **Tactical Combat, Subsystems & Ground Raids:** Turn-based space combat with enemy intent telegraphing, subsystem targeting (Hull / Weapons / Engines), Combat Swarm Drones, Aegis Escort Wings, close-quarters marine boarding for 3x salvage, multi-turn Sector Warzones, and planetary outpost ground assaults.
-* **Planetary Exploration & 23 Biomes:** Multi-planet star systems featuring 23 distinct biomes (from Karst Caverns and Bioluminescent Edens to Irradiated Wastelands, Machine Worlds, Precursor Tomb Worlds, and Archive Spheres), Gas/Ice Giant atmospheric skimming, orbital extraction, and biome-specific surface operations.
-* **4-Phase Colony Builder:** Claim habitable worlds with a Pioneer Charter and grow settlements from **Outpost → Settlement → Metropolis → Sector Capital** across 40+ buildings, 9 governor policies, demographic tracking, automated Colony Trade Convoys, and Tier 4 megastructures.
-* **Captain Perks & Crew Loyalty:** 35 Level-Up Captain Perks across 7 disciplines (unlocking permanent **Discipline Mastery Doctrines** at 3+ perks per discipline) paired with standard, Legendary, and Eclipse Mercenary crew featuring Loyalty, Shore Leave, Specialist Briefings, and context-aware Intercom banter.
-* **Subspace Radio & Terminal Modes:** Procedural Web Audio SFX, faction-adaptive hull drones, 10+ Subspace Radio frequencies (MP3 playlists, procedural Void Synthwave, Pulsar Telemetry, live Concord News, Eclipse Shadow Wire, and Precursor Numbers Station), plus **Deep Void**, **Phosphor Green**, **Amber CRT**, and **Light Mode** display themes.
-* **Narrative Mysteries & Codex Mastery:** Crack the 4-layer encryption terminal at **Planet Xerxes**, descend into the **Precursor Vault**, assemble **3 Star Map Fragments** into a **Wayfinder Core** to awaken **The First Nexus**, and complete Codex categories for permanent ship-wide Mastery buffs.
+* **Infinite Procedural Universe:** Seeded chunk generation (`chunkManager`) with dynamic macro-sector naming, shifting Faction War Fronts, radiation belts, 18 static ports, 7 interactive deep-space landmarks, and memory-safe garbage collection.
+* **Dynamic Economy & Smuggling:** Time-gated station restocks, local refinery supply chains, galactic Boom/Surplus market trends, cost-basis profit tracking, bulk legal cargo liquidation, charted Galactic Trade Intel, Shadow Broker smuggling runs, Cryptarch decryption & relic appraisal, Identity Forger services, and Ship-to-Ship NPC trading.
+* **Modular Ship Outfitting & R&D:** 15 playable ship classes with unique Chassis Traits and Combat Protocols, 60+ components across 5 slots, 3-piece Manufacturer Set Synergies, procedural `PROC_` module crafting at the R&D Calibration Bench, and 5 hardwired Legendary Boss exotic weapon drops.
+* **Tactical Combat, Subsystems & Ground Raids:** Turn-based space combat with enemy intent telegraphing, subsystem targeting (Hull / Weapons / Engines), Combat Swarm Drones, Aegis Escort Wings, close-quarters marine boarding for 3x salvage, derelict airlock firefights, multi-turn Sector Warzones, and planetary outpost ground assaults.
+* **Planetary Exploration & 23 Biomes:** Multi-planet star systems featuring 23 distinct biomes (21 landable biomes—each with a unique surface operation and 100% Planetary Survey completion bonus—plus 2 skimmable Gas/Ice Giants), orbital extraction, data-driven Surface Expeditions, and Machine World Core hacking.
+* **4-Phase Colony Builder:** Claim habitable worlds with a Pioneer Charter and grow settlements from **Outpost → Settlement → Metropolis → Sector Capital** across 48 buildings, 9 governor policies, demographic census tracking, automated Colony Trade Convoys, and Tier 4 megastructures.
+* **Captain Perks & Crew Loyalty:** **42 Level-Up Captain Perks** across 7 disciplines (unlocking 7 permanent **Discipline Mastery Doctrines** at 3+ perks per discipline) paired with standard, Legendary, and Eclipse Mercenary crew featuring Loyalty, Shore Leave & cargo treats, Specialist Briefings, and context-aware Intercom banter.
+* **Subspace Radio & Terminal Modes:** Procedural Web Audio SFX, faction-adaptive hull drones, **11 Subspace Radio frequencies** (MP3 playlists, procedural Void Synthwave, Pulsar Telemetry, live Concord News, Eclipse Shadow Dispatch, and Precursor Numbers Station), plus **Deep Void**, **Phosphor Green**, **Amber CRT**, and **Light Mode** display themes.
+* **Narrative Mysteries & Codex Mastery:** Crack the 4-layer encryption terminal at **Planet Xerxes** (with Spire Whispers, Geothermal Resonance, and Cipher bypasses), descend into the **Precursor Vault**, assemble **3 Star Map Fragments** into a **Wayfinder Core** to awaken **The First Nexus**, and complete Codex categories for permanent ship-wide Mastery buffs.
 
 ---
 
 ## 📂 Project Architecture & Developer Documentation
 
-All scripts load cleanly via `<script>` tags in `index.html` in a strict dependency order: **Configuration & Data → UI & Mechanics Modules → Core Engine → Background Tick & Audio Hooks**.
+All scripts load cleanly via `<script>` tags in `index.html` in a strict dependency order: **Configuration & Data → UI & Core Gameplay Modules → Core Engine & Saves → Specialized Space Systems → Background ECS & Audio Hooks**.
 
-### 🖥️ Core Engine & Shell
-* **`index.html`**: Master entry point, DOM layout, HUD, modals, responsive mobile D-Pad, **Flight Recorder v4.5** (global error/rejection diagnostics with `.txt` crash export), **Command Reference** (Briefing, ASCII Legend, Factions), and **Save Vault** (portable JSON backup/restore).
-* **`style.css`**: Complete CSS design system with custom properties, CRT scanline filter, Light Mode, retro palettes (`phosphor-mode`, `amber-mode`), animations, and responsive breakpoints.
-* **`config.js`**: Initializes **`GameBus`** (the decoupled pub/sub event bus), global constants, tile symbols, faction definitions, `DEEP_SPACE_POI_TABLE`, `TILE_INTERACTIONS`, Display Palette Manager, **Astrometric Observatory (`O`)**, and `ConfigRegistry`.
-* **`script.js`**: Core runtime—`GameState` + `bindState` bridge + `playerCargo` Proxy, `chunkManager`, 2D Canvas renderer, `processGameTick` master clock, input routing, Save/Load/Auto-Login, Xerxes Spire terminal, Precursor Vaults, Shipboard Synthesis (`CRAFTING_RECIPES`), Wormhole/Stargate routing, Player Waystations, Automated Mining Drones, Legendary Bounties, and Dev Console.
+### 🖥️ Shell, Styling & Core Engine
+* **`index.html`**: Master entry point, DOM layout, HUD, modals, responsive mobile D-Pad, **Flight Recorder v4.6** (global error/rejection diagnostics with `.txt` crash export), **Command Reference**, and **Save Vault** (portable JSON backup/restore).
+* **`style.css`**: Complete CSS design system with custom properties, CRT scanline filter, Light Mode, retro palettes (`phosphor-mode`, `amber-mode`, `high-contrast-mode`), animations, and responsive mobile breakpoints.
+* **`config.js`**: Initializes **`GameBus`** (decoupled pub/sub event bus), global constants, tile symbols, faction definitions, `DEEP_SPACE_POI_TABLE`, `TILE_INTERACTIONS`, Display Palette Manager, **Astrometric Observatory (`O`)**, and `ConfigRegistry`.
+* **`script.js`**: Core runtime—`GameState` + `bindState` reactive bridge + `playerCargo` Proxy, `chunkManager`, 2D Canvas renderer, `processGameTick` master clock, input routing, level-up perk flow, Codex mastery, and dynamic market trends.
+* **`saves.js`**: Multi-profile `localStorage` Save/Load system, quota-aware emergency garbage collection, campaign auto-login, clone respawn/Game Over flow, milestone logging, and universal modal backdrop closing.
 * **`mechanics.js`**: Background simulation module—**`EntityManager`** (unified ECS tick loop for USS, Comets, ambient NPCs, Fuel Rats, and Colony Trade Convoys), Modular War Fronts, Crew Payday payroll, Nebula Events, Deep Space Encounters, and `MechanicsUtils`.
+* **`audio.js`**: `SoundManager` (Web Audio API synthesizer, dynamics compressor, white/pink noise buffers, 24-voice polyphony cap, procedural SFX library, faction-adaptive hull drone, 11-station Subspace Radio, and interactive Radio Receiver modal).
+* **`dev_console.js`**: Tabbed Omega Override Developer Debug Console (`` ` ``)—Player cheats, custom commodity & R&D module spawner, Fold-Drive teleporter, clock stepper, and live Engine Telemetry JSON exporter (`DevConsole`).
 
-### ⚙️ Gameplay & Interface Modules
-* **`ui.js`**: Cross-system UI engine (`window.UI`), self-repairing `GenericModal` layout, Modal Info Bar, Toast notifications, scroll-preserving Log Panel, Galactic Codex V3 (search, mastery cards, redacted recovery leads), Vessel Renaming, Commander Datapad (extensible tabs), and Visual Cargo Manifest.
+### ⚙️ Interface & Core Gameplay Modules
+* **`ui.js`**: Cross-system UI engine (`window.UI`), self-repairing `GenericModal`, Modal Info Bar, Toast notifications, scroll-preserving Log Panel, Galactic Codex V3 (search, mastery cards, redacted leads), Vessel Renaming, Commander Datapad (extensible tabs), and Visual Cargo Manifest.
 * **`combat.js`**: Space combat loop, enemy AI intent profiles, subsystem targeting, ship ability execution, boarding actions, derelict airlock firefights, planetary outpost ground raids, pirate extortion/truce, Combat Drones, and multi-phase Sector Warzones.
-* **`trade.js`**: Marketplace Buy/Sell UI, time-gated restock & refinery buffers, live price breakdown & cost-basis profit telemetry, bulk legal cargo sell, charted Galactic Trade Intel, Shadow Broker (fencing, tactical gear, Smuggling Runs), Cryptarch (decryption & relic appraisal), The Forger, Ship-to-Ship trading, and `TradeUtils`.
-* **`missions.js`**: Procedural Contract Board (Bounty, Delivery, Acquire, Survey, Faction-exclusive templates), Bounty Board & target tracking, `MissionUtils`, and `GameBus`/DOM hooks keeping bounty targets alive and synced.
-* **`outfitting.js`**: Starbase Shipyard (chassis comparison, trade-in math, prototype preservation), Engineering Bay (slot deltas, Manufacturer Synergy tracker, module unmounting), Experimental R&D Calibration Bench, Repair/Refuel, and centralized `applyPlayerShipStats()`.
-* **`stations.js`**: Station Concourse hub UI, persistent Cantina banners & amenities, Concord Customs scans, Aegis Armory, Naval Escort Command, Marine Barracks, K'tharr Proving Grounds & Blood Pits, Rite of Combat Warlord boss, and Eclipse Mercenary Den.
-* **`exploration.js`**: Standalone planet orbits, surface mining & bio-scans, Geo-Survey drones, Asteroid Mining Laser Minigame, Deep Stellar Cartography (H-R Diagram & spectral analysis), Anomaly frequency containment minigame, Derelict UI, Autonomous Telemetry Probes, Signal Intercepts, and USS resolution.
-* **`crew.js`**: Cantina Recruitment Board, Crew Manifest/Roster, Loyalty & Shore Leave rewards, Specialist Briefings, context-aware Intercom & cross-crew pair banter, severance dismissal, Eclipse Mercenary drawbacks, and Devoted crew passive bonuses.
-* **`colonies.js`**: Data-driven Colony Simulation Engine (`COLONY_PHASES`, 40+ `COLONY_BUILDINGS`), Governor's Desk UI (Overview, Logistics, Engineering), demographic census, 9 policies, random colony events, and Stardate resource/production tick processing.
-* **`audio.js`**: `SoundManager` (Web Audio API synthesizer, dynamics compressor, white/pink noise buffers, 24-voice polyphony cap, procedural SFX library, faction-adaptive hull drone, multi-station Subspace Radio with MP3s + procedural Synthwave/Pulsar/News/Shadow/Numbers feeds, and interactive Radio Receiver modal).
+* **`trade.js`**: Marketplace Buy/Sell UI, time-gated restock & refinery buffers, live price breakdown & cost-basis profit telemetry, bulk legal cargo sell, charted Galactic Trade Intel, Shadow Broker, Cryptarch, Identity Forger, Ship-to-Ship trading, and `TradeUtils`.
+* **`missions.js`**: Procedural Contract Board (Bounty, Delivery, Acquire, Survey, and faction-exclusive templates), Bounty Board & target tracking, `MissionUtils`, and `GameBus`/DOM hooks keeping bounty targets alive and synced.
+* **`outfitting.js`**: Starbase Shipyard (chassis comparison, trade-in valuation, prototype preservation), Engineering Bay (slot deltas, Manufacturer Synergy tracker, module unmounting), Experimental R&D Calibration Bench, Repair/Refuel, centralized `applyPlayerShipStats()`, and `OutfittingUtils`.
+* **`stations.js`**: Station Concourse hub UI, Port Nomad Fuel Rats Sanctuary, persistent Cantina banners & amenities, Concord Customs scans, Aegis Armory, Naval Escort Command, Marine Barracks, K'tharr Proving Grounds & Blood Pits, Rite of Combat Warlord boss, Eclipse Mercenary Den, and `StationUtils`.
+* **`crew.js`**: Cantina Recruitment Board, Crew Manifest/Roster, Loyalty & Shore Leave rewards, Specialist Briefings, context-aware Intercom & cross-crew pair banter, severance dismissal, Eclipse Mercenary drawbacks, Devoted crew passive bonuses, and `CrewUtils`.
+* **`colonies.js`**: Data-driven Colony Simulation Engine (`COLONY_PHASES`, 48 `COLONY_BUILDINGS`), Governor's Desk UI (Overview, Logistics, Engineering), demographic census, 9 policies, random colony events, Stardate production ticks, and `ColonyUtils`.
+
+### 🛸 Exploration, Space Operations & Specialized Encounters
+* **`exploration.js`**: Standalone planet orbits, surface mining & bio-scans, Geo-Survey drones, hydrogen fuel scooping, active sensor sweeps, wild wormhole jumps, lucky space finds, and trade convoy intercepts.
+* **`mining.js`**: 60fps delta-time Asteroid Mining Laser Minigame with 5 spectral asteroid classes, gold center-seam Perfect Cuts, rig/gear bonuses, keyboard controls, and `MiningUtils`.
+* **`cartography.js`**: Morgan-Keenan Stellar Cartography (`SPECTRAL_CLASSES`), absorption spectrum visualization, dynamic H-R Diagram, astrobiology reports, first-scan XP/Engrams, and `CartographyUtils`.
+* **`anomalies.js`**: Multi-subtype Spatial Anomaly Frequency Containment Minigame with persistent tile targets, per-channel directional telemetry, tuning log, and `AnomalyUtils`.
+* **`astrometrics.js`**: Deep Space Astrometrics engine featuring 9 cosmic phenomena (Pulsars, Magnetars, Micro-Singularities, Quasars, Supernovae, Binary Mergers, Brown Dwarfs, Gamma-Ray Afterglows, Einstein Rings), passive stand-off scans, countermeasure readiness, and `AstrometricsUtils`.
+* **`probes.js`**: Autonomous Telemetry Probe deployment, 6 environmental yield profiles, Stardate data harvesting, Probe Network telemetry modal, and `ProbeUtils`.
+* **`signals.js`**: Dynamic Signal Intercepts (7 carrier types) and weighted Unidentified Signal Source (`✧` USS) encounter resolution (`SignalUtils`).
+* **`derelicts.js`**: Derelict Vessel salvage modal featuring 6 faction wreck archetypes, deterministic black-box fragments, Cyber Slicer remote vault slicing, airlock breaches, and `DerelictUtils`.
+* **`space_ops.js`**: Mapped Wormhole & Stargate subspace routing network, Player-Owned Waystation Tier 1–3 management & toll collection, and Automated Mining Drone flight AI.
+* **`crafting.js`**: Shipboard Engineering Workbench (`CRAFTING_RECIPES`) across Consumables, Refinery, Prototypes, and Permanent Stat Upgrades with batch synthesis (`CraftingUtils`).
+* **`vaults.js`**: 3-chamber Precursor Puzzle Vault engine with canonical Xerxes Core sequence, procedural Tomb/Archive riddle pools, Precursor Cipher bypasses, perk hints, and `VaultUtils`.
+* **`xerxes.js`**: Planet Xerxes rogue world hub—animated progress-reactive Spire canvas, 4-layer encryption terminal with cipher bypass & perk hints, Spire Whispers, Geothermal Resonance overcharge, Shadow Broker access, and `XerxesUtils`.
+* **`legendaries.js`**: SEC-COM High-Value Target Bounty Board featuring 5 Legendary Bosses, non-enumerable boss ship classes, hardwired exotic weapon prototypes, and `LegendaryUtils`.
+* **`npcs.js`**: Ambient NPC traffic spawner (5 ship archetypes), proximity comms modal, Intel Exchange, Tactical Cargo Scans, contraband dumping, piracy escalation, and `NPCUtils`.
+* **`rescue.js`**: Nearest safe-harbor resolver, Fuel Rats distress dispatch (`Z`) with named tug pilots & voluntary tip/ale standing rewards, emergency core self-destruct (`X`), and `RescueUtils`.
+* **`security.js`**: Concord Security Office—warrant settlement, single-citation paydowns, under-the-table bribes, Auxiliary Standing Waivers, SEC-COM Evidence Turn-In Desk, and `SecurityUtils`.
 
 ### 📚 Data Dictionaries & Content Modules
 * **`items.js`**: `COMMODITIES`, `LOOT_TABLES`, `ItemUtils`, field decryption logic, and activatable `onUse` handlers for consumables, drones, geodes, relics, megastructures, and quest items.
 * **`ships.js`**: `MANUFACTURER_PROFILES`, `SHIP_CLASSES` (15 hulls with Chassis Traits & Abilities), `PIRATE_SHIP_CLASSES` (standard + non-enumerable Bosses), `COMPONENTS_DATABASE` (60+ modules), `generateProceduralModule()`, and `ShipUtils`.
-* **`locations.js`**: `LOCATIONS_DATA` (major hubs, outposts, black markets, and unique interactive deep-space landmarks), O(1) chunk-indexed delta persistence, `LocationUtils`, and the **Star Atlas** Commander Datapad tab.
-* **`biomes.js`**: `PLANET_BIOMES` (23 planetary classes with astrophysical telemetry, hazards, colony traits, and field notes), `BiomeUtils`, Gas/Ice Giant atmospheric skimming, 12 biome-specific surface operations, data-driven Surface Expeditions, and Machine World Core hacking.
+* **`locations.js`**: `LOCATIONS_DATA` (18 static ports + 7 unique interactive deep-space landmarks), O(1) chunk-indexed delta persistence, `LocationUtils`, and the **Star Atlas** Commander Datapad tab.
+* **`biomes.js`**: `PLANET_BIOMES` (23 planetary classes with astrophysical telemetry, hazards, colony traits, and field notes), `BiomeUtils`, Gas/Ice Giant atmospheric skimming, 21 biome-specific surface operations, 100% Planetary Survey bonuses, data-driven Surface Expeditions, and Machine World Core hacking.
 * **`lore.js`**: `LORE_DATABASE` (Galactic Codex archives), `SPIRE_PUZZLES`, `ENCOUNTER_DATABASE`, `LoreUtils`, and automatic `GameBus`/gameplay lore unlock hooks.
-* **`perks.js`**: `PERKS_DATABASE` (35 Captain Perks across 7 disciplines), `PERK_MASTERY_DOCTRINES`, `hasPlayerPerk()`, `PerkUtils`, the **Captain Perks** Datapad tab, and self-contained passive/combat/trade/exploration perk wrappers.
-* **`rumors.js`**: `RUMORS`, `STATION_RUMORS` (coverage for all static ports), and `RumorManager` (non-repeating shuffled deck, live-state market/bounty/colony/war-front intel, 50+ automatic Codex lore hooks, and Overheard Log history).
+* **`perks.js`**: `PERKS_DATABASE` (42 Captain Perks across 7 disciplines), `PERK_MASTERY_DOCTRINES`, `hasPlayerPerk()`, `PerkUtils`, the **Captain Perks** Datapad tab, and self-contained passive/combat/trade/exploration perk wrappers.
+* **`rumors.js`**: `RUMORS`, `STATION_RUMORS` (full coverage of all 18 static ports), and `RumorManager` (non-repeating shuffled deck, live-state market/bounty/colony/war-front intel, 50+ automatic Codex lore hooks, and Overheard Log history).
 
 ---
 
@@ -168,7 +199,7 @@ All scripts load cleanly via `<script>` tags in `index.html` in a strict depende
 * **Event Bus (`window.GameBus`):** Decoupled pub/sub (`on`, `once`, `off`, `emit`) coordinating `TICK_PROCESSED`, `CARGO_MODIFIED`, `UI_REFRESH_REQUESTED`, `XP_GAINED`, `HULL_DAMAGED`, and `HULL_REPAIRED`.
 * **State Proxy Bridge (`GameState`):** Centralizes player, ship, world, and UI state while binding reactive getters/setters and a `playerCargo` Proxy so mutations automatically keep HUD readouts and quest hooks synchronized.
 * **Memory & Persistence:** `chunkManager` dynamically generates and prunes 16×16 world chunks around the player; `worldStateDeltas` stores persistent changes (colonies, waystations, stargates, wormholes, mined nodes, cleared pirate bases) with automatic quota-aware garbage collection and multi-profile `localStorage` saves.
-* **Built-In Extension Registries:** Modules expose self-contained registration and query APIs on `window`:
-  * `window.ConfigRegistry` — register custom deep-space POIs, tile interactions, time-capsule logs, and CRT palettes.
-  * `window.UI` — register custom Commander Datapad tabs (`UI.registerProfileTab`) and query modal/Codex state.
-  * `window.ShipUtils` / `window.LocationUtils` / `window.BiomeUtils` / `window.LoreUtils` / `window.MissionUtils` / `window.MechanicsUtils` / `window.TradeUtils` / `window.PerkUtils` / `window.ItemUtils` / `window.RumorManager` — standardized runtime helpers and registration hooks for adding ships, components, ports, encounters, mission templates, lore, rumors, and custom radio stations (`soundManager.registerStation`).
+* **Built-In Extension Registries:** Every major module exposes a self-contained registration and query API on `window`:
+  * **Core & UI:** `window.ConfigRegistry` (POIs, tile interactions, time-capsule logs, CRT palettes), `window.UI` (`registerProfileTab`, modal/Codex queries), `window.DevConsole` (`registerCommand`, diagnostics), `window.FlightRecorder` (crash telemetry).
+  * **Content & Data:** `window.ShipUtils`, `window.LocationUtils`, `window.BiomeUtils`, `window.LoreUtils`, `window.PerkUtils`, `window.ItemUtils`, `window.RumorManager`, `window.MissionUtils`, `window.LegendaryUtils`.
+  * **Space Systems & Audio:** `window.MiningUtils`, `window.CartographyUtils`, `window.AnomalyUtils`, `window.AstrometricsUtils`, `window.ProbeUtils`, `window.SignalUtils`, `window.DerelictUtils`, `window.CraftingUtils`, `window.VaultUtils`, `window.XerxesUtils`, `window.NPCUtils`, `window.RescueUtils`, `window.SecurityUtils`, `window.OutfittingUtils`, `window.StationUtils`, `window.TradeUtils`, `window.CrewUtils`, `window.ColonyUtils`, `window.MechanicsUtils`, and `soundManager.registerStation` / `soundManager.registerSfx`.
