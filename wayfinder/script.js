@@ -1334,20 +1334,21 @@ function checkCodexCompletion(categoryToCheck, isSilent = false) {
         }
     }
 
-    // If they just unlocked the final entry for this category
     if (total > 0 && unlocked === total) {
+        const storageKey = (typeof currentCampaignId !== 'undefined' && currentCampaignId)
+            ? `wayfinder_codex_mastery_${currentCampaignId}`
+            : 'wayfinder_codex_mastery';
+
         let masteryStorage = {};
         try {
-            masteryStorage = JSON.parse(localStorage.getItem('wayfinder_codex_mastery')) || {};
-        } catch(e) {}
+            masteryStorage = JSON.parse(localStorage.getItem(storageKey)) || {};
+        } catch (e) {}
 
         if (masteryStorage[categoryToCheck]) return; 
 
         masteryStorage[categoryToCheck] = true;
-        localStorage.setItem('wayfinder_codex_mastery', JSON.stringify(masteryStorage));
+        localStorage.setItem(storageKey, JSON.stringify(masteryStorage));
 
-        // --- THE SILENT FIX ---
-        // Only hijack the screen with the massive modal if they earned it in-game!
         if (!isSilent) {
             openGenericModal("CODEX MASTERY ACHIEVED");
             
@@ -1368,7 +1369,7 @@ function checkCodexCompletion(categoryToCheck, isSilent = false) {
                     <div style="font-size:60px; margin-bottom:15px; filter: drop-shadow(0 0 20px var(--gold-text));">🏆</div>
                     <h3 style="color:var(--gold-text); margin-bottom:10px; letter-spacing:2px;">KNOWLEDGE IS POWER</h3>
                     <p style="color:var(--text-color); font-size:13px; line-height:1.6; margin-bottom: 20px;">
-                        You have successfully uncovered all archived data within the <strong>${categoryToCheck}</strong> category. 
+                        You have successfully uncovered all archived data within the <strong>${_scriptEscapeHtml(categoryToCheck)}</strong> category. 
                         Your ship's computer has integrated this complete dataset, optimizing operational parameters.
                     </p>
                     <div style="background:rgba(255,215,0,0.1); border:1px solid var(--gold-text); padding:15px; border-radius:4px; font-weight:bold; color:var(--success);">
@@ -3096,19 +3097,19 @@ GameBus.on('TICK_PROCESSED', (tick) => {
     }
 }
 
-function handleInteraction() {
+function handleInteraction(options = {}) {
+    const fromLoad = Boolean(options && options.fromLoad);
     const currentFaction = getFactionAt(playerX, playerY);
     const standing = playerFactionStanding[currentFaction] || 0;
     
-    // Hostile Territory Warning
-    if (standing < -20 && Math.random() < 0.05 && !currentCombatContext) { 
+    // Hostile Territory Warning (skip on initial save load)
+    if (!fromLoad && standing < -20 && Math.random() < 0.05 && !currentCombatContext) { 
         let shipKey = "STRIKER"; 
         if (currentFaction === 'ECLIPSE') shipKey = "STRIKER"; 
         if (currentFaction === 'KTHARR') shipKey = "KTHARR_SCOUT";
         if (currentFaction === 'CONCORD') shipKey = "CONCORD_PATROL";
         
         const factionName = FACTIONS[currentFaction] ? FACTIONS[currentFaction].name : currentFaction;
-        // Wrap in span
         logMessage(`<span style='color:#FF5555'>WARNING: Entered hostile ${factionName} space! Interceptors launching!</span>`);
         startCombat({ shipClassKey: shipKey }); 
         return;
@@ -3189,7 +3190,7 @@ function handleInteraction() {
 
         // --- 2. STATION & OUTPOST INTERCEPT ---
         if (location.isMajorHub || location.char === OUTPOST_CHAR_VAL) {
-            if (location.isMajorHub && currentFaction === 'CONCORD') {
+            if (!fromLoad && location.isMajorHub && currentFaction === 'CONCORD') {
                 const cleared = performCustomsScan();
                 if (!cleared) return; 
             }
@@ -3199,9 +3200,6 @@ function handleInteraction() {
 
             playerShields = MAX_SHIELDS;
             
-            // EMERGENCY COURTESY FUEL (Anti-Softlock)
-            // 40 fuel is statistically enough to reach the nearest star to scoop, 
-            // but forces the player to actually buy fuel if they want a full tank for long trips.
             const EMERGENCY_FUEL = 40; 
             if (playerFuel < EMERGENCY_FUEL) {
                 playerFuel = EMERGENCY_FUEL;
@@ -3210,25 +3208,19 @@ function handleInteraction() {
             
             applyPlayerShipStats();
 
-            // Handle Discovery XP
             if (!discoveredLocations.has(location.name)) {
                 discoveredLocations.add(location.name);
                 playerXP += XP_PER_LOCATION_DISCOVERY;
                 if (typeof showToast === 'function') showToast(`Discovered: ${location.name}! +${XP_PER_LOCATION_DISCOVERY} XP`, "success");
-                
-                // 👇 BUG FIX: Added hyphen to regex so Karak-Tor becomes KARAK_TOR instead of KARAK-TOR
                 unlockLoreEntry(`LOCATION_${location.name.replace(/[\s-]+/g, '_').toUpperCase()}`);
-                
                 checkLevelUp();
             }
 
-            // NATIVE FIX: Render the button before opening the view!
             availableActions.push({ label: `Dock (${location.name})`, key: 'e', onclick: openStationView });
             if (typeof renderContextualActions === 'function') renderContextualActions(availableActions);
 
-            // Open the visual modal and stop processing generic text logs
             openStationView();
-            autoSaveGame();
+            if (!fromLoad) autoSaveGame();
             return; 
         }
 
@@ -3433,14 +3425,42 @@ function handleInteraction() {
                 unlockLoreEntry("PHENOMENON_WORMHOLE");
                 break;
             case ANOMALY_CHAR_VAL:
-                if (tileObject.studied) {
+                if (tileObject && tileObject.studied) {
                     bM = "Scanners show this phenomenon has already dissipated.";
                 } else {
                     bM = "";
-                    if (Math.random() > 0.5 && typeof handleAnomalyEncounter === 'function') {
-                        handleAnomalyEncounter(tileObject);
-                    } else if (typeof handleAnomaly === 'function') {
-                        handleAnomaly();
+                    const hasSavedContainment = Boolean(tileObject && Array.isArray(tileObject.anomalyTargets));
+                    const hasSavedPhenomenon = Boolean(tileObject && tileObject.phenomenonId);
+
+                    const openAnomalyFn = () => {
+                        const liveTile = chunkManager.getTile(playerX, playerY);
+                        if (liveTile && liveTile.studied) {
+                            logMessage("Scanners show this phenomenon has already dissipated.");
+                            return;
+                        }
+                        if (liveTile && Array.isArray(liveTile.anomalyTargets)) {
+                            if (typeof handleAnomalyEncounter === 'function') handleAnomalyEncounter(liveTile);
+                        } else if (liveTile && liveTile.phenomenonId) {
+                            if (typeof handleAnomaly === 'function') handleAnomaly(liveTile.phenomenonId);
+                        } else if (Math.random() > 0.5 && typeof handleAnomalyEncounter === 'function') {
+                            handleAnomalyEncounter(liveTile);
+                        } else if (typeof handleAnomaly === 'function') {
+                            handleAnomaly();
+                        }
+                    };
+
+                    availableActions.push({ label: 'Investigate Anomaly', key: 'e', onclick: openAnomalyFn });
+
+                    if (!fromLoad) {
+                        if (hasSavedContainment && typeof handleAnomalyEncounter === 'function') {
+                            handleAnomalyEncounter(tileObject);
+                        } else if (hasSavedPhenomenon && typeof handleAnomaly === 'function') {
+                            handleAnomaly(tileObject.phenomenonId);
+                        } else if (Math.random() > 0.5 && typeof handleAnomalyEncounter === 'function') {
+                            handleAnomalyEncounter(tileObject);
+                        } else if (typeof handleAnomaly === 'function') {
+                            handleAnomaly();
+                        }
                     }
                 }
                 unlockLoreEntry("XENO_ANOMALIES");
@@ -3472,7 +3492,7 @@ function handleInteraction() {
         renderContextualActions(availableActions);
     }
     
-    if (tileObject && tileObject.type === 'location') {
+    if (!fromLoad && tileObject && tileObject.type === 'location') {
         autoSaveGame();
     }
 }
@@ -4355,36 +4375,30 @@ let lastInputTime = 0;
 const INPUT_DELAY = 120; 
 
 document.addEventListener('keydown', function(event) {
-    // Instant Rejection
-    // If the key is being held down (repeating), ignore it immediately.
-    // This stops the browser from running the massive Switch statement 60x a second!
-    if (event.repeat) return; 
+    if (event.repeat) return;
+
+    // Never hijack browser shortcuts (Ctrl+R, Ctrl+S, Ctrl+W, Alt+R Radio Tuner, etc.)
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
 
     const now = Date.now();
     if (now - lastInputTime < INPUT_DELAY) {
-        return; // Ignore input if too fast (key mashing)
+        return;
     }
 
-    // --- 0. BLOCK INPUT IF TYPING ---
+    // Block input while typing in inputs/textareas (except Escape)
     if (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA') {
-        if (event.key === 'Escape') {
-            // Let Escape pass through to close modals
-        } else {
-            return; // Stop game from processing movement/UI keys (AND Enter) while typing
+        if (event.key !== 'Escape') {
+            return;
         }
     }
     
     const key = event.key.toLowerCase();
-
-    // 1. TIMING CHECK (The Smoother)
     const isMovementKey = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key);
 
-    if (isMovementKey && (now - lastInputTime < INPUT_DELAY)) {
-        return; // Ignore input if too fast
-    }
+    if (currentGameState === GAME_STATES.TITLE_SCREEN) return;
 
-    // --- DEV CHEATS ---
-    if (key === '$') {
+    // Dev Cheat Hotkey — gated by DEV_MODE toggle in dev_console.js
+    if (key === '$' && window.DEV_MODE) {
         playerCredits += 50000;
         playerHull = MAX_PLAYER_HULL;
         logMessage("<span style='color:#00FF00'>DEV OVERRIDE: Funds injected, Hull stabilized.</span>");
@@ -4393,11 +4407,9 @@ document.addEventListener('keydown', function(event) {
         return;
     }
 
-    if (currentGameState === GAME_STATES.TITLE_SCREEN) return;
-
     let inputHandled = false;
 
-    // --- 2. Top-level "Blocking" Contexts (Menus, Overlays, etc.) ---
+    // --- Top-level Blocking Contexts ---
     const isModalOpen = typeof UI !== 'undefined' && typeof UI.isAnyModalOpen === 'function' && UI.isAnyModalOpen();
 
     if (isModalOpen) {
@@ -4406,28 +4418,23 @@ document.addEventListener('keydown', function(event) {
             return Boolean(el && el.style.display && el.style.display !== 'none');
         };
 
-        // 1. Non-dismissible full-screen overlays (Level-Up / Game Over)
         if (isOpen('levelUpOverlay') || isOpen('gameOverOverlay')) {
             event.preventDefault();
             return;
         }
 
-        // 2. Confirmation Dialog (topmost dismissible layer)
         if (isOpen('confirmationOverlay')) {
             if (key === 'escape') document.getElementById('confirmationOverlay').style.display = 'none';
             event.preventDefault();
             return;
         }
 
-        // 3. Galactic Codex
         if (isOpen('codexOverlay')) {
             handleCodexInput(key);
             event.preventDefault();
             return;
         }
 
-        // 4. Generic Sub-Modal (Trade, Missions, Cantina, Outfitting, Cargo, etc.)
-        // Returning here prevents Escape from also closing Station Concourse AND prevents station hotkeys from bleeding through!
         if (isOpen('genericModalOverlay')) {
             if (key === 'escape') closeGenericModal();
             event.preventDefault();
@@ -4440,14 +4447,12 @@ document.addEventListener('keydown', function(event) {
             return;
         }
 
-        // 5. Xerxes Concourse
         if (isOpen('xerxesOverlay')) {
             if (key === 'escape' && typeof closeXerxesView === 'function') closeXerxesView();
             event.preventDefault();
             return;
         }
 
-        // 6. Station Concourse (only runs when no sub-modal is on top of it)
         if (isOpen('stationOverlay')) {
             if (key === 'escape') {
                 if (typeof closeStationView === 'function') closeStationView();
@@ -4468,7 +4473,7 @@ document.addEventListener('keydown', function(event) {
         return;
     }
 
-    // --- 3. Game State Contexts ---
+    // --- Game State Contexts ---
     if (currentGameState === GAME_STATES.COMBAT) {
         inputHandled = handleCombatInput(key);
     } else if (currentGameState === GAME_STATES.GALACTIC_MAP) {
@@ -4479,10 +4484,8 @@ document.addEventListener('keydown', function(event) {
         inputHandled = handlePlanetViewInput(key);
     }
 
-    // --- 4. Finalize ---
     if (inputHandled) {
         event.preventDefault();
-        // Only update the timer if we actually moved
         if (isMovementKey) lastInputTime = now;
     }
 });
