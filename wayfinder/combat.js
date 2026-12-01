@@ -37,131 +37,129 @@ function startCombat(specificEnemyEntity = null) {
     // --- ECLIPSE CARTEL TRUCE PERK ---
     // If the player has 50+ Rep with Eclipse, generic pirates won't attack!
     if (typeof playerFactionStanding !== 'undefined' && (playerFactionStanding['ECLIPSE'] || 0) >= 50) {
-        
-        // 👇 BUG FIX: Do not honor the truce if this is an active assassination target or warzone boss!
-        const isMissionTarget = specificEnemyEntity && (specificEnemyEntity.isSkirmishTarget || specificEnemyEntity.isBountyTarget);
+        const isMissionTarget = specificEnemyEntity && (specificEnemyEntity.isSkirmishTarget || specificEnemyEntity.isBountyTarget || specificEnemyEntity.isBoss || specificEnemyEntity.isLegendary);
         
         if (!isMissionTarget && !pirateShip.id.includes('KTHARR') && !pirateShip.id.includes('CONCORD')) {
             logMessage("<span style='color:var(--success); font-weight:bold;'>[ TRUCE ] The Cartel recognizes your transponder. They hold their fire and let you pass.</span>");
             if (typeof removeEnemyAt === 'function') removeEnemyAt(playerX, playerY);
             if (typeof GameBus !== 'undefined') GameBus.emit('UI_REFRESH_REQUESTED');
-            return; // CRITICAL: Actually cancel the combat initialization!
+            return;
         }
     }
 
-     playerAbilityCooldown = 0;
-     playerIsChargingAttack = false;
-     playerIsEvading = false;
+    playerAbilityCooldown = 0;
+    playerIsChargingAttack = false;
+    playerIsEvading = false;
 
-     // 2. Scaling Logic & PROCEDURAL ENEMY ENGINE
-     const distanceFromCenter = Math.sqrt((playerX * playerX) + (playerY * playerY));
-     let difficultyMultiplier = 1 + (distanceFromCenter / 400);
+    // 2. Scaling Logic & PROCEDURAL ENEMY ENGINE
+    const distanceFromCenter = Math.sqrt((playerX * playerX) + (playerY * playerY));
+    let difficultyMultiplier = 1 + (distanceFromCenter / 400);
 
-     if (specificEnemyEntity && specificEnemyEntity.combatBonusAdvantage) {
-         difficultyMultiplier = Math.max(0.2, difficultyMultiplier - (specificEnemyEntity.combatBonusAdvantage * 0.05));
-     }
+    if (specificEnemyEntity && specificEnemyEntity.combatBonusAdvantage) {
+        difficultyMultiplier = Math.max(0.2, difficultyMultiplier - (specificEnemyEntity.combatBonusAdvantage * 0.05));
+    }
 
-          // --- Deep clone the ship so we can mutate it safely ---
-     let enemyShipClone = JSON.parse(JSON.stringify(pirateShip));
+    // Deep clone the ship so we can mutate it safely
+    let enemyShipClone = JSON.parse(JSON.stringify(pirateShip));
 
-     // INJECT specific entity data (like Bounty IDs) back into the clone so victory handlers can read them!
-     if (specificEnemyEntity) {
-         if (specificEnemyEntity.id) enemyShipClone.id = specificEnemyEntity.id;
-         if (specificEnemyEntity.isBountyTarget) enemyShipClone.isBountyTarget = specificEnemyEntity.isBountyTarget;
-         if (specificEnemyEntity.isLegendary) enemyShipClone.isLegendary = specificEnemyEntity.isLegendary;
-         
-         // Ensure the boss flag is copied over!
-         if (specificEnemyEntity.isBoss) enemyShipClone.isBoss = true; 
-     }
+    if (specificEnemyEntity) {
+        if (specificEnemyEntity.id) enemyShipClone.id = specificEnemyEntity.id;
+        if (specificEnemyEntity.isBountyTarget) enemyShipClone.isBountyTarget = specificEnemyEntity.isBountyTarget;
+        if (specificEnemyEntity.isLegendary) enemyShipClone.isLegendary = specificEnemyEntity.isLegendary;
+        if (specificEnemyEntity.isBoss) enemyShipClone.isBoss = true;
+    }
 
-     // 20% chance to spawn an Elite/Mutated variant (unless it's already a legendary boss)
-     let isElite = specificEnemyEntity ? specificEnemyEntity.isLegendary : false;
-     
-     if (Math.random() < 0.20 && !isElite) {
-         const enemyPrefixes = [
-             { name: "Armored", hullMult: 1.5, shieldMult: 1.0, diffMod: 0.1 },
-             { name: "Overcharged", hullMult: 1.0, shieldMult: 1.5, diffMod: 0.1 },
-             { name: "Elite", hullMult: 1.3, shieldMult: 1.3, diffMod: 0.2 },
-             { name: "Deranged", hullMult: 0.6, shieldMult: 0.4, diffMod: 0.4 } 
-         ];
-         let prefix = enemyPrefixes[Math.floor(Math.random() * enemyPrefixes.length)];
-         
-         // Actually apply the prefix to the enemy's name!
-         enemyShipClone.name = `${prefix.name} ${enemyShipClone.name}`;
-         
-         enemyShipClone.baseHull = Math.floor(enemyShipClone.baseHull * prefix.hullMult);
-            enemyShipClone.baseShields = Math.floor(enemyShipClone.baseShields * prefix.shieldMult);
-            difficultyMultiplier += prefix.diffMod;
-        }
+    // 20% chance to spawn an Elite/Mutated variant (never mutate Legendary or Warlord bosses)
+    let isElite = specificEnemyEntity ? Boolean(specificEnemyEntity.isLegendary || specificEnemyEntity.isBoss) : false;
+    
+    if (Math.random() < 0.20 && !isElite) {
+        const enemyPrefixes = [
+            { name: "Armored", hullMult: 1.5, shieldMult: 1.0, diffMod: 0.1 },
+            { name: "Overcharged", hullMult: 1.0, shieldMult: 1.5, diffMod: 0.1 },
+            { name: "Elite", hullMult: 1.3, shieldMult: 1.3, diffMod: 0.2 },
+            { name: "Deranged", hullMult: 0.6, shieldMult: 0.4, diffMod: 0.4 } 
+        ];
+        let prefix = enemyPrefixes[Math.floor(Math.random() * enemyPrefixes.length)];
+        
+        enemyShipClone.name = `${prefix.name} ${enemyShipClone.name}`;
+        enemyShipClone.baseHull = Math.floor(enemyShipClone.baseHull * prefix.hullMult);
+        enemyShipClone.baseShields = Math.floor(enemyShipClone.baseShields * prefix.shieldMult);
+        difficultyMultiplier += prefix.diffMod;
+    }
 
-        // Preserve custom names for bosses/bounties!
-        if (specificEnemyEntity && specificEnemyEntity.name) {
-            enemyShipClone.name = specificEnemyEntity.name;
-        }
+    // Preserve custom names for bosses/bounties
+    if (specificEnemyEntity && specificEnemyEntity.name) {
+        enemyShipClone.name = specificEnemyEntity.name;
+    }
 
- const baseHull = enemyShipClone.baseHull + Math.floor(Math.random() * 10) - 5;
-     const baseShields = enemyShipClone.baseShields + Math.floor(Math.random() * 10) - 5;
+    const baseHull = enemyShipClone.baseHull + Math.floor(Math.random() * 10) - 5;
+    const baseShields = enemyShipClone.baseShields + Math.floor(Math.random() * 10) - 5;
 
-     const scaledHull = Math.floor(baseHull * difficultyMultiplier);
-     const scaledShields = Math.floor(baseShields * difficultyMultiplier);
+    const scaledHull = Math.floor(baseHull * difficultyMultiplier);
+    const scaledShields = Math.floor(baseShields * difficultyMultiplier);
 
-     // 3. Initialize Combat Context with Subsystems
-     currentCombatContext = {
-         ship: enemyShipClone, // <-- CRITICAL: Use the mutated clone here!
-         // Core Stats
-         pirateShields: Math.max(10, scaledShields),
-         pirateMaxShields: Math.max(10, scaledShields),
-         pirateHull: Math.max(20, scaledHull),
-         pirateMaxHull: Math.max(20, scaledHull),
-         
-         // Meta Data
-         difficultyMultiplier: specificEnemyEntity && specificEnemyEntity.difficultyMultiplier ? specificEnemyEntity.difficultyMultiplier : difficultyMultiplier,
-         aiProfile: aiType,
-         turnCount: 0,
-         
-         // --- LEGENDARY BOSS DATA ---
-         isLegendary: specificEnemyEntity ? specificEnemyEntity.isLegendary : false,
-         exclusiveDrop: specificEnemyEntity ? specificEnemyEntity.exclusiveDrop : null,
-         bountyReward: specificEnemyEntity ? specificEnemyEntity.reward : 0,
-         // FIX: Fallback to deriving bossId from the unique spawned ID string if missions.js forgets it
-         bossId: specificEnemyEntity ? (specificEnemyEntity.bossId || (specificEnemyEntity.isLegendary ? specificEnemyEntity.id.replace(/_\d+$/, '') : null)) : null,
-         
-         // --- SKIRMISH DATA ---
-         isSkirmishTarget: specificEnemyEntity ? specificEnemyEntity.isSkirmishTarget : false,
-         supportedFaction: specificEnemyEntity ? specificEnemyEntity.supportedFaction : null,
-         
-         subsystems: {
-             engines: { name: "Ion Drives", hp: 30, status: 'ONLINE' },
-             weapons: { name: "Beam Emitters", hp: 30, status: 'ONLINE' },
-             sensors: { name: "Targeting Array", hp: 20, status: 'ONLINE' }
-         },
-         nextMove: null 
-     };
+    // 3. Initialize Combat Context with Subsystems
+    currentCombatContext = {
+        ship: enemyShipClone,
+        pirateShields: Math.max(10, scaledShields),
+        pirateMaxShields: Math.max(10, scaledShields),
+        pirateHull: Math.max(20, scaledHull),
+        pirateMaxHull: Math.max(20, scaledHull),
+        
+        difficultyMultiplier: specificEnemyEntity && specificEnemyEntity.difficultyMultiplier ? specificEnemyEntity.difficultyMultiplier : difficultyMultiplier,
+        aiProfile: aiType,
+        turnCount: 0,
+        
+        // Legendary Boss Data
+        isLegendary: specificEnemyEntity ? Boolean(specificEnemyEntity.isLegendary) : false,
+        exclusiveDrop: specificEnemyEntity ? specificEnemyEntity.exclusiveDrop : null,
+        bountyReward: specificEnemyEntity ? (specificEnemyEntity.reward || 0) : 0,
+        bossId: specificEnemyEntity
+            ? (specificEnemyEntity.bossId || (specificEnemyEntity.isLegendary && specificEnemyEntity.id ? String(specificEnemyEntity.id).replace(/_\d+$/, '') : null))
+            : null,
+        
+        // Skirmish Data
+        isSkirmishTarget: specificEnemyEntity ? Boolean(specificEnemyEntity.isSkirmishTarget) : false,
+        supportedFaction: specificEnemyEntity ? specificEnemyEntity.supportedFaction : null,
+        
+        subsystems: {
+            engines: { name: "Ion Drives", hp: 30, status: 'ONLINE' },
+            weapons: { name: "Beam Emitters", hp: 30, status: 'ONLINE' },
+            sensors: { name: "Targeting Array", hp: 20, status: 'ONLINE' }
+        },
+        nextMove: null 
+    };
 
-     // 4. Generate First Move
-     generateEnemyIntent();
+    // 4. Generate First Move
+    generateEnemyIntent();
 
-     const taunts = ["Your cargo or your life, spacer!", "Heh, fresh meat for the void!", "This sector is ours! Pay the toll!"];
-     const pirateTaunt = taunts[Math.floor(Math.random() * taunts.length)];
+    const taunts = ["Your cargo or your life, spacer!", "Heh, fresh meat for the void!", "This sector is ours! Pay the toll!"];
+    const pirateTaunt = taunts[Math.floor(Math.random() * taunts.length)];
 
-     changeGameState(GAME_STATES.COMBAT);
+    changeGameState(GAME_STATES.COMBAT);
 
-     let encounterMsg = `"${pirateTaunt}"\nHostile ${aiType} vessel encountered!`;
-     if (difficultyMultiplier > 1.5) encounterMsg += "\n<span style='color:#FF5555'>Warning: Deep Space Threat Detected!</span>";
+    let encounterMsg = `"${pirateTaunt}"\nHostile ${aiType} vessel encountered!`;
+    if (difficultyMultiplier > 1.5) encounterMsg += "\n<span style='color:#FF5555'>Warning: Deep Space Threat Detected!</span>";
 
-     logMessage(encounterMsg);
- }
+    logMessage(encounterMsg);
+}
 
- // --- AI LOGIC ---
+// --- AI LOGIC ---
 function generateEnemyIntent() {
     const ctx = currentCombatContext;
+    if (!ctx) return;
+
+    // If the enemy charged a Heavy Laser last turn, telegraph the incoming 2.5x shot clearly!
+    if (ctx.charged) {
+        ctx.nextMove = { type: 'ATTACK', label: 'FIRING HEAVY LASER!', icon: '🔥' };
+        return;
+    }
+
     const roll = Math.random();
-    
-    // Default Move
     let intent = { type: 'ATTACK', label: 'Charging Weapons', icon: '⚔️' };
 
     if (ctx.aiProfile === 'AGGRESSIVE') {
-        if (roll < 0.25) intent = { type: 'HEAVY_CHARGE', label: 'Powering Heavy Laser', icon: '⚠️' }; // Big hit next turn
+        if (roll < 0.25) intent = { type: 'HEAVY_CHARGE', label: 'Powering Heavy Laser', icon: '⚠️' };
         else if (roll < 0.4) intent = { type: 'BUFF_DAMAGE', label: 'Overclocking Weapons', icon: '⚡' };
         else intent = { type: 'ATTACK', label: 'Locking Weapons', icon: '⚔️' };
     } 
@@ -516,16 +514,14 @@ function handleCombatAction(action) {
         }
 
     } else if (action === 'hail') {
-        // Warlords and Bosses cannot be reasoned with!
-        if (currentCombatContext.ship.isBoss || currentCombatContext.isLegendary) {
+        // Warlords, Bosses, and Bounty Targets cannot be reasoned with or bribed!
+        if (currentCombatContext.ship.isBoss || currentCombatContext.isLegendary || currentCombatContext.ship.isBountyTarget) {
             combatLog += "<span style='color:var(--danger)'>[ COMM REJECTED ] They have no interest in your words. Only your death.</span>";
-            enemyCanAct = true;
-            
-            // 👇 BUG FIX: Print the log and play the sound before returning!
             logMessage(combatLog);
             if (typeof soundManager !== 'undefined') soundManager.playError();
             return;
         }
+
         // --- DIPLOMACY & BRIBERY LOGIC ---
         let faction = "PIRATE";
         const shipId = currentCombatContext.ship && currentCombatContext.ship.id ? currentCombatContext.ship.id : "PIRATE";
@@ -602,15 +598,20 @@ function handleCombatAction(action) {
         if (currentCombatContext.ship.isBoss && currentCombatContext.ship.name.includes("Warlord")) {
             combatLog += "<span style='color:var(--danger)'>[ ESCAPE FAILED ] The Warlord's tractor beams have locked you into the arena! There is no retreat!</span>";
             
-            // 👇 BUG FIX: Print the log and play the sound before returning!
+            // Print the log and play the sound before returning!
             logMessage(combatLog);
             if (typeof soundManager !== 'undefined') soundManager.playError();
             return;
         }
         
         const cost = typeof RUN_FUEL_COST !== 'undefined' ? RUN_FUEL_COST : 30;
+        if (playerFuel < cost) {
+            logMessage("<span style='color:var(--danger)'>Not enough fuel to escape!</span>");
+            if (typeof soundManager !== 'undefined') soundManager.playError();
+            return;
+        }
         
-        // 🚨 TACTICAL FIX: Dynamic Escape Math!
+        // Dynamic Escape Math!
         let baseChance = typeof RUN_ESCAPE_CHANCE !== 'undefined' ? RUN_ESCAPE_CHANCE : 0.5;
         
         // Check the terrain! Asteroids and Nebulas give massive escape bonuses.
@@ -698,24 +699,28 @@ function handleCombatAction(action) {
         // --- LEGENDARY BOSS LOOT ---
         if (currentCombatContext.isLegendary) {
             const weaponId = currentCombatContext.exclusiveDrop;
-            const weapon = COMPONENTS_DATABASE[weaponId];
+            const weapon = (typeof COMPONENTS_DATABASE !== 'undefined' && weaponId) ? COMPONENTS_DATABASE[weaponId] : null;
             
-            playerCredits += currentCombatContext.bountyReward;
+            playerCredits += (currentCombatContext.bountyReward || 0);
             
-            // Hardwire the weapon directly into the player's ship!
-            const oldWeaponId = playerShip.components.weapon;
-            playerShip.components.weapon = weaponId;
-            if (weapon.stats && weapon.stats.maxAmmo) playerShip.ammo[weaponId] = weapon.stats.maxAmmo;
-            delete playerShip.ammo[oldWeaponId]; // Clear old ammo
+            if (weapon) {
+                const oldWeaponId = playerShip.components.weapon;
+                playerShip.components.weapon = weaponId;
+                if (weapon.stats && weapon.stats.maxAmmo) playerShip.ammo[weaponId] = weapon.stats.maxAmmo;
+                if (oldWeaponId && oldWeaponId !== weaponId) delete playerShip.ammo[oldWeaponId];
+                
+                if (typeof applyPlayerShipStats === 'function') applyPlayerShipStats();
+                
+                logMessage(`<span style='color:#FF33FF; font-weight:bold;'>[ EXOTIC WEAPON RECOVERED ]</span> The ${_combatEscapeHtml(weapon.name)} has been stripped from the wreckage and hardwired into your ship! <span style="color:var(--warning)">(Warning: Unequipping later will destroy this prototype)</span>`);
+                if (typeof showToast === 'function') showToast("EXOTIC WEAPON INSTALLED", "success");
+            }
             
-            if (typeof applyPlayerShipStats === 'function') applyPlayerShipStats();
-            
-            logMessage(`<span style='color:var(--gold-text); font-weight:bold;'>[ LEGENDARY BOUNTY CLAIMED ]</span> Collected ${formatNumber(currentCombatContext.bountyReward)}c!`);
-            logMessage(`<span style='color:#FF33FF; font-weight:bold;'>[ EXOTIC WEAPON RECOVERED ]</span> The ${weapon.name} has been stripped from the wreckage and hardwired into your ship! <span style="color:var(--warning)">(Warning: Unequipping later will destroy this prototype)</span>`);
-            if (typeof showToast === 'function') showToast("EXOTIC WEAPON INSTALLED", "success");
+            logMessage(`<span style='color:var(--gold-text); font-weight:bold;'>[ LEGENDARY BOUNTY CLAIMED ]</span> Collected ${formatNumber(currentCombatContext.bountyReward || 0)}c!`);
             
             if (!window.defeatedLegendaries) window.defeatedLegendaries = [];
-            window.defeatedLegendaries.push(currentCombatContext.bossId);
+            if (currentCombatContext.bossId && !window.defeatedLegendaries.includes(currentCombatContext.bossId)) {
+                window.defeatedLegendaries.push(currentCombatContext.bossId);
+            }
         }
 
         if (typeof processBountyVictory === 'function') processBountyVictory(defeatedShip);
@@ -888,10 +893,10 @@ function renderCombatView() {
     const intent = currentCombatContext.nextMove || { icon: '?', label: 'Unknown' };
     const intentBg = isLightMode ? 'rgba(255, 0, 0, 0.05)' : 'rgba(50, 0, 0, 0.4)';
     
-    const playerShieldPercent = Math.max(0, (playerShields / MAX_SHIELDS) * 100);
-    const playerHullPercent = Math.max(0, (playerHull / MAX_PLAYER_HULL) * 100);
-    const pirateShieldPercent = Math.max(0, (currentCombatContext.pirateShields / currentCombatContext.pirateMaxShields) * 100);
-    const pirateHullPercent = Math.max(0, (currentCombatContext.pirateHull / currentCombatContext.pirateMaxHull) * 100);
+    const playerShieldPercent = MAX_SHIELDS > 0 ? Math.max(0, (playerShields / MAX_SHIELDS) * 100) : 0;
+    const playerHullPercent = MAX_PLAYER_HULL > 0 ? Math.max(0, (playerHull / MAX_PLAYER_HULL) * 100) : 0;
+    const pirateShieldPercent = currentCombatContext.pirateMaxShields > 0 ? Math.max(0, (currentCombatContext.pirateShields / currentCombatContext.pirateMaxShields) * 100) : 0;
+    const pirateHullPercent = currentCombatContext.pirateMaxHull > 0 ? Math.max(0, (currentCombatContext.pirateHull / currentCombatContext.pirateMaxHull) * 100) : 0;
 
     // 🚨 DYNAMIC SKIRMISH BACKGROUND
     let wrapperStyle = "width: 100%; display: flex; flex-direction: column; gap: 20px; padding: 10px 20px; box-sizing: border-box;";
@@ -1209,9 +1214,8 @@ function updateEnemies() {
 // --- BOARDING COMBAT MINIGAME ---
 
 function startBoardingCombat() {
-    closeDerelictView(); // Close the derelict menu
+    closeDerelictView();
     
-    // Set up the firefight stats
     boardingContext = {
         playerHp: 50,
         playerMaxHp: 50,
@@ -1221,6 +1225,7 @@ function startBoardingCombat() {
         log: ["BLASTER FIRE ERUPTS! You are ambushed in the airlock!"]
     };
     
+    window.activeHostileEncounter = true;
     openGenericModal("SHIPBOARD FIREFIGHT");
     renderBoardingUI();
 }
@@ -1232,13 +1237,11 @@ function renderBoardingUI() {
     const detailEl = document.getElementById('genericDetailContent');
     const actionsEl = document.getElementById('genericModalActions');
 
-    // 1. Render Combat Log
     listEl.innerHTML = `<div style="padding: 10px; font-family: var(--main-font); font-size: 13px; display: flex; flex-direction: column; gap: 8px;">
         ${boardingContext.log.map(msg => `<div>> ${msg}</div>`).join('')}
     </div>`;
     listEl.scrollTop = listEl.scrollHeight;
 
-    // 2. Render Health Bars
     const playerPct = Math.max(0, (boardingContext.playerHp / boardingContext.playerMaxHp) * 100);
     const enemyPct = Math.max(0, (boardingContext.enemyHp / boardingContext.enemyMaxHp) * 100);
 
@@ -1246,13 +1249,13 @@ function renderBoardingUI() {
         <div style="text-align:center; padding: 20px 10px;">
             <div style="font-size: 40px; margin-bottom: 20px;">🔫</div>
             
-            <h4 style="color:var(--accent-color); margin-bottom: 5px;">CAPTAIN ${playerName.toUpperCase()}</h4>
+            <h4 style="color:var(--accent-color); margin-bottom: 5px;">CAPTAIN ${_combatEscapeHtml(playerName).toUpperCase()}</h4>
             <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:2px;"><span>Health</span><span>${boardingContext.playerHp}</span></div>
             <div style="width:100%; height:12px; background:rgba(0,0,0,0.5); border:1px solid var(--border-color); border-radius:4px; margin-bottom:20px;">
                 <div style="width:${playerPct}%; height:100%; background:var(--success); transition:width 0.3s;"></div>
             </div>
 
-            <h4 style="color:var(--danger); margin-bottom: 5px;">${boardingContext.enemyName.toUpperCase()}</h4>
+            <h4 style="color:var(--danger); margin-bottom: 5px;">${_combatEscapeHtml(boardingContext.enemyName).toUpperCase()}</h4>
             <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:2px;"><span>Health</span><span>${boardingContext.enemyHp}</span></div>
             <div style="width:100%; height:12px; background:rgba(0,0,0,0.5); border:1px solid var(--danger); border-radius:4px;">
                 <div style="width:${enemyPct}%; height:100%; background:var(--danger); transition:width 0.3s;"></div>
@@ -1260,7 +1263,6 @@ function renderBoardingUI() {
         </div>
     `;
 
-    // 3. Render Action Buttons
     actionsEl.innerHTML = `
         <button class="action-button" style="border-color:var(--danger); color:var(--danger);" onclick="executeBoardingAction('shoot')">FIRE BLASTER</button>
         <button class="action-button" style="border-color:var(--accent-color); color:var(--accent-color);" onclick="executeBoardingAction('cover')">TAKE COVER</button>
@@ -1273,31 +1275,27 @@ function executeBoardingAction(action) {
     const ctx = boardingContext;
 
     let playerDmg = 0;
-    let enemyDmg = Math.floor(Math.random() * 8) + 4; // Enemy hits for 4-11
+    let enemyDmg = Math.floor(Math.random() * 8) + 4;
     let actionLog = "";
 
     if (action === 'shoot') {
-        playerDmg = Math.floor(Math.random() * 12) + 8; // Player hits for 8-19
+        playerDmg = Math.floor(Math.random() * 12) + 8;
         actionLog = `<span style="color:var(--gold-text)">You fire your blaster!</span> Hits for ${playerDmg} damage.`;
     } else if (action === 'cover') {
-        enemyDmg = Math.floor(enemyDmg * 0.3); // Reduce incoming damage by 70%
+        enemyDmg = Math.floor(enemyDmg * 0.3);
         actionLog = `<span style="color:var(--accent-color)">You duck behind a bulkhead!</span> Enemy fire is heavily suppressed.`;
     } else if (action === 'flee') {
-        // Run away, taking a parting shot
+        window.activeHostileEncounter = false;
         closeGenericModal();
         boardingContext = null;
         logMessage("You fled the derelict under heavy fire. Ship hull took 10 damage!");
-        
-        // THE MAGIC HANDOFF
         GameBus.emit('HULL_DAMAGED', { amount: 10, reason: "Shot while fleeing an airlock" });
         return;
     }
 
-    // Apply Damage
     ctx.enemyHp -= playerDmg;
     if (ctx.enemyHp < 0) ctx.enemyHp = 0;
 
-    // Enemy Turn
     if (ctx.enemyHp > 0) {
         actionLog += ` Enemy returns fire for <span style="color:var(--danger)">${enemyDmg} damage!</span>`;
         ctx.playerHp -= enemyDmg;
@@ -1306,17 +1304,15 @@ function executeBoardingAction(action) {
     }
 
     ctx.log.push(actionLog);
-
-    // Keep log scrolling cleanly
     if (ctx.log.length > 7) ctx.log.shift();
 
-    // Check Win/Loss conditions
     if (ctx.playerHp <= 0) {
+        window.activeHostileEncounter = false;
+        boardingContext = null;
         closeGenericModal();
         triggerGameOver("Killed in a close-quarters firefight");
         return;
     } else if (ctx.enemyHp <= 0) {
-        // VICTORY!
         const hasScavenger = (typeof hasPlayerPerk === 'function' && hasPlayerPerk('SCAVENGER_PROTOCOL')) ||
                              (typeof hasCrewPerk === 'function' && hasCrewPerk('SCAVENGER_PROTOCOL'));
         const credits = (300 + Math.floor(Math.random() * 500)) * (hasScavenger ? 2 : 1);
@@ -1325,6 +1321,7 @@ function executeBoardingAction(action) {
         playerCredits += credits;
         playerXP += xp;
         
+        window.activeHostileEncounter = false;
         closeGenericModal();
         boardingContext = null;
 
@@ -1337,7 +1334,6 @@ function executeBoardingAction(action) {
         return;
     }
 
-    // If still fighting, re-render the UI with new HP and logs
     if (typeof soundManager !== 'undefined') soundManager.playLaser();
     renderBoardingUI();
 }
@@ -1357,7 +1353,6 @@ let raidContext = null;
 function startOutpostRaid(location) {
     if (typeof closeGenericModal === 'function') closeGenericModal(); 
     
-    // [FIX]: Ensure the forces object exists for legacy saves before reading it!
     if (!playerShip.forces) {
         playerShip.forces = { marines: 0, heavyMechs: 0, dropDropships: 0, maxTroops: 10 };
     }
@@ -1371,7 +1366,6 @@ function startOutpostRaid(location) {
         return; 
     }
 
-    // 10 HP per individual marine
     const totalMarineHp = totalMarines * 10;
 
     raidContext = {
@@ -1385,7 +1379,185 @@ function startOutpostRaid(location) {
         log: ["DROP RAMPS DEPLOYED. Mercenaries touching down just outside the perimeter. Heavy turret fire incoming!"]
     };
 
+    window.activeHostileEncounter = true;
     openGenericModal("PLANETARY ASSAULT");
+    renderRaidUI();
+}
+
+function renderRaidUI() {
+    if (!raidContext) return;
+
+    const listEl = document.getElementById('genericModalList');
+    const detailEl = document.getElementById('genericDetailContent');
+    const actionsEl = document.getElementById('genericModalActions');
+
+    listEl.style.padding = "0"; 
+    listEl.innerHTML = `
+        <div style="background: var(--panel-bg); height: 100%; display: flex; flex-direction: column; overflow: hidden;">
+            <div style="background: var(--danger); color: #FFF; font-family: var(--title-font); font-size: 12px; font-weight: 900; text-align: center; padding: 10px; letter-spacing: 2px;">
+                TACTICAL FEED
+            </div>
+            <div id="raidLogContainer" style="padding: 15px; font-family: var(--main-font); font-size: 13px; color: var(--text-color); display: flex; flex-direction: column; gap: 10px; overflow-y: auto; flex: 1;">
+                ${raidContext.log.map(msg => `<div>> ${msg}</div>`).join('')}
+            </div>
+        </div>
+    `;
+    
+    setTimeout(() => {
+        const logBox = document.getElementById('raidLogContainer');
+        if (logBox) logBox.scrollTop = logBox.scrollHeight;
+    }, 10);
+
+    const playerPct = Math.max(0, (raidContext.playerHp / raidContext.playerMaxHp) * 100);
+    const enemyPct = Math.max(0, (raidContext.enemyHp / raidContext.enemyMaxHp) * 100);
+
+    detailEl.innerHTML = `
+        <div style="text-align:center; padding: 10px;">
+            <img src="assets/planetary_raid.png" 
+                 onerror="this.style.display='none'" 
+                 alt="Ground Assault" 
+                 style="width: 100%; max-height: 150px; object-fit: cover; object-position: center; border: 2px solid var(--danger); border-radius: 4px; box-shadow: 0 0 20px rgba(255, 0, 0, 0.2); margin-bottom: 15px; image-rendering: pixelated; background: #000;">
+            
+            <h4 style="color:var(--accent-color); margin: 0 0 5px 0; font-size: 13px;">LANDING PARTY (${_combatEscapeHtml(playerName).toUpperCase()})</h4>
+            <div style="display:flex; justify-content:space-between; font-size:11px; margin-bottom:2px;"><span>Armor Integrity</span><span>${Math.floor(raidContext.playerHp)}</span></div>
+            <div style="width:100%; height:10px; background:rgba(0,0,0,0.5); border:1px solid var(--border-color); border-radius:4px; margin-bottom:15px;">
+                <div style="width:${playerPct}%; height:100%; background:var(--success); transition:width 0.3s;"></div>
+            </div>
+
+            <h4 style="color:var(--danger); margin: 0 0 5px 0; font-size: 13px;">${_combatEscapeHtml(raidContext.enemyName).toUpperCase()}</h4>
+            <div style="display:flex; justify-content:space-between; font-size:11px; margin-bottom:2px;"><span>Fortification</span><span>${Math.floor(raidContext.enemyHp)}</span></div>
+            <div style="width:100%; height:10px; background:rgba(0,0,0,0.5); border:1px solid var(--danger); border-radius:4px; margin-bottom: 15px;">
+                <div style="width:${enemyPct}%; height:100%; background:var(--danger); transition:width 0.3s;"></div>
+            </div>
+            
+            <p style="color:var(--item-desc-color); font-size:11px; margin: 5px 0; font-style:italic; line-height: 1.4;">
+                "The cartel has locked down the central vault. Break their defenses to get inside."
+            </p>
+        </div>
+    `;
+
+    const currentFuel = typeof playerFuel !== 'undefined' ? playerFuel : 0;
+    const canBombard = currentFuel >= 25;
+
+    actionsEl.innerHTML = `
+        <div style="display: flex; gap: 10px; width: 100%;">
+            <button class="action-button danger-btn" style="flex: 1; margin: 0; padding: 10px 5px; font-size: 11px;" onclick="executeRaidAction('assault')">
+                ASSAULT<br><span style="font-size:9px; opacity:0.8; font-family: var(--main-font);">(High Dmg/Risk)</span>
+            </button>
+            <button class="action-button" style="flex: 1; margin: 0; padding: 10px 5px; font-size: 11px; border-color:var(--accent-color); color:var(--accent-color);" onclick="executeRaidAction('flank')">
+                FLANK<br><span style="font-size:9px; opacity:0.8; font-family: var(--main-font);">(Low Dmg/Risk)</span>
+            </button>
+        </div>
+        
+        <button class="action-button" style="border-color:var(--warning); color:var(--warning); box-shadow: ${canBombard ? '0 0 10px rgba(255, 170, 0, 0.3)' : 'none'}; margin-bottom: 0;" 
+            ${!canBombard ? 'disabled' : ''} onclick="executeRaidAction('strike')">
+            ${canBombard ? 'ORBITAL BOMBARDMENT (-25 Fuel)' : 'ORBITAL STRIKE (Needs 25 Fuel)'}
+        </button>
+        
+        <button class="action-button" style="border-color:#888; color:#888; margin-bottom: 0;" onclick="executeRaidAction('flee')">
+            ABORT RAID & EVACUATE
+        </button>
+    `;
+}
+
+function executeRaidAction(action) {
+    if (!raidContext) return;
+    const ctx = raidContext;
+
+    let playerDmg = 0;
+    let enemyDmg = 0; 
+    let actionLog = "";
+
+    if (action === 'assault') {
+        playerDmg = Math.floor(Math.random() * 20) + 15; 
+        enemyDmg = Math.floor(Math.random() * 15) + 10;  
+        actionLog = `<span style="color:var(--danger)">Marines charge the main gates!</span> Dealt ${playerDmg} damage.`;
+        if (typeof soundManager !== 'undefined') soundManager.playLaser();
+    } 
+    else if (action === 'flank') {
+        playerDmg = Math.floor(Math.random() * 10) + 8; 
+        enemyDmg = Math.floor(Math.random() * 5);       
+        actionLog = `<span style="color:var(--accent-color)">Sniper teams take the high ground.</span> Hit guards for ${playerDmg} damage.`;
+        if (typeof soundManager !== 'undefined') soundManager.playLaser();
+    } 
+    else if (action === 'strike') {
+        if (playerFuel < 25) return;
+        playerFuel -= 25;
+        playerDmg = Math.floor(Math.random() * 30) + 30; 
+        enemyDmg = 0; 
+        actionLog = `<span style="color:var(--warning)">ORBITAL STRIKE!</span> Your ship rains fire from above! ${playerDmg} structural damage!`;
+        if (typeof soundManager !== 'undefined') soundManager.playExplosion();
+        if (typeof triggerDamageEffect === 'function') triggerDamageEffect(); 
+        if (typeof GameBus !== 'undefined') GameBus.emit('UI_REFRESH_REQUESTED'); 
+    } 
+    else if (action === 'flee') {
+        playerShip.forces.marines = Math.ceil(ctx.playerHp / 10);
+        raidContext = null;
+        window.activeHostileEncounter = false;
+        closeGenericModal();
+        logMessage("<span style='color:var(--danger)'>Marines evacuated under heavy fire!</span>");
+        if (typeof autoSaveGame === 'function') autoSaveGame();
+        return;
+    }
+
+    if (ctx.mechsDeployed > 0) {
+        playerDmg = Math.floor(playerDmg * 1.5); 
+        actionLog += ` <span style="color:var(--warning)">(Mech Fire Support: +50% Dmg)</span>`;
+    }
+
+    ctx.enemyHp -= playerDmg;
+    if (ctx.enemyHp < 0) ctx.enemyHp = 0;
+
+    if (ctx.enemyHp > 0) {
+        if (enemyDmg > 0) {
+            actionLog += ` The garrison returns fire! <span style="color:var(--danger)">Took ${enemyDmg} damage!</span>`;
+            ctx.playerHp -= enemyDmg; 
+        } else {
+            actionLog += ` The garrison is suppressed and misses their shots!`;
+        }
+    } else {
+        actionLog += ` <span style="color:var(--success); font-weight:bold;">Defenses broken! Vault exposed!</span>`;
+    }
+
+    ctx.log.push(actionLog);
+    if (ctx.log.length > 7) ctx.log.shift();
+
+    if (ctx.playerHp <= 0) {
+        playerShip.forces.marines = 0;
+        raidContext = null;
+        window.activeHostileEncounter = false;
+        closeGenericModal();
+        
+        logMessage("<span style='color:var(--danger); font-weight:bold;'>ASSAULT FAILED.</span> Entire landing party was wiped out by the cartel garrison.");
+        if (typeof showToast === 'function') showToast("MARINES WIPED OUT", "error");
+        if (typeof soundManager !== 'undefined') soundManager.playError();
+        if (typeof autoSaveGame === 'function') autoSaveGame();
+        return;
+    } 
+    else if (ctx.enemyHp <= 0) {
+        playerShip.forces.marines = Math.ceil(ctx.playerHp / 10);
+        
+        const detailEl = document.getElementById('genericDetailContent');
+        const actionsEl = document.getElementById('genericModalActions');
+
+        detailEl.innerHTML = `
+            <div style="text-align:center; padding: 30px 20px;">
+                <div style="font-size:60px; margin-bottom:15px; filter: drop-shadow(0 0 15px var(--success));">🏳️</div>
+                <h3 style="color:var(--success); margin-bottom:10px;">OUTPOST SECURED</h3>
+                <p style="color:var(--item-desc-color); font-size:13px; line-height:1.5;">
+                    The cartel garrison has been wiped out. You now control the central command terminal. 
+                    <br><br>What are your orders, Commander?
+                </p>
+            </div>
+        `;
+
+        actionsEl.innerHTML = `
+            <button class="action-button danger-btn" onclick="finalizeRaid('RAZE')">RAZE & PILLAGE (Loot & Destroy)</button>
+            <button class="action-button" style="border-color:#9933FF; color:#DDA0DD; box-shadow: 0 0 15px rgba(153,51,255,0.3);" onclick="finalizeRaid('CLAIM')">CLAIM OUTPOST (Establish Shadow Port)</button>
+        `;
+        return; 
+    }
+
     renderRaidUI();
 }
 
@@ -1680,6 +1852,8 @@ function finalizeRaid(choice) {
         if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
     }
 
+    window.activeHostileEncounter = false;
+
     closeGenericModal();
     raidContext = null;
 
@@ -1704,22 +1878,22 @@ let pendingExtortionEnemy = null;
 function initiatePirateExtortion(enemy) {
     // 1. Check for Eclipse Truce (High Reputation)
     if (typeof playerFactionStanding !== 'undefined' && (playerFactionStanding['ECLIPSE'] || 0) >= 50) {
-         logMessage("<span style='color:#9933FF; font-weight:bold;'>[ CARTEL TRUCE ]</span> The raiders scan your transponder and disengage. <span style='color:var(--text-color)'>'Fly safe, boss.'</span>");
-         if (typeof showToast === 'function') showToast("TRUCE: COMBAT BYPASSED", "success");
-         currentCombatContext = null;
-         changeGameState(GAME_STATES.GALACTIC_MAP);
-         return; 
+        logMessage("<span style='color:#9933FF; font-weight:bold;'>[ CARTEL TRUCE ]</span> The raiders scan your transponder and disengage. <span style='color:var(--text-color)'>'Fly safe, boss.'</span>");
+        if (typeof showToast === 'function') showToast("TRUCE: COMBAT BYPASSED", "success");
+        currentCombatContext = null;
+        pendingExtortionEnemy = null;
+        changeGameState(GAME_STATES.GALACTIC_MAP);
+        return; 
     }
 
     pendingExtortionEnemy = enemy;
-    
-    // They demand 15% of your total credits, or at least 100c
     const demand = Math.max(100, Math.floor(playerCredits * 0.15));
     
+    window.activeHostileEncounter = true;
     openGenericModal("PIRATE INTERCEPT");
     const detailEl = document.getElementById('genericDetailContent');
     const actionsEl = document.getElementById('genericModalActions');
-    document.getElementById('genericModalList').innerHTML = ''; // Hide list
+    document.getElementById('genericModalList').innerHTML = '';
 
     detailEl.innerHTML = `
         <div style="text-align:center; padding: 20px;">
@@ -1752,6 +1926,7 @@ function payPirateToll(amount) {
         if (typeof soundManager !== 'undefined') soundManager.playBuy();
         
         pendingExtortionEnemy = null;
+        window.activeHostileEncounter = false;
         closeGenericModal();
         changeGameState(GAME_STATES.GALACTIC_MAP);
         renderUIStats();
@@ -1760,10 +1935,12 @@ function payPirateToll(amount) {
 }
 
 function refusePirateToll() {
+    const enemyToFight = pendingExtortionEnemy;
+    pendingExtortionEnemy = null;
+    window.activeHostileEncounter = false;
     closeGenericModal();
     logMessage("<span style='color:var(--danger); font-weight:bold;'>[ COMBAT ] 'Big mistake, spacer!' Weapons hot!</span>");
-    startCombat(pendingExtortionEnemy);
-    pendingExtortionEnemy = null;
+    startCombat(enemyToFight);
 }
 
 function deployCombatDrone() {
