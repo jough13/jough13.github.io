@@ -258,20 +258,28 @@ function syncActiveMissionProgress() {
     if (p.bounty_0 && !p.eliminate_0) p.eliminate_0 = p.bounty_0;
     else if (p.eliminate_0 && !p.bounty_0) p.bounty_0 = p.eliminate_0;
     else if (p.bounty_0 && p.eliminate_0 && p.bounty_0 !== p.eliminate_0) {
-        const maxCur = Math.max(p.bounty_0.current || 0, p.eliminate_0.current || 0);
-        const isComp = Boolean(p.bounty_0.complete || p.eliminate_0.complete);
-        p.bounty_0.current = maxCur;
-        p.bounty_0.complete = isComp;
+        p.bounty_0.current = Math.max(p.bounty_0.current || 0, p.eliminate_0.current || 0);
+        p.bounty_0.complete = Boolean(p.bounty_0.complete || p.eliminate_0.complete);
         p.eliminate_0 = p.bounty_0;
     }
 
-    // 2. Sync Delivery / Deliver keys
+    // 2. Sync Delivery / Deliver keys (including post-JSON.parse clones)
     if (p.delivery_0 && !p.deliver_0) p.deliver_0 = p.delivery_0;
     else if (p.deliver_0 && !p.delivery_0) p.delivery_0 = p.deliver_0;
+    else if (p.delivery_0 && p.deliver_0 && p.delivery_0 !== p.deliver_0) {
+        p.delivery_0.delivered = Math.max(p.delivery_0.delivered || 0, p.deliver_0.delivered || 0);
+        p.delivery_0.complete = Boolean(p.delivery_0.complete || p.deliver_0.complete);
+        p.deliver_0 = p.delivery_0;
+    }
 
-    // 3. Sync Survey / Scan_Object keys
+    // 3. Sync Survey / Scan_Object keys (including post-JSON.parse clones)
     if (p.survey_0 && !p.scan_object_0) p.scan_object_0 = p.survey_0;
     else if (p.scan_object_0 && !p.survey_0) p.survey_0 = p.scan_object_0;
+    else if (p.survey_0 && p.scan_object_0 && p.survey_0 !== p.scan_object_0) {
+        p.survey_0.scanned = Boolean(p.survey_0.scanned || p.scan_object_0.scanned);
+        p.survey_0.complete = Boolean(p.survey_0.complete || p.scan_object_0.complete);
+        p.scan_object_0 = p.survey_0;
+    }
 }
 
 function generateMissionsForStation(stationName) {
@@ -1204,7 +1212,7 @@ function spawnBountyEntityOnMap(bounty) {
             x: bounty.x,
             y: bounty.y,
             type: 'BOSS',
-            char: '☠️',
+            char: legendaryDef.icon || '☠️',
             color: legendaryDef.color || 'var(--danger)',
             shipClassKey: legendaryDef.shipClassKey,
             shipClass: legendaryDef.shipClassKey,
@@ -1213,7 +1221,7 @@ function spawnBountyEntityOnMap(bounty) {
             isBountyTarget: true,
             name: legendaryDef.title,
             exclusiveDrop: legendaryDef.exclusiveDrop,
-            difficultyMultiplier: 1.5,
+            difficultyMultiplier: legendaryDef.difficultyMultiplier || 1.5,
             reward: legendaryDef.reward
         });
         return;
