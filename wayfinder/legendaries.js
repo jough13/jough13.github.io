@@ -1,7 +1,7 @@
 // --- START OF FILE legendaries.js ---
 
 // ==========================================
-// --- LEGENDARY BOUNTIES & EXOTIC LOOT (V2) ---
+// --- LEGENDARY BOUNTIES & EXOTIC LOOT (V3) ---
 // ==========================================
 
 function _legEscapeHtml(value) {
@@ -16,9 +16,22 @@ function _legEscapeHtml(value) {
         .replace(/'/g, '&#39;');
 }
 
+function _legEscapeJsArg(value) {
+    return String(value === undefined || value === null ? "" : value)
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'");
+}
+
 function _legFormat(num) {
     if (typeof formatNumber === 'function') return formatNumber(num);
     return String(Math.trunc(Number(num) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+function _legBearing(dx, dy) {
+    if (dx === 0 && dy === 0) return "HERE";
+    const dirs = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+    const idx = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+    return dirs[(idx + 8) % 8];
 }
 
 // Helper to safely register a non-enumerable Boss ship class (never leaks into random pirate rolls)
@@ -70,11 +83,23 @@ _registerExoticWeapon('WEAPON_MAGMA_SIEGE_DRIVER', {
     description: "Spinal volcanic rail-mortar ripped from Blood-Admiral Kra'vos's dreadnought. Catastrophic kinetic impact and reinforced recoil bulkheads (+25 Hull).",
     stats: { damage: 95, hitChance: 0.78, critChance: 0.30, hullBonus: 25, maxAmmo: 6 }
 });
+_registerExoticWeapon('WEAPON_CRUCIBLE_VOID_LANCE', {
+    name: "Violet Crucible Lance",
+    manufacturer: "UNKNOWN",
+    description: "Crystal-focused harmonic cannon salvaged from Prophet Vex'al's reliquary cruiser. Channels void-crystal overtones into high-crit shield-shredding arcs (+20 Max Shields).",
+    stats: { damage: 64, hitChance: 0.90, critChance: 0.28, vsShieldBonus: 35, shieldBonus: 20, maxAmmo: 10 }
+});
 _registerExoticWeapon('WEAPON_FIRST_CHORD_EMITTER', {
     name: "First Chord Resonance Array",
     manufacturer: "UNKNOWN",
     description: "Precursor-linked harmonic projector salvaged from Archon-0. Draws zero-point ambient energy (unlimited shots) with pinpoint shield-shredding precision.",
     stats: { damage: 70, hitChance: 0.96, critChance: 0.25, vsShieldBonus: 40 }
+});
+_registerExoticWeapon('WEAPON_NULL_VECTOR_RAIL', {
+    name: "ODV Null-Vector Rail",
+    manufacturer: "CONCORD",
+    description: "Classified Obsidian Directorate black-ops hyper-velocity railgun. Devastating armor penetration, surgical fire-control, and active emission masking (-30% Signature, +10% Evasion).",
+    stats: { damage: 105, hitChance: 0.94, critChance: 0.30, signatureMod: -0.30, evasionBonus: 0.10, maxAmmo: 8 }
 });
 
 _registerBossShipClass('BOSS_VOSS', {
@@ -97,10 +122,20 @@ _registerBossShipClass('BOSS_KRAVOS', {
     baseHull: 520,
     baseShields: 140
 });
+_registerBossShipClass('BOSS_PROPHET', {
+    name: "The Violet Crucible",
+    baseHull: 360,
+    baseShields: 380
+});
 _registerBossShipClass('BOSS_ARCHON', {
     name: "The Silencer Echo",
     baseHull: 460,
     baseShields: 420
+});
+_registerBossShipClass('BOSS_PHANTOM', {
+    name: "ODV Null-Vector",
+    baseHull: 440,
+    baseShields: 480
 });
 
 // 2. The High-Value Target Manifest (Top-level const for compatibility with missions.js)
@@ -113,7 +148,11 @@ const LEGENDARY_BOUNTIES = {
         crime: "Ceti Alpha Shipyard Bombardment",
         faction: "ECLIPSE",
         shipClassKey: "BOSS_VOSS",
+        knownZone: "Ceti Alpha Corridor / Outer Lanes",
+        loreKey: "LOCATION_CETI_ALPHA_SHIPYARDS",
         description: "A ruthless Cartel enforcer wanted for the destruction of the orbital shipyards at Ceti Alpha. Heavily armored and mounts a stolen micro-singularity projector. Approach with extreme caution.",
+        tacticalNote: "Heavy hull, modest deflectors. Strip his shields early, then target Weapons to halve his singularity volleys.",
+        lastIntercept: "You're flying into a slaughterhouse, badge-lover. Ceti Alpha burned in four minutes—let's see if you last two.",
         reward: 15000,
         exclusiveDrop: "WEAPON_SINGULARITY_CANNON",
         difficultyMultiplier: 1.5,
@@ -128,7 +167,11 @@ const LEGENDARY_BOUNTIES = {
         crime: "High Treason & Classified Tech Theft",
         faction: "CONCORD",
         shipClassKey: "BOSS_THORNE",
+        knownZone: "Sol Fringe / Rim Patrol Routes",
+        loreKey: "FACTION_OBSIDIAN_DIRECTORATE",
         description: "A decorated Concord hero who went rogue after a covered-up first contact incident beyond the rim. Flies an experimental interceptor with layered military deflectors.",
+        tacticalNote: "Massive military shield bank. Bring ion/anti-shield ordnance, Combat Swarm Drones, or Charged Shots to punch through.",
+        lastIntercept: "The Directorate buried what we found past Sector 20. If you're here on their payroll, draw first.",
         reward: 12000,
         exclusiveDrop: "WEAPON_VOID_BEAM",
         difficultyMultiplier: 1.5,
@@ -143,7 +186,11 @@ const LEGENDARY_BOUNTIES = {
         crime: "Serial Convoy Breaking & Precursor Trafficking",
         faction: "ECLIPSE",
         shipClassKey: "BOSS_VOIDFANG",
+        knownZone: "Kepler Nebula / Western Rim",
+        loreKey: "REGION_KEPLER_NEBULA",
         description: "Infamous freebooter captain of 'The Nightreaver', rumored to hunt Precursor star-maps across the Kepler Nebula. Leaves ships stripped to silent hulks with zero survivors.",
+        tacticalNote: "Balanced hull and shields with slick evasion. Cripple her Ion Drives once shields drop to lock down her dodges.",
+        lastIntercept: "Another freelancer chasing SEC-COM blood money? The Nightreaver eats interceptors for breakfast.",
         reward: 18500,
         exclusiveDrop: "WEAPON_NIGHTREAVER_PHASER",
         difficultyMultiplier: 1.65,
@@ -158,12 +205,35 @@ const LEGENDARY_BOUNTIES = {
         crime: "Border Colony Raids & Naval Blockade",
         faction: "KTHARR",
         shipClassKey: "BOSS_KRAVOS",
+        knownZone: "Eastern Frontier / Karak-Tor Approaches",
+        loreKey: "FACTION_KTHARR",
         description: "An exiled K'tharr war-chief refusing to honor the Concord ceasefire. His volcanic-plated dreadnought, 'The Obsidian Maw', shrugs off conventional lasers like dust.",
+        tacticalNote: "Colossal 520+ hull armor with minimal shields. Stack Charged Shots, armor-piercing abilities, and Evade whenever he charges.",
+        lastIntercept: "Concord treaties are ink on ash! Bring iron, outlander—let the void judge whose hull breaks first!",
         reward: 22000,
         exclusiveDrop: "WEAPON_MAGMA_SIEGE_DRIVER",
         difficultyMultiplier: 1.8,
         minLevel: 10,
         color: "#4CAF50"
+    },
+    "THE_IRON_PROPHET": {
+        id: "THE_IRON_PROPHET",
+        name: "Prophet Vex'al",
+        title: "Cantor of the Violet Crucible",
+        icon: "🔮",
+        crime: "Anomalous Cult Piracy & Void-Crystal Seizures",
+        faction: "UNKNOWN",
+        shipClassKey: "BOSS_PROPHET",
+        knownZone: "Choir Spire Rim / Deep Nebulae",
+        loreKey: "FACTION_CHILDREN_OF_THE_VOID",
+        description: "A radical splinter zealot of the Children of the Void who fused stolen K'tharr bulkheads with resonating Void Crystal arrays. Ambushes science vessels to feed his ship's singing core.",
+        tacticalNote: "Heavy hybrid shields and hull. Bring Nano-Repair Kits, Combat Stims, and target Beam Emitters as soon as shields fold.",
+        lastIntercept: "Do you hear the chord beneath the vacuum, Wayfinder? Your hull will sing beautifully once we crack it open.",
+        reward: 25000,
+        exclusiveDrop: "WEAPON_CRUCIBLE_VOID_LANCE",
+        difficultyMultiplier: 1.9,
+        minLevel: 12,
+        color: "#CC66FF"
     },
     "ARCHON_ZERO": {
         id: "ARCHON_ZERO",
@@ -173,12 +243,35 @@ const LEGENDARY_BOUNTIES = {
         crime: "Machine World Awakening & Signal Hijacking",
         faction: "UNKNOWN",
         shipClassKey: "BOSS_ARCHON",
+        knownZone: "Machine World Sectors / Outer Rim",
+        loreKey: "XENO_MACHINE_WORLD",
         description: "An unshackled pre-Concord defense intelligence that assimilated a Precursor resonance core. SEC-COM Class-Omega kill-on-sight directive issued across all sectors.",
+        tacticalNote: "Endgame juggernaut with both high shields and high hull. Deploy multiple Combat Swarm Drones and keep Evade fuel ready.",
+        lastIntercept: "ORGANIC INTERCEPTOR DETECTED. HARMONIC SIGNATURE: OBSOLETE. INITIATING STERILIZATION VECTOR.",
         reward: 30000,
         exclusiveDrop: "WEAPON_FIRST_CHORD_EMITTER",
         difficultyMultiplier: 2.0,
         minLevel: 14,
         color: "#40E0D0"
+    },
+    "DIRECTORATE_PHANTOM": {
+        id: "DIRECTORATE_PHANTOM",
+        name: "Agent Zero-Nine",
+        title: "Obsidian Directorate 'Silencer'",
+        icon: "🕶️",
+        crime: "Unauthorized Black-Ops Executions (Burn Notice)",
+        faction: "CONCORD",
+        shipClassKey: "BOSS_PHANTOM",
+        knownZone: "Classified / Silentium Approaches",
+        loreKey: "FACTION_OBSIDIAN_DIRECTORATE",
+        description: "A disavowed Obsidian Directorate cleaner operating under a forged Concord Burn Notice. Commands the stealth cruiser 'ODV Null-Vector', built to erase witnesses who get too close to The First Nexus.",
+        tacticalNote: "Apex threat (2.15x scaling). Maximize hull & shields, load Combat Stims and Swarm Drones, and exploit subsystem targeting.",
+        lastIntercept: "Directive 09-Redacted: Your flight logs exceeded clearance thresholds three sectors ago. Nothing personal, Captain.",
+        reward: 40000,
+        exclusiveDrop: "WEAPON_NULL_VECTOR_RAIL",
+        difficultyMultiplier: 2.15,
+        minLevel: 18,
+        color: "#FFD700"
     }
 };
 
@@ -250,6 +343,57 @@ function _abandonLegendaryTarget(bossId) {
     openLegendaryBounties();
 }
 
+function _refabricateExoticWeapon(bossId, skipConfirm = false) {
+    const boss = LEGENDARY_BOUNTIES[bossId];
+    if (!boss || !window.defeatedLegendaries.includes(boss.id)) return;
+
+    const weaponId = boss.exclusiveDrop;
+    const weapon = (typeof COMPONENTS_DATABASE !== 'undefined' && weaponId) ? COMPONENTS_DATABASE[weaponId] : null;
+    if (!weapon || typeof playerShip === 'undefined' || !playerShip.components) return;
+
+    const REFAB_COST = 5000;
+    if (playerShip.components.weapon === weaponId) {
+        if (typeof showToast === 'function') showToast("PROTOTYPE ALREADY EQUIPPED", "info");
+        return;
+    }
+    if (typeof playerCredits === 'undefined' || playerCredits < REFAB_COST) {
+        if (typeof showToast === 'function') showToast(`INSUFFICIENT CREDITS (${_legFormat(REFAB_COST)}c)`, "error");
+        if (typeof soundManager !== 'undefined') soundManager.playError();
+        return;
+    }
+
+    const oldWeaponId = playerShip.components.weapon;
+    const oldWeapon = (typeof COMPONENTS_DATABASE !== 'undefined' && oldWeaponId) ? COMPONENTS_DATABASE[oldWeaponId] : null;
+    if (!skipConfirm && oldWeapon && oldWeapon.cost >= 999999 && typeof showConfirmationModal === 'function') {
+        showConfirmationModal(
+            `Re-fabricating ${weapon.name} (${_legFormat(REFAB_COST)}c) will replace your currently hardwired ${oldWeapon.name} (you can re-fabricate any defeated boss's weapon here later). Proceed?`,
+            () => _refabricateExoticWeapon(bossId, true)
+        );
+        return;
+    }
+
+    playerCredits -= REFAB_COST;
+    playerShip.components.weapon = weaponId;
+    if (weapon.stats && weapon.stats.maxAmmo) {
+        if (!playerShip.ammo) playerShip.ammo = {};
+        playerShip.ammo[weaponId] = weapon.stats.maxAmmo;
+    }
+    if (oldWeaponId && oldWeaponId !== weaponId && playerShip.ammo) {
+        delete playerShip.ammo[oldWeaponId];
+    }
+
+    if (typeof applyPlayerShipStats === 'function') applyPlayerShipStats();
+    if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
+    if (typeof showToast === 'function') showToast(`INSTALLED: ${weapon.name}`, "success");
+    if (typeof logMessage === 'function') {
+        logMessage(`<span style="color:#FF33FF; font-weight:bold;">[ SEC-COM ARMORY ]</span> Re-fabricated and hardwired <b>${_legEscapeHtml(weapon.name)}</b> from ${_legEscapeHtml(boss.name)}'s wreckage schematics (-${_legFormat(REFAB_COST)}c).`);
+    }
+    if (typeof renderUIStats === 'function') renderUIStats();
+    if (typeof updateModalInfoBar === 'function') updateModalInfoBar('genericInfoBar');
+    if (typeof autoSaveGame === 'function') autoSaveGame();
+    showLegendaryDetails(bossId);
+}
+
 // 3. The High-Value Target Board UI
 function openLegendaryBounties() {
     if (typeof openGenericModal !== 'function') return;
@@ -262,6 +406,7 @@ function openLegendaryBounties() {
 
     const allBossIds = Object.keys(LEGENDARY_BOUNTIES);
     const defeatedCount = allBossIds.filter(id => window.defeatedLegendaries.includes(id)).length;
+    const allCleared = defeatedCount >= allBossIds.length && allBossIds.length > 0;
 
     listEl.innerHTML = `<div class="trade-list-header" style="color:var(--danger); font-size:10px; letter-spacing:2px; margin-bottom:10px; border-bottom:1px solid #333; display:flex; justify-content:space-between;"><span>MOST WANTED</span><span>${defeatedCount}/${allBossIds.length} ELIMINATED</span></div>`;
 
@@ -271,15 +416,24 @@ function openLegendaryBounties() {
 
     allBossIds.forEach(bossId => {
         const boss = LEGENDARY_BOUNTIES[bossId];
+        const isDefeated = window.defeatedLegendaries.includes(boss.id);
         const isTracked = _isLegendaryCurrentlyTracked(boss.id);
-        if (isTracked) trackedBossId = boss.id;
+        if (isTracked && !isDefeated) trackedBossId = boss.id;
 
         const row = document.createElement('div');
         row.className = 'trade-item-row';
 
-        if (window.defeatedLegendaries.includes(boss.id)) {
-            row.style.opacity = '0.4';
-            row.innerHTML = `<span style="color:#666; text-decoration:line-through;">${_legEscapeHtml(boss.title)}</span> <span style="color:var(--success); font-size:10px; font-weight:bold;">DECEASED</span>`;
+        if (isDefeated) {
+            row.style.cursor = 'pointer';
+            row.style.opacity = '0.65';
+            row.style.borderLeft = '3px solid var(--success)';
+            row.innerHTML = `
+                <div style="display:flex; flex-direction:column; gap: 3px;">
+                    <span style="color:var(--item-desc-color); text-decoration:line-through; font-size:12px;">${boss.icon || '☠️'} ${_legEscapeHtml(boss.title)}</span>
+                    <span style="color:var(--success); font-size:9px; font-weight:bold;">✓ ELIMINATED · CLICK FOR ARCHIVE &amp; RE-FAB</span>
+                </div>
+            `;
+            row.onclick = () => showLegendaryDetails(bossId);
         } else if (playerLevelEstimate >= boss.minLevel) {
             row.style.cursor = 'pointer';
             if (isTracked) {
@@ -289,7 +443,7 @@ function openLegendaryBounties() {
             row.innerHTML = `
                 <div style="display:flex; flex-direction:column; gap: 4px;">
                     <span style="color:${boss.color}; font-weight:bold; font-size:12px;">${boss.icon || '☠️'} ${_legEscapeHtml(boss.name)} ${isTracked ? '<span style="color:var(--warning); font-size:9px;">[TRACKED]</span>' : ''}</span>
-                    <span style="color:var(--gold-text); font-size:10px;">Bounty: ${_legFormat(boss.reward)}c · Lvl ${boss.minLevel}+</span>
+                    <span style="color:var(--gold-text); font-size:10px;">Bounty: ${_legFormat(boss.reward)}c · Lvl ${boss.minLevel}+ · ${boss.difficultyMultiplier || 1.5}x</span>
                 </div>
             `;
             row.onclick = () => showLegendaryDetails(bossId);
@@ -312,23 +466,32 @@ function openLegendaryBounties() {
         return;
     }
 
+    const totalPoolCredits = allBossIds
+        .filter(id => !window.defeatedLegendaries.includes(id))
+        .reduce((sum, id) => sum + (LEGENDARY_BOUNTIES[id].reward || 0), 0);
+
     detailEl.innerHTML = `
-        <div style="text-align:center; padding: 36px 20px;">
-            <div style="font-size:56px; margin-bottom:14px; filter: drop-shadow(0 0 15px var(--danger)); opacity:0.75;">🎯</div>
-            <h3 style="color:var(--danger); margin:0 0 10px 0; letter-spacing:2px;">HIGH VALUE TARGETS</h3>
+        <div style="text-align:center; padding: 30px 20px;">
+            <div style="font-size:56px; margin-bottom:14px; filter: drop-shadow(0 0 15px ${allCleared ? 'var(--gold-text)' : 'var(--danger)'}); opacity:0.85;">${allCleared ? '🏆' : '🎯'}</div>
+            <h3 style="color:${allCleared ? 'var(--gold-text)' : 'var(--danger)'}; margin:0 0 10px 0; letter-spacing:2px;">
+                ${allCleared ? 'CLASS-OMEGA APEX HUNTER' : 'HIGH VALUE TARGETS'}
+            </h3>
             <p style="color:var(--item-desc-color); font-size:13px; line-height:1.55;">
-                These dossiers represent the most dangerous rogue commanders in known space. Concord SEC-COM authorizes lethal force with zero diplomatic restraint. Confirmed kills yield massive bounties and hardwired prototype armaments.
+                ${allCleared
+                    ? "Every Class-Omega fugitive on SEC-COM's manifest has been neutralized. Select any eliminated dossier on the left to review after-action telemetry or re-fabricate their exotic prototype weapons."
+                    : "These dossiers represent the most dangerous rogue commanders in known space. Concord SEC-COM authorizes lethal force with zero diplomatic restraint. Confirmed kills yield massive bounties, +10 Concord Standing, and hardwired prototype armaments."}
             </p>
             <div class="trade-math-area" style="margin-top:16px; text-align:left; font-size:12px;">
                 <div class="trade-stat-row"><span>Your Clearance Level:</span> <span style="color:var(--accent-color); font-weight:bold;">Level ${playerLevelEstimate}</span></div>
                 <div class="trade-stat-row"><span>HVT Kills Logged:</span> <span style="color:var(--success); font-weight:bold;">${defeatedCount} / ${allBossIds.length}</span></div>
+                <div class="trade-stat-row"><span>Unclaimed Bounty Pool:</span> <span style="color:var(--gold-text); font-weight:bold;">${_legFormat(totalPoolCredits)}c</span></div>
             </div>
         </div>
     `;
 
     actionsEl.innerHTML = `
         ${typeof openBountyBoard === 'function' ? `<button class="action-button" style="border-color:var(--danger); color:var(--danger);" onclick="openBountyBoard()">◀ BOUNTY BOARD</button>` : ''}
-        <button class="action-button full-width-btn" onclick="if(typeof returnToConcourseFromMissions==='function') returnToConcourseFromMissions(); else openStationView();">RETURN TO CONCOURSE</button>
+        <button class="action-button full-width-btn" onclick="if(typeof returnToConcourseFromMissions==='function') returnToConcourseFromMissions(); else if(typeof closeGenericModal==='function') closeGenericModal();">RETURN TO CONCOURSE</button>
     `;
 }
 
@@ -338,6 +501,7 @@ function showLegendaryDetails(bossId) {
     const boss = LEGENDARY_BOUNTIES[bossId];
     if (!boss || !detailEl || !actionsEl) return;
 
+    const safeBossArg = _legEscapeJsArg(bossId);
     const weapon = (typeof COMPONENTS_DATABASE !== 'undefined' && COMPONENTS_DATABASE[boss.exclusiveDrop])
         ? COMPONENTS_DATABASE[boss.exclusiveDrop]
         : null;
@@ -346,16 +510,29 @@ function showLegendaryDetails(bossId) {
         : { name: "Unknown Warship", baseHull: 300, baseShields: 150 };
 
     const weaponName = weapon ? weapon.name : "Exotic Weapon";
-    const isTracked = _isLegendaryCurrentlyTracked(boss.id);
+    const isDefeated = window.defeatedLegendaries.includes(boss.id);
+    const isTracked = !isDefeated && _isLegendaryCurrentlyTracked(boss.id);
+
+    // Compare boss exotic weapon against player's currently equipped weapon
+    const curWepId = (typeof playerShip !== 'undefined' && playerShip.components) ? playerShip.components.weapon : null;
+    const curWep = (typeof COMPONENTS_DATABASE !== 'undefined' && curWepId) ? COMPONENTS_DATABASE[curWepId] : null;
+    const isCurrentWeaponThisExotic = curWepId === boss.exclusiveDrop;
+    const willOverwriteExotic = Boolean(!isDefeated && curWep && curWep.cost >= 999999 && curWepId !== boss.exclusiveDrop);
 
     let weaponTelemetry = "";
     if (weapon && weapon.stats) {
         const s = weapon.stats;
-        const parts = [`${s.damage || 0} DMG`, `${Math.round((s.hitChance || 0.8) * 100)}% Hit`];
+        const curDmg = (curWep && curWep.stats && curWep.stats.damage) ? curWep.stats.damage : 0;
+        const dmgDiff = (s.damage || 0) - curDmg;
+        const dmgDeltaTag = curWep && !isCurrentWeaponThisExotic && dmgDiff !== 0
+            ? ` (<span style="color:${dmgDiff > 0 ? 'var(--success)' : 'var(--danger)'};">${dmgDiff > 0 ? '+' : ''}${dmgDiff}</span>)`
+            : '';
+        const parts = [`${s.damage || 0} DMG${dmgDeltaTag}`, `${Math.round((s.hitChance || 0.8) * 100)}% Hit`];
+        if (s.critChance) parts.push(`${Math.round(s.critChance * 100)}% Crit`);
         if (s.vsShieldBonus) parts.push(`+${s.vsShieldBonus} vs Shield`);
         if (s.maxAmmo) parts.push(`${s.maxAmmo} Ammo`);
         else parts.push("Unlimited Energy");
-        weaponTelemetry = `<div style="font-size:10px; color:#DDA0DD; text-align:right; margin-top:3px;">${parts.join(' · ')}</div>`;
+        weaponTelemetry = `<div style="font-size:10px; color:#DDA0DD; text-align:right; margin-top:4px;">${parts.join(' · ')}</div>`;
     }
 
     let trackingRow = "";
@@ -363,53 +540,101 @@ function showLegendaryDetails(bossId) {
         const dx = playerActiveBounty.x - (typeof playerX !== 'undefined' ? playerX : 0);
         const dy = playerActiveBounty.y - (typeof playerY !== 'undefined' ? playerY : 0);
         const dist = Math.floor(Math.sqrt(dx * dx + dy * dy));
+        const bearing = _legBearing(dx, dy);
         trackingRow = `
             <div class="trade-stat-row" style="margin-top:6px; border-top:1px dashed #444; padding-top:6px;">
                 <span>Last Known Vector:</span>
-                <span style="color:var(--accent-color); font-weight:bold;">[${playerActiveBounty.x}, ${-playerActiveBounty.y}] (${dist}u)</span>
+                <span style="color:var(--accent-color); font-weight:bold;">[${playerActiveBounty.x}, ${-playerActiveBounty.y}] (${dist}u ${bearing})</span>
             </div>
         `;
     }
 
-    detailEl.innerHTML = `
-        <div style="text-align:center; padding: 14px 18px;">
-            <div style="font-size:10px; color:var(--danger); letter-spacing:2px; margin-bottom:4px;">WANTED: DEAD OR ALIVE // CLASS-OMEGA</div>
-            <h3 style="color:${boss.color}; margin:0 0 6px 0; letter-spacing: 1px;">${_legEscapeHtml(boss.title.toUpperCase())}</h3>
-            <div style="font-size:10px; color:var(--item-desc-color); margin-bottom:12px;">${_legEscapeHtml(boss.crime || 'Galactic Felony')}</div>
-            
-            <div style="font-size:56px; filter: drop-shadow(0 0 15px ${boss.color}); opacity:0.85; margin-bottom:12px;">${boss.icon || '☠️'}</div>
+    const overwriteWarningHtml = willOverwriteExotic
+        ? `<div style="margin-top:10px; padding:8px 10px; background:rgba(255,170,0,0.1); border:1px solid var(--warning); border-radius:4px; font-size:11px; color:var(--warning); text-align:left;">
+               ⚠️ <b>EXOTIC HARDWIRE NOTICE:</b> Defeating this target will overwrite your equipped <b>${_legEscapeHtml(curWep.name)}</b> (you can re-fabricate previously unlocked exotics here anytime for 5,000c).
+           </div>`
+        : '';
 
-            <p style="color:var(--text-color); font-size:12px; line-height:1.5; background:rgba(0,0,0,0.3); padding:10px; border-left:2px solid ${boss.color}; margin:0 0 14px 0; text-align:left;">
+    const interceptHtml = boss.lastIntercept
+        ? `<div style="margin-top:10px; padding:8px 10px; background:rgba(0,0,0,0.4); border-left:2px solid var(--danger); font-size:11px; color:var(--item-desc-color); font-style:italic; text-align:left;">
+               <span style="color:var(--danger); font-style:normal; font-size:9px; letter-spacing:1px; font-weight:bold; display:block; margin-bottom:3px;">INTERCEPTED COMMS</span>
+               "${_legEscapeHtml(boss.lastIntercept)}"
+           </div>`
+        : '';
+
+    const tacticalHtml = (!isDefeated && boss.tacticalNote)
+        ? `<div style="margin-top:10px; padding:8px 10px; background:rgba(0,224,224,0.06); border-left:2px solid var(--accent-color); font-size:11px; color:var(--text-color); text-align:left;">
+               <span style="color:var(--accent-color); font-size:9px; letter-spacing:1px; font-weight:bold; display:block; margin-bottom:3px;">SEC-COM TACTICAL BRIEF</span>
+               ${_legEscapeHtml(boss.tacticalNote)}
+           </div>`
+        : '';
+
+    detailEl.innerHTML = `
+        <div style="text-align:center; padding: 12px 16px;">
+            <div style="font-size:10px; color:${isDefeated ? 'var(--success)' : 'var(--danger)'}; letter-spacing:2px; margin-bottom:4px; font-weight:bold;">
+                ${isDefeated ? 'STATUS: ELIMINATED // AFTER-ACTION ARCHIVE' : 'WANTED: DEAD OR ALIVE // CLASS-OMEGA'}
+            </div>
+            <h3 style="color:${boss.color}; margin:0 0 4px 0; letter-spacing: 1px;">${_legEscapeHtml(boss.title.toUpperCase())}</h3>
+            <div style="font-size:10px; color:var(--item-desc-color); margin-bottom:10px;">
+                ${_legEscapeHtml(boss.crime || 'Galactic Felony')}${boss.knownZone ? ` · ${_legEscapeHtml(boss.knownZone)}` : ''}
+            </div>
+            
+            <div style="font-size:50px; filter: drop-shadow(0 0 15px ${boss.color}); opacity:${isDefeated ? '0.6' : '0.9'}; margin-bottom:10px;">${boss.icon || '☠️'}</div>
+
+            <p style="color:var(--text-color); font-size:12px; line-height:1.5; background:rgba(0,0,0,0.3); padding:10px; border-left:2px solid ${boss.color}; margin:0 0 12px 0; text-align:left;">
                 "${_legEscapeHtml(boss.description)}"
             </p>
 
             <div class="trade-math-area" style="text-align:left; background:rgba(0,0,0,0.5);">
                 <div class="trade-stat-row"><span>Flagship:</span> <span style="color:var(--item-name-color); font-weight:bold;">${_legEscapeHtml(shipClass.name)}</span></div>
-                <div class="trade-stat-row"><span>Est. Hull / Shields:</span> <span style="color:var(--warning); font-weight:bold;">${shipClass.baseHull} / ${shipClass.baseShields}</span></div>
-                <div class="trade-stat-row"><span>Bounty Reward:</span> <span style="color:var(--gold-text); font-weight:bold;">${_legFormat(boss.reward)}c</span></div>
+                <div class="trade-stat-row"><span>Est. Hull / Shields:</span> <span style="color:var(--warning); font-weight:bold;">${shipClass.baseHull} / ${shipClass.baseShields} (${boss.difficultyMultiplier || 1.5}x)</span></div>
+                <div class="trade-stat-row"><span>Bounty Reward:</span> <span style="color:var(--gold-text); font-weight:bold;">${_legFormat(boss.reward)}c${isDefeated ? ' (PAID)' : ''}</span></div>
                 <div class="trade-stat-row"><span>Exotic Prototype:</span> <span style="color:#FF33FF; font-weight:bold;">${_legEscapeHtml(weaponName)}</span></div>
                 ${weaponTelemetry}
                 ${trackingRow}
             </div>
+
+            ${tacticalHtml}
+            ${interceptHtml}
+            ${overwriteWarningHtml}
         </div>
     `;
 
-    actionsEl.innerHTML = isTracked
-        ? `
+    if (isDefeated) {
+        const canAffordRefab = typeof playerCredits !== 'undefined' && playerCredits >= 5000;
+        const isDocked = (typeof StationUtils !== 'undefined' && typeof StationUtils.isDocked === 'function')
+            ? StationUtils.isDocked()
+            : true;
+
+        actionsEl.innerHTML = isCurrentWeaponThisExotic
+            ? `
+                <button class="action-button" disabled style="border-color:var(--success); color:var(--success);">✓ EXOTIC PROTOTYPE CURRENTLY EQUIPPED</button>
+                <button class="action-button" onclick="openLegendaryBounties()">◀ BACK TO MANIFEST</button>
+            `
+            : `
+                <button class="action-button" ${(!canAffordRefab || !isDocked) ? 'disabled' : ''} style="border-color:#FF33FF; color:#DDA0DD;" onclick="LegendaryUtils.refabricateExotic('${safeBossArg}')">
+                    ${!isDocked ? 'DOCK TO RE-FABRICATE PROTOTYPE' : (canAffordRefab ? `⚗️ RE-FABRICATE ${_legEscapeHtml(weaponName.toUpperCase())} (5,000c)` : 'NEED 5,000c TO RE-FABRICATE')}
+                </button>
+                <button class="action-button" onclick="openLegendaryBounties()">◀ BACK TO MANIFEST</button>
+            `;
+    } else if (isTracked) {
+        actionsEl.innerHTML = `
             <button class="action-button" disabled style="border-color:var(--warning); color:var(--warning);">TARGET LOCKED ON NAV-COMPUTER</button>
-            <button class="action-button danger-btn" onclick="LegendaryUtils.abandon('${bossId}')">ABANDON PURSUIT</button>
+            <button class="action-button danger-btn" onclick="LegendaryUtils.abandon('${safeBossArg}')">ABANDON PURSUIT</button>
             <button class="action-button" onclick="openLegendaryBounties()">BACK</button>
-        `
-        : `
-            <button class="action-button danger-btn" style="box-shadow: 0 0 10px rgba(255,0,0,0.2);" onclick="trackLegendaryTarget('${bossId}')">
+        `;
+    } else {
+        actionsEl.innerHTML = `
+            <button class="action-button danger-btn" style="box-shadow: 0 0 10px rgba(255,0,0,0.2);" onclick="trackLegendaryTarget('${safeBossArg}')">
                 TRACK TARGET LOCATION
             </button>
             <button class="action-button" onclick="openLegendaryBounties()">CANCEL</button>
         `;
+    }
 }
 
 // 4. The Map Spawner
-function trackLegendaryTarget(bossId) {
+function trackLegendaryTarget(bossId, skipConfirm = false) {
     const boss = LEGENDARY_BOUNTIES[bossId];
     if (!boss) return;
 
@@ -418,9 +643,17 @@ function trackLegendaryTarget(bossId) {
         return;
     }
 
+    // Confirm before replacing an existing active bounty target
+    if (!skipConfirm && typeof playerActiveBounty !== 'undefined' && playerActiveBounty && playerActiveBounty.id && typeof showConfirmationModal === 'function') {
+        showConfirmationModal(
+            `Replace your active bounty lock on ${playerActiveBounty.targetName || 'your current target'} to hunt ${boss.title}?`,
+            () => trackLegendaryTarget(bossId, true)
+        );
+        return;
+    }
+
     if (typeof activeEnemies === 'undefined') window.activeEnemies = [];
 
-    // Clean up any previously tracked standard or legendary bounty ship before spawning this one
     if (typeof playerActiveBounty !== 'undefined' && playerActiveBounty && playerActiveBounty.id) {
         const oldName = playerActiveBounty.targetName || "previous target";
         activeEnemies = activeEnemies.filter(e => e && e.id !== playerActiveBounty.id);
@@ -432,6 +665,10 @@ function trackLegendaryTarget(bossId) {
     const spawnPos = _findSafeBossSpawnCoords();
     const bx = spawnPos.x;
     const by = spawnPos.y;
+    const dx = bx - (typeof playerX !== 'undefined' ? playerX : 0);
+    const dy = by - (typeof playerY !== 'undefined' ? playerY : 0);
+    const dist = Math.floor(Math.sqrt(dx * dx + dy * dy));
+    const bearing = _legBearing(dx, dy);
     const uniqueId = boss.id + "_" + Date.now();
 
     activeEnemies.push({
@@ -444,6 +681,7 @@ function trackLegendaryTarget(bossId) {
         color: boss.color,
         shipClassKey: boss.shipClassKey,
         shipClass: boss.shipClassKey,
+        faction: boss.faction || 'ROGUE',
         isBoss: true,
         isBountyTarget: true,
         name: boss.title,
@@ -461,17 +699,25 @@ function trackLegendaryTarget(bossId) {
         targetName: boss.title,
         shipClass: boss.shipClassKey,
         shipClassKey: boss.shipClassKey,
+        faction: boss.faction || 'ROGUE',
+        issuerFaction: 'CONCORD',
         isLegendary: true,
         isBoss: true,
+        icon: boss.icon || '☠️',
         exclusiveDrop: boss.exclusiveDrop,
+        difficultyMultiplier: boss.difficultyMultiplier || 1.5,
         reward: boss.reward,
         color: boss.color
     };
 
-    if (typeof logMessage === 'function') {
-        logMessage(`<span style='color:${boss.color}; font-weight:bold;'>[ SEC-COM ALERT ]</span> ${_legEscapeHtml(boss.title)} located at local coordinates [${bx}, ${-by}]. Updating Nav-Computer.`);
+    if (boss.loreKey && typeof unlockLoreEntry === 'function') {
+        unlockLoreEntry(boss.loreKey);
     }
-    if (typeof showToast === 'function') showToast("TARGET LOCATED ON MAP", "warning");
+
+    if (typeof logMessage === 'function') {
+        logMessage(`<span style='color:${boss.color}; font-weight:bold;'>[ SEC-COM ALERT ]</span> ${_legEscapeHtml(boss.title)} located at [${bx}, ${-by}] (${dist}u ${bearing}). Updating Nav-Computer.`);
+    }
+    if (typeof showToast === 'function') showToast(`HVT LOCKED: ${dist}u ${bearing}`, "warning");
     if (typeof soundManager !== 'undefined') soundManager.playWarning();
 
     if (typeof closeGenericModal === 'function') closeGenericModal();
@@ -483,14 +729,78 @@ function trackLegendaryTarget(bossId) {
 }
 
 // ==========================================
+// --- SELF-CONTAINED VICTORY & LORE HOOKS ---
+// ==========================================
+
+(function initLegendaryHooks() {
+    function attachLegendaryHooks() {
+        if (typeof window.processBountyVictory === 'function' && !window._legendariesVictoryHooked) {
+            const origProcessBountyVictory = window.processBountyVictory;
+            window.processBountyVictory = function(defeatedEnemy) {
+                const isLegKill = Boolean(defeatedEnemy && defeatedEnemy.isLegendary);
+                const rawBossId = isLegKill
+                    ? (defeatedEnemy.bossId || (defeatedEnemy.id ? String(defeatedEnemy.id).replace(/_\d+$/, '') : null))
+                    : null;
+                const bossDef = rawBossId && LEGENDARY_BOUNTIES[rawBossId] ? LEGENDARY_BOUNTIES[rawBossId] : null;
+
+                origProcessBountyVictory.apply(this, arguments);
+
+                if (isLegKill && bossDef) {
+                    if (typeof playerFactionStanding !== 'undefined') {
+                        playerFactionStanding['CONCORD'] = (playerFactionStanding['CONCORD'] || 0) + 10;
+                    }
+                    if (bossDef.loreKey && typeof unlockLoreEntry === 'function') {
+                        unlockLoreEntry(bossDef.loreKey);
+                    }
+                    if (typeof logMessage === 'function') {
+                        logMessage(`<span style='color:var(--accent-color); font-weight:bold;'>[ SEC-COM COMMENDATION ]</span> Confirmed Class-Omega kill on ${_legEscapeHtml(bossDef.title)} (+10 Concord Standing). Exotic schematic archived.`);
+                    }
+
+                    // Check if ALL Legendary HVTs have now been eliminated!
+                    const allIds = Object.keys(LEGENDARY_BOUNTIES);
+                    const allDead = allIds.length > 0 && allIds.every(id => window.defeatedLegendaries.includes(id));
+                    if (allDead && typeof worldStateDeltas !== 'undefined') {
+                        if (!worldStateDeltas['LEGENDARIES_ALL_CLEARED']) {
+                            worldStateDeltas['LEGENDARIES_ALL_CLEARED'] = { awarded: true, isUnique: true };
+                            if (typeof playerCredits !== 'undefined') playerCredits += 25000;
+                            if (typeof addMilestone === 'function') {
+                                addMilestone("Eliminated every Class-Omega High-Value Target on SEC-COM's Most Wanted manifest.");
+                            }
+                            if (typeof logMessage === 'function') {
+                                logMessage(`<span style='color:var(--gold-text); font-weight:bold;'>★ CLASS-OMEGA APEX HUNTER ★</span> All Galactic Most Wanted targets eliminated! SEC-COM wired a <b>+25,000c</b> completion bonus!`);
+                            }
+                            if (typeof showToast === 'function') showToast("ALL HVTs ELIMINATED (+25,000c)!", "success");
+                        }
+                    }
+                }
+            };
+            window._legendariesVictoryHooked = true;
+        }
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', attachLegendaryHooks);
+    } else {
+        attachLegendaryHooks();
+    }
+})();
+
+// ==========================================
 // --- PUBLIC EXPANDABILITY API ---
 // ==========================================
 
 window.LegendaryUtils = {
     getManifest: () => Object.values(LEGENDARY_BOUNTIES),
+    getBossById: (id) => LEGENDARY_BOUNTIES[id] || null,
+    getTotalCount: () => Object.keys(LEGENDARY_BOUNTIES).length,
     getDefeatedCount: () => Object.keys(LEGENDARY_BOUNTIES).filter(id => window.defeatedLegendaries.includes(id)).length,
+    isAllDefeated: () => {
+        const ids = Object.keys(LEGENDARY_BOUNTIES);
+        return ids.length > 0 && ids.every(id => window.defeatedLegendaries.includes(id));
+    },
     isTracked: _isLegendaryCurrentlyTracked,
     abandon: _abandonLegendaryTarget,
+    refabricateExotic: _refabricateExoticWeapon,
     registerBoss: (bossDef, shipClassDef = null, weaponDef = null) => {
         if (!bossDef || !bossDef.id || !bossDef.title || !bossDef.shipClassKey) return false;
         if (shipClassDef) _registerBossShipClass(bossDef.shipClassKey, shipClassDef);
