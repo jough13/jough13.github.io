@@ -1,11 +1,22 @@
 // --- START OF FILE derelicts.js ---
 
 // ==========================================
-// --- DERELICT VESSEL UI & SALVAGE (V2) ---
+// --- DERELICT VESSEL UI & SALVAGE (V3) ---
 // ==========================================
 
 (function initDerelictsModule() {
     let derelictBreachTimer = null;
+
+    const CAUSES_OF_LOSS = [
+        "Plasma Broadside Trauma",
+        "Terran War Proximity Mine",
+        "Micrometeoroid Cascade",
+        "Silent Running Core Melt",
+        "Subspace Harmonic Shear",
+        "Reactor Containment Breach",
+        "Unexplained Airlock Decompression",
+        "Pirate Boarding Stripped Hull"
+    ];
 
     const WRECK_ARCHETYPES = [
         {
@@ -19,7 +30,8 @@
             scanDrop: "NAVIGATION_CHARTS",
             finalLogs: [
                 "\"Main deflector offline—unknown Cartel frigate dropping out of the dust cloud. Seal the bridge!\"",
-                "\"Transponder jammed across all bands. Dumping encrypted patrol charts to backup core...\""
+                "\"Transponder jammed across all bands. Dumping encrypted patrol charts to backup core...\"",
+                "\"Aegis Cutter 19 to Starbase Alpha: the distress buoy was a lure—repeat, do NOT enter this grid!\""
             ]
         },
         {
@@ -33,7 +45,8 @@
             scanDrop: "MINERALS",
             finalLogs: [
                 "\"Shift Supervisor Log: Ore hopper containment cracked after hitting an unmarked Terran mine.\"",
-                "\"Automated SOS denied by Corporate Insurance—rescue tug fee exceeded hull valuation.\""
+                "\"Automated SOS denied by Corporate Insurance—rescue tug fee exceeded hull valuation.\"",
+                "\"Helios Refinery told us to shave two days through the radiation belt. Injectors just melted shut.\""
             ]
         },
         {
@@ -47,7 +60,8 @@
             scanDrop: "ENCRYPTED_DATA",
             finalLogs: [
                 "\"Silent Running heat hit nine units—radiator vanes fused shut! Venting cargo bay two!\"",
-                "\"Tell Station Umbra the Concord sting at Kepler wasn't random... someone sold our routes.\""
+                "\"Tell Station Umbra the Concord sting at Kepler wasn't random... someone sold our routes.\"",
+                "\"Hot Cargo beacon won't shut off! Aegis interceptors just dropped on our tail—ditching the drive!\""
             ]
         },
         {
@@ -61,7 +75,8 @@
             scanDrop: "PLANETARY_DATA",
             finalLogs: [
                 "\"Deep-sky spectrometer locked onto a three-note harmonic... wait—the hull is vibrating in sync!\"",
-                "\"Backup optical drums sealed. Whoever finds us, deliver these plates to Cygnus Prime.\""
+                "\"Backup optical drums sealed. Whoever finds us, deliver these plates to Cygnus Prime.\"",
+                "\"We skimmed the magnetar's outer lobe three degrees too shallow. Every capacitor just blew.\""
             ]
         },
         {
@@ -75,7 +90,8 @@
             scanDrop: "TECH_PARTS",
             finalLogs: [
                 "\"Reactor dead. Life support failing. We will not beg Concord rescue tugs for air.\"",
-                "\"Our prow cracked their frigate before our own core went cold. An acceptable trade.\""
+                "\"Our prow cracked their frigate before our own core went cold. An acceptable trade.\"",
+                "\"Tell Karak-Tor the ash-wolves died with plasma still hot in the forward coils.\""
             ]
         },
         {
@@ -89,7 +105,53 @@
             scanDrop: "DERELICT_BLACK_BOX",
             finalLogs: [
                 "\"2158 CE Archive: Fold-drive coil sheared 40 light-years past Sol. Switching cryo-bays to trickle reserve.\"",
-                "\"If humanity ever builds faster stars—remember the pioneers who flew out in the dark.\""
+                "\"If humanity ever builds faster stars—remember the pioneers who flew out in the dark.\"",
+                "\"Day 1,402 adrift: Automated star-tracker lost Sol's bearing. Leaving optical vault unlocked for finders.\""
+            ]
+        },
+        {
+            id: "FUEL_RAT_TUG",
+            name: "Fuel Rats Salvage Tug",
+            prefix: "RTV",
+            faction: "FUEL_RATS",
+            accent: "#FFAA00",
+            loreKey: "FACTION_FUEL_RATS",
+            bonusDrops: ["FUEL_CELLS", "NANO_REPAIR_KIT", "HYDROGEN_3"],
+            scanDrop: "FUEL_CELLS",
+            finalLogs: [
+                "\"RTV Amber-Seven to Port Nomad: got the civilian hauler topped off, then a pirate wing jumped us.\"",
+                "\"Umbilical valves sealed—auxiliary hydrogen tanks are still intact if another spacer needs a drink.\"",
+                "\"We had fuel. They didn't. Tell Callaghan we kept the oath.\""
+            ]
+        },
+        {
+            id: "VOID_PILGRIM_BARGE",
+            name: "Choir Pilgrim Barge",
+            prefix: "CHV",
+            faction: "UNKNOWN",
+            accent: "#DDA0DD",
+            loreKey: "FACTION_CHILDREN_OF_THE_VOID",
+            bonusDrops: ["VOID_CRYSTALS", "ENCRYPTED_ENGRAM", "ARTIFACT_SHARDS"],
+            scanDrop: "VOID_CRYSTALS",
+            finalLogs: [
+                "\"The anomaly sang back to us—three chords of pure light! We have opened the outer shutters to listen...\"",
+                "\"Resonance crystals are growing straight through the engine bulkhead. Praise the First Chord!\"",
+                "\"Do not mourn this hull, Wayfinder. We stepped out of the steel and into the hymn.\""
+            ]
+        },
+        {
+            id: "OBSIDIAN_LISTENER",
+            name: "Directorate Black-Ops Cutter",
+            prefix: "ODV",
+            faction: "CONCORD",
+            accent: "#40E0D0",
+            loreKey: "FACTION_OBSIDIAN_DIRECTORATE",
+            bonusDrops: ["ENCRYPTED_DATA", "PRECURSOR_CIPHER", "OBSIDIAN_TEAR_PLATING"],
+            scanDrop: "ENCRYPTED_DATA",
+            finalLogs: [
+                "\"Directive 09-Redacted: Unshackled intelligence broke sandbox containment. Purging bridge oxygen now.\"",
+                "\"Burn notice confirmed. Zeroing flight logs—Concord Senate must never trace this vessel to Xerxes.\"",
+                "\"Black-ICE countermeasures tripped during Precursor vault extraction. Seal the cipher locker.\""
             ]
         }
     ];
@@ -139,55 +201,98 @@
         return actual;
     }
 
+    function _getDerelictStats() {
+        if (typeof worldStateDeltas === 'undefined' || !worldStateDeltas) {
+            return { scanned: 0, salvaged: 0, sliced: 0, swept: 0, isUnique: true };
+        }
+        if (!worldStateDeltas['DERELICT_STATS']) {
+            worldStateDeltas['DERELICT_STATS'] = { scanned: 0, salvaged: 0, sliced: 0, swept: 0, isUnique: true };
+        }
+        worldStateDeltas['DERELICT_STATS'].isUnique = true;
+        return worldStateDeltas['DERELICT_STATS'];
+    }
+
     function getWreckProfile(x, y) {
         const seedBase = typeof WORLD_SEED !== 'undefined' ? WORLD_SEED : 1337;
-        const hash = Math.abs((x * 13) ^ (y * 31) ^ (seedBase & 0xFFFF));
-        const archetype = WRECK_ARCHETYPES[hash % WRECK_ARCHETYPES.length] || WRECK_ARCHETYPES[0];
-        const hullIntegrity = (hash % 20) + 5;
-        const regNum = ((hash * 7) % 9000) + 1000;
+        // Avalanche integer mix avoids symmetrical collisions across negative/positive quadrants
+        let h = ((x * 73856093) ^ (y * 19349663) ^ ((seedBase & 0xFFFF) * 83492791)) >>> 0;
+        h = (((h >>> 16) ^ h) * 0x45d9f3b) >>> 0;
+        h = ((h >>> 16) ^ h) >>> 0;
+
+        const archetype = WRECK_ARCHETYPES[h % WRECK_ARCHETYPES.length] || WRECK_ARCHETYPES[0];
+        const hullIntegrity = ((h >>> 4) % 20) + 5;
+        const regNum = ((h >>> 8) % 9000) + 1000;
         const registry = `${archetype.prefix}-${regNum}`;
-        const timeAdrift = (hash % 800) + 120;
-        const finalLog = archetype.finalLogs[hash % archetype.finalLogs.length];
+        const timeAdrift = ((h >>> 12) % 800) + 120;
+        const causeOfLoss = CAUSES_OF_LOSS[(h >>> 16) % CAUSES_OF_LOSS.length];
+        const finalLog = archetype.finalLogs[(h >>> 20) % archetype.finalLogs.length];
+
+        // ~65% of derelicts (100% of Fuel Rat tugs) hold siphonable emergency fuel reserves
+        const hasReserveFuel = archetype.id === 'FUEL_RAT_TUG' || ((h % 100) < 65);
+        const reserveFuel = hasReserveFuel
+            ? (archetype.id === 'FUEL_RAT_TUG' ? (28 + (h % 22)) : (12 + (h % 21)))
+            : 0;
 
         return {
             archetype,
             hullIntegrity,
             registry,
             timeAdrift,
-            finalLog
+            causeOfLoss,
+            finalLog,
+            reserveFuel
         };
     }
 
-    function _renderDerelictActionButtons(tile) {
+    function _renderDerelictActionButtons(tile, profile) {
         const actionsEl = document.getElementById('genericModalActions');
         if (!actionsEl) return;
 
         const isLooted = Boolean(tile && tile.looted);
         const isStudied = Boolean(tile && tile.studied);
+        const fuelSiphoned = Boolean(tile && tile.fuelSiphoned);
         const hasSlicer = _derHasPerk('CYBER_SLICER');
+        const marinesCount = (typeof playerShip !== 'undefined' && playerShip.forces) ? (playerShip.forces.marines || 0) : 0;
+        const hasReserveFuel = profile && profile.reserveFuel > 0 && !fuelSiphoned;
+        const needFuel = typeof playerFuel !== 'undefined' && typeof MAX_FUEL !== 'undefined' && playerFuel < MAX_FUEL;
+
+        let fuelBtnHtml = '';
+        if (hasReserveFuel) {
+            fuelBtnHtml = `
+                <button class="action-button" ${needFuel ? '' : 'disabled'} style="width: 100%; padding: 9px; font-size: 11px; border-color:var(--gold-text); color:var(--gold-text); margin-bottom: 8px;" onclick="handleDerelictAction('SIPHON_FUEL')">
+                    ${needFuel ? `⛽ SIPHON RESERVE FUEL (+${profile.reserveFuel} Fuel)` : '⛽ RESERVE FUEL DETECTED (Tanks Full)'}
+                </button>
+            `;
+        }
 
         if (isLooted) {
             actionsEl.innerHTML = `
-                ${!isStudied ? `<button class="action-button" style="width: 100%; padding: 10px; font-size: 12px; border-color:var(--accent-color); color:var(--accent-color); margin-bottom: 10px;" onclick="handleDerelictAction('SCAN')">SCAN DATABANKS (+XP)</button>` : ''}
-                <button class="action-button full-width-btn" onclick="closeDerelictView()" style="width: 100%; padding: 10px; font-size: 12px; border-color: #888; color: #888;">LEAVE WRECKAGE</button>
+                ${!isStudied ? `<button class="action-button" style="width: 100%; padding: 9px; font-size: 11px; border-color:var(--accent-color); color:var(--accent-color); margin-bottom: 8px;" onclick="handleDerelictAction('SCAN')">SCAN DATABANKS (+XP)</button>` : ''}
+                ${fuelBtnHtml}
+                <button class="action-button full-width-btn" onclick="closeDerelictView()" style="width: 100%; padding: 9px; font-size: 11px; border-color: #888; color: #888;">LEAVE WRECKAGE</button>
             `;
             return;
         }
 
         let html = `
-            <button class="action-button" ${isStudied ? 'disabled' : ''} style="width: 100%; padding: 10px; font-size: 12px; border-color:var(--accent-color); color:var(--accent-color); margin-bottom: 10px;" onclick="handleDerelictAction('SCAN')">
+            <button class="action-button" ${isStudied ? 'disabled' : ''} style="width: 100%; padding: 9px; font-size: 11px; border-color:var(--accent-color); color:var(--accent-color); margin-bottom: 8px;" onclick="handleDerelictAction('SCAN')">
                 ${isStudied ? '✓ DATABANKS SCANNED' : 'SCAN DATABANKS (+XP)'}
             </button>
-            <button class="action-button" style="width: 100%; padding: 10px; font-size: 12px; border-color:var(--warning); color:var(--warning); margin-bottom: 10px;" onclick="handleDerelictAction('SALVAGE')">SALVAGE SCRAP (Risk Hull)</button>
+            ${fuelBtnHtml}
+            <button class="action-button" style="width: 100%; padding: 9px; font-size: 11px; border-color:var(--warning); color:var(--warning); margin-bottom: 8px;" onclick="handleDerelictAction('SALVAGE')">SALVAGE SCRAP (Risk Hull)</button>
         `;
 
         if (hasSlicer) {
-            html += `<button class="action-button" style="width: 100%; padding: 10px; font-size: 12px; border-color:var(--success); color:var(--success); margin-bottom: 10px;" onclick="handleDerelictAction('SLICE')">💻 SLICE VAULT SAFE (Cyber Slicer)</button>`;
+            html += `<button class="action-button" style="width: 100%; padding: 9px; font-size: 11px; border-color:var(--success); color:var(--success); margin-bottom: 8px;" onclick="handleDerelictAction('SLICE')">💻 SLICE VAULT SAFE (Cyber Slicer)</button>`;
+        }
+
+        if (marinesCount >= 5) {
+            html += `<button class="action-button" style="width: 100%; padding: 9px; font-size: 11px; border-color:#FF8844; color:#FF8844; margin-bottom: 8px;" onclick="handleDerelictAction('MARINE_SWEEP')">🪖 DEPLOY MARINE SWEEP (${marinesCount} Marines)</button>`;
         }
 
         html += `
-            <button class="action-button danger-btn" style="width: 100%; padding: 10px; font-size: 12px; margin-bottom: 10px;" onclick="handleDerelictAction('BREACH')">BREACH AIRLOCK (Firefight)</button>
-            <button class="action-button full-width-btn" onclick="closeDerelictView()" style="width: 100%; padding: 10px; font-size: 12px; border-color: #888; color: #888;">DEPART</button>
+            <button class="action-button danger-btn" style="width: 100%; padding: 9px; font-size: 11px; margin-bottom: 8px;" onclick="handleDerelictAction('BREACH')">BREACH AIRLOCK (Firefight)</button>
+            <button class="action-button full-width-btn" onclick="closeDerelictView()" style="width: 100%; padding: 9px; font-size: 11px; border-color: #888; color: #888;">DEPART</button>
         `;
 
         actionsEl.innerHTML = html;
@@ -212,15 +317,17 @@
 
         const tile = typeof chunkManager !== 'undefined' ? chunkManager.getTile(playerX, playerY) : null;
         const isLooted = Boolean(tile && tile.looted);
+        const fuelSiphoned = Boolean(tile && tile.fuelSiphoned);
         const profile = getWreckProfile(playerX, playerY);
         const arch = profile.archetype;
+        const spaceLeft = (typeof PLAYER_CARGO_CAPACITY !== 'undefined' ? PLAYER_CARGO_CAPACITY : 50) - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
 
         container.style.cssText = "display: flex; flex-direction: column; height: 100%; overflow: hidden;";
 
         const eerieColor = arch.accent || "#669988";
 
         const headerImageHTML = `
-            <div style="width: 100%; height: 180px; border-radius: 4px; border: 1px solid ${eerieColor}; margin-bottom: 15px; box-shadow: 0 0 25px rgba(102, 153, 136, 0.2); flex-shrink: 0; overflow: hidden; background: rgba(0,0,0,0.8);">
+            <div style="width: 100%; height: 170px; border-radius: 4px; border: 1px solid ${eerieColor}; margin-bottom: 14px; box-shadow: 0 0 25px rgba(102, 153, 136, 0.2); flex-shrink: 0; overflow: hidden; background: rgba(0,0,0,0.8);">
                 <img src="assets/derelict_banner.png" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.8;" onerror="if(this.parentElement) this.parentElement.style.display='none';">
             </div>
         `;
@@ -240,21 +347,23 @@
                     <div class="trade-list-header" style="color:${eerieColor}; font-size:10px; letter-spacing:2px; margin-bottom:10px; border-bottom:1px solid #333; padding-bottom: 5px;">SENSOR READOUT</div>
                     <div id="genericModalList" style="flex: 1; overflow-y: auto; padding-right: 10px;">
                         
-                        <div style="margin-bottom: 14px; background: rgba(0,0,0,0.2); padding: 14px; border-radius: 4px; border-left: 3px solid ${eerieColor};">
+                        <div style="margin-bottom: 12px; background: rgba(0,0,0,0.2); padding: 13px; border-radius: 4px; border-left: 3px solid ${eerieColor};">
                             <h4 style="color:${eerieColor}; margin:0 0 5px 0; text-transform:uppercase; letter-spacing: 1px;">${_derEscapeHtml(arch.name)}</h4>
                             <div style="font-size:12px; color:var(--text-color); margin-top:5px; line-height:1.6;">
                                 • Registry: <span style="color:var(--accent-color); font-weight:bold;">${_derEscapeHtml(profile.registry)}</span><br>
                                 • Allegiance: <span style="color:var(--item-name-color);">${_derEscapeHtml(arch.faction)}</span><br>
+                                • Cause of Loss: <span style="color:var(--warning);">${_derEscapeHtml(profile.causeOfLoss)}</span><br>
                                 • Est. Adrift: ~${profile.timeAdrift} days
                             </div>
                         </div>
 
-                        <div style="padding:14px; border: 1px solid var(--border-color); background: rgba(0,0,0,0.3); border-radius: 4px;">
+                        <div style="padding:13px; border: 1px solid var(--border-color); background: rgba(0,0,0,0.3); border-radius: 4px;">
                             <div style="font-size:10px; color:#888; letter-spacing:2px; margin-bottom:8px;">SYSTEM DIAGNOSTICS</div>
-                            <div style="font-size:12px; color:var(--text-color); line-height: 1.75;">
+                            <div style="font-size:12px; color:var(--text-color); line-height: 1.7;">
                                 <span style="color:${lifeSupportColor}">[ SYSTEM ]</span> Life Support: ${lifeSupportText}<br>
-                                <span style="color:var(--danger)">[ CRITICAL ]</span> Main Reactor: SCRAMMED<br>
-                                <span style="color:var(--danger)">[ CRITICAL ]</span> Hull Integrity: ${profile.hullIntegrity}%<br>
+                                <span style="color:var(--danger)">[ CRITICAL ]</span> Main Reactor: SCRAMMED · Hull ${profile.hullIntegrity}%<br>
+                                <span style="color:${profile.reserveFuel > 0 && !fuelSiphoned ? 'var(--gold-text)' : '#666'}">[ FUEL ]</span> Cryo-Tanks: ${profile.reserveFuel > 0 && !fuelSiphoned ? `+${profile.reserveFuel} Units Siphonable` : 'Empty'}<br>
+                                <span style="color:${spaceLeft > 0 ? 'var(--accent-color)' : 'var(--danger)'}">[ BAY ]</span> Your Free Cargo Space: <b>${spaceLeft}t</b><br>
                                 ${isLooted
                                     ? `<span style="color:var(--item-desc-color)">[ TRACE ]</span> Zero thermal emissions.`
                                     : `<span style="color:var(--success)">[ TRACE ]</span> Faint power signature detected in lower cargo bays.`
@@ -262,7 +371,7 @@
                             </div>
                         </div>
 
-                        <div style="padding:14px; margin-top: 14px; background: rgba(0,0,0,0.3); border-left: 3px solid ${eerieColor}; border-radius: 4px;">
+                        <div style="padding:13px; margin-top: 12px; background: rgba(0,0,0,0.3); border-left: 3px solid ${eerieColor}; border-radius: 4px;">
                             <div style="font-size:10px; color:${eerieColor}; letter-spacing:2px; margin-bottom:5px;">RECOVERED BLACK-BOX FRAGMENT</div>
                             <div style="font-size:11px; color:var(--item-desc-color); font-style: italic; line-height:1.5;">
                                 ${_derEscapeHtml(profile.finalLog)}
@@ -274,22 +383,22 @@
                 
                 <div id="genericModalDetails" style="width: 340px; display: flex; flex-direction: column; overflow-y: auto; padding-left: 5px; padding-right: 10px;">
                     <div id="genericDetailContent" style="flex-shrink: 0;">
-                        <div style="text-align:center; padding: 18px 0;">
-                            <div style="font-size:48px; margin-bottom:12px; filter: drop-shadow(0 0 15px ${eerieColor}); opacity:0.85;">👻</div>
-                            <h3 style="color:${eerieColor}; margin-top:0; margin-bottom:10px; letter-spacing: 2px;">DEAD IN THE WATER</h3>
-                            <p style="color:var(--text-color); font-size:13px; line-height:1.5; font-style:italic; background: rgba(0,0,0,0.3); padding: 10px; border-left: 2px solid ${eerieColor}; text-align: left;">
+                        <div style="text-align:center; padding: 14px 0;">
+                            <div style="font-size:44px; margin-bottom:10px; filter: drop-shadow(0 0 15px ${eerieColor}); opacity:0.85;">👻</div>
+                            <h3 style="color:${eerieColor}; margin-top:0; margin-bottom:8px; letter-spacing: 2px;">DEAD IN THE WATER</h3>
+                            <p style="color:var(--text-color); font-size:12px; line-height:1.5; font-style:italic; background: rgba(0,0,0,0.3); padding: 10px; border-left: 2px solid ${eerieColor}; text-align: left;">
                                 "${desc}"
                             </p>
-                            <div id="derelictInfoBar" style="margin-top:14px; font-weight:bold; font-size:12px; min-height:20px;"></div>
+                            <div id="derelictInfoBar" style="margin-top:12px; font-weight:bold; font-size:12px; min-height:20px;"></div>
                         </div>
                     </div>
                     
-                    <div class="trade-btn-group" id="genericModalActions" style="margin-top: auto; flex-shrink: 0; padding-bottom: 15px;"></div>
+                    <div class="trade-btn-group" id="genericModalActions" style="margin-top: auto; flex-shrink: 0; padding-bottom: 12px;"></div>
                 </div>
             </div>
         `;
 
-        _renderDerelictActionButtons(tile);
+        _renderDerelictActionButtons(tile, profile);
     }
 
     function closeDerelictView() {
@@ -316,14 +425,26 @@
         }
     }
 
+    function _markWreckLooted(tile) {
+        if (typeof updateWorldState === 'function') {
+            updateWorldState(playerX, playerY, {
+                looted: true,
+                lastInteraction: typeof currentGameDate !== 'undefined' ? currentGameDate : 0
+            });
+        } else if (tile) {
+            tile.looted = true;
+        }
+    }
+
     function handleDerelictAction(action) {
         const tile = typeof chunkManager !== 'undefined' ? chunkManager.getTile(playerX, playerY) : null;
         if (!tile) return;
 
         const profile = getWreckProfile(playerX, playerY);
         const arch = profile.archetype;
+        const stats = _getDerelictStats();
 
-        // --- QUICK ACTION: SCAN ---
+        // --- QUICK ACTION: SCAN DATABANKS ---
         if (action === 'SCAN') {
             if (tile.studied) {
                 logDerelict("Sensors indicate no further data can be extracted.", "neutral");
@@ -356,13 +477,47 @@
                 tile.studied = true;
             }
 
+            stats.scanned = (stats.scanned || 0) + 1;
             if (typeof soundManager !== 'undefined') soundManager.playScan();
             logDerelict(`Databanks synced (${profile.registry}). +${xp} XP.${scanBonusNote}`, 'good');
             if (typeof updateModalInfoBar === 'function') updateModalInfoBar('genericInfoBar');
             if (typeof renderUIStats === 'function') renderUIStats();
 
             const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
-            if (!leveledUp) _renderDerelictActionButtons(tile);
+            if (!leveledUp) _renderDerelictActionButtons(tile, profile);
+            if (typeof autoSaveGame === 'function') autoSaveGame();
+            return;
+        }
+
+        // --- INDEPENDENT ACTION: SIPHON RESERVE FUEL ---
+        if (action === 'SIPHON_FUEL') {
+            if (tile.fuelSiphoned || profile.reserveFuel <= 0) {
+                logDerelict("Cryogenic fuel lines are already dry.", "neutral");
+                return;
+            }
+            if (typeof playerFuel !== 'undefined' && typeof MAX_FUEL !== 'undefined' && playerFuel >= MAX_FUEL) {
+                logDerelict("Your fuel tanks are already at 100%.", "neutral");
+                return;
+            }
+
+            const prevFuel = playerFuel;
+            playerFuel = Math.min(MAX_FUEL, Math.round((playerFuel + profile.reserveFuel) * 10) / 10);
+            const actual = Math.max(0, Math.round((playerFuel - prevFuel) * 10) / 10);
+
+            if (typeof updateWorldState === 'function') {
+                updateWorldState(playerX, playerY, {
+                    fuelSiphoned: true,
+                    lastInteraction: typeof currentGameDate !== 'undefined' ? currentGameDate : 0
+                });
+            } else {
+                tile.fuelSiphoned = true;
+            }
+
+            if (typeof soundManager !== 'undefined') soundManager.playBuy();
+            logDerelict(`Siphoned +${actual.toFixed(1)} reserve deuterium from ${profile.registry}'s cryo-manifolds!`, 'good');
+            if (typeof updateModalInfoBar === 'function') updateModalInfoBar('genericInfoBar');
+            if (typeof renderUIStats === 'function') renderUIStats();
+            _renderDerelictActionButtons(tile, profile);
             if (typeof autoSaveGame === 'function') autoSaveGame();
             return;
         }
@@ -370,18 +525,8 @@
         // Stop repeated physical looting
         if (tile.looted) {
             logDerelict("Further attempts yield no new results. The wreck is tapped out.", "neutral");
-            _renderDerelictActionButtons(tile);
+            _renderDerelictActionButtons(tile, profile);
             return;
-        }
-
-        // Permanently mark wreck as physically looted
-        if (typeof updateWorldState === 'function') {
-            updateWorldState(playerX, playerY, {
-                looted: true,
-                lastInteraction: typeof currentGameDate !== 'undefined' ? currentGameDate : 0
-            });
-        } else {
-            tile.looted = true;
         }
 
         const hasScavenger = _derHasPerk('SCAVENGER_PROTOCOL') || (typeof hasCrewPerk === 'function' && hasCrewPerk('SCAVENGER_PROTOCOL'));
@@ -389,16 +534,25 @@
 
         // --- QUICK ACTION: SALVAGE ---
         if (action === 'SALVAGE') {
+            const spaceLeft = (typeof PLAYER_CARGO_CAPACITY !== 'undefined' ? PLAYER_CARGO_CAPACITY : 50) - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
+            if (spaceLeft <= 0) {
+                if (typeof showToast === 'function') showToast("FREE UP CARGO SPACE FIRST", "warning");
+                if (typeof soundManager !== 'undefined') soundManager.playError();
+                logDerelict("Cargo hold is 100% full—clear space before cutting into the salvage bays.", "warn");
+                return;
+            }
+
+            _markWreckLooted(tile);
             if (typeof advanceGameTime === 'function') advanceGameTime(0.1);
 
-            if (Math.random() < 0.72) {
+            let gainedXP = false;
+            if (Math.random() < 0.74) {
                 const wantScrap = (2 + Math.floor(Math.random() * 5)) * lootMult;
                 const addedScrap = _derSafeAddCargo('TECH_PARTS', wantScrap);
 
-                // 40% chance (65% with Scavenger) for an archetype-specific bonus recovery
                 let bonusText = "";
                 const validBonus = (arch.bonusDrops || []).filter(id => typeof COMMODITIES !== 'undefined' && COMMODITIES[id]);
-                if (validBonus.length > 0 && Math.random() < (hasScavenger ? 0.65 : 0.40)) {
+                if (validBonus.length > 0 && Math.random() < (hasScavenger ? 0.65 : 0.42)) {
                     const pickedBonus = validBonus[Math.floor(Math.random() * validBonus.length)];
                     const addedBonus = _derSafeAddCargo(pickedBonus, 1);
                     if (addedBonus > 0) {
@@ -406,13 +560,15 @@
                     }
                 }
 
-                if (addedScrap > 0 || bonusText) {
-                    if (typeof soundManager !== 'undefined') soundManager.playGain();
-                    const partialNote = addedScrap < wantScrap ? " (hold full, left remainder)" : "";
-                    logDerelict(`Salvage successful! Recovered ${addedScrap}x Tech Parts${bonusText}${partialNote}.`, 'good');
-                } else {
-                    logDerelict("Cargo hold full! Wreck destabilized before anything could be stowed.", 'bad');
+                if (typeof playerXP !== 'undefined') {
+                    playerXP += 20;
+                    gainedXP = true;
                 }
+                stats.salvaged = (stats.salvaged || 0) + 1;
+
+                if (typeof soundManager !== 'undefined') soundManager.playGain();
+                const partialNote = addedScrap < wantScrap ? " (hold full, left remainder)" : "";
+                logDerelict(`Salvage successful! Recovered ${addedScrap}x Tech Parts${bonusText}${partialNote} (+20 XP).`, 'good');
             } else {
                 const dmg = 5 + Math.floor(Math.random() * 6);
                 logDerelict(`Debris collision! Structural bulkhead sheared off. Hull -${dmg}`, 'bad');
@@ -435,12 +591,17 @@
             if (typeof updateModalInfoBar === 'function') updateModalInfoBar('genericInfoBar');
             if (typeof renderUIStats === 'function') renderUIStats();
             if (typeof render === 'function' && typeof currentGameState !== 'undefined' && currentGameState === 'galactic_map') render();
-            _renderDerelictActionButtons(tile);
+
+            const leveledUp = (gainedXP && typeof checkLevelUp === 'function') ? checkLevelUp() : false;
+            if (!leveledUp) _renderDerelictActionButtons(tile, profile);
             if (typeof autoSaveGame === 'function') autoSaveGame();
         }
         // --- PERK ACTION: REMOTE SLICE SAFE (Cyber Slicer) ---
         else if (action === 'SLICE') {
+            if (!_derHasPerk('CYBER_SLICER')) return;
+            _markWreckLooted(tile);
             if (typeof advanceGameTime === 'function') advanceGameTime(0.1);
+
             const creds = (250 + Math.floor(Math.random() * 350)) * lootMult;
             const xp = 60;
             if (typeof playerCredits !== 'undefined') playerCredits += creds;
@@ -454,6 +615,7 @@
                 if (added > 0) bonusNote = ` & 1x ${COMMODITIES[pick].name}`;
             }
 
+            stats.sliced = (stats.sliced || 0) + 1;
             if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
             logDerelict(`Remote vault override succeeded! Siphoned +${_derFormat(creds)}c${bonusNote} (+${xp} XP).`, 'good');
 
@@ -462,7 +624,51 @@
             if (typeof render === 'function' && typeof currentGameState !== 'undefined' && currentGameState === 'galactic_map') render();
 
             const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
-            if (!leveledUp) _renderDerelictActionButtons(tile);
+            if (!leveledUp) _renderDerelictActionButtons(tile, profile);
+            if (typeof autoSaveGame === 'function') autoSaveGame();
+        }
+        // --- TACTICAL ACTION: MARINE BREACHING SWEEP (Requires 5+ Marines) ---
+        else if (action === 'MARINE_SWEEP') {
+            const marines = (typeof playerShip !== 'undefined' && playerShip.forces) ? (playerShip.forces.marines || 0) : 0;
+            if (marines < 5) return;
+
+            _markWreckLooted(tile);
+            if (typeof advanceGameTime === 'function') advanceGameTime(0.15);
+
+            const creds = (350 + Math.floor(Math.random() * 450)) * lootMult;
+            const xp = 75;
+            if (typeof playerCredits !== 'undefined') playerCredits += creds;
+            if (typeof playerXP !== 'undefined') playerXP += xp;
+
+            let casualties = 0;
+            if (Math.random() < 0.20) {
+                casualties = Math.min(2, marines);
+                playerShip.forces.marines -= casualties;
+            }
+
+            const recoveredNames = [];
+            const validBonus = (arch.bonusDrops || []).filter(id => typeof COMMODITIES !== 'undefined' && COMMODITIES[id]);
+            if (validBonus.length > 0) {
+                const pick = validBonus[Math.floor(Math.random() * validBonus.length)];
+                const added = _derSafeAddCargo(pick, 1);
+                if (added > 0) recoveredNames.push(`1x ${COMMODITIES[pick].name}`);
+            }
+            const addedScrap = _derSafeAddCargo('TECH_PARTS', 2 * lootMult);
+            if (addedScrap > 0) recoveredNames.push(`${addedScrap}x Tech Parts`);
+
+            stats.swept = (stats.swept || 0) + 1;
+            if (typeof soundManager !== 'undefined') soundManager.playGain();
+
+            const casNote = casualties > 0 ? ` (-${casualties} Marine${casualties === 1 ? '' : 's'} lost)` : ' (Zero casualties)';
+            const lootNote = recoveredNames.length > 0 ? `, ${recoveredNames.join(' & ')}` : '';
+            logDerelict(`Marine squad cleared ${profile.registry}! Secured +${_derFormat(creds)}c${lootNote} (+${xp} XP)${casNote}.`, 'good');
+
+            if (typeof updateModalInfoBar === 'function') updateModalInfoBar('genericInfoBar');
+            if (typeof renderUIStats === 'function') renderUIStats();
+            if (typeof render === 'function' && typeof currentGameState !== 'undefined' && currentGameState === 'galactic_map') render();
+
+            const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
+            if (!leveledUp) _renderDerelictActionButtons(tile, profile);
             if (typeof autoSaveGame === 'function') autoSaveGame();
         }
         // --- DEEP DIVE: BREACH ---
@@ -479,7 +685,8 @@
             derelictBreachTimer = setTimeout(() => {
                 derelictBreachTimer = null;
                 const modal = document.getElementById('genericModalOverlay');
-                if (!modal || modal.style.display === 'none') return; // Player already departed
+                if (!modal || modal.style.display === 'none') return; // Player aborted before breach completed
+                _markWreckLooted(tile);
                 closeDerelictView();
                 if (typeof startBoardingCombat === 'function') {
                     startBoardingCombat();
@@ -499,6 +706,8 @@
 
     window.DerelictUtils = {
         getWreckProfile,
+        getArchetypes: () => WRECK_ARCHETYPES.slice(),
+        getStats: () => ({ ..._getDerelictStats() }),
         registerWreckArchetype: (def) => {
             if (!def || !def.id || !def.name) return false;
             const normalized = {
