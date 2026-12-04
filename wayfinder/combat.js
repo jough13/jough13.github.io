@@ -53,7 +53,9 @@ function startCombat(specificEnemyEntity = null) {
 
     // 2. Scaling Logic & PROCEDURAL ENEMY ENGINE
     const distanceFromCenter = Math.sqrt((playerX * playerX) + (playerY * playerY));
-    let difficultyMultiplier = 1 + (distanceFromCenter / 400);
+    let difficultyMultiplier = (specificEnemyEntity && typeof specificEnemyEntity.difficultyMultiplier === 'number')
+        ? specificEnemyEntity.difficultyMultiplier
+        : (1 + (distanceFromCenter / 400));
 
     if (specificEnemyEntity && specificEnemyEntity.combatBonusAdvantage) {
         difficultyMultiplier = Math.max(0.2, difficultyMultiplier - (specificEnemyEntity.combatBonusAdvantage * 0.05));
@@ -106,7 +108,8 @@ function startCombat(specificEnemyEntity = null) {
         pirateHull: Math.max(20, scaledHull),
         pirateMaxHull: Math.max(20, scaledHull),
         
-        difficultyMultiplier: specificEnemyEntity && specificEnemyEntity.difficultyMultiplier ? specificEnemyEntity.difficultyMultiplier : difficultyMultiplier,
+       difficultyMultiplier: difficultyMultiplier,
+
         aiProfile: aiType,
         turnCount: 0,
         
@@ -314,12 +317,19 @@ function handleVictory() {
     lastInputTime = Date.now() + 500;
 }
 
+function _getBoardingRequirements(ctx) {
+    const isBossTarget = Boolean(ctx && (ctx.isLegendary || (ctx.ship && ctx.ship.isBoss)));
+    return {
+        isBossTarget,
+        minMarines: isBossTarget ? 10 : 5,
+        maxHullRatio: isBossTarget ? 0.30 : 0.50
+    };
+}
+
 function handleCombatAction(action) {
     if (!currentCombatContext) return;
     let combatLog = "";
     let enemyCanAct = true; 
-
-    // 👇 BUG FIX: Removed playerIsChargingAttack = false; from here!
     
     // --- 1. PLAYER TURN ---
     if (action === 'fight') {
@@ -446,22 +456,40 @@ function handleCombatAction(action) {
         
         } else if (action === 'board') {
         // --- 🪖 TACTICAL BOARDING ACTION ---
-        // 50% chance to take casualties (lose up to 10 marines)
+        const forces = (playerShip && playerShip.forces) ? playerShip.forces : { marines: 0, heavyMechs: 0 };
+        const req = _getBoardingRequirements(currentCombatContext);
+        const hullRatio = currentCombatContext.pirateMaxHull > 0
+            ? (currentCombatContext.pirateHull / currentCombatContext.pirateMaxHull)
+            : 1;
+
+        if (currentCombatContext.pirateShields > 0 || hullRatio > req.maxHullRatio || (forces.marines || 0) < req.minMarines) {
+            logMessage(`<span style='color:var(--warning)'>[ BOARDING DENIED ] Requires enemy shields offline, hull ≤${Math.round(req.maxHullRatio * 100)}%, and at least ${req.minMarines} Marines.</span>`);
+            if (typeof soundManager !== 'undefined') soundManager.playError();
+            return;
+        }
+
+        // 50% chance to take casualties (scaled by target class; halved if Assault Mechs provide breach cover)
         let casualties = 0;
         if (Math.random() < 0.5) {
-            casualties = Math.min(10, playerShip.forces.marines);
-            playerShip.forces.marines -= casualties;
+            let rawLoss = req.isBossTarget
+                ? (5 + Math.floor(Math.random() * 6)) // 5–10 Marines on Bosses
+                : (2 + Math.floor(Math.random() * 5)); // 2–6 Marines on standard hulls
+            if ((forces.heavyMechs || 0) > 0) {
+                rawLoss = Math.max(1, Math.floor(rawLoss * 0.5));
+            }
+            casualties = Math.min(rawLoss, forces.marines);
+            forces.marines -= casualties;
         }
-        
-        combatLog += `<span style='color:var(--danger); font-weight:bold;'>[ BOARDING PARTY DEPLOYED ]</span> Your marines breach the enemy hull! Heavy close-quarters fighting ensues. Sector secured. ${casualties > 0 ? `(-${casualties} Marines Lost)` : '(No Casualties)'}`;
-        
+
+        combatLog += `<span style='color:var(--danger); font-weight:bold;'>[ BOARDING PARTY DEPLOYED ]</span> Your marines breach the crippled enemy hull! Heavy close-quarters fighting ensues. Bridge secured. ${casualties > 0 ? `(-${casualties} Marines Lost)` : '(No Casualties)'}`;
+
         if (typeof soundManager !== 'undefined') soundManager.playExplosion();
         if (typeof triggerDamageEffect === 'function') triggerDamageEffect();
-        
-        // Instantly destroy the enemy ship and flag the loot multiplier!
+
+        // Capture the weakened ship and flag the 3x salvage multiplier
         currentCombatContext.pirateHull = 0;
-        currentCombatContext.wasBoarded = true; 
-        
+        currentCombatContext.wasBoarded = true;
+
         // Skip the enemy turn
         enemyCanAct = false;
     
@@ -918,12 +946,29 @@ function renderCombatView() {
     `;
 
     // Added null-check for playerShip.forces to prevent legacy save TypeErrors
-    // TACTICAL BOARDING BUTTON
-    const boardingBtnHtml = (playerShip.forces && playerShip.forces.marines > 0 && currentCombatContext.pirateShields <= 0) ? `
-        <button class="action-button danger-btn" style="grid-column: 1 / -1; padding: 18px; font-size: 16px; letter-spacing: 2px; box-shadow: 0 0 15px rgba(255,0,0,0.4);" onclick="handleCombatAction('board')">
-            🪖 INITIATE BOARDING ACTION (Risk Marines for 3x Salvage)
-        </button>
-    ` : '';
+    // TACTICAL BOARDING BUTTON// TACTICAL BOARDING BUTTON (Requires weakened hull & minimum marine platoon)
+    let boardingBtnHtml = '';
+    if (playerShip.forces && playerShip.forces.marines > 0 && currentCombatContext.pirateShields <= 0) {
+        const req = _getBoardingRequirements(currentCombatContext);
+        const hullRatio = currentCombatContext.pirateMaxHull > 0
+            ? (currentCombatContext.pirateHull / currentCombatContext.pirateMaxHull)
+            : 1;
+        const canBoard = (playerShip.forces.marines >= req.minMarines) && (hullRatio <= req.maxHullRatio);
+
+        if (canBoard) {
+            boardingBtnHtml = `
+                <button class="action-button danger-btn" style="grid-column: 1 / -1; padding: 18px; font-size: 16px; letter-spacing: 2px; box-shadow: 0 0 15px rgba(255,0,0,0.4);" onclick="handleCombatAction('board')">
+                    🪖 INITIATE BOARDING ACTION (Risk Marines for 3x Salvage)
+                </button>
+            `;
+        } else {
+            boardingBtnHtml = `
+                <button class="action-button" disabled style="grid-column: 1 / -1; padding: 14px; font-size: 12px; opacity: 0.6;">
+                    🪖 BOARDING LOCKED (Weaken Hull ≤${Math.round(req.maxHullRatio * 100)}% &amp; Need ${req.minMarines}+ Marines)
+                </button>
+            `;
+        }
+    }
 
     // --- BUILD HTML ---
     let html = `
