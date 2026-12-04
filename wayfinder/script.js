@@ -1326,7 +1326,7 @@ function unlockLoreEntry(key, isSilent = false) {
 function checkCodexCompletion(categoryToCheck, isSilent = false) {
     let total = 0;
     let unlocked = 0;
-    
+
     for (const key in LORE_DATABASE) {
         if (LORE_DATABASE[key].category === categoryToCheck) {
             total++;
@@ -1344,32 +1344,48 @@ function checkCodexCompletion(categoryToCheck, isSilent = false) {
             masteryStorage = JSON.parse(localStorage.getItem(storageKey)) || {};
         } catch (e) {}
 
-        if (masteryStorage[categoryToCheck]) return; 
+        if (masteryStorage[categoryToCheck]) return;
 
         masteryStorage[categoryToCheck] = true;
         localStorage.setItem(storageKey, JSON.stringify(masteryStorage));
 
         if (!isSilent) {
-            openGenericModal("CODEX MASTERY ACHIEVED");
-            
             let buffText = "Systems optimized.";
             if (categoryToCheck === "Starships") buffText = "+5 Max Hull Integrity";
             else if (categoryToCheck === "Phenomena") buffText = "+10 Max Fuel Capacity";
             else if (categoryToCheck === "Locations") buffText = "+2% Ship Evasion";
             else if (categoryToCheck === "Factions") buffText = "+5 Max Shields";
-            else buffText = "+2 Cargo Capacity"; 
+            else buffText = "+2 Cargo Capacity";
+
+            if (typeof soundManager !== 'undefined') soundManager.playGain();
+            if (typeof logMessage === 'function') {
+                logMessage(`<span style="color:var(--gold-text); font-weight:bold;">🏆 CODEX MASTERY: ${_scriptEscapeHtml(categoryToCheck.toUpperCase())}</span> — All entries decrypted! Passive Buff Acquired: <b>${buffText}</b>.`);
+            }
+            if (typeof showToast === 'function') {
+                showToast(`CODEX MASTERY: ${categoryToCheck.toUpperCase()}<br>${buffText}`, "success");
+            }
+
+            // Never hijack an active hostile encounter, combat/level-up state, or open modal
+            const modalBusy = Boolean(
+                window.activeHostileEncounter ||
+                (typeof currentGameState !== 'undefined' && currentGameState !== GAME_STATES.GALACTIC_MAP) ||
+                (typeof UI !== 'undefined' && typeof UI.isAnyModalOpen === 'function' && UI.isAnyModalOpen())
+            );
+            if (modalBusy) return;
+
+            openGenericModal("CODEX MASTERY ACHIEVED");
 
             const detailEl = document.getElementById('genericDetailContent');
             const listEl = document.getElementById('genericModalList');
             const actionsEl = document.getElementById('genericModalActions');
-            
-            if (listEl) listEl.innerHTML = ''; 
+
+            if (listEl) listEl.innerHTML = '';
             if (detailEl) detailEl.innerHTML = `
                 <div style="text-align:center; padding: 40px 20px;">
                     <div style="font-size:60px; margin-bottom:15px; filter: drop-shadow(0 0 20px var(--gold-text));">🏆</div>
                     <h3 style="color:var(--gold-text); margin-bottom:10px; letter-spacing:2px;">KNOWLEDGE IS POWER</h3>
                     <p style="color:var(--text-color); font-size:13px; line-height:1.6; margin-bottom: 20px;">
-                        You have successfully uncovered all archived data within the <strong>${_scriptEscapeHtml(categoryToCheck)}</strong> category. 
+                        You have successfully uncovered all archived data within the <strong>${_scriptEscapeHtml(categoryToCheck)}</strong> category.
                         Your ship's computer has integrated this complete dataset, optimizing operational parameters.
                     </p>
                     <div style="background:rgba(255,215,0,0.1); border:1px solid var(--gold-text); padding:15px; border-radius:4px; font-weight:bold; color:var(--success);">
@@ -1378,8 +1394,6 @@ function checkCodexCompletion(categoryToCheck, isSilent = false) {
                 </div>
             `;
             if (actionsEl) actionsEl.innerHTML = `<button class="action-button full-width-btn" style="border-color:var(--gold-text); color:var(--gold-text);" onclick="closeGenericModal()">ACKNOWLEDGE</button>`;
-            
-            if (typeof soundManager !== 'undefined') soundManager.playGain();
         }
     }
 }
