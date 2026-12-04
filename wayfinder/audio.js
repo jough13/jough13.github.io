@@ -1734,18 +1734,6 @@ window.soundManager = soundManager;
                         return;
                     }
 
-                    // Yield to 'R' Repair/Rearm when docked with a damaged hull or missing ammo
-                    const loc = typeof getCombinedLocationData === 'function' ? getCombinedLocationData(playerX, playerY) : null;
-                    if (loc) {
-                        const curWep = (typeof COMPONENTS_DATABASE !== 'undefined' && typeof playerShip !== 'undefined' && playerShip.components)
-                            ? COMPONENTS_DATABASE[playerShip.components.weapon]
-                            : null;
-                        const needsAmmo = Boolean(curWep && curWep.stats && curWep.stats.maxAmmo && (playerShip.ammo[playerShip.components.weapon] || 0) < curWep.stats.maxAmmo);
-                        if ((typeof playerHull !== 'undefined' && typeof MAX_PLAYER_HULL !== 'undefined' && playerHull < MAX_PLAYER_HULL) || needsAmmo) {
-                            return;
-                        }
-                    }
-
                     soundManager.nextRadioStation(e.shiftKey);
                 }
             }
