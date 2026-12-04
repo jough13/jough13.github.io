@@ -3969,72 +3969,48 @@ function handleCombatInput(key) {
  }
 
  function handleGalacticMapInput(key) {
-    // --- 1. DOCKED ACTIONS ---
-        const currentLocation = getCombinedLocationData(playerX, playerY);
-        if (currentLocation) {
-            const isDockable = (currentLocation.isMajorHub || currentLocation.char === OUTPOST_CHAR_VAL || currentLocation.isBlackMarket);
-            if (isDockable) {
-                if (key === 'b') { if (typeof openTradeModal === 'function') openTradeModal('buy'); return true; }
-                if (key === 's') { if (typeof openTradeModal === 'function') openTradeModal('sell'); return true; }
-                if (key === 'r') {
-                    const curWep = (typeof COMPONENTS_DATABASE !== 'undefined' && playerShip && playerShip.components)
-                        ? COMPONENTS_DATABASE[playerShip.components.weapon]
-                        : null;
-                    const needsAmmo = Boolean(curWep && curWep.stats && curWep.stats.maxAmmo && (playerShip.ammo[playerShip.components.weapon] || 0) < curWep.stats.maxAmmo);
-                    if (playerHull < MAX_PLAYER_HULL || needsAmmo) {
-                        if (typeof repairShip === 'function') { repairShip(); openStationView(); }
-                        return true;
-                    }
-                    return false; // Allow audio.js to cycle Subspace Radio when hull & ordnance are already full
-                }
-                if (key === 'k') { if (typeof displayMissionBoard === 'function') displayMissionBoard(); return true; }
-                if (key === 'y' && currentLocation.isMajorHub) { if (typeof displayShipyard === 'function') displayShipyard(); return true; }
-                if (key === 'v') { if (typeof visitCantina === 'function') visitCantina(); return true; }
-            }
+    // --- 1. DOCKED / LOCATION INTERACT (E / ENTER ONLY) ---
+    // Note: Docked B/S/R/K/Y/V shortcuts are handled in keydown while stationOverlay is open,
+    // so WASD movement (especially 'S' South) and Xerxes Spire locks are never bypassed on the map.
+    const currentLocation = getCombinedLocationData(playerX, playerY);
+    if (currentLocation && (key === 'e' || key === 'enter')) {
+        const currentTileForE = chunkManager.getTile(playerX, playerY);
+        if (!currentTileForE) return true;
 
-            switch (key) {
-                // Generic Interact Key
-                case 'e': 
-                case 'enter':
-                    const currentTileForE = chunkManager.getTile(playerX, playerY);
-                    if (!currentTileForE) return true;
-                    
-                    // --- THE ROUTING ORDER ---
-                    if (currentTileForE.name && currentTileForE.name.includes("Xerxes")) {
-                        if (typeof openXerxesView === 'function') openXerxesView();
-                    }
-                    else if (currentTileForE.isColony) {
-                        if (typeof openColonyManagement === 'function') openColonyManagement(currentTileForE.id);
-                    }
-                    else if (currentTileForE.isPlayerOwned && currentTileForE.isTinyOutpost) {
-                        if (typeof openPlayerOutpost === 'function') openPlayerOutpost(currentTileForE);
-                    }
-                    else if (currentTileForE.isPirateBase) {
-                        if (currentTileForE.cleared) logMessage("The outpost is a smoking ruin. Nothing left to salvage.");
-                        else if (typeof startOutpostRaid === 'function') startOutpostRaid(currentTileForE);
-                    }
-                    else if (currentTileForE.char === 'Ω') {
-                        if (typeof traverseWormhole === 'function') traverseWormhole();
-                    }
-                    else if (currentTileForE.isMajorHub || currentTileForE.char === OUTPOST_CHAR_VAL) {
-                        if (typeof performCustomsScan === 'function' && currentTileForE.isMajorHub) {
-                            if (!performCustomsScan()) return true; 
-                        }
-                        openStationView();
-                    } 
-                    else if (currentTileForE.char === 'O' || (currentTileForE.name && currentTileForE.name.toLowerCase().includes("planet")) || currentTileForE.biome) {
-                        openPlanetView(currentTileForE);
-                    }
-                    else if (typeof TILE_INTERACTIONS !== 'undefined' && TILE_INTERACTIONS[currentTileForE.char]) {
-                        // Support custom interactions like Obsidian Obelisk ('I', 'Ψ', etc.) via hotkey
-                        const customDef = TILE_INTERACTIONS[currentTileForE.char];
-                        const acts = typeof customDef.actions === 'function' ? customDef.actions(currentTileForE) : (customDef.actions || []);
-                        const matched = acts.find(a => a.key && a.key.toLowerCase() === 'e');
-                        if (matched && typeof matched.onclick === 'function') matched.onclick();
-                    }
-                    return true;
-            }
+        // --- THE ROUTING ORDER ---
+        if (currentTileForE.name && currentTileForE.name.includes("Xerxes")) {
+            if (typeof openXerxesView === 'function') openXerxesView();
         }
+        else if (currentTileForE.isColony) {
+            if (typeof openColonyManagement === 'function') openColonyManagement(currentTileForE.id);
+        }
+        else if (currentTileForE.isPlayerOwned && currentTileForE.isTinyOutpost) {
+            if (typeof openPlayerOutpost === 'function') openPlayerOutpost(currentTileForE);
+        }
+        else if (currentTileForE.isPirateBase) {
+            if (currentTileForE.cleared) logMessage("The outpost is a smoking ruin. Nothing left to salvage.");
+            else if (typeof startOutpostRaid === 'function') startOutpostRaid(currentTileForE);
+        }
+        else if (currentTileForE.char === 'Ω') {
+            if (typeof traverseWormhole === 'function') traverseWormhole();
+        }
+        else if (currentTileForE.isMajorHub || currentTileForE.char === OUTPOST_CHAR_VAL) {
+            if (typeof performCustomsScan === 'function' && currentTileForE.isMajorHub) {
+                if (!performCustomsScan()) return true;
+            }
+            openStationView();
+        }
+        else if (currentTileForE.char === 'O' || (currentTileForE.name && currentTileForE.name.toLowerCase().includes("planet")) || currentTileForE.biome) {
+            openPlanetView(currentTileForE);
+        }
+        else if (typeof TILE_INTERACTIONS !== 'undefined' && TILE_INTERACTIONS[currentTileForE.char]) {
+            const customDef = TILE_INTERACTIONS[currentTileForE.char];
+            const acts = typeof customDef.actions === 'function' ? customDef.actions(currentTileForE) : (customDef.actions || []);
+            const matched = acts.find(a => a.key && a.key.toLowerCase() === 'e');
+            if (matched && typeof matched.onclick === 'function') matched.onclick();
+        }
+        return true;
+    }
 
 // --- 2. IN-SPACE & GLOBAL ACTIONS ---
     let dx = 0, dy = 0;
@@ -4077,7 +4053,7 @@ function handleCombatInput(key) {
             return true;
             
         case 'e':
-        case 'E': {
+        case 'enter': {
             const currentTile = chunkManager.getTile(playerX, playerY);
             let tileChar = '.';
             if (typeof getTileChar === 'function') tileChar = getTileChar(currentTile);
@@ -4094,11 +4070,22 @@ function handleCombatInput(key) {
                 if (typeof showToast === 'function') showToast(`SYSTEM ORBIT:<br>${currentSystemData.name.toUpperCase()}`, "info");
 
             } else if (tileChar === 'D' || (typeof DERELICT_CHAR_VAL !== 'undefined' && tileChar === DERELICT_CHAR_VAL)) {
-                // --- Let 'e' re-open the Derelict UI! ---
                 if (typeof openDerelictView === 'function') openDerelictView();
-                
+
+            } else if (tileChar === ANOMALY_CHAR_VAL) {
+                if (currentTile && currentTile.studied) {
+                    logMessage("Scanners show this phenomenon has already dissipated.");
+                } else if (currentTile && Array.isArray(currentTile.anomalyTargets) && typeof handleAnomalyEncounter === 'function') {
+                    handleAnomalyEncounter(currentTile);
+                } else if (currentTile && currentTile.phenomenonId && typeof handleAnomaly === 'function') {
+                    handleAnomaly(currentTile.phenomenonId);
+                } else if (Math.random() > 0.5 && typeof handleAnomalyEncounter === 'function') {
+                    handleAnomalyEncounter(currentTile);
+                } else if (typeof handleAnomaly === 'function') {
+                    handleAnomaly();
+                }
+
             } else {
-                // Fallback for empty space, anomalies, etc.
                 setTimeout(() => {
                     if (typeof scanLocation === 'function') scanLocation();
                 }, 300);
