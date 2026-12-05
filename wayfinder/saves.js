@@ -246,8 +246,8 @@ function respawnPlayer() {
     currentSectorY = Math.floor(playerY / SECTOR_SIZE);
     currentSectorName = generateSectorName(currentSectorX, currentSectorY);
 
-    // 4. Clear Enemies, Combat & Active Rescue State
-    activeEnemies = [];
+    // 4. Clear Hostiles, Combat & Active Rescue State (Preserve Deployed Telemetry Probes)
+    activeEnemies = Array.isArray(activeEnemies) ? activeEnemies.filter(e => e && e.isProbe) : [];
     if (typeof EntityManager !== 'undefined') EntityManager.clear();
     currentCombatContext = null;
 
@@ -463,27 +463,7 @@ function loadGameData(jsonString) {
         // Now safely bind the cargo Proxy without falsely re-firing Charter/Engram unlock popups
         playerCargo = loadedCargoObj;
 
-        // --- 5. ACTIVE PROBES ---
-        window.activeProbes = savedState.activeProbes || [];
-        if (typeof activeEnemies !== 'undefined') {
-            window.activeProbes.forEach(probe => {
-                const env = (typeof ProbeUtils !== 'undefined' && typeof ProbeUtils.getEnvironmentProfile === 'function')
-                    ? ProbeUtils.getEnvironmentProfile(probe.x, probe.y)
-                    : null;
-                activeEnemies = activeEnemies.filter(e => e.id !== probe.id);
-                activeEnemies.push({
-                    x: probe.x,
-                    y: probe.y,
-                    id: probe.id,
-                    char: '📡',
-                    color: (env && env.color) ? env.color : '#00FF00',
-                    name: probe.envLabel ? `Active Probe (${probe.envLabel})` : "Active Probe",
-                    isProbe: true
-                });
-            });
-        }
-
-        // --- 6. RESET LOGIC & RECALCULATION ---
+        // --- 5. RESET CHUNK CACHE BEFORE HYDRATING PROBES ---
         chunkManager.loadedChunks = {};
         chunkManager.lastChunkKey = null;
         chunkManager.lastChunkRef = null;
@@ -498,6 +478,28 @@ function loadGameData(jsonString) {
         updateNotorietyTitle();
         updateCurrentCargoLoad();
         xpToNextLevel = calculateXpToNextLevel(playerLevel);
+
+        // --- 6. ACTIVE PROBES (Now Reads Fresh Chunks For This Campaign's Seed) ---
+        window.activeProbes = savedState.activeProbes || [];
+        if (typeof activeEnemies !== 'undefined') {
+            window.activeProbes.forEach(probe => {
+                if (!probe) return;
+                const env = (typeof ProbeUtils !== 'undefined' && typeof ProbeUtils.getEnvironmentProfile === 'function')
+                    ? ProbeUtils.getEnvironmentProfile(probe.x, probe.y)
+                    : null;
+                const label = probe.envLabel || (env ? env.label : 'Deep Space');
+                activeEnemies = activeEnemies.filter(e => e && e.id !== probe.id);
+                activeEnemies.push({
+                    x: probe.x,
+                    y: probe.y,
+                    id: probe.id,
+                    char: '📡',
+                    color: (env && env.color) ? env.color : '#00FF00',
+                    name: probe.name ? `${probe.name} (${label})` : `Active Probe (${label})`,
+                    isProbe: true
+                });
+            });
+        }
 
         // --- 7. RE-INJECT ACTIVE BOUNTY SHIP ---
         if (playerActiveBounty) {
