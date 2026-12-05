@@ -1492,43 +1492,30 @@ function renderShadowBrokerList() {
 function completeSmugglingRunAtBroker() {
     if (!playerActiveMission || (playerCargo['HOT_CARGO'] || 0) <= 0) return;
 
-    const completedId = playerActiveMission.id;
-    const completedTitle = playerActiveMission.title || "Smuggle Hot Cargo";
-
     playerCargo['HOT_CARGO'] -= 1;
     if (playerCargo['HOT_CARGO'] <= 0) delete playerCargo['HOT_CARGO'];
     if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
 
-    const payout = (playerActiveMission.rewards && playerActiveMission.rewards.credits) ? playerActiveMission.rewards.credits : 15000;
-    const xpGain = (playerActiveMission.rewards && playerActiveMission.rewards.xp) ? playerActiveMission.rewards.xp : 500;
-    const notGain = (playerActiveMission.rewards && playerActiveMission.rewards.notoriety) ? playerActiveMission.rewards.notoriety : 5;
+    // Mark complete and hand off to grantMissionRewards() so all contract perks & masteries apply
+    if (playerActiveMission.progress && playerActiveMission.progress.delivery_0) {
+        playerActiveMission.progress.delivery_0.delivered = 1;
+        playerActiveMission.progress.delivery_0.complete = true;
+    }
+    playerActiveMission.isComplete = true;
 
-    playerCredits += payout;
-    playerXP += xpGain;
-    if (typeof updatePlayerNotoriety === 'function') updatePlayerNotoriety(notGain);
+    // Extra +5 Eclipse Rep for Shadow Broker drop-off (+5 base from grantMissionRewards = +10 total)
     if (typeof playerFactionStanding !== 'undefined') {
-        playerFactionStanding['ECLIPSE'] = (playerFactionStanding['ECLIPSE'] || 0) + 10;
-    }
-    if (typeof playerCompletedMissions !== 'undefined' && playerCompletedMissions.add && completedId) {
-        playerCompletedMissions.add(completedId);
-    }
-    if (typeof addMilestone === 'function') {
-        addMilestone(`Completed Eclipse smuggling run '${completedTitle}' (+${_tradeFormat(payout)}c).`);
+        playerFactionStanding['ECLIPSE'] = (playerFactionStanding['ECLIPSE'] || 0) + 5;
     }
 
-    playerActiveMission = null;
-    if (typeof renderMissionTracker === 'function') renderMissionTracker();
+    if (typeof grantMissionRewards === 'function') {
+        grantMissionRewards();
+    }
 
-    logMessage(`<span style="color:var(--success); font-weight:bold;">[ SMUGGLING RUN COMPLETE ]</span> Delivered the Tracked Contraband! Earned <b>${_tradeFormat(payout)}c</b>, +${xpGain} XP, and +10 Eclipse Rep.`);
-    if (typeof showToast === 'function') showToast(`CONTRACT COMPLETE: +${_tradeFormat(payout)}c`, "success");
-    if (typeof soundManager !== 'undefined') soundManager.playGain();
-
-    const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
     _refreshTradeHUD();
-    if (!leveledUp) {
+    if (typeof currentGameState === 'undefined' || currentGameState !== 'level_up') {
         openShadowBroker();
     }
-    if (typeof autoSaveGame === 'function') autoSaveGame();
 }
 
 function showBrokerTacticalSupply() {
