@@ -2466,38 +2466,28 @@ function renderGalacticMap() {
 // ==========================================
 
 function reEnterCurrentTile() {
-    // 1. Only allow this if we are actively flying on the map
     if (typeof currentGameState !== 'undefined' && currentGameState !== 'galactic_map') {
-        return; 
+        return;
     }
 
     const tileData = chunkManager.getTile(playerX, playerY);
     const tileChar = getTileChar(tileData);
 
-    // 2. Check if there is actually something interactable here
     if (tileChar === '#' || tileChar === 'O' || tileChar === OUTPOST_CHAR_VAL || (tileData && tileData.name)) {
-        
         if (typeof soundManager !== 'undefined') soundManager.playUIClick();
         if (typeof showToast === 'function') showToast("DOCKING SEQUENCE INITIATED", "info");
-        
-        // 3. Re-trigger the main interaction loop to run customs checks/logs
+
+        // handleInteraction() already runs performCustomsScan() and routes to Station / Xerxes / Planet / Waystation UI
         if (typeof handleInteraction === 'function') {
-            handleInteraction(); 
+            handleInteraction();
         }
-
-        // 4. Automatically open the visual UI for Hubs, Outposts, and Black Markets
-        const isStationNode = (tileChar === '#' || tileChar === OUTPOST_CHAR_VAL || (tileData && tileData.isBlackMarket));
-        if (isStationNode && typeof openStationView === 'function') {
-            openStationView();
-        }
-
     } else {
         if (typeof showToast === 'function') showToast("NO DOCKING TARGET DETECTED", "warning");
         logMessage("Sensors detect only empty space here. Nothing to interact with.");
     }
 }
 
-// 🚨 Universal Loot Generator
+// Universal Loot Generator
 function generateLoot(lootTable) {
     // Expected format: [ { id: 'IRON', weight: 50, min: 1, max: 5 }, { id: 'GOLD', weight: 5, min: 1, max: 2 } ]
     const roll = Math.random() * lootTable.reduce((sum, item) => sum + item.weight, 0);
