@@ -333,8 +333,11 @@ function handleCombatAction(action) {
     
     // --- 1. PLAYER TURN ---
     if (action === 'fight') {
-        const weaponId = playerShip.components.weapon;
-        const weaponStats = COMPONENTS_DATABASE[weaponId].stats;
+        const weaponId = (playerShip && playerShip.components && playerShip.components.weapon) || 'WEAPON_PULSE_LASER_MK1';
+        const weaponDef = (typeof COMPONENTS_DATABASE !== 'undefined' && COMPONENTS_DATABASE[weaponId])
+            ? COMPONENTS_DATABASE[weaponId]
+            : (typeof COMPONENTS_DATABASE !== 'undefined' ? COMPONENTS_DATABASE['WEAPON_PULSE_LASER_MK1'] : null);
+        const weaponStats = (weaponDef && weaponDef.stats) ? weaponDef.stats : { damage: 8, hitChance: 0.70, critChance: 0.05 };
         
         // --- AMMO CHECK ---
         if (weaponStats.maxAmmo) {
@@ -714,10 +717,6 @@ function handleCombatAction(action) {
         if (typeof soundManager !== 'undefined') setTimeout(() => soundManager.playLaser(), 300);
     }
 
-        if (action !== 'charge') {
-        playerIsChargingAttack = false;
-    }
-
     // --- 2. VICTORY CHECK ---
     if (currentCombatContext.pirateHull <= 0) {
         logMessage(combatLog); 
@@ -885,7 +884,9 @@ function renderCombatView() {
     if (!currentCombatContext) return;
 
     const combatView = document.getElementById('combatView');
-    const weapon = COMPONENTS_DATABASE[playerShip.components.weapon];
+    const weapon = (typeof COMPONENTS_DATABASE !== 'undefined' && playerShip && playerShip.components && COMPONENTS_DATABASE[playerShip.components.weapon])
+        ? COMPONENTS_DATABASE[playerShip.components.weapon]
+        : { name: "Pulse Laser" };
     const shipClass = SHIP_CLASSES[playerShip.shipClass];
     const ability = shipClass.ability;
     
@@ -1089,11 +1090,11 @@ function renderCombatView() {
             ${boardingBtnHtml}
 
             <!-- STANDARD ACTIONS -->
-            <button class="action-button" onclick="handleCombatAction('fight')" style="padding: 16px; border-color: var(--danger); color: var(--danger); font-weight: bold;">
-                FIRE (${weapon.name})
+            <button class="action-button" onclick="handleCombatAction('fight')" style="padding: 16px; border-color: ${playerIsChargingAttack ? 'var(--gold-text)' : 'var(--danger)'}; color: ${playerIsChargingAttack ? 'var(--gold-text)' : 'var(--danger)'}; font-weight: bold;">
+                ${playerIsChargingAttack ? `⚡ FIRE CHARGED (${weapon.name})` : `FIRE (${weapon.name})`}
             </button>
-            <button class="action-button" onclick="handleCombatAction('charge')" style="padding: 16px; color: var(--item-name-color);">
-                CHARGE WEAPON
+            <button class="action-button" onclick="handleCombatAction('charge')" ${playerIsChargingAttack ? 'disabled' : ''} style="padding: 16px; color: var(--item-name-color);">
+                ${playerIsChargingAttack ? '✓ WEAPON CHARGED (2.5x)' : 'CHARGE WEAPON'}
             </button>
             
             <button class="action-button" style="grid-column: 1 / -1; padding: 18px; font-size: 16px; letter-spacing: 2px; ${abilityStyle}" onclick="handleCombatAction('ability')" ${!abilityReady ? 'disabled' : ''}>
