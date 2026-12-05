@@ -1153,7 +1153,12 @@ function displayCommanderProfile(tab = 'OVERVIEW') {
                 `;
             }).join('') : `<div style="font-size:11px; color:#666; font-style:italic; margin-bottom:12px;">No colonies established. Acquire a Settlement Charter at Starbase Alpha.</div>`}
 
-            <div style="font-size:10px; color:var(--accent-color); letter-spacing:1px; margin:10px 0 6px; font-weight:bold;">PLAYER WAYSTATIONS (${outposts.length}) &amp; PROBES (${probes.length})</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin:10px 0 6px;">
+                <span style="font-size:10px; color:var(--accent-color); letter-spacing:1px; font-weight:bold;">PLAYER WAYSTATIONS (${outposts.length}) &amp; PROBES (${probes.length})</span>
+                ${typeof ProbeUtils !== 'undefined' && typeof ProbeUtils.openProbeNetworkModal === 'function'
+                    ? `<button type="button" class="icon-btn" style="padding:3px 7px; font-size:9px; border-color:#00FF88; color:#00FF88;" onclick="ProbeUtils.openProbeNetworkModal()">📡 MANAGE PROBES</button>`
+                    : ''}
+            </div>
             ${outposts.map(o => {
                 const nav = _uiDistAndBearing(o.x, o.y);
                 return `
@@ -1164,14 +1169,23 @@ function displayCommanderProfile(tab = 'OVERVIEW') {
                 `;
             }).join('')}
             ${probes.map(p => {
+                const t = (typeof ProbeUtils !== 'undefined' && typeof ProbeUtils.getProbeTelemetry === 'function')
+                    ? ProbeUtils.getProbeTelemetry(p)
+                    : null;
                 const nav = _uiDistAndBearing(p.x, p.y);
-                const drives = (typeof currentGameDate !== 'undefined' && p.deployedAt !== undefined)
-                    ? Math.max(0, Math.floor((currentGameDate - p.deployedAt) / 10))
-                    : 0;
+                const label = t ? t.name : (p.name || 'Telemetry Probe');
+                const drivesText = t
+                    ? `${t.drivesReady}/${t.maxBuffer} Drives${t.isBufferFull ? ' (FULL)' : ''}`
+                    : `${(typeof currentGameDate !== 'undefined' && p.deployedAt !== undefined) ? Math.max(0, Math.floor((currentGameDate - p.deployedAt) / 10)) : 0} Data Drive(s)`;
+                const safeProbeId = _uiEscapeJsArg(p.id || '');
+                const borderCol = (t && t.isBufferFull) ? 'var(--gold-text)' : '#00FF88';
+                const clickAttr = (safeProbeId && typeof ProbeUtils !== 'undefined')
+                    ? `onclick="ProbeUtils.openProbeNetworkModal('${safeProbeId}')" style="cursor:pointer; background:rgba(0,0,0,0.3); border-left:3px solid ${borderCol}; padding:7px 10px; margin-bottom:6px; font-size:12px; display:flex; justify-content:space-between;" title="Click to inspect or manage probe"`
+                    : `style="background:rgba(0,0,0,0.3); border-left:3px solid #00FF88; padding:7px 10px; margin-bottom:6px; font-size:12px; display:flex; justify-content:space-between;"`;
                 return `
-                    <div style="background:rgba(0,0,0,0.3); border-left:3px solid #00FF88; padding:7px 10px; margin-bottom:6px; font-size:12px; display:flex; justify-content:space-between;">
-                        <span>📡 Telemetry Probe [${p.x}, ${-p.y}] (${nav.dist}u ${nav.bearing})</span>
-                        <span style="color:var(--success); font-weight:bold;">${drives} Data Drive(s)</span>
+                    <div ${clickAttr}>
+                        <span>📡 ${_uiEscapeHtml(label)} [${p.x}, ${-p.y}] (${nav.dist}u ${nav.bearing})</span>
+                        <span style="color:${(t && t.isBufferFull) ? 'var(--gold-text)' : 'var(--success)'}; font-weight:bold;">${drivesText}</span>
                     </div>
                 `;
             }).join('')}
