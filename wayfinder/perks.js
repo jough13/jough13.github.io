@@ -1652,9 +1652,11 @@ window.PerkUtils = PerkUtils;
                 if (bountySnap && !playerActiveBounty) {
                     let changed = false;
                     if (hasPlayerPerk('CONTRACT_NEGOTIATOR')) {
-                        const earned = (typeof playerCredits !== 'undefined' ? playerCredits : 0) - prevCredits;
-                        if (earned > 0) {
-                            const bonus = Math.floor(earned * 0.20);
+                        const baseReward = bountySnap.isLegendary
+                            ? (bountySnap.reward || 0)
+                            : Math.max(0, (typeof playerCredits !== 'undefined' ? playerCredits : 0) - prevCredits);
+                        if (baseReward > 0) {
+                            const bonus = Math.floor(baseReward * 0.20);
                             playerCredits += bonus;
                             if (typeof logMessage === 'function') {
                                 logMessage(`<span style='color:var(--gold-text)'>[ BROKER'S RETAINER ] Collected +${formatNumber(bonus)}c hazard bounty surcharge!</span>`);
