@@ -1797,6 +1797,13 @@ window.PerkUtils = PerkUtils;
                     if (typeof logMessage === 'function') {
                         logMessage("<span style='color:var(--gold-text)'>[ CANTINA REGULAR ] Side-bets paid off! +100c extra Pazaak bonus!</span>");
                     }
+                    const detailEl = document.getElementById('genericDetailContent');
+                    if (detailEl) {
+                        detailEl.innerHTML = detailEl.innerHTML.replace(
+                            '>+100c<',
+                            '>+200c <span style="font-size:10px; color:var(--gold-text);">(+100c Regular)</span><'
+                        );
+                    }
                     _refreshPerkModalBars();
                     if (typeof autoSaveGame === 'function') autoSaveGame();
                 }
