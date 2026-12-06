@@ -1,7 +1,7 @@
 // --- START OF FILE npcs.js ---
 
 // ==========================================
-// --- AMBIENT NPC TRAFFIC & COMMS (V2) ---
+// --- AMBIENT NPC TRAFFIC & COMMS (V3) ---
 // ==========================================
 
 const NPC_SHIP_TYPES = [
@@ -98,6 +98,11 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
         'SCANNER_KTHARR_WAR_ARRAY'
     ]);
 
+    const PROTECTED_CONTRABAND_IDS = new Set([
+        'WAYFINDER_CORE',
+        'VOID_ENGINE_CORE'
+    ]);
+
     function _npcEscapeHtml(value) {
         if (typeof UI !== 'undefined' && typeof UI.escapeHtml === 'function') {
             return UI.escapeHtml(value);
@@ -129,6 +134,18 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
         return EntityManager.entities.find(e => e && e.id === npcId) || null;
     }
 
+    function _countDumpableContraband() {
+        if (typeof playerCargo === 'undefined' || typeof COMMODITIES === 'undefined') return 0;
+        let total = 0;
+        for (const itemID in playerCargo) {
+            if (PROTECTED_CONTRABAND_IDS.has(itemID)) continue;
+            if (COMMODITIES[itemID] && COMMODITIES[itemID].illegal && playerCargo[itemID] > 0) {
+                total += playerCargo[itemID];
+            }
+        }
+        return total;
+    }
+
     // ==========================================
     // --- AMBIENT TRAFFIC SPAWNER ---
     // ==========================================
@@ -136,21 +153,50 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
     function spawnAmbientNPCs() {
         if (typeof EntityManager === 'undefined' || !Array.isArray(EntityManager.entities)) return;
         const currentNPCs = EntityManager.entities.filter(e => e && e.isNPC && !e.isFuelRat && !e.isColonyHauler).length;
-        if (currentNPCs >= 4) return;
+        const slotsFree = 4 - currentNPCs;
+        if (slotsFree <= 0) return;
 
-        const numNPCs = Math.floor(Math.random() * 2) + 1;
+        const numNPCs = Math.min(slotsFree, Math.floor(Math.random() * 2) + 1);
         const viewW = typeof VIEWPORT_WIDTH_TILES !== 'undefined' ? VIEWPORT_WIDTH_TILES : 25;
+        const localFaction = (typeof getFactionAt === 'function' && typeof playerX !== 'undefined' && typeof playerY !== 'undefined')
+            ? getFactionAt(playerX, playerY)
+            : 'INDEPENDENT';
 
         for (let i = 0; i < numNPCs; i++) {
             if (!Array.isArray(NPC_SHIP_TYPES) || NPC_SHIP_TYPES.length === 0) return;
-            const type = NPC_SHIP_TYPES[Math.floor(Math.random() * NPC_SHIP_TYPES.length)];
 
+            // Keep Concord patrols rare deep inside hostile K'tharr/Eclipse space so territory traffic feels authentic
+            let pool = NPC_SHIP_TYPES;
+            if ((localFaction === 'KTHARR' || localFaction === 'ECLIPSE') && Math.random() < 0.85) {
+                const nonConcord = NPC_SHIP_TYPES.filter(t => t.faction !== 'CONCORD');
+                if (nonConcord.length > 0) pool = nonConcord;
+            }
+            const type = pool[Math.floor(Math.random() * pool.length)];
+
+            // Find a safe spawn coordinate (not inside a Black Hole or stacked on another entity)
+            let sx = null;
+            let sy = null;
             const spawnDist = Math.floor(viewW / 2) + 2;
-            const angle = Math.random() * Math.PI * 2;
+
+            for (let attempt = 0; attempt < 6; attempt++) {
+                const angle = Math.random() * Math.PI * 2;
+                const candX = Math.floor(playerX + Math.cos(angle) * spawnDist);
+                const candY = Math.floor(playerY + Math.sin(angle) * spawnDist);
+                const tile = typeof chunkManager !== 'undefined' ? chunkManager.getTile(candX, candY) : '.';
+                const ch = typeof getTileChar === 'function' ? getTileChar(tile) : tile;
+                const bhChar = typeof BLACK_HOLE_CHAR_VAL !== 'undefined' ? BLACK_HOLE_CHAR_VAL : 'B';
+
+                if (ch !== bhChar && EntityManager.getAt(candX, candY).length === 0) {
+                    sx = candX;
+                    sy = candY;
+                    break;
+                }
+            }
+            if (sx === null || sy === null) continue;
 
             EntityManager.add({
-                x: Math.floor(playerX + Math.cos(angle) * spawnDist),
-                y: Math.floor(playerY + Math.sin(angle) * spawnDist),
+                x: sx,
+                y: sy,
                 isNPC: true,
                 hasSensorCone: true,
                 ...type
@@ -219,6 +265,11 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
             ? npc.dialogue[0]
             : ((npc.hails && npc.hails.length > 0) ? npc.hails[0] : "We are transmitting our transponder codes. Please maintain safe distance.");
 
+        const contrabandUnits = _countDumpableContraband();
+        const showDumpBtn = npc.faction === 'CONCORD' && contrabandUnits > 0;
+        const canRequestFuelAid = npc.faction === 'FUEL_RATS' && !npc.fuelAidGiven &&
+            typeof playerFuel !== 'undefined' && typeof MAX_FUEL !== 'undefined' && playerFuel < MAX_FUEL * 0.6;
+
         modalContent.innerHTML = `
             <div style="display: flex; flex-direction: column; align-items: center; text-align: center; padding: 10px 20px;">
                 
@@ -268,16 +319,21 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
                     <button class="action-button" onclick="NPCUtils.exchangeIntel('${safeNpcId}')" style="border-color:var(--success); color:var(--success);">
                         EXCHANGE INTEL
                     </button>
-                    
-                    ${npc.faction === 'CONCORD' ? `
-                    <button class="action-button danger-btn" onclick="dumpAllContraband()">
-                        DUMP CONTRABAND
-                    </button>
-                    ` : `
                     <button class="action-button" onclick="scanNPCCargo('${safeNpcId}')" style="border-color:var(--accent-color); color:var(--accent-color);">
                         TACTICAL SCAN
                     </button>
-                    `}
+
+                    ${canRequestFuelAid ? `
+                    <button class="action-button" style="grid-column: span 2; border-color:var(--warning); color:var(--warning);" onclick="NPCUtils.requestFuelAid('${safeNpcId}')">
+                        ⛽ REQUEST COURTESY FUEL (+40 FUEL — FREE)
+                    </button>
+                    ` : ''}
+
+                    ${showDumpBtn ? `
+                    <button class="action-button danger-btn" style="grid-column: span 2;" onclick="dumpAllContraband()">
+                        🚨 DUMP CONTRABAND (${contrabandUnits}u)
+                    </button>
+                    ` : ''}
                     
                     <button class="action-button danger-btn" style="grid-column: span 2;" onclick="commitPiracy('${safeNpcId}')">
                         ⚠️ POWER WEAPONS (ACT OF PIRACY)
@@ -285,6 +341,28 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
                 </div>
             </div>
         `;
+    }
+
+    function requestFuelRatCourtesyFuel(npcId) {
+        const npc = _findNpcById(npcId);
+        if (!npc || npc.faction !== 'FUEL_RATS' || npc.fuelAidGiven) return;
+        if (typeof playerFuel === 'undefined' || typeof MAX_FUEL === 'undefined' || playerFuel >= MAX_FUEL) return;
+
+        npc.fuelAidGiven = true;
+        const prevFuel = playerFuel;
+        playerFuel = Math.min(MAX_FUEL, Math.round((playerFuel + 40) * 10) / 10);
+        const added = Math.max(0, Math.round((playerFuel - prevFuel) * 10) / 10);
+
+        if (typeof unlockLoreEntry === 'function') unlockLoreEntry('FACTION_FUEL_RATS');
+        if (typeof soundManager !== 'undefined') soundManager.playBuy();
+        if (typeof showToast === 'function') showToast(`FUEL RATS TOP-OFF: +${added.toFixed(1)} FUEL`, "success");
+        if (typeof logMessage === 'function') {
+            logMessage(`<span style='color:var(--warning)'>[ FUEL RATS PATROL ]</span> ${_npcEscapeHtml(npc.name)} tethered a transfer line and topped off <b>+${added.toFixed(1)} Fuel</b> on the house! "Fly safe, Wayfinder!"`);
+        }
+        if (typeof renderUIStats === 'function') renderUIStats();
+        if (typeof updateModalInfoBar === 'function') updateModalInfoBar('genericInfoBar');
+        if (typeof autoSaveGame === 'function') autoSaveGame();
+        interactWithNPC(npc);
     }
 
     function exchangeNPCIntel(npcId) {
@@ -310,12 +388,16 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
         }
 
         let xpBadge = "";
+        let gainedXP = false;
         if (!npc.intelShared && typeof playerXP !== 'undefined') {
             npc.intelShared = true;
             playerXP += 15;
+            gainedXP = true;
             xpBadge = `<div style="margin-top:8px; color:var(--success); font-size:11px; font-weight:bold;">+15 XP (Sector Intelligence Logged)</div>`;
-            if (typeof checkLevelUp === 'function') checkLevelUp();
-            if (typeof renderUIStats === 'function') renderUIStats();
+        }
+
+        if (typeof logMessage === 'function') {
+            logMessage(`<span style="color:var(--success)">[ SUBSPACE CHATTER // ${_npcEscapeHtml(npc.name)} ]</span> <i>"${_npcEscapeHtml(intelText)}"</i>${gainedXP ? ' (+15 XP)' : ''}`);
         }
 
         resultsContainer.innerHTML = `
@@ -325,14 +407,33 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
                 ${xpBadge}
             </div>
         `;
+
+        if (gainedXP) {
+            if (typeof renderUIStats === 'function') renderUIStats();
+            if (typeof updateModalInfoBar === 'function') updateModalInfoBar('genericInfoBar');
+            if (typeof checkLevelUp === 'function') checkLevelUp();
+            if (typeof autoSaveGame === 'function') autoSaveGame();
+        }
     }
 
-    function dumpAllContraband() {
-        const protectedQuestIds = new Set(['WAYFINDER_CORE']);
-        let dumpedCount = 0;
+    function dumpAllContraband(skipConfirm = false) {
+        const totalContraband = _countDumpableContraband();
+        if (totalContraband <= 0) {
+            if (typeof showToast === 'function') showToast("NO CONTRABAND TO DUMP", "info");
+            return;
+        }
 
+        if (!skipConfirm && typeof showConfirmationModal === 'function') {
+            showConfirmationModal(
+                `Flush ${totalContraband} unit(s) of contraband out the airlock? (Precursor Wayfinder & Void Engine Cores are kept safe.)`,
+                () => dumpAllContraband(true)
+            );
+            return;
+        }
+
+        let dumpedCount = 0;
         for (const itemID in playerCargo) {
-            if (protectedQuestIds.has(itemID)) continue;
+            if (PROTECTED_CONTRABAND_IDS.has(itemID)) continue;
             if (typeof COMMODITIES !== 'undefined' && COMMODITIES[itemID] && COMMODITIES[itemID].illegal && playerCargo[itemID] > 0) {
                 dumpedCount += playerCargo[itemID];
                 delete playerCargo[itemID];
@@ -359,8 +460,6 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
             if (typeof closeGenericModal === 'function') closeGenericModal();
             if (typeof renderUIStats === 'function') renderUIStats();
             if (typeof autoSaveGame === 'function') autoSaveGame();
-        } else {
-            if (typeof showToast === 'function') showToast("NO CONTRABAND TO DUMP", "info");
         }
     }
 
@@ -394,33 +493,47 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
         }
 
         let cargoList = "";
-        const lowerName = (npc.name || "").toLowerCase();
-
-        if (lowerName.includes("miner")) {
-            cargoList = `<li>MINERALS (High Yield)</li><li>PLATINUM ORE / GEODES (Trace Amounts)</li>`;
-        } else if (lowerName.includes("survey") || lowerName.includes("cygnus")) {
-            cargoList = `<li>PLANETARY DATA (High Priority)</li><li>QUANTUM FLUID (Cryo-Sealed)</li>`;
-        } else if (lowerName.includes("courier")) {
-            cargoList = `<li>FROTHY MOON ALE (Express Crates)</li><li>TECH PARTS (Commercial)</li>`;
-        } else if (npc.faction === 'ECLIPSE' || lowerName.includes("smuggler") || lowerName.includes("shadow")) {
-            cargoList = `<li style="color:var(--danger); font-weight:bold;">PROHIBITED STIMS (Contraband)</li><li style="color:var(--danger); font-weight:bold;">FORBIDDEN TEXTS (Contraband)</li><li>SENSOR DECOYS</li>`;
-        } else if (npc.faction === 'KTHARR') {
-            cargoList = `<li>K'THARR SPICES</li><li>LIVING HULL TISSUE</li>`;
-        } else if (npc.faction === 'FUEL_RATS') {
-            cargoList = `<li>FUEL CELLS (Emergency Reserves)</li><li>NANO-REPAIR KITS</li>`;
-        } else if (npc.faction === 'CONCORD') {
-            cargoList = `<li>WEAPONRY (Restricted)</li><li>FUEL CELLS (Standard)</li>`;
+        if (npc.cachedTradeProfile && Array.isArray(npc.cachedTradeProfile.sells) && npc.cachedTradeProfile.sells.length > 0) {
+            cargoList = npc.cachedTradeProfile.sells.map(s => {
+                const def = (typeof COMMODITIES !== 'undefined' && COMMODITIES[s.id]) ? COMMODITIES[s.id] : null;
+                const name = def ? def.name.toUpperCase() : s.id;
+                const isIllegal = Boolean(def && def.illegal);
+                return `<li style="${isIllegal ? 'color:var(--danger); font-weight:bold;' : ''}">${_npcEscapeHtml(name)} (x${s.stock || 1}${isIllegal ? ' · Contraband' : ''})</li>`;
+            }).join('');
         } else {
-            cargoList = `<li>FOOD SUPPLIES (Bulk)</li><li>FUEL CELLS (Standard)</li><li>TECH PARTS (Commercial)</li>`;
+            const lowerName = (npc.name || "").toLowerCase();
+            if (lowerName.includes("miner")) {
+                cargoList = `<li>MINERALS (High Yield)</li><li>PLATINUM ORE / GEODES (Trace Amounts)</li>`;
+            } else if (lowerName.includes("survey") || lowerName.includes("cygnus")) {
+                cargoList = `<li>PLANETARY DATA (High Priority)</li><li>QUANTUM FLUID (Cryo-Sealed)</li>`;
+            } else if (lowerName.includes("courier")) {
+                cargoList = `<li>FROTHY MOON ALE (Express Crates)</li><li>TECH PARTS (Commercial)</li>`;
+            } else if (npc.faction === 'ECLIPSE' || lowerName.includes("smuggler") || lowerName.includes("shadow")) {
+                cargoList = `<li style="color:var(--danger); font-weight:bold;">PROHIBITED STIMS (Contraband)</li><li style="color:var(--danger); font-weight:bold;">FORBIDDEN TEXTS (Contraband)</li><li>SENSOR DECOYS</li>`;
+            } else if (npc.faction === 'KTHARR') {
+                cargoList = `<li>K'THARR SPICES</li><li>LIVING HULL TISSUE</li>`;
+            } else if (npc.faction === 'FUEL_RATS') {
+                cargoList = `<li>FUEL CELLS (Emergency Reserves)</li><li>NANO-REPAIR KITS</li>`;
+            } else if (npc.faction === 'CONCORD') {
+                cargoList = `<li>WEAPONRY (Restricted)</li><li>FUEL CELLS (Standard)</li>`;
+            } else {
+                cargoList = `<li>FOOD SUPPLIES (Bulk)</li><li>FUEL CELLS (Standard)</li><li>TECH PARTS (Commercial)</li>`;
+            }
         }
 
+        const combatKey = npc.combatProfile || "BRUISER";
+        const combatDef = (typeof PIRATE_SHIP_CLASSES !== 'undefined' && PIRATE_SHIP_CLASSES[combatKey])
+            ? PIRATE_SHIP_CLASSES[combatKey]
+            : null;
+        const hullEst = combatDef ? `${combatDef.baseHull} Hull / ${combatDef.baseShields} Shld` : "Standard Hull";
+
         let xpLine = "";
+        let gainedXP = false;
         if (!npc.tacticallyScanned && typeof playerXP !== 'undefined') {
             npc.tacticallyScanned = true;
             playerXP += 20;
+            gainedXP = true;
             xpLine = `<div style="margin-top:8px; color:var(--success); font-size:11px; font-weight:bold;">+20 XP (Vessel Profile Archived)</div>`;
-            if (typeof checkLevelUp === 'function') checkLevelUp();
-            if (typeof renderUIStats === 'function') renderUIStats();
         }
 
         resultsContainer.innerHTML = `
@@ -431,8 +544,8 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
                 </div>
                 
                 <div style="display:flex; justify-content:space-between; margin-bottom: 10px; font-size:12px;">
-                    <div style="color:var(--item-desc-color);">Shield Harmonics: <span style="color:var(--warning);">Stable</span></div>
-                    <div style="color:var(--item-desc-color);">Armor Plating: <span style="color:var(--success);">100%</span></div>
+                    <div style="color:var(--item-desc-color);">Combat Profile: <span style="color:var(--warning); font-weight:bold;">${_npcEscapeHtml(hullEst)}</span></div>
+                    <div style="color:var(--item-desc-color);">Armor: <span style="color:var(--success);">100%</span></div>
                 </div>
 
                 <div style="color:var(--text-color); font-size:11px; letter-spacing:1px; margin-bottom:5px;">DETECTED MANIFEST:</div>
@@ -456,7 +569,17 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
             if (shipClassUpper.includes("COURIER")) unlockLoreEntry('LORE_SHIP_COURIER');
             if (shipClassUpper.includes("INTERCEPTOR") || shipClassUpper.includes("STRIKER")) unlockLoreEntry('LORE_SHIP_INTERCEPTOR');
             if (shipClassUpper.includes("SCOUT") || shipClassUpper.includes("SURVEYOR")) unlockLoreEntry('LORE_SHIP_SCOUT');
+            if (shipClassUpper.includes("AEGIS")) unlockLoreEntry('LORE_SHIP_AEGIS');
+            if (shipClassUpper.includes("NIGHT-RUNNER") || shipClassUpper.includes("NIGHTRUNNER")) unlockLoreEntry('LORE_SHIP_NIGHTRUNNER');
+            if (shipClassUpper.includes("BLOOD-BARGE") || shipClassUpper.includes("VANGUARD")) unlockLoreEntry('LORE_SHIP_BLOODBARGE');
             if (shipClassUpper.includes("DREADNOUGHT") || shipClassUpper.includes("BARGE")) unlockLoreEntry('LORE_SHIP_DREADNOUGHT');
+        }
+
+        if (gainedXP) {
+            if (typeof renderUIStats === 'function') renderUIStats();
+            if (typeof updateModalInfoBar === 'function') updateModalInfoBar('genericInfoBar');
+            if (typeof checkLevelUp === 'function') checkLevelUp();
+            if (typeof autoSaveGame === 'function') autoSaveGame();
         }
     }
 
@@ -464,9 +587,18 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
     // --- NPC INTERACTION ACTIONS ---
     // ==========================================
 
-    function commitPiracy(npcId) {
+    function commitPiracy(npcId, skipConfirm = false) {
         const npc = _findNpcById(npcId);
         if (!npc) return;
+
+        if (!skipConfirm && typeof showConfirmationModal === 'function') {
+            const repNote = (npc.faction && npc.faction !== 'INDEPENDENT') ? `, -10 ${npc.faction} Rep` : '';
+            showConfirmationModal(
+                `ACT OF PIRACY: Open fire on ${npc.name}? This will incur +5 Concord Notoriety${repNote} and initiate immediate combat.`,
+                () => commitPiracy(npcId, true)
+            );
+            return;
+        }
 
         // Remove from peaceful ECS array (do NOT duplicate into activeEnemies when launching combat immediately)
         if (typeof EntityManager !== 'undefined' && typeof EntityManager.remove === 'function') {
@@ -482,7 +614,8 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
             color: '#FF5555',
             shipClassKey: npc.combatProfile || "BRUISER",
             faction: npc.faction || 'INDEPENDENT',
-            isHostile: true
+            isHostile: true,
+            isPiratedTarget: true
         };
 
         // Apply legal & diplomatic consequences
@@ -504,7 +637,18 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
 
         if (typeof closeGenericModal === 'function') closeGenericModal();
 
-        if (typeof startCombat === 'function') startCombat(enemyEntity);
+        // Temporarily bypass Eclipse Cartel Truce so intentional piracy always launches combat
+        if (typeof startCombat === 'function') {
+            const savedEclipseRep = (typeof playerFactionStanding !== 'undefined' && (playerFactionStanding['ECLIPSE'] || 0) >= 50)
+                ? playerFactionStanding['ECLIPSE']
+                : null;
+            if (savedEclipseRep !== null) playerFactionStanding['ECLIPSE'] = 0;
+            try {
+                startCombat(enemyEntity);
+            } finally {
+                if (savedEclipseRep !== null) playerFactionStanding['ECLIPSE'] = savedEclipseRep;
+            }
+        }
     }
 
     function initiateShipToShipTrade(npcId) {
@@ -533,6 +677,7 @@ window.NPC_SHIP_TYPES = NPC_SHIP_TYPES;
 
     window.NPCUtils = {
         exchangeIntel: exchangeNPCIntel,
+        requestFuelAid: requestFuelRatCourtesyFuel,
         getShipTypes: () => NPC_SHIP_TYPES.slice(),
         getActiveNPCs: () => (typeof EntityManager !== 'undefined' && Array.isArray(EntityManager.entities))
             ? EntityManager.entities.filter(e => e && e.isNPC && !e.isFuelRat && !e.isColonyHauler)
