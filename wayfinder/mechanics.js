@@ -7,6 +7,7 @@
 let lastPayday = 0;
 const PAYDAY_INTERVAL = 30.0; // Pay crew every 30 Stardates
 const COST_PER_CREW = 250;    // 250c per crew member
+let _lastRandomEncounterId = null;
 
 function _mechEscapeHtml(value) {
     return String(value === undefined || value === null ? "" : value)
@@ -486,8 +487,7 @@ const DEFAULT_ENCOUNTER_DATABASE = {
     }
 };
 
-// BUG FIX: Mutate lore.js's lexical ENCOUNTER_DATABASE in place (if present) AND sync window.ENCOUNTER_DATABASE
-// so both bare `ENCOUNTER_DATABASE` and `window.ENCOUNTER_DATABASE` always see ALL merged encounters!
+// Mutate lore.js's lexical ENCOUNTER_DATABASE in place (if present) AND sync window.ENCOUNTER_DATABASE
 if (typeof ENCOUNTER_DATABASE !== 'undefined' && ENCOUNTER_DATABASE) {
     Object.assign(ENCOUNTER_DATABASE, DEFAULT_ENCOUNTER_DATABASE);
     window.ENCOUNTER_DATABASE = ENCOUNTER_DATABASE;
@@ -505,74 +505,85 @@ const EntityManager = {
     add: function(entity) {
         if (!entity) return null;
 
-        // Fix ID collisions when NPC_SHIP_TYPES spreads static template IDs like "CIVILIAN_HAULER"
+        // Dynamically detect any static NPC template ID so every spawned ship gets a unique instance ID
+        const matchesNpcTemplate = typeof NPC_SHIP_TYPES !== 'undefined' &&
+            Array.isArray(NPC_SHIP_TYPES) &&
+            NPC_SHIP_TYPES.some(t => t && t.id === entity.id);
+
         const isStaticTemplateId = (
+            matchesNpcTemplate ||
             entity.id === "CIVILIAN_HAULER" ||
             entity.id === "INDEPENDENT_MINER" ||
             entity.id === "CONCORD_PATROL" ||
+            entity.id === "CYGNUS_RESEARCHER" ||
+            entity.id === "FRONTIER_COURIER" ||
             this.entities.some(e => e && e.id === entity.id)
         );
         if (!entity.id || isStaticTemplateId) {
-            entity.templateId = entity.id || null;
+            entity.templateId = entity.templateId || entity.id || null;
             entity.id = (entity.id || "ENT") + "_" + Date.now() + "_" + Math.floor(Math.random() * 100000);
         }
 
-        // Normalize NPC properties so interactWithNPC() in script.js displays accurate faction & comms
-        if (entity.isNPC && !entity.isFuelRat && !entity.isColonyHauler) {
-            if (!entity.faction) {
-                const rawId = String(entity.templateId || entity.id || "");
-                if (rawId.includes("CONCORD") || (entity.name && entity.name.includes("Concord"))) {
-                    entity.faction = "CONCORD";
-                    entity.shipClass = entity.shipClass || "Aegis Patrol Cutter";
-                } else if (typeof getFactionAt === 'function' && entity.x !== undefined && entity.y !== undefined) {
-                    const localFac = getFactionAt(entity.x, entity.y);
-                    if (localFac === "KTHARR" && Math.random() < 0.65) {
-                        entity.faction = "KTHARR";
-                        entity.name = "K'tharr Blood-Patrol";
-                        entity.char = "K";
-                        entity.shipClass = "K'tharr Vanguard";
-                        entity.combatProfile = "KTHARR_SCOUT";
-                        entity.color = "#4CAF50";
-                        entity.image = "assets/pirate_ship.png";
-                        entity.desc = "An armored Hegemony patrol cruiser prowling the border for weak prey.";
-                        entity.hails = [
-                            "State your blood-price, outlander, or clear our vector!",
-                            "The Ascendancy watches these stars. Tread lightly.",
-                            "Weak hulls have no place in K'tharr space."
-                        ];
-                    } else if (localFac === "ECLIPSE" && Math.random() < 0.65) {
-                        entity.faction = "ECLIPSE";
-                        entity.name = "Cartel Shadow-Runner";
-                        entity.char = "s";
-                        entity.shipClass = "Eclipse Night-Runner";
-                        entity.combatProfile = "STRIKER";
-                        entity.color = "#9933FF";
-                        entity.image = "assets/pirate_ship.png";
-                        entity.desc = "A sensor-baffled smuggling vessel running dark through Cartel territory.";
-                        entity.hails = [
-                            "You didn't see us, we didn't see you. Keep flying.",
-                            "Got contraband? Station Umbra is paying triple today.",
-                            "Keep your sensors off our cargo hold if you value your hull."
-                        ];
-                    } else if (Math.random() < 0.20) {
-                        entity.faction = "FUEL_RATS";
-                        entity.name = "Fuel Rats Patrol Tug";
-                        entity.char = "R";
-                        entity.shipClass = "Salvage & Refuel Tug";
-                        entity.combatProfile = "RAIDER";
-                        entity.color = "#FFAA00";
-                        entity.desc = "A bright amber rescue tug scanning deep space for stranded spacers.";
-                        entity.hails = [
-                            "Keep an eye on your hydrogen gauge, Commander! The void is unforgiving.",
-                            "Fuel Rats Collective on patrol. Broadcast on channel Z if you ever run dry!",
-                            "All tanks green! Safe travels out there, Wayfinder."
-                        ];
-                    } else {
-                        entity.faction = "INDEPENDENT";
-                    }
-                } else {
+        // Localize ambient NPCs to the faction territory they spawn in (fixes dead-code bug when npcs.js sets faction: 'INDEPENDENT')
+        if (entity.isNPC && !entity.isFuelRat && !entity.isColonyHauler && !entity._preserveFaction) {
+            const rawId = String(entity.templateId || entity.id || "");
+            const isExplicitConcord = rawId.includes("CONCORD") || rawId.includes("CYGNUS") || (entity.name && (entity.name.includes("Concord") || entity.name.includes("Cygnus")));
+
+            if (isExplicitConcord && !entity.faction) {
+                entity.faction = "CONCORD";
+                entity.shipClass = entity.shipClass || "Aegis Patrol Cutter";
+            } else if ((!entity.faction || entity.faction === "INDEPENDENT") && typeof getFactionAt === 'function' && entity.x !== undefined && entity.y !== undefined) {
+                const localFac = getFactionAt(entity.x, entity.y);
+                if (localFac === "KTHARR" && Math.random() < 0.65) {
+                    entity.faction = "KTHARR";
+                    entity.name = "K'tharr Blood-Patrol";
+                    entity.char = "K";
+                    entity.shipClass = "K'tharr Vanguard";
+                    entity.combatProfile = "KTHARR_SCOUT";
+                    entity.color = "#4CAF50";
+                    entity.image = "assets/pirate_ship.png";
+                    entity.desc = "An armored Hegemony patrol cruiser prowling the border for weak prey.";
+                    entity.hails = [
+                        "State your blood-price, outlander, or clear our vector!",
+                        "The Ascendancy watches these stars. Tread lightly.",
+                        "Weak hulls have no place in K'tharr space."
+                    ];
+                    entity.dialogue = null;
+                } else if (localFac === "ECLIPSE" && Math.random() < 0.65) {
+                    entity.faction = "ECLIPSE";
+                    entity.name = "Cartel Shadow-Runner";
+                    entity.char = "s";
+                    entity.shipClass = "Eclipse Night-Runner";
+                    entity.combatProfile = "STRIKER";
+                    entity.color = "#9933FF";
+                    entity.image = "assets/pirate_ship.png";
+                    entity.desc = "A sensor-baffled smuggling vessel running dark through Cartel territory.";
+                    entity.hails = [
+                        "You didn't see us, we didn't see you. Keep flying.",
+                        "Got contraband? Station Umbra is paying triple today.",
+                        "Keep your sensors off our cargo hold if you value your hull."
+                    ];
+                    entity.dialogue = null;
+                } else if (Math.random() < 0.18) {
+                    entity.faction = "FUEL_RATS";
+                    entity.name = "Fuel Rats Patrol Tug";
+                    entity.char = "R";
+                    entity.shipClass = "Salvage & Refuel Tug";
+                    entity.combatProfile = "RAIDER";
+                    entity.color = "#FFAA00";
+                    entity.image = "assets/courier.png";
+                    entity.desc = "A bright amber rescue tug scanning deep space for stranded spacers.";
+                    entity.hails = [
+                        "Keep an eye on your hydrogen gauge, Commander! The void is unforgiving.",
+                        "Fuel Rats Collective on patrol. Broadcast on channel Z if you ever run dry!",
+                        "All tanks green! Safe travels out there, Wayfinder."
+                    ];
+                    entity.dialogue = null;
+                } else if (!entity.faction) {
                     entity.faction = "INDEPENDENT";
                 }
+            } else if (!entity.faction) {
+                entity.faction = "INDEPENDENT";
             }
 
             if ((!entity.dialogue || entity.dialogue.length === 0) && entity.hails && entity.hails.length > 0) {
@@ -667,6 +678,7 @@ const EntityManager = {
             if (typeof spawnFloatingText === 'function') {
                 spawnFloatingText(playerX, playerY, `+${addedIce} H-3`, "#00FFFF");
             }
+            if (typeof autoSaveGame === 'function') autoSaveGame();
         } else {
             logMessage("<span style='color:var(--danger); font-weight:bold;'>[ COMET INTERCEPTED ]</span> Impact absorbed, but cargo hold is full! No materials extracted.");
             if (typeof showToast === 'function') showToast("CARGO FULL", "error");
@@ -680,6 +692,8 @@ const EntityManager = {
         const shouldAdvanceWorld = Boolean(isMovement) || (typeof currentGameState !== 'undefined' && currentGameState === 'galactic_map');
 
         for (let i = this.entities.length - 1; i >= 0; i--) {
+            if (tickData && tickData.interrupt) break;
+
             const entity = this.entities[i];
             if (!entity) continue;
 
@@ -690,7 +704,7 @@ const EntityManager = {
                     this.entities.splice(i, 1);
                     if (tickData) tickData.interrupt = true;
                     if (typeof resolveUSSEncounter === 'function') resolveUSSEncounter();
-                    continue;
+                    break;
                 } else if (entity.lifespan <= 0) {
                     this.entities.splice(i, 1);
                     continue;
@@ -743,7 +757,7 @@ const EntityManager = {
                         this.entities.splice(i, 1);
                         if (tickData) tickData.interrupt = true;
                         if (typeof executeRescueSequence === 'function') executeRescueSequence();
-                        continue;
+                        break;
                     } else if (entity.isColonyHauler) {
                         if (!entity.interactCooldown || entity.interactCooldown <= 0) {
                             entity.interactCooldown = 5;
@@ -753,7 +767,7 @@ const EntityManager = {
                         entity.interactCooldown = 3;
                         if (tickData) tickData.interrupt = true;
                         if (typeof interactWithNPC === 'function') interactWithNPC(entity);
-                        continue;
+                        break;
                     }
                 }
 
@@ -829,6 +843,7 @@ const EntityManager = {
                         if (typeof soundManager !== 'undefined') soundManager.playBuy();
                         if (typeof renderUIStats === 'function') renderUIStats();
                         this.entities.splice(i, 1);
+                        if (typeof autoSaveGame === 'function') autoSaveGame();
                         continue;
                     }
 
@@ -840,6 +855,7 @@ const EntityManager = {
                         if (typeof showToast === 'function') showToast("COLONY CONVOY DESTROYED", "error");
                         if (typeof soundManager !== 'undefined') soundManager.playExplosion();
                         this.entities.splice(i, 1);
+                        if (typeof autoSaveGame === 'function') autoSaveGame();
                         continue;
                     }
                 }
@@ -881,7 +897,7 @@ const EntityManager = {
                     }
                 }
 
-                // VISUAL POLISH: Draw engine trails at previous tile for moving ships
+                // Draw engine trails at previous tile for moving ships
                 if (movedThisTurn && typeof spawnParticles === 'function') {
                     const tdx = Math.sign(entity.x - prevX);
                     const tdy = Math.sign(entity.y - prevY);
@@ -909,11 +925,12 @@ const EntityManager = {
                         this.entities.splice(i, 1);
                         if (tickData) tickData.interrupt = true;
                         if (typeof executeRescueSequence === 'function') executeRescueSequence();
-                        continue;
+                        break;
                     } else if (!entity.isColonyHauler && (!entity.interactCooldown || entity.interactCooldown <= 0) && !isPlayerBusyInModalOrCombat() && (typeof isSilentRunning === 'undefined' || !isSilentRunning)) {
                         entity.interactCooldown = 3;
                         if (tickData) tickData.interrupt = true;
                         if (typeof interactWithNPC === 'function') interactWithNPC(entity);
+                        break;
                     }
                 }
             }
@@ -935,9 +952,11 @@ function triggerNebulaEvent() {
             fx: () => {
                 if (_hasPlayerPerk('SHIELD_HARMONICS')) {
                     logMessage("<span style='color:var(--success)'>[ SHIELD HARMONICS ] Frequency modulation absorbed the ionic discharge! Shields intact.</span>");
+                    if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
                 } else {
                     playerShields = 0;
                     logMessage("<span style='color:var(--danger)'>Emitter matrix overloaded! Shields drained to 0.</span>");
+                    if (typeof soundManager !== 'undefined') soundManager.playShieldHit();
                     if (typeof spawnFloatingText === 'function') spawnFloatingText(playerX, playerY, "SHIELDS DRAINED", getThemeColor('--warning', '#FFAA00'));
                 }
                 if (typeof GameBus !== 'undefined') GameBus.emit('UI_REFRESH_REQUESTED');
@@ -948,6 +967,7 @@ function triggerNebulaEvent() {
             msg: "<span style='color:var(--success)'>[ STELLAR NURSERY ]</span> Your sensors capture a protostar igniting inside a dense Bok globule. (+100 XP)",
             fx: () => {
                 playerXP += 100;
+                if (typeof soundManager !== 'undefined') soundManager.playScan();
                 if (typeof spawnFloatingText === 'function') spawnFloatingText(playerX, playerY, "+100 XP", "var(--success)");
                 if (typeof checkLevelUp === 'function') checkLevelUp();
             }
@@ -957,6 +977,7 @@ function triggerNebulaEvent() {
             msg: "<span style='color:var(--accent-color)'>[ PLASMA EDDY ]</span> You fly through a pocket of hyper-ionized hydrogen. Fuel tanks overcharged!",
             fx: () => {
                 playerFuel = Math.max(playerFuel, Math.floor(MAX_FUEL * 1.5));
+                if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
                 if (typeof spawnFloatingText === 'function') spawnFloatingText(playerX, playerY, "FUEL OVERCHARGED!", "var(--accent-color)");
             }
         },
@@ -964,6 +985,7 @@ function triggerNebulaEvent() {
             type: "SENSOR_GHOSTS",
             msg: "<span style='color:#9933FF'>[ SENSOR GHOSTS ]</span> Ionized nebula gas refracts your radar pings into phantom echoes. Pursuing hostiles have lost your trail!",
             fx: () => {
+                if (typeof soundManager !== 'undefined') soundManager.playScan();
                 if (typeof activeEnemies !== 'undefined' && activeEnemies.length > 0) {
                     activeEnemies.forEach(e => {
                         if (!e.isProbe && !e.isBountyTarget && !e.isLegendary) {
@@ -981,6 +1003,7 @@ function triggerNebulaEvent() {
                 const added = _safeAddCargo('SENTIENT_MYCELIUM', 1);
                 if (added > 0) {
                     logMessage("<span style='color:var(--success)'>Gathered 1x Sentient Mycelium.</span>");
+                    if (typeof soundManager !== 'undefined') soundManager.playGain();
                     if (typeof spawnFloatingText === 'function') spawnFloatingText(playerX, playerY, "+1 MYCELIUM", "#FF33FF");
                 } else {
                     logMessage("<span style='color:var(--danger)'>Cargo hold full. Spores drifted away.</span>");
@@ -995,6 +1018,7 @@ function triggerNebulaEvent() {
                 const added = _safeAddCargo('HYDROGEN_3', qty);
                 if (added > 0) {
                     logMessage(`<span style='color:var(--success)'>Collected ${added}x Hydrogen-3 from the intake condensers.</span>`);
+                    if (typeof soundManager !== 'undefined') soundManager.playGain();
                     if (typeof spawnFloatingText === 'function') spawnFloatingText(playerX, playerY, `+${added} H-3`, "#00E0E0");
                 } else {
                     logMessage("<span style='color:var(--warning)'>Cargo hold full. Vented excess Hydrogen-3.</span>");
@@ -1006,6 +1030,7 @@ function triggerNebulaEvent() {
             msg: "<span style='color:#DDA0DD'>[ SUBSPACE HARMONIC ]</span> The nebula gas resonates with an ancient Precursor carrier wave.",
             fx: () => {
                 playerXP += 65;
+                if (typeof soundManager !== 'undefined') soundManager.playScan();
                 if (typeof unlockLoreEntry === 'function') unlockLoreEntry("PHENOMENON_NEBULA");
                 if (typeof spawnFloatingText === 'function') spawnFloatingText(playerX, playerY, "+65 XP", "#DDA0DD");
                 if (typeof checkLevelUp === 'function') checkLevelUp();
@@ -1017,6 +1042,7 @@ function triggerNebulaEvent() {
             fx: () => {
                 if (typeof stealthHeat !== 'undefined') stealthHeat = 0;
                 playerXP += 35;
+                if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
                 if (typeof spawnFloatingText === 'function') spawnFloatingText(playerX, playerY, "HEAT FLUSHED", "#66DDFF");
                 if (typeof checkLevelUp === 'function') checkLevelUp();
             }
@@ -1046,6 +1072,7 @@ function triggerNebulaEvent() {
                 const name = (typeof COMMODITIES !== 'undefined' && COMMODITIES[dropId]) ? COMMODITIES[dropId].name : dropId;
                 if (added > 0) {
                     logMessage(`<span style='color:var(--success)'>Tractored ${added}x ${name} out of the nebula cloud.</span>`);
+                    if (typeof soundManager !== 'undefined') soundManager.playGain();
                     if (typeof spawnFloatingText === 'function') spawnFloatingText(playerX, playerY, `+${added} SALVAGE`, "#FFD700");
                 } else {
                     logMessage("<span style='color:var(--warning)'>Cargo hold full—left the salvage drifting in the fog.</span>");
@@ -1058,6 +1085,7 @@ function triggerNebulaEvent() {
             fx: () => {
                 const fuelGain = _hasPlayerPerk('VOID_DIVER') ? 25 : 12;
                 playerFuel = Math.min(typeof MAX_FUEL !== 'undefined' ? MAX_FUEL : 220, Math.round((playerFuel + fuelGain) * 10) / 10);
+                if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
                 logMessage(`<span style='color:#40E0D0'>Rode the slipstream current (+${fuelGain} Fuel saved).</span>`);
                 if (typeof spawnFloatingText === 'function') spawnFloatingText(playerX, playerY, `+${fuelGain} FUEL`, "#40E0D0");
             }
@@ -1070,18 +1098,74 @@ function triggerNebulaEvent() {
     if (typeof renderUIStats === 'function') renderUIStats();
 }
 
+function _getMissingRequirementText(choice) {
+    const missing = [];
+    const neededFuel = choice.reqFuel || (choice.costs && choice.costs.fuel) || 0;
+    const neededCredits = choice.reqCredits || (choice.costs && choice.costs.credits) || 0;
+
+    if (neededFuel > 0 && playerFuel < neededFuel) missing.push(`${neededFuel} Fuel`);
+    if (neededCredits > 0 && playerCredits < neededCredits) missing.push(`${neededCredits}c`);
+    if (choice.reqItem) {
+        const reqQty = choice.reqQty || 1;
+        if ((playerCargo[choice.reqItem] || 0) < reqQty) {
+            const itemName = (typeof COMMODITIES !== 'undefined' && COMMODITIES[choice.reqItem])
+                ? COMMODITIES[choice.reqItem].name
+                : choice.reqItem.replace(/_/g, ' ');
+            missing.push(`${reqQty}x ${itemName}`);
+        }
+    }
+    if (choice.reqPerk && !_hasPlayerPerk(choice.reqPerk)) {
+        const hasDosimetryMod = choice.reqPerk === 'HEALTH_PHYSICIST' &&
+            typeof playerShip !== 'undefined' &&
+            playerShip.components &&
+            playerShip.components.utility === 'UTIL_DOSIMETRY_ARRAY';
+        if (!hasDosimetryMod) {
+            const perkName = (typeof PERKS_DATABASE !== 'undefined' && PERKS_DATABASE[choice.reqPerk])
+                ? PERKS_DATABASE[choice.reqPerk].name
+                : choice.reqPerk.replace(/_/g, ' ');
+            missing.push(`Perk: ${perkName}`);
+        }
+    }
+    if (choice.reqRep && typeof playerFactionStanding !== 'undefined') {
+        if ((playerFactionStanding[choice.reqRep.faction] || 0) < choice.reqRep.min) {
+            missing.push(`${choice.reqRep.faction} Rep ${choice.reqRep.min}+`);
+        }
+    }
+    return missing.length > 0 ? `(Need ${missing.join(', ')})` : "(Requirements Not Met)";
+}
+
 function triggerRandomEncounter(forcedEncounterId = null) {
     const db = window.ENCOUNTER_DATABASE;
     if (!db) return;
-    const keys = Object.keys(db);
-    if (keys.length === 0) return;
+    const allKeys = Object.keys(db);
+    if (allKeys.length === 0) return;
 
-    const chosenKey = (forcedEncounterId && db[forcedEncounterId])
-        ? forcedEncounterId
-        : keys[Math.floor(Math.random() * keys.length)];
+    let chosenKey = null;
+    if (forcedEncounterId && db[forcedEncounterId]) {
+        chosenKey = forcedEncounterId;
+    } else {
+        const localFaction = (typeof getFactionAt === 'function' && typeof playerX !== 'undefined' && typeof playerY !== 'undefined')
+            ? getFactionAt(playerX, playerY)
+            : 'INDEPENDENT';
+        const hasEclipseTruce = typeof playerFactionStanding !== 'undefined' && (playerFactionStanding['ECLIPSE'] || 0) >= 50;
+
+        // Filter out contextually inappropriate encounters (respects Truce, territory borders, and anti-repeat)
+        let eligible = allKeys.filter(key => {
+            if (key === _lastRandomEncounterId && allKeys.length > 1) return false;
+            if (key === 'PIRATE_EXTORTION' && hasEclipseTruce) return false;
+            if (key === 'CONCORD_STING' && (localFaction === 'KTHARR' || localFaction === 'ECLIPSE')) return false;
+            if (key === 'KTHARR_BLOOD_CHALLENGE' && localFaction === 'CONCORD') return false;
+            return true;
+        });
+
+        if (eligible.length === 0) eligible = allKeys;
+        chosenKey = eligible[Math.floor(Math.random() * eligible.length)];
+    }
+
     const encounter = db[chosenKey];
     if (!encounter) return;
 
+    _lastRandomEncounterId = encounter.id;
     currentEncounterContext = encounter.id;
 
     // Lock the modal on hostile or inescapable hazard events so the player cannot X out for free
@@ -1100,7 +1184,7 @@ function triggerRandomEncounter(forcedEncounterId = null) {
     const detailEl = document.getElementById('genericDetailContent');
     const actionsEl = document.getElementById('genericModalActions');
 
-    // --- 📡 CUSTOM SENSOR FLAVOR TEXT FOR LEFT PANEL ---
+    // --- CUSTOM SENSOR FLAVOR TEXT FOR LEFT PANEL ---
     if (listEl) {
         const pseudoRandom = Math.abs((playerX * 7) ^ (playerY * 13) ^ (encounter.title.length * 5));
         let customListHtml = '';
@@ -1167,18 +1251,19 @@ function triggerRandomEncounter(forcedEncounterId = null) {
         `;
     }
 
-    // --- DYNAMIC VISUALS FOR THE RIGHT PANEL (Never reuses assets on encounters without explicit .image) ---
+    // --- DYNAMIC VISUALS FOR THE RIGHT PANEL (Falls back to emoji icon if image fails) ---
     let visualHtml = '';
+    const accentCol = encounter.color || 'var(--accent-color)';
     if (encounter.image) {
-        const accentCol = encounter.color || 'var(--accent-color)';
         visualHtml = `
-            <img src="${encounter.image}" onerror="this.style.display='none'" alt="${_mechEscapeHtml(encounter.title)}" style="
+            <img src="${encounter.image}" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='block';" alt="${_mechEscapeHtml(encounter.title)}" style="
                 width: 100%; max-width: 420px; height: auto; border: 2px solid ${accentCol};
                 box-shadow: 0 0 25px rgba(0, 0, 0, 0.45); margin-bottom: 20px; border-radius: 4px; display: block; margin-left: auto; margin-right: auto;
             ">
+            <div style="display:none; font-size:60px; margin-bottom:15px; filter: drop-shadow(0 0 20px ${accentCol});">${encounter.icon || '📡'}</div>
         `;
     } else {
-        visualHtml = `<div style="font-size:60px; margin-bottom:15px; filter: drop-shadow(0 0 20px ${encounter.color || 'var(--accent-color)'});">${encounter.icon || '📡'}</div>`;
+        visualHtml = `<div style="font-size:60px; margin-bottom:15px; filter: drop-shadow(0 0 20px ${accentCol});">${encounter.icon || '📡'}</div>`;
     }
 
     if (detailEl) {
@@ -1235,7 +1320,7 @@ function triggerRandomEncounter(forcedEncounterId = null) {
         if (!canAfford) {
             btn.disabled = true;
             btn.style.opacity = '0.5';
-            btn.innerHTML += " (Requirements Not Met)";
+            btn.innerHTML += ` ${_mechEscapeHtml(_getMissingRequirementText(choice))}`;
         } else {
             btn.onclick = () => resolveUniversalEncounter(encounter.id, index);
         }
@@ -1266,6 +1351,8 @@ function resolveUniversalEncounter(encounterId, choiceIndex) {
                 logMessage("<span style='color:var(--success)'>[ CUSTOMS STING ]</span> Concord Interceptors complete their deep-scan of your hold. Finding no exposed contraband, they disarm weapons and jump away.");
                 if (typeof showToast === 'function') showToast("INSPECTION PASSED", "success");
             }
+            if (typeof renderUIStats === 'function') renderUIStats();
+            if (typeof autoSaveGame === 'function') autoSaveGame();
             return;
         } else if (choice.actionType === "FLEE_CONCORD") {
             closeGenericModal();
@@ -1282,6 +1369,10 @@ function resolveUniversalEncounter(encounterId, choiceIndex) {
                 } else {
                     playerHull -= 30;
                 }
+            }
+            if (typeof renderUIStats === 'function') renderUIStats();
+            if (typeof playerHull === 'undefined' || playerHull > 0) {
+                if (typeof autoSaveGame === 'function') autoSaveGame();
             }
             return;
         } else if (choice.actionType === "START_COMBAT") {
@@ -1312,7 +1403,10 @@ function resolveUniversalEncounter(encounterId, choiceIndex) {
         if (choice.costs.items) {
             choice.costs.items.forEach(item => {
                 playerCargo[item.id] = Math.max(0, (playerCargo[item.id] || 0) - item.qty);
-                if (playerCargo[item.id] <= 0) delete playerCargo[item.id];
+                if (playerCargo[item.id] <= 0) {
+                    delete playerCargo[item.id];
+                    if (window.playerCargoCostBasis) delete window.playerCargoCostBasis[item.id];
+                }
             });
             if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
         }
@@ -1431,12 +1525,12 @@ function checkColonyHaulerDispatch() {
     const fallbackX = (typeof MAP_WIDTH !== 'undefined' ? MAP_WIDTH : 40) - 7;
     const fallbackY = (typeof MAP_HEIGHT !== 'undefined' ? MAP_HEIGHT : 22) - 5;
     const destStation = typeof findNearestStation === 'function'
-        ? findNearestStation(sourceColony.x, sourceColony.y)
+        ? findNearestStation(sourceColony.x, sourceColony.y, { includePlayerOutposts: false })
         : { name: "Starbase Alpha", x: fallbackX, y: fallbackY };
 
-    const destLocData = (typeof LOCATIONS_DATA !== 'undefined' && destStation && LOCATIONS_DATA[destStation.name])
-        ? LOCATIONS_DATA[destStation.name]
-        : null;
+    const destLocData = (typeof LocationUtils !== 'undefined' && typeof LocationUtils.getLocation === 'function')
+        ? LocationUtils.getLocation(destStation.name)
+        : ((typeof LOCATIONS_DATA !== 'undefined' && destStation && LOCATIONS_DATA[destStation.name]) ? LOCATIONS_DATA[destStation.name] : null);
 
     EntityManager.add({
         x: sourceColony.x,
@@ -1520,17 +1614,23 @@ if (typeof GameBus !== 'undefined' && !window._mechanicsTickRegistered) {
         const loc = typeof chunkManager !== 'undefined' ? chunkManager.getTile(playerX, playerY) : null;
         const tileChar = loc ? getTileChar(loc) : null;
 
-        // --- B. CREW PAYDAY (Timer based, synced to GameState & Loyalty) ---
-        if (typeof GameState !== 'undefined' && GameState.player) {
-            if (!GameState.player.lastPayday || currentGameDate < GameState.player.lastPayday) {
+        // --- B. CREW PAYDAY (Timer synced to GameState; resets while flying solo so first hire isn't instantly billed) ---
+        const hasCrew = typeof playerCrew !== 'undefined' && playerCrew.length > 0;
+        if (!hasCrew) {
+            lastPayday = currentGameDate;
+            if (typeof GameState !== 'undefined' && GameState.player) {
                 GameState.player.lastPayday = currentGameDate;
             }
-            lastPayday = GameState.player.lastPayday;
-        } else if (lastPayday === 0 || currentGameDate < lastPayday) {
-            lastPayday = currentGameDate;
-        }
+        } else {
+            if (typeof GameState !== 'undefined' && GameState.player) {
+                if (!GameState.player.lastPayday || currentGameDate < GameState.player.lastPayday) {
+                    GameState.player.lastPayday = currentGameDate;
+                }
+                lastPayday = GameState.player.lastPayday;
+            } else if (lastPayday === 0 || currentGameDate < lastPayday) {
+                lastPayday = currentGameDate;
+            }
 
-        if (typeof playerCrew !== 'undefined' && playerCrew.length > 0) {
             if (currentGameDate - lastPayday >= PAYDAY_INTERVAL) {
                 lastPayday = currentGameDate;
                 if (typeof GameState !== 'undefined' && GameState.player) {
@@ -1575,7 +1675,7 @@ if (typeof GameBus !== 'undefined' && !window._mechanicsTickRegistered) {
                         logMessage(`<span style="color:var(--danger)">${_mechEscapeHtml(quitter.name)} packed their bags and took the escape pod. You lost your ${_mechEscapeHtml(quitter.role)}!</span>`);
                         playerCrew.splice(quitterIndex, 1);
 
-                        // BUG FIX: Recalculate Eclipse mercenary flag if the quitter was a mercenary
+                        // Recalculate Eclipse mercenary flag if the quitter was a mercenary
                         window.hasEclipseMerc = playerCrew.some(c => c && c.isMercenary);
                         if (typeof applyPlayerShipStats === 'function') applyPlayerShipStats();
                     }
@@ -1610,6 +1710,7 @@ if (typeof GameBus !== 'undefined' && !window._mechanicsTickRegistered) {
                     logMessage(`<span style='color:var(--accent-color); font-weight:bold'>[ WAR ALERT ]</span> Concord Marines have raided an Eclipse shadow-port, pushing Cartel influence back to Macro-Sector ${offsets.ECLIPSE}.`);
                 }
             }
+            GameBus.emit('UI_REFRESH_REQUESTED');
             if (typeof render === 'function') render();
         }
 
@@ -1650,7 +1751,7 @@ if (typeof GameBus !== 'undefined' && !window._mechanicsTickRegistered) {
             const targetTile = typeof chunkManager !== 'undefined' ? chunkManager.getTile(ux, uy) : '.';
             const targetChar = typeof getTileChar === 'function' ? getTileChar(targetTile) : targetTile;
 
-            if (targetChar === '.') {
+            if (targetChar === '.' && EntityManager.getAt(ux, uy).length === 0) {
                 EntityManager.add({
                     x: ux,
                     y: uy,
