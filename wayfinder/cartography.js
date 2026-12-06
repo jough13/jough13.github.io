@@ -1,65 +1,86 @@
 // --- START OF FILE cartography.js ---
 
 // ==========================================
-// --- ASTROPHYSICS: SPECTRAL CLASSES (V2) ---
+// --- ASTROPHYSICS: SPECTRAL CLASSES (V3) ---
 // ==========================================
 
 const SPECTRAL_CLASSES = [
     {
         class: "O", color: "#99BBFF", name: "Blue Supergiant",
-        temp: "≥ 30,000K", mass: "16 – 90 M☉", luminosity: "≥ 30,000 L☉", lifespan: "~3–10 Myr",
+        lumClasses: ["Ia", "Ib", "III"],
+        temp: "≥ 30,000K", peakNm: "≤ 97 nm (Extreme UV)", hzAU: "120 – 260 AU",
+        mass: "16 – 90 M☉", luminosity: "≥ 30,000 L☉", lifespan: "~3–10 Myr",
         absorption: "He II, Si IV, O III (Ionized)",
         bandPositions: [14, 22, 34, 48],
         hazard: "SEVERE RADIATION", rarity: 0.02, scoopYield: 150,
-        desc: "A short-lived, fiercely hot colossus emitting massive amounts of ionizing ultraviolet radiation."
+        desc: "A short-lived, fiercely hot colossus emitting massive amounts of ionizing ultraviolet radiation.",
+        fieldNote: "Requires a Lead-Lined Dosimetry Array or Health Physicist training for safe hydrogen scooping. Legends whisper of luminous 'Coronal Shepherds' inside their magnetic loops."
     },
     {
         class: "B", color: "#BBCCFF", name: "Blue-White Giant",
-        temp: "10,000K – 30,000K", mass: "2.1 – 16 M☉", luminosity: "25 – 30,000 L☉", lifespan: "~10–400 Myr",
+        lumClasses: ["II", "III", "V"],
+        temp: "10,000K – 30,000K", peakNm: "97 – 290 nm (UV)", hzAU: "8 – 45 AU",
+        mass: "2.1 – 16 M☉", luminosity: "25 – 30,000 L☉", lifespan: "~10–400 Myr",
         absorption: "He I (Neutral), H Balmer",
         bandPositions: [18, 28, 44, 62, 78],
         hazard: "HIGH RADIATION", rarity: 0.06, scoopYield: 100,
-        desc: "A highly luminous star with intense stellar winds and dangerous radiation output."
+        desc: "A highly luminous star with intense stellar winds and dangerous radiation output.",
+        fieldNote: "Dense ionized stellar winds refill deuterium tanks quickly, but unshielded hulls suffer severe ionizing flux during close coronal passes."
     },
     {
         class: "A", color: "#FFFFFF", name: "White Star",
-        temp: "7,500K – 10,000K", mass: "1.4 – 2.1 M☉", luminosity: "5 – 25 L☉", lifespan: "~0.5–2 Gyr",
+        lumClasses: ["IV", "V"],
+        temp: "7,500K – 10,000K", peakNm: "290 – 386 nm (Near UV)", hzAU: "2.2 – 5.4 AU",
+        mass: "1.4 – 2.1 M☉", luminosity: "5 – 25 L☉", lifespan: "~0.5–2 Gyr",
         absorption: "Strong H Balmer Series (Hα–Hδ)",
         bandPositions: [22, 38, 55, 82],
         hazard: "MODERATE GLARE", rarity: 0.12, scoopYield: 75,
-        desc: "A rapidly rotating, incredibly bright star with strong hydrogen absorption lines."
+        desc: "A rapidly rotating, incredibly bright star with strong hydrogen absorption lines.",
+        fieldNote: "Safe to scoop without radiological armor and generous in hydrogen output, though short stellar lifespans rarely allow complex biospheres to mature."
     },
     {
         class: "F", color: "#FFFFDD", name: "Yellow-White Dwarf",
-        temp: "6,000K – 7,500K", mass: "1.04 – 1.4 M☉", luminosity: "1.5 – 5 L☉", lifespan: "~2–7 Gyr",
+        lumClasses: ["IV", "V"],
+        temp: "6,000K – 7,500K", peakNm: "386 – 483 nm (Blue-White)", hzAU: "1.2 – 2.5 AU",
+        mass: "1.04 – 1.4 M☉", luminosity: "1.5 – 5 L☉", lifespan: "~2–7 Gyr",
         absorption: "Ca II H&K, Weakening H, Ionized Metals",
         bandPositions: [16, 20, 42, 60, 82],
         hazard: "NONE", rarity: 0.15, scoopYield: 60,
-        desc: "A stable, massive main-sequence star often surrounded by rich planetary systems."
+        desc: "A stable, massive main-sequence star often surrounded by rich planetary systems.",
+        fieldNote: "Wide habitable zones and zero coronal radiation hazards make F-class systems prime waypoints for pioneer colonies and long-haul traders."
     },
     {
         class: "G", color: "#FFDD00", name: "Yellow Dwarf",
-        temp: "5,200K – 6,000K", mass: "0.8 – 1.04 M☉", luminosity: "0.6 – 1.5 L☉", lifespan: "~10 Gyr",
+        lumClasses: ["V"],
+        temp: "5,200K – 6,000K", peakNm: "483 – 557 nm (Visible)", hzAU: "0.95 – 1.38 AU",
+        mass: "0.8 – 1.04 M☉", luminosity: "0.6 – 1.5 L☉", lifespan: "~10 Gyr",
         absorption: "Ca II H&K, Fe I, Na D Doublet",
         bandPositions: [16, 21, 46, 58, 70, 82],
         hazard: "NONE", rarity: 0.20, scoopYield: 50,
-        desc: "A stable, mid-sized star. Conditions in its habitable zone are ideal for terrestrial life."
+        desc: "A stable, mid-sized star. Conditions in its habitable zone are ideal for terrestrial life.",
+        fieldNote: "The Sol benchmark. Balanced luminosity, calm heliospheres, and steady hydrogen coronae favored by Fuel Rats dispatch guides."
     },
     {
         class: "K", color: "#FFAA00", name: "Orange Dwarf",
-        temp: "3,700K – 5,200K", mass: "0.45 – 0.8 M☉", luminosity: "0.08 – 0.6 L☉", lifespan: "~20–70 Gyr",
+        lumClasses: ["III", "V"],
+        temp: "3,700K – 5,200K", peakNm: "557 – 783 nm (Amber-Red)", hzAU: "0.45 – 0.85 AU",
+        mass: "0.45 – 0.8 M☉", luminosity: "0.08 – 0.6 L☉", lifespan: "~20–70 Gyr",
         absorption: "Neutral Metals (Fe I, Ca I), CH Band",
         bandPositions: [25, 36, 50, 64, 72, 86],
         hazard: "NONE", rarity: 0.20, scoopYield: 40,
-        desc: "A cool, long-lived star. Safe to approach, but stellar winds are sluggish."
+        desc: "A cool, long-lived star. Safe to approach, but stellar winds are sluggish.",
+        fieldNote: "Considered 'Goldilocks-Plus' by Cygnus exobiologists: billions of years of calm output with minimal flare activity."
     },
     {
         class: "M", color: "#FF5555", name: "Red Dwarf",
-        temp: "≤ 3,700K", mass: "0.08 – 0.45 M☉", luminosity: "≤ 0.08 L☉", lifespan: "~100+ Gyr",
+        lumClasses: ["V"],
+        temp: "≤ 3,700K", peakNm: "≥ 783 nm (Near IR)", hzAU: "0.08 – 0.25 AU",
+        mass: "0.08 – 0.45 M☉", luminosity: "≤ 0.08 L☉", lifespan: "~100+ Gyr",
         absorption: "Dense Titanium Oxide (TiO) Molecular Bands",
         bandPositions: [30, 40, 52, 60, 68, 76, 85, 91],
         hazard: "SOLAR FLARES", rarity: 0.25, scoopYield: 25,
-        desc: "The most common star type in the galaxy. Cool, dim, and prone to violent magnetic flares."
+        desc: "The most common star type in the galaxy. Cool, dim, and prone to violent magnetic flares.",
+        fieldNote: "Planets within the narrow habitable zone are frequently tidally locked into permanent twilight rings."
     }
 ];
 
@@ -74,11 +95,8 @@ function _cartoEscapeHtml(value) {
         return UI.escapeHtml(value);
     }
     return String(value === undefined || value === null ? "" : value)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function _cartoHasPerk(perkId) {
@@ -89,6 +107,41 @@ function _cartoHasPerk(perkId) {
     return false;
 }
 
+function _cartoSafeAddCargo(itemId, qty) {
+    if (!itemId || qty <= 0 || typeof playerCargo === 'undefined') return 0;
+    const maxCap = typeof PLAYER_CARGO_CAPACITY !== 'undefined' ? PLAYER_CARGO_CAPACITY : 50;
+    const curLoad = typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0;
+    const def = (typeof COMMODITIES !== 'undefined' && COMMODITIES[itemId]) ? COMMODITIES[itemId] : null;
+    const wt = (def && def.weight !== undefined) ? def.weight : 1;
+
+    const maxFit = wt > 0 ? Math.floor((maxCap - curLoad) / wt) : qty;
+    const actual = Math.max(0, Math.min(qty, maxFit));
+    if (actual > 0) {
+        playerCargo[itemId] = (playerCargo[itemId] || 0) + actual;
+        if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
+    }
+    return actual;
+}
+
+function _getCartographyLedger() {
+    if (typeof worldStateDeltas === 'undefined' || !worldStateDeltas) {
+        return { scannedClasses: [], fellowshipAwarded: false, milestone10: false, milestone25: false, isUnique: true };
+    }
+    if (!worldStateDeltas['CARTOGRAPHY_LEDGER']) {
+        worldStateDeltas['CARTOGRAPHY_LEDGER'] = {
+            scannedClasses: [],
+            fellowshipAwarded: false,
+            milestone10: false,
+            milestone25: false,
+            isUnique: true
+        };
+    }
+    const ledger = worldStateDeltas['CARTOGRAPHY_LEDGER'];
+    if (!Array.isArray(ledger.scannedClasses)) ledger.scannedClasses = [];
+    ledger.isUnique = true;
+    return ledger;
+}
+
 function _getCatalogedStarCount() {
     if (typeof discoveredLocations === 'undefined' || !discoveredLocations.forEach) return 0;
     let count = 0;
@@ -96,6 +149,18 @@ function _getCatalogedStarCount() {
         if (typeof k === 'string' && k.startsWith('STAR_SCAN_')) count++;
     });
     return count;
+}
+
+function _getContrastColorForClass(starClass, rawColor, isLight) {
+    let displayColor = rawColor || '#FFFFFF';
+    if (isLight) {
+        if (starClass === "A") displayColor = "#444444";
+        else if (starClass === "F") displayColor = "#998800";
+        else if (starClass === "G") displayColor = "#B8860B";
+        else if (starClass === "B") displayColor = "#3355BB";
+        else if (starClass === "O") displayColor = "#0033AA";
+    }
+    return displayColor;
 }
 
 function _generateAbsorptionSpectrumBar(starData) {
@@ -114,6 +179,41 @@ function _generateAbsorptionSpectrumBar(starData) {
                 <span style="color:var(--accent-color);">${_cartoEscapeHtml(starData.absorption || 'Standard Continuum')}</span>
                 <span>750 nm (IR)</span>
             </div>
+        </div>
+    `;
+}
+
+function _generateSpectralProgressStrip(activeClass, isLight) {
+    const ledger = _getCartographyLedger();
+    const scannedSet = new Set(ledger.scannedClasses || []);
+    const coreClasses = ['O', 'B', 'A', 'F', 'G', 'K', 'M'];
+
+    const pills = coreClasses.map(letter => {
+        const spec = SPECTRAL_CLASSES.find(s => s.class === letter) || { color: '#FFFFFF' };
+        const col = _getContrastColorForClass(letter, spec.color, isLight);
+        const hasIt = scannedSet.has(letter);
+        const isCurrent = letter === activeClass;
+        return `
+            <span title="Class-${letter} (${hasIt ? 'Cataloged' : 'Unscanned'})" style="
+                flex:1; text-align:center; padding:3px 0; font-size:10px; font-weight:bold;
+                border-radius:3px; font-family:var(--title-font);
+                border:1px solid ${isCurrent ? col : (hasIt ? col : 'var(--border-color)')};
+                background:${hasIt ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.25)'};
+                color:${hasIt ? col : '#555'};
+                box-shadow:${isCurrent ? `0 0 8px ${col}` : 'none'};
+            ">${letter}</span>
+        `;
+    }).join('');
+
+    return `
+        <div style="margin-top:12px; padding-top:10px; border-top:1px dashed var(--border-color);">
+            <div style="display:flex; justify-content:space-between; font-size:9px; color:var(--item-desc-color); letter-spacing:1px; margin-bottom:6px;">
+                <span>MK FELLOWSHIP SURVEY</span>
+                <span style="color:${ledger.fellowshipAwarded ? 'var(--gold-text)' : 'var(--accent-color)'}; font-weight:bold;">
+                    ${ledger.fellowshipAwarded ? '★ COMPLETE' : `${scannedSet.size} / 7 CLASSES`}
+                </span>
+            </div>
+            <div style="display:flex; gap:4px;">${pills}</div>
         </div>
     `;
 }
@@ -167,79 +267,104 @@ function evaluateStar(starData, starId) {
 
     // --- LIGHT MODE / CONTRAST DETECTION ---
     const isLight = document.body.classList.contains('light-mode');
-    let displayColor = starData.color || '#FFFFFF';
-    if (isLight) {
-        if (starData.class === "A") displayColor = "#444444";
-        else if (starData.class === "F") displayColor = "#998800";
-        else if (starData.class === "G") displayColor = "#B8860B";
-        else if (starData.class === "B") displayColor = "#3355BB";
-        else if (starData.class === "O") displayColor = "#0033AA";
-    }
-
+    const displayColor = _getContrastColorForClass(starData.class, starData.color, isLight);
     const assetPath = `assets/${String(starData.class || 'g').toLowerCase()}_class.png`;
 
-    // --- XP & FIRST-SCAN DISCOVERY LOGIC ---
+    // --- XP, FIRST-SCAN DISCOVERY & MK FELLOWSHIP LOGIC ---
     let xpMessage = "";
     let isNewScan = false;
     const scanKey = `STAR_SCAN_${starId}`;
+    const ledger = _getCartographyLedger();
+
+    if (starData.class && !ledger.scannedClasses.includes(starData.class)) {
+        ledger.scannedClasses.push(starData.class);
+    }
 
     if (typeof discoveredLocations !== 'undefined' && discoveredLocations.has && !discoveredLocations.has(scanKey)) {
         discoveredLocations.add(scanKey);
         isNewScan = true;
         if (typeof playerXP !== 'undefined') playerXP += 25;
-        xpMessage = `<div style="color:var(--success); font-weight:bold; margin: 10px 0; font-size: 11px;">+25 XP (FIRST-SCAN BONUS)</div>`;
+        xpMessage = `<div style="color:var(--success); font-weight:bold; margin: 8px 0; font-size: 11px;">+25 XP (FIRST-SCAN BONUS)</div>`;
 
         const hasVoidDiver = _cartoHasPerk('VOID_DIVER');
         const engramChance = hasVoidDiver ? 0.25 : 0.10;
 
         if (Math.random() < engramChance) {
-            const maxCap = typeof PLAYER_CARGO_CAPACITY !== 'undefined' ? PLAYER_CARGO_CAPACITY : 50;
-            const spaceLeft = maxCap - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
-            if (spaceLeft >= 1) {
-                playerCargo['ENCRYPTED_ENGRAM'] = (playerCargo['ENCRYPTED_ENGRAM'] || 0) + 1;
-                if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
+            if (_cartoSafeAddCargo('ENCRYPTED_ENGRAM', 1) > 0) {
                 if (typeof logMessage === 'function') {
                     logMessage("<span style='color:#DDA0DD'>[ SENSORS ] Anomaly detected in the stellar corona. Tractor beam recovered 1x Encrypted Engram!</span>");
                 }
                 if (typeof soundManager !== 'undefined') soundManager.playGain();
-                xpMessage += `<div style="color:#DDA0DD; font-weight:bold; margin-bottom: 10px; font-size: 11px;">+1 ENCRYPTED ENGRAM RECOVERED</div>`;
+                xpMessage += `<div style="color:#DDA0DD; font-weight:bold; margin-bottom: 8px; font-size: 11px;">+1 ENCRYPTED ENGRAM RECOVERED</div>`;
             } else if (typeof logMessage === 'function') {
                 logMessage("<span style='color:var(--warning)'>[ SENSORS ] Engram detected in the stellar corona, but cargo hold is full!</span>");
             }
         }
 
-        if (typeof showToast === 'function') showToast("STELLAR DATA RECORDED", "success");
-        if (typeof soundManager !== 'undefined') soundManager.playScan();
+        // Check Morgan-Keenan 7-Class Fellowship Completion (O-B-A-F-G-K-M)
+        const allSeven = ['O', 'B', 'A', 'F', 'G', 'K', 'M'].every(c => ledger.scannedClasses.includes(c));
+        if (allSeven && !ledger.fellowshipAwarded) {
+            ledger.fellowshipAwarded = true;
+            if (typeof playerXP !== 'undefined') playerXP += 500;
+            if (typeof playerCredits !== 'undefined') playerCredits += 2500;
+            const gotData = _cartoSafeAddCargo('PLANETARY_DATA', 1);
+
+            if (typeof addMilestone === 'function') {
+                addMilestone("Cataloged all seven Morgan-Keenan spectral classes (O–M) for the University of Cygnus Prime.");
+            }
+            if (typeof logMessage === 'function') {
+                logMessage(`<span style="color:var(--gold-text); font-weight:bold;">★ MORGAN-KEENAN FELLOWSHIP AWARDED ★</span> All 7 spectral classes cataloged! Cygnus Prime wired <b>+2,500c</b>, <b>+500 XP</b>${gotData > 0 ? ', and <b>1x Planetary Data</b>' : ''}!`);
+            }
+            xpMessage += `<div style="color:var(--gold-text); font-weight:bold; margin-bottom:8px; font-size:11px;">★ MK FELLOWSHIP COMPLETE (+2,500c, +500 XP)</div>`;
+            if (typeof showToast === 'function') showToast("MK FELLOWSHIP: +2,500c & +500 XP!", "success");
+            if (typeof soundManager !== 'undefined') soundManager.playGain();
+        } else {
+            if (typeof showToast === 'function') showToast("STELLAR DATA RECORDED", "success");
+            if (typeof soundManager !== 'undefined') soundManager.playScan();
+        }
+
+        const catCount = _getCatalogedStarCount();
+        if (catCount >= 10 && !ledger.milestone10) {
+            ledger.milestone10 = true;
+            if (typeof addMilestone === 'function') addMilestone("Cataloged 10 distinct star systems via Deep Stellar Spectroscopy.");
+        } else if (catCount >= 25 && !ledger.milestone25) {
+            ledger.milestone25 = true;
+            if (typeof addMilestone === 'function') addMilestone("Cataloged 25 star systems—recognized as a Master Astrometrist.");
+        }
     } else {
-        xpMessage = `<div style="color:var(--item-desc-color); font-size: 10px; margin: 10px 0;">DATA PREVIOUSLY RECORDED</div>`;
+        xpMessage = `<div style="color:var(--item-desc-color); font-size: 10px; margin: 8px 0;">DATA PREVIOUSLY RECORDED</div>`;
     }
 
     const totalCataloged = _getCatalogedStarCount();
+    const mkCode = starData.mkCode || `${starData.class}V`;
 
-    // --- LEFT PANEL: SENSOR DATA, SPECTRUM BAR & H-R DIAGRAM ---
+    // --- LEFT PANEL: SENSOR DATA, SPECTRUM BAR, H-R DIAGRAM & FELLOWSHIP TRACKER ---
     listEl.innerHTML = `
         <div style="padding: 15px; border-bottom: 1px solid var(--border-color); background: rgba(0,0,0,0.1);">
             <h4 style="color:var(--accent-color); margin: 0 0 10px 0; letter-spacing: 1px;">[ SENSOR TELEMETRY ]</h4>
             <div style="font-size: 11px; color: var(--success); font-family: 'Roboto Mono', monospace; line-height: 1.65;">
-                &gt; SPECTROSCOPY... <span style="float:right;">[OK]</span><br>
-                &gt; PHOTOSPHERE... <span style="float:right;">[OK]</span><br>
+                &gt; MK SPECTRAL... <span style="float:right; color:${displayColor}; font-weight:bold;">[${_cartoEscapeHtml(mkCode)}]</span><br>
+                &gt; PEAK WAVE... <span style="float:right;">[${_cartoEscapeHtml(starData.peakNm || 'Visible')}]</span><br>
                 &gt; STELLAR MASS... <span style="float:right;">[${_cartoEscapeHtml(starData.mass || 'OK')}]</span><br>
                 &gt; LUMINOSITY... <span style="float:right;">[${_cartoEscapeHtml(starData.luminosity || 'OK')}]</span><br>
+                &gt; HABITABLE ZONE... <span style="float:right;">[${_cartoEscapeHtml(starData.hzAU || 'N/A')}]</span><br>
+                &gt; METALLICITY... <span style="float:right;">[${_cartoEscapeHtml(starData.metallicity || '+0.00')} Fe/H]</span><br>
                 &gt; LIFESPAN EST... <span style="float:right;">[${_cartoEscapeHtml(starData.lifespan || 'OK')}]</span>
             </div>
             ${_generateAbsorptionSpectrumBar(starData)}
         </div>
         <div style="padding: 15px;">
             <h4 style="color:var(--text-color); margin: 0 0 8px 0; font-size: 12px; letter-spacing: 1px;">ARCHIVE: MORGAN-KEENAN SYSTEM</h4>
-            <p style="font-size: 11px; color: var(--item-desc-color); line-height: 1.55; margin:0 0 12px 0;">
-                The MK system classifies stars by photospheric temperature, luminosity, and spectral absorption bands.
+            <p style="font-size: 11px; color: var(--item-desc-color); line-height: 1.55; margin:0 0 10px 0;">
+                The MK system classifies stars by photospheric temperature, luminosity class, and spectral absorption lines.
             </p>
-            <div style="text-align: center; margin-top: 10px;">
-                ${generateHRDiagram(starData.class, displayColor, isLight)}
-                <div style="font-size: 9px; margin-top: 8px; color: var(--item-desc-color); letter-spacing: 1px;">FIG 1: HERTZSPRUNG–RUSSELL DIAGRAM</div>
+            <div style="text-align: center; margin-top: 8px;">
+                ${generateHRDiagram(starData.class, displayColor, isLight, mkCode)}
+                <div style="font-size: 9px; margin-top: 6px; color: var(--item-desc-color); letter-spacing: 1px;">FIG 1: HERTZSPRUNG–RUSSELL DIAGRAM</div>
             </div>
-            <div style="margin-top:12px; padding-top:10px; border-top:1px dashed var(--border-color); font-size:10px; color:var(--accent-color); text-align:center; letter-spacing:1px;">
-                STARS CATALOGED THIS CAMPAIGN: <b>${totalCataloged}</b>
+            ${_generateSpectralProgressStrip(starData.class, isLight)}
+            <div style="margin-top:10px; font-size:10px; color:var(--accent-color); text-align:center; letter-spacing:1px;">
+                TOTAL STARS CATALOGED: <b>${totalCataloged}</b>
             </div>
         </div>
     `;
@@ -251,10 +376,10 @@ function evaluateStar(starData, starId) {
         <div style="display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18px 0;">
             <div style="text-align: center;">
                 <h3 style="color:${displayColor}; margin: 0; font-size: 20px; text-transform: uppercase;">${_cartoEscapeHtml(starData.designation)}</h3>
-                <div style="color:var(--accent-color); font-size: 10px; letter-spacing: 2px;">REGION: ${_cartoEscapeHtml(starData.sectorName)} · CLASS-${_cartoEscapeHtml(starData.class)} ${_cartoEscapeHtml(starData.name.toUpperCase())}</div>
+                <div style="color:var(--accent-color); font-size: 10px; letter-spacing: 2px;">REGION: ${_cartoEscapeHtml(starData.sectorName)} · ${_cartoEscapeHtml(mkCode)} ${_cartoEscapeHtml(starData.name.toUpperCase())}</div>
             </div>
             
-            <img src="${assetPath}" alt="Star" onerror="this.style.display='none'" style="width: 185px; height: 185px; object-fit: contain; filter: drop-shadow(0 0 30px ${displayColor}); animation: starPulse 4s infinite ease-in-out;">
+            <img src="${assetPath}" alt="Star" onerror="this.style.display='none'" style="width: 175px; height: 175px; object-fit: contain; filter: drop-shadow(0 0 30px ${displayColor}); animation: starPulse 4s infinite ease-in-out;">
             
             ${xpMessage}
             
@@ -278,7 +403,8 @@ function evaluateStar(starData, starId) {
                     </div>
                 </div>
                 <hr style="border: 0; border-top: 1px solid var(--border-color); margin: 12px 0;">
-                <p style="color:var(--item-desc-color); font-style:italic; margin:0; line-height:1.45; font-size: 12px;">"${_cartoEscapeHtml(starData.desc)}"</p>
+                <p style="color:var(--text-color); font-style:italic; margin:0; line-height:1.45; font-size: 12px;">"${_cartoEscapeHtml(starData.desc)}"</p>
+                ${starData.fieldNote ? `<p style="color:var(--item-desc-color); margin:8px 0 0 0; line-height:1.45; font-size:11px;"><b>Cygnus Note:</b> ${_cartoEscapeHtml(starData.fieldNote)}</p>` : ''}
             </div>
 
             <div style="width: 100%; text-align: left;">
@@ -289,15 +415,30 @@ function evaluateStar(starData, starId) {
 
     const [sx, sy] = String(starId || "").split('_').map(Number);
     const isAtStar = !isNaN(sx) && !isNaN(sy) && typeof playerX !== 'undefined' && sx === playerX && sy === playerY;
+    const starTile = (isAtStar && typeof chunkManager !== 'undefined') ? chunkManager.getTile(sx, sy) : null;
+    const canScoopNow = Boolean(
+        isAtStar &&
+        starTile &&
+        !starTile.scoopedThisVisit &&
+        typeof scoopHydrogen === 'function' &&
+        typeof playerFuel !== 'undefined' &&
+        typeof MAX_FUEL !== 'undefined' &&
+        playerFuel < MAX_FUEL
+    );
 
     actionsEl.innerHTML = `
-        <div style="display:flex; gap:10px; justify-content:center; padding:8px 15px;">
+        <div style="display:flex; gap:10px; justify-content:center; padding:8px 15px; flex-wrap:wrap;">
             ${isAtStar ? `
-                <button class="action-button" onclick="closeGenericModal(); currentSystemData = generateStarSystem(${sx}, ${sy}); if(typeof selectedPlanetIndex!=='undefined') selectedPlanetIndex=-1; changeGameState(GAME_STATES.SYSTEM_MAP);" style="border-color: var(--success); color: var(--success); flex:1; max-width:220px; margin:0;">
+                <button class="action-button" onclick="closeGenericModal(); currentSystemData = generateStarSystem(${sx}, ${sy}); if(typeof selectedPlanetIndex!=='undefined') selectedPlanetIndex=-1; changeGameState(GAME_STATES.SYSTEM_MAP);" style="border-color: var(--success); color: var(--success); flex:1; min-width:150px; max-width:220px; margin:0;">
                     ENTER STAR SYSTEM
                 </button>
             ` : ''}
-            <button class="action-button" onclick="closeGenericModal()" style="border-color: ${displayColor}; color: ${displayColor}; flex:1; max-width:220px; margin:0;">
+            ${canScoopNow ? `
+                <button class="action-button" onclick="closeGenericModal(); scoopHydrogen();" style="border-color: var(--warning); color: var(--warning); flex:1; min-width:150px; max-width:220px; margin:0;">
+                    ⛽ SCOOP CORONA (${starData.scoopYield})
+                </button>
+            ` : ''}
+            <button class="action-button" onclick="closeGenericModal()" style="border-color: ${displayColor}; color: ${displayColor}; flex:1; min-width:140px; max-width:220px; margin:0;">
                 CLOSE SENSORS
             </button>
         </div>
@@ -325,18 +466,60 @@ function generateStellarReport(starData, starId) {
     let hasIrradiated = false;
     let hasDeathWorld = false;
 
-    planets.forEach(p => {
+    const planetPills = [];
+
+    planets.forEach((p, idx) => {
         if (!p || !p.biome) return;
         const bId = p.biome.id || p.biomeKey;
+        let pillColor = 'var(--item-desc-color)';
+        let pillIcon = '🪐';
+
+        const colId = `${x}_${y}_p${idx}`;
+        const hasColony = typeof playerColonies !== 'undefined' && playerColonies && playerColonies[colId] && playerColonies[colId].established;
+
         if ((typeof BiomeUtils !== 'undefined' && BiomeUtils.isHabitableBiome(bId)) || ['TERRAN', 'OCEANIC', 'TOXIC', 'BIOLUMINESCENT', 'MYCELIAL', 'TIDAL_LOCKED'].includes(bId)) {
             hasHabitable = true;
+            pillColor = 'var(--success)';
+            pillIcon = '🌍';
         }
-        if (['GAS_GIANT', 'ICE_GIANT'].includes(bId)) hasGasGiant = true;
-        if (bId === 'CRYSTAL') hasCrystals = true;
-        if (['TOMB_WORLD', 'ARCHIVE_WORLD'].includes(bId)) hasPrecursor = true;
-        if (bId === 'MACHINE_WORLD') hasMachine = true;
-        if (['IRRADIATED', 'GLASS_WASTELAND'].includes(bId)) hasIrradiated = true;
-        if (bId === 'DEATH_WORLD') hasDeathWorld = true;
+        if (['GAS_GIANT', 'ICE_GIANT'].includes(bId)) {
+            hasGasGiant = true;
+            pillColor = 'var(--accent-color)';
+            pillIcon = '💨';
+        }
+        if (bId === 'CRYSTAL') {
+            hasCrystals = true;
+            pillColor = '#FF33FF';
+            pillIcon = '🔮';
+        }
+        if (['TOMB_WORLD', 'ARCHIVE_WORLD'].includes(bId)) {
+            hasPrecursor = true;
+            pillColor = '#DDA0DD';
+            pillIcon = '🏛️';
+        }
+        if (bId === 'MACHINE_WORLD') {
+            hasMachine = true;
+            pillColor = '#00E0E0';
+            pillIcon = '💻';
+        }
+        if (['IRRADIATED', 'GLASS_WASTELAND'].includes(bId)) {
+            hasIrradiated = true;
+            pillColor = 'var(--warning)';
+            pillIcon = '☢️';
+        }
+        if (bId === 'DEATH_WORLD') {
+            hasDeathWorld = true;
+            pillColor = 'var(--danger)';
+            pillIcon = '🦴';
+        }
+        if (hasColony) {
+            pillColor = 'var(--gold-text)';
+            pillIcon = '🏢';
+        }
+
+        planetPills.push(
+            `<span style="display:inline-block; font-size:10px; color:${pillColor}; border:1px solid ${pillColor}; background:rgba(0,0,0,0.35); padding:2px 7px; border-radius:10px; margin:2px 4px 2px 0;">${pillIcon} P${idx + 1}: ${_cartoEscapeHtml(p.biome.name)}${hasColony ? ' ★' : ''}</span>`
+        );
     });
 
     let chemistry = "";
@@ -372,14 +555,21 @@ function generateStellarReport(starData, starId) {
         ? `<div style="margin:8px 0 12px 0; padding:10px; background:rgba(0,0,0,0.35); border-left:3px solid var(--gold-text); font-size:11px; line-height:1.6;">${alerts.join('<br>')}</div>`
         : '';
 
+    const orbitalStripHtml = planetPills.length > 0
+        ? `<div style="margin:8px 0 10px 0; line-height:1.8;">${planetPills.join('')}</div>`
+        : '';
+
     return `
         <h4 style="color:var(--text-color); margin: 0 0 8px 0; font-size: 12px; letter-spacing: 1px; border-bottom: 1px solid var(--border-color); padding-bottom: 5px;">ASTROCHEMISTRY</h4>
         <p style="font-size: 11px; color: var(--item-desc-color); line-height: 1.6; margin: 0 0 14px 0;">${chemistry}</p>
         
         <h4 style="color:var(--text-color); margin: 0 0 8px 0; font-size: 12px; letter-spacing: 1px; border-bottom: 1px solid var(--border-color); padding-bottom: 5px;">SYSTEM &amp; ASTROBIOLOGY</h4>
         ${alertHtml}
+        <p style="font-size: 11px; color: var(--item-desc-color); line-height: 1.6; margin: 0 0 6px 0;">
+            <span style="color:#888;">Orbital Bodies: <b>${planets.length}</b>${hasGasGiant ? ' (Includes Skimmable Giant)' : ''}</span>
+        </p>
+        ${orbitalStripHtml}
         <p style="font-size: 11px; color: var(--item-desc-color); line-height: 1.6; margin: 0 0 14px 0;">
-            <span style="color:#888;">Orbital Bodies: <b>${planets.length}</b>${hasGasGiant ? ' (Includes Skimmable Giant)' : ''}</span><br>
             ${biology}
         </p>
     `;
@@ -426,9 +616,22 @@ function generateStarData(x, y) {
     const greekModifier = greekLetters[Math.floor((seed * 100) % greekLetters.length)];
     const number = Math.floor(rand * 9000) + 1000;
 
+    // Deterministic MK sub-digit (0–9), luminosity class, and metallicity [Fe/H]
+    const subDigit = Math.floor((seed * 1000) % 10);
+    const lumPool = Array.isArray(selectedClass.lumClasses) && selectedClass.lumClasses.length > 0
+        ? selectedClass.lumClasses
+        : ["V"];
+    const lumClass = lumPool[Math.floor((seed * 10000) % lumPool.length)];
+    const mkCode = `${selectedClass.class}${subDigit}${lumClass}`;
+
+    const metalRaw = (((seed * 73) % 1) * 0.90) - 0.55; // -0.55 to +0.35 dex
+    const metallicity = `${metalRaw >= 0 ? '+' : ''}${metalRaw.toFixed(2)}`;
+
     const result = {
         designation: `${actualSectorPrefix.toUpperCase()}-${greekModifier.toUpperCase()} ${number}`,
         sectorName: fullSectorName,
+        mkCode,
+        metallicity,
         ...selectedClass
     };
 
@@ -444,30 +647,34 @@ function generateStarData(x, y) {
 // --- ASTROPHYSICS: DYNAMIC H-R DIAGRAM ---
 // ==========================================
 
-function generateHRDiagram(starClass, displayColor, isLight) {
+function generateHRDiagram(starClass, displayColor, isLight, mkCode = null) {
     const bg = "var(--bg-color)";
     const gridColor = "var(--border-color)";
     const textColor = "var(--item-desc-color)";
 
-    const curve1 = isLight ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.03)";
-    const curve2 = isLight ? "rgba(0,0,0,0.1)" : "rgba(255,255,255,0.08)";
-    const crosshair = isLight ? "rgba(0,0,0,0.2)" : "rgba(255,255,255,0.3)";
+    const curve1 = isLight ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.04)";
+    const curve2 = isLight ? "rgba(0,0,0,0.12)" : "rgba(255,255,255,0.10)";
+    const crosshair = isLight ? "rgba(0,0,0,0.22)" : "rgba(255,255,255,0.32)";
 
     const classCoords = {
-        'O': { x: 15, y: 15 },
-        'B': { x: 30, y: 30 },
-        'A': { x: 45, y: 50 },
-        'F': { x: 60, y: 65 },
-        'G': { x: 70, y: 75 },
-        'K': { x: 85, y: 85 },
-        'M': { x: 95, y: 92 }
+        'O': { x: 14, y: 16 },
+        'B': { x: 28, y: 30 },
+        'A': { x: 43, y: 48 },
+        'F': { x: 58, y: 63 },
+        'G': { x: 70, y: 74 },
+        'K': { x: 83, y: 84 },
+        'M': { x: 93, y: 91 }
     };
 
     const pos = classCoords[starClass] || { x: 50, y: 50 };
+    const badgeLabel = mkCode ? mkCode : `CLASS-${starClass}`;
 
     return `
         <div style="position: relative; width: 100%; height: 140px; background: ${bg}; border: 1px solid var(--border-color); overflow: hidden; font-family: 'Roboto Mono', monospace; border-radius: 4px;">
-            <div style="position: absolute; bottom: 4px; right: 8px; font-size: 9px; color: ${textColor}; letter-spacing: 1px;">TEMP (K) →</div>
+            <div style="position: absolute; bottom: 4px; left: 8px; right: 8px; display:flex; justify-content:space-between; font-size: 8px; color: ${textColor}; letter-spacing: 1px;">
+                <span>← HOTTER (K)</span>
+                <span>COOLER →</span>
+            </div>
             <div style="position: absolute; top: 8px; left: 8px; font-size: 9px; color: ${textColor}; transform: rotate(-90deg); transform-origin: 0 0; letter-spacing: 1px;">LUMINOSITY</div>
             
             <div style="position: absolute; top: 25%; left: 0; right: 0; border-top: 1px dashed ${gridColor};"></div>
@@ -476,9 +683,9 @@ function generateHRDiagram(starClass, displayColor, isLight) {
             <div style="position: absolute; left: 33%; top: 0; bottom: 0; border-left: 1px dashed ${gridColor};"></div>
             <div style="position: absolute; left: 66%; top: 0; bottom: 0; border-left: 1px dashed ${gridColor};"></div>
 
-            <svg width="100%" height="100%" style="position: absolute; top: 0; left: 0;">
-                <path d="M 10 10 Q 150 100 300 130" fill="none" stroke="${curve1}" stroke-width="30" stroke-linecap="round"/>
-                <path d="M 10 10 Q 150 100 300 130" fill="none" stroke="${curve2}" stroke-width="10" stroke-linecap="round"/>
+            <svg viewBox="0 0 300 140" preserveAspectRatio="none" width="100%" height="100%" style="position: absolute; top: 0; left: 0;">
+                <path d="M 18 14 Q 145 86 285 130" fill="none" stroke="${curve1}" stroke-width="28" stroke-linecap="round"/>
+                <path d="M 18 14 Q 145 86 285 130" fill="none" stroke="${curve2}" stroke-width="9" stroke-linecap="round"/>
             </svg>
             
             <div style="position: absolute; left: ${pos.x}%; top: ${pos.y}%; transform: translate(-50%, -50%); z-index: 10;">
@@ -490,7 +697,7 @@ function generateHRDiagram(starClass, displayColor, isLight) {
             
             <div style="position: absolute; top: 8px; right: 8px; font-size: 10px; color: ${displayColor}; text-align: right; text-shadow: 0 0 5px ${isLight ? 'rgba(255,255,255,0.8)' : 'rgba(0,0,0,0.8)'}; font-weight: bold;">
                 TARGET LOCKED<br>
-                <span style="color:var(--text-color);">CLASS-${_cartoEscapeHtml(starClass)}</span>
+                <span style="color:var(--text-color);">${_cartoEscapeHtml(badgeLabel)}</span>
             </div>
         </div>
     `;
@@ -504,9 +711,44 @@ window.CartographyUtils = {
     getSpectralClass: (letter) => SPECTRAL_CLASSES.find(c => c.class === String(letter || "").toUpperCase()) || null,
     getStarData: generateStarData,
     getCatalogedStarCount: _getCatalogedStarCount,
+    getScannedClasses: () => _getCartographyLedger().scannedClasses.slice(),
+    getSurveyProgress: () => {
+        const ledger = _getCartographyLedger();
+        return {
+            scannedClasses: ledger.scannedClasses.slice(),
+            totalClasses: 7,
+            starsCataloged: _getCatalogedStarCount(),
+            fellowshipAwarded: Boolean(ledger.fellowshipAwarded)
+        };
+    },
     clearCache: () => {
         _starDataCache.clear();
         _starDataCacheSeed = null;
+    },
+    registerSpectralClass: (def) => {
+        if (!def || !def.class || !def.name) return false;
+        const normalized = {
+            color: "#FFFFFF",
+            lumClasses: ["V"],
+            temp: "5,000K",
+            peakNm: "550 nm",
+            hzAU: "1.0 AU",
+            mass: "1.0 M☉",
+            luminosity: "1.0 L☉",
+            lifespan: "~10 Gyr",
+            absorption: "Standard Continuum",
+            bandPositions: [20, 50, 80],
+            hazard: "NONE",
+            rarity: 0.01,
+            scoopYield: 50,
+            desc: "An unusual stellar classification.",
+            ...def
+        };
+        const idx = SPECTRAL_CLASSES.findIndex(c => c.class === normalized.class);
+        if (idx !== -1) SPECTRAL_CLASSES[idx] = normalized;
+        else SPECTRAL_CLASSES.push(normalized);
+        _starDataCache.clear();
+        return true;
     }
 };
 
