@@ -1779,7 +1779,7 @@ function attachConfigHooks() {
         window._configChunkPatched = true;
     }
 
-    // 5. Route keyboard hotkeys for custom TILE_INTERACTIONS when standing on them
+    // 5. Route keyboard hotkeys (including Enter -> primary 'e' action) for custom TILE_INTERACTIONS
     if (typeof window.handleGalacticMapInput === 'function' && !window._configInputPatched) {
         const origMapInput = window.handleGalacticMapInput;
         window.handleGalacticMapInput = function(key) {
@@ -1787,9 +1787,10 @@ function attachConfigHooks() {
                 const tileObj = chunkManager.getTile(playerX, playerY);
                 const tileChar = typeof getTileChar === 'function' ? getTileChar(tileObj) : tileObj;
                 if (TILE_INTERACTIONS[tileChar]) {
+                    const normalizedKey = key.toLowerCase() === 'enter' ? 'e' : key.toLowerCase();
                     const customDef = TILE_INTERACTIONS[tileChar];
                     const acts = typeof customDef.actions === 'function' ? customDef.actions(tileObj) : (customDef.actions || []);
-                    const matched = acts.find(a => a && a.key && a.key.toLowerCase() === key.toLowerCase());
+                    const matched = acts.find(a => a && a.key && a.key.toLowerCase() === normalizedKey);
                     if (matched && typeof matched.onclick === 'function') {
                         matched.onclick();
                         return true;
