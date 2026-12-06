@@ -632,7 +632,8 @@ const GameState = {
         isEvading: false,
         notorietyTitle: "Rookie Spacer",
         lastNotorietyDecayTime: 0,
-        milestones: [] 
+        pendingPerkPicks: 0,
+        milestones: []
     },
     ship: {
         shipClass: "LIGHT_FREIGHTER",
@@ -1522,6 +1523,7 @@ function checkCodexCompletion(categoryToCheck, isSilent = false) {
     messageLog = [];
     xerxesVaultCleared = false;
     GameState.player.milestones = [];
+    GameState.player.pendingPerkPicks = 0;
     GameState.world.factionOffsets = { ECLIPSE: -22, KTHARR: 22 };
 
     // Re-lock all Codex entries before applying starting unlocks
@@ -3656,57 +3658,62 @@ function advanceGameTime(timeAmount) {
     }
 }
 
+function resumePendingLevelUpIfNeeded() {
+    if (GameState.player.pendingPerkPicks > 0 && currentGameState !== GAME_STATES.LEVEL_UP) {
+        window.previousGameState = (currentGameState === GAME_STATES.COMBAT) ? GAME_STATES.GALACTIC_MAP : currentGameState;
+        if (typeof changeGameState === 'function') changeGameState(GAME_STATES.LEVEL_UP);
+        if (typeof renderLevelUpScreen === 'function') renderLevelUpScreen();
+        return true;
+    }
+    return typeof checkLevelUp === 'function' ? checkLevelUp() : false;
+}
+
 function checkLevelUp() {
-    // 👇 FIX: Guard against double-fires overwriting the previousGameState with 'level_up'
+    // Guard against double-fires overwriting previousGameState with 'level_up'
     if (currentGameState === GAME_STATES.LEVEL_UP) return true;
 
     // 1. Check Threshold
     if (playerXP < xpToNextLevel) return false;
 
-    // 2. Consume XP and Level Up
+    // 2. Consume XP, increment Level, and record an unspent Perk Pick
     playerXP -= xpToNextLevel;
     playerLevel++;
+    GameState.player.pendingPerkPicks = (GameState.player.pendingPerkPicks || 0) + 1;
     xpToNextLevel = calculateXpToNextLevel(playerLevel);
-    
+
     // 3. Heal Player (Standard Reward)
     playerShields = MAX_SHIELDS;
     playerFuel = MAX_FUEL;
     playerHull = Math.min(MAX_PLAYER_HULL, playerHull + 25);
-    
+
     // 4. Trigger Perk Selection UI
     if (typeof soundManager !== 'undefined') {
-        soundManager.playTone(600, 'sine', 0.1); 
+        soundManager.playTone(600, 'sine', 0.1);
         setTimeout(() => soundManager.playTone(800, 'sine', 0.2), 100);
     }
-    
-    // 🎆 MASSIVE GOLDEN PARTICLE BURST!
+
     if (typeof spawnParticles === 'function') {
         spawnParticles(playerX, playerY, 'gain');
         setTimeout(() => spawnParticles(playerX, playerY, 'gain'), 100);
         setTimeout(() => spawnParticles(playerX, playerY, 'gain'), 200);
     }
 
-    // --- Safe Modal Hiding ---
     if (typeof closeGenericModal === 'function') closeGenericModal();
-    
-    // Safely hide old trade modals if they exist
+
     const oldTradeModal = document.getElementById('tradeOverlay');
     if (oldTradeModal) oldTradeModal.style.display = 'none';
-    
-    // Safely hide the Xerxes menu so the level up screen isn't blocked
+
     const xerxesModal = document.getElementById('xerxesOverlay');
     if (xerxesModal) xerxesModal.style.display = 'none';
 
-    // Safely hide standard station menus
     const stationModal = document.getElementById('stationOverlay');
     if (stationModal) stationModal.style.display = 'none';
-    
-    // BUG FIX: Remember the previous state (or default to Map if coming from Combat)
+
     window.previousGameState = (currentGameState === GAME_STATES.COMBAT) ? GAME_STATES.GALACTIC_MAP : currentGameState;
-    
-    if (typeof changeGameState === 'function') changeGameState(GAME_STATES.LEVEL_UP); 
+
+    if (typeof changeGameState === 'function') changeGameState(GAME_STATES.LEVEL_UP);
     if (typeof renderLevelUpScreen === 'function') renderLevelUpScreen();
-    
+
     return true;
 }
 
@@ -3722,22 +3729,21 @@ function renderLevelUpScreen() {
     // If the player has acquired every single perk in the game, 
     // grant them a generic "Veteran" bonus to prevent a menu soft-lock.
     if (availablePerks.length === 0) {
+        GameState.player.pendingPerkPicks = Math.max(0, (GameState.player.pendingPerkPicks || 1) - 1);
         playerCredits += 5000;
         playerHull = MAX_PLAYER_HULL;
-        
+
         logMessage("<span style='color:#FFD700'>VETERAN RANK ACHIEVED: Granted 5,000c and full hull repair!</span>");
         if (typeof showToast === 'function') showToast("MAXIMUM LEVEL REACHED", "success");
-        
-        // Resume Game Without Menu
-        changeGameState(GAME_STATES.GALACTIC_MAP);
+
+        changeGameState(window.previousGameState || GAME_STATES.GALACTIC_MAP);
         renderUIStats();
         autoSaveGame();
-        
-        // Break the synchronous stack to prevent infinite recursion crashes!
+
         setTimeout(() => {
-            if (typeof checkLevelUp === 'function') checkLevelUp();
-        }, 250); 
-        
+            resumePendingLevelUpIfNeeded();
+        }, 250);
+
         return;
     }
 
@@ -3768,27 +3774,25 @@ function renderLevelUpScreen() {
 
 function selectPerk(perkId) {
     playerPerks.add(perkId);
+    GameState.player.pendingPerkPicks = Math.max(0, (GameState.player.pendingPerkPicks || 1) - 1);
 
     // Lore Unlock Hook
     unlockLoreEntry("TECH_CYBER_AUGMENTATION");
-    
+
     logMessage(`<span style="color:#FFD700">UPGRADE INSTALLED: ${PERKS_DATABASE[perkId].name}</span>`);
     showToast(`${PERKS_DATABASE[perkId].name} Acquired!`, 'success');
-    
+
     document.getElementById('levelUpOverlay').style.display = 'none';
-    
-    // BUG FIX: Restore the exact view the player was looking at before leveling up!
+
     if (typeof changeGameState === 'function') {
         changeGameState(window.previousGameState || GAME_STATES.GALACTIC_MAP);
     }
-    
+
     renderUIStats();
     autoSaveGame(); // Auto-save on level up
-    
-    // --- UI BREATHING ROOM ---
-    // Give the modal time to fade away before checking if we need to pop it up again
+
     setTimeout(() => {
-        if (typeof checkLevelUp === 'function') checkLevelUp();
+        resumePendingLevelUpIfNeeded();
     }, 250);
 }
 
@@ -3798,7 +3802,7 @@ function selectPerk(perkId) {
 
 function getHazardType(worldX, worldY) {
     // --- SPAWN PROTECTION ---
-    // 🚨 FIX: Ensure the protection is centered on Starbase Alpha, not the middle of the grid!
+    // Ensure the protection is centered on Starbase Alpha, not the middle of the grid!
     const spawnX = MAP_WIDTH - 7;
     const spawnY = MAP_HEIGHT - 5;
     const distFromSpawn = Math.sqrt(Math.pow(worldX - spawnX, 2) + Math.pow(worldY - spawnY, 2));
@@ -4789,11 +4793,13 @@ function initializeDOMElements() {
     // 5. Save on Window Close
     window.addEventListener('beforeunload', () => {
         if (window._skipSaveOnUnload) return;
-        if (typeof currentGameState !== 'undefined' && 
-            currentGameState !== GAME_STATES.TITLE_SCREEN && 
+        if (typeof currentGameState !== 'undefined' &&
+            currentGameState !== GAME_STATES.TITLE_SCREEN &&
             currentGameState !== GAME_STATES.GAME_OVER &&
-            typeof playerHull !== 'undefined' && playerHull > 0) { 
-            performSave('AUTO'); 
+            currentGameState !== GAME_STATES.COMBAT &&
+            currentGameState !== GAME_STATES.LEVEL_UP &&
+            typeof playerHull !== 'undefined' && playerHull > 0) {
+            performSave('AUTO');
         }
     });
 
