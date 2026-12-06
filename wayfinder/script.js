@@ -3968,6 +3968,9 @@ function handleCombatInput(key) {
 
      // Map keys to actions
      switch (key) {
+         case 'i': // Tactical Cargo / Combat Consumables
+             if (typeof openCargoModal === 'function') openCargoModal();
+             return true;
          case 'z':
              activateDistressBeacon();
              return true;
