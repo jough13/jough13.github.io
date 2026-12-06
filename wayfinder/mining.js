@@ -1,7 +1,7 @@
 // --- START OF FILE mining.js ---
 
 // ==========================================
-// --- ASTEROID MINING MINI-GAME (V2) ---
+// --- ASTEROID MINING MINI-GAME (V3) ---
 // ==========================================
 
 (function initMiningModule() {
@@ -78,6 +78,7 @@
 
     let _miningRafId = null;
     let _lastFrameTs = 0;
+    let _modalOpenedAt = 0;
     let _extractionResolved = false;
     let _activeAsteroidClass = ASTEROID_CLASSES[1];
     let _activeRigProfile = null;
@@ -128,6 +129,36 @@
         return actual;
     }
 
+    function _getMiningLedger() {
+        if (typeof worldStateDeltas === 'undefined' || !worldStateDeltas) {
+            return { asteroidsMined: 0, perfectCuts: 0, totalMineralsExtracted: 0, overloads: 0, milestone10Perfect: false, isUnique: true };
+        }
+        if (!worldStateDeltas['MINING_LEDGER']) {
+            worldStateDeltas['MINING_LEDGER'] = {
+                asteroidsMined: 0,
+                perfectCuts: 0,
+                totalMineralsExtracted: 0,
+                overloads: 0,
+                milestone10Perfect: false,
+                isUnique: true
+            };
+        }
+        const ledger = worldStateDeltas['MINING_LEDGER'];
+        ledger.isUnique = true;
+        return ledger;
+    }
+
+    function _resolveBaseGearKey(key) {
+        if (!key || typeof key !== 'string') return key;
+        if (MINING_GEAR_BONUSES[key]) return key;
+        if (key.startsWith('PROC_')) {
+            // Strip PROC_ prefix and trailing _timestamp_rand suffix from procedural R&D modules
+            const stripped = key.replace(/^PROC_/, '').replace(/_\d+_\d+$/, '').replace(/_\d+$/, '');
+            if (MINING_GEAR_BONUSES[stripped]) return stripped;
+        }
+        return key;
+    }
+
     function getActiveMiningRig() {
         const rig = {
             hasDedicatedRig: false,
@@ -139,11 +170,15 @@
             geodeBonus: 0
         };
 
-        const checkKey = (key) => {
-            const b = key && MINING_GEAR_BONUSES[key];
+        const checkKey = (rawKey) => {
+            const resolved = _resolveBaseGearKey(rawKey);
+            const b = resolved && MINING_GEAR_BONUSES[resolved];
             if (!b) return;
             if (b.isDedicatedRig) rig.hasDedicatedRig = true;
-            rig.activeGearNames.push(b.label || key);
+            const label = (rawKey !== resolved && typeof COMPONENTS_DATABASE !== 'undefined' && COMPONENTS_DATABASE[rawKey])
+                ? COMPONENTS_DATABASE[rawKey].name
+                : (b.label || resolved);
+            rig.activeGearNames.push(label);
             if (b.yieldMult) rig.yieldMult *= b.yieldMult;
             if (b.widthBonus) rig.widthBonus += b.widthBonus;
             if (b.dmgReduction) rig.dmgReduction = Math.min(0.75, rig.dmgReduction + b.dmgReduction);
@@ -197,6 +232,15 @@
 
     function startMiningMiniGame() {
         const tile = typeof chunkManager !== 'undefined' ? chunkManager.getTile(playerX, playerY) : null;
+        const ch = typeof getTileChar === 'function' ? getTileChar(tile) : tile;
+        const astChar = typeof ASTEROID_CHAR_VAL !== 'undefined' ? ASTEROID_CHAR_VAL : '%';
+
+        if (ch !== astChar) {
+            if (typeof showToast === 'function') showToast("NO ASTEROID FIELD HERE", "info");
+            if (typeof logMessage === 'function') logMessage("No mineable asteroid field detected at these coordinates.");
+            return;
+        }
+
         if (tile && (tile.mined || tile.minedThisVisit)) {
             if (typeof showToast === 'function') showToast("ASTEROID DEPLETED", "info");
             if (typeof logMessage === 'function') {
@@ -250,6 +294,7 @@
 
         _stopMiningLoop();
         _extractionResolved = false;
+        _modalOpenedAt = performance.now();
 
         // Calculate fault-line width using rig bonuses + asteroid spectral class
         const baseWidth = Math.max(10, Math.min(40, 15 + _activeRigProfile.widthBonus + (_activeAsteroidClass.widthMod || 0)));
@@ -271,10 +316,16 @@
 
         renderMiningUI();
 
-        // Bind Space / Enter to fire the mining laser for crisp keyboard play
+        // Bind Space / Enter to fire the mining laser for crisp keyboard play (with repeat & grace-period guards)
         _activeKeyHandler = (e) => {
-            if (_extractionResolved) return;
+            const modal = document.getElementById('genericModalOverlay');
+            if (!modal || modal.style.display === 'none') {
+                _stopMiningLoop();
+                return;
+            }
+            if (_extractionResolved || e.repeat) return;
             if (e.key === ' ' || e.key === 'Enter') {
+                if ((performance.now() - _modalOpenedAt) < 180) return;
                 e.preventDefault();
                 e.stopPropagation();
                 attemptExtraction();
@@ -284,7 +335,7 @@
         };
         document.addEventListener('keydown', _activeKeyHandler, true);
 
-        // Smooth 60/120fps delta-time animation (~100 units/sec baseline)
+        // Smooth 60/120fps delta-time animation (~95 units/sec baseline)
         const unitsPerSec = 95 * (_activeAsteroidClass.speedMod || 1.0);
         _lastFrameTs = performance.now();
 
@@ -327,6 +378,7 @@
         const spaceLeft = (typeof PLAYER_CARGO_CAPACITY !== 'undefined' ? PLAYER_CARGO_CAPACITY : 50) - (typeof currentCargoLoad !== 'undefined' ? currentCargoLoad : 0);
         const rig = _activeRigProfile || getActiveMiningRig();
         const ast = _activeAsteroidClass || ASTEROID_CLASSES[1];
+        const ledger = _getMiningLedger();
 
         listEl.innerHTML = `
             <div style="padding: 18px; text-align:center;">
@@ -340,6 +392,10 @@
                     <div class="trade-stat-row"><span>Ore Density:</span> <span style="color:var(--gold-text); font-weight:bold;">${densityLabel} (${Math.round(density * 100)}%)</span></div>
                     <div class="trade-stat-row"><span>Hold Space Free:</span> <span style="color:${spaceLeft > 0 ? 'var(--success)' : 'var(--danger)'}; font-weight:bold;">${spaceLeft}t</span></div>
                     <div class="trade-stat-row"><span>Rig Yield Mult:</span> <span style="color:var(--accent-color); font-weight:bold;">${Math.round(rig.yieldMult * 100)}%</span></div>
+                    <div class="trade-stat-row" style="margin-top:5px; border-top:1px dashed #333; padding-top:5px;">
+                        <span>Mined / Perfect:</span>
+                        <span style="color:var(--text-color);">${ledger.asteroidsMined || 0} / <span style="color:var(--gold-text);">${ledger.perfectCuts || 0}</span></span>
+                    </div>
                 </div>
                 ${rig.activeGearNames.length > 0 ? `
                     <div style="margin-top:10px; font-size:10px; color:var(--success); text-align:left;">
@@ -351,17 +407,21 @@
 
         const bullStart = miningSweetSpot.bullStart || miningSweetSpot.start;
         const bullWidth = (miningSweetSpot.bullEnd || miningSweetSpot.end) - bullStart;
+        const fullHoldBanner = spaceLeft <= 0
+            ? `<div style="margin-bottom:14px; padding:8px 10px; background:rgba(255,170,0,0.12); border:1px solid var(--warning); border-radius:4px; font-size:11px; color:var(--warning); font-weight:bold;">⚠️ CARGO HOLD FULL — Extracted ore will be discarded!</div>`
+            : '';
 
         detailEl.innerHTML = `
-            <div style="padding: 32px 20px; text-align:center;">
-                <h4 style="color:var(--text-color); margin:0 0 24px 0; letter-spacing: 2px;">LASER PHASE ALIGNMENT</h4>
+            <div style="padding: 28px 20px; text-align:center;">
+                <h4 style="color:var(--text-color); margin:0 0 20px 0; letter-spacing: 2px;">LASER PHASE ALIGNMENT</h4>
+                ${fullHoldBanner}
                 
                 <div style="width: 100%; height: 42px; background: #111; border: 2px solid var(--border-color); position: relative; border-radius: 4px; overflow: hidden; box-shadow: inset 0 0 10px #000;">
                     
                     <div style="position: absolute; left: ${miningSweetSpot.start}%; width: ${miningSweetSpot.end - miningSweetSpot.start}%; height: 100%; background: rgba(0, 255, 0, 0.20); border-left: 2px solid var(--success); border-right: 2px solid var(--success);"></div>
                     <div style="position: absolute; left: ${bullStart}%; width: ${bullWidth}%; height: 100%; background: rgba(255, 215, 0, 0.35); border-left: 1px solid var(--gold-text); border-right: 1px solid var(--gold-text);"></div>
                     
-                    <div id="miningCursor" style="position: absolute; left: 0%; top: -4px; width: 6px; height: 50px; background: var(--danger); box-shadow: 0 0 14px var(--danger); border-radius: 3px; z-index: 10;"></div>
+                    <div id="miningCursor" style="position: absolute; left: 0%; top: -4px; width: 6px; height: 50px; transform: translateX(-50%); background: var(--danger); box-shadow: 0 0 14px var(--danger); border-radius: 3px; z-index: 10;"></div>
                 </div>
                 
                 <p style="color:var(--item-desc-color); font-size:11px; margin-top:18px; line-height:1.5; font-style:italic;">
@@ -394,6 +454,7 @@
 
         const rig = _activeRigProfile || getActiveMiningRig();
         const ast = _activeAsteroidClass || ASTEROID_CLASSES[1];
+        const ledger = _getMiningLedger();
         const hitGreen = miningPos >= miningSweetSpot.start && miningPos <= miningSweetSpot.end;
         const hitBullseye = miningSweetSpot.bullStart !== undefined &&
             miningPos >= miningSweetSpot.bullStart && miningPos <= miningSweetSpot.bullEnd;
@@ -423,6 +484,18 @@
 
             if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
             const actualYield = _mineSafeAddCargo('MINERALS', yieldAmount);
+
+            ledger.asteroidsMined = (ledger.asteroidsMined || 0) + 1;
+            ledger.totalMineralsExtracted = (ledger.totalMineralsExtracted || 0) + actualYield;
+            if (hitBullseye) {
+                ledger.perfectCuts = (ledger.perfectCuts || 0) + 1;
+                if (ledger.perfectCuts >= 10 && !ledger.milestone10Perfect) {
+                    ledger.milestone10Perfect = true;
+                    if (typeof addMilestone === 'function') {
+                        addMilestone("Master Prospector: Executed 10 Perfect Core Fractures across deep-space asteroid belts.");
+                    }
+                }
+            }
 
             let lootMessage = "";
             let toastHTML = "<strong>MINING OPERATIONS</strong><br>";
@@ -523,6 +596,18 @@
                 tile.minedThisVisit = true;
             }
 
+            // Refresh contextual button on the bottom deck so it immediately reflects depleted status
+            if (typeof renderContextualActions === 'function') {
+                renderContextualActions([{
+                    label: 'Depleted',
+                    key: 'm',
+                    onclick: () => {
+                        if (typeof logMessage === 'function') logMessage("Scanners show this asteroid has already been stripped bare.", "color:var(--item-desc-color)");
+                        if (typeof showToast === 'function') showToast("ASTEROID DEPLETED", "info");
+                    }
+                }]);
+            }
+
             if (typeof updateModalInfoBar === 'function') updateModalInfoBar('genericInfoBar');
 
             const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
@@ -542,17 +627,18 @@
             // --- FAILURE: LASER OVERLOAD ---
             const rawDamage = Math.floor(Math.random() * 18) + 10;
             const damage = Math.max(4, Math.floor(rawDamage * (1 - rig.dmgReduction)));
+            ledger.overloads = (ledger.overloads || 0) + 1;
 
             if (typeof GameBus !== 'undefined') {
                 GameBus.emit('HULL_DAMAGED', { amount: damage, reason: "Mining Laser Overload" });
             } else {
                 playerHull -= damage;
+                if (typeof triggerHaptic === 'function') triggerHaptic([100, 50, 100]);
+                if (typeof triggerDamageEffect === 'function') triggerDamageEffect();
             }
             if (playerHull <= 0) return;
 
             if (typeof soundManager !== 'undefined' && soundManager.playExplosion) soundManager.playExplosion();
-            if (typeof triggerHaptic === 'function') triggerHaptic([100, 50, 100]);
-            if (typeof triggerDamageEffect === 'function') triggerDamageEffect();
             if (typeof advanceGameTime === 'function') advanceGameTime(0.1);
             if (typeof updateModalInfoBar === 'function') updateModalInfoBar('genericInfoBar');
 
@@ -603,6 +689,7 @@
         },
         getActiveMiningRig,
         getAsteroidClassAt,
+        getCareerStats: () => ({ ..._getMiningLedger() }),
         registerMiningGear: (id, bonusDef) => {
             if (!id || !bonusDef) return false;
             MINING_GEAR_BONUSES[id] = { isDedicatedRig: true, yieldMult: 1.15, widthBonus: 4, ...bonusDef };
