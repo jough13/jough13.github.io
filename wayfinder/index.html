@@ -227,7 +227,7 @@
                         document.body.appendChild(a);
                         a.click();
                         a.remove();
-                        URL.revokeObjectURL(url);
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
                     } catch (e) {}
                 },
                 dismiss: () => {
@@ -482,6 +482,7 @@
             let curtainColor = '#050510';
             if (savedTheme === 'light') {
                 curtainColor = '#FFFFFF';
+                document.body.classList.add('light-mode');
             } else if (savedPalette === 'phosphor') {
                 curtainColor = '#020a04';
                 document.body.classList.add('phosphor-mode');
@@ -691,7 +692,7 @@
                 <button id="navToggleButton" class="sys-btn">Disable Nav-Assist</button>
                 <button id="crtToggleButton" class="sys-btn" onclick="toggleCRTFilter()">CRT Scanlines: ON</button>
                 <!-- NOTE: config.js dynamically injects #paletteToggleButton directly after #crtToggleButton -->
-                <button id="themeButton" class="sys-btn">Toggle Theme</button>
+                <button id="themeButton" class="sys-btn">Light Mode</button>
 
                 <div class="sys-slider-group" title="Adjust Web Audio Synthesizer & Subspace Radio Levels">
                     <div class="sys-slider-row">
@@ -727,7 +728,7 @@
             <div id="mobileControls" aria-label="Touch Flight Controls">
                 <!-- Expanded Mobile D-Pad with utility buttons -->
                 <div class="dpad-row">
-                    <button id="btnScan" class="dpad-btn" title="Active Sensor Ping (P)" style="font-size:12px; font-weight:bold; color: var(--success);" onclick="if(typeof fireSensorPing === 'function') fireSensorPing();">PING</button>
+                    <button id="btnScan" class="dpad-btn" title="Active Sensor Ping (P)" style="font-size:12px; font-weight:bold; color: var(--success);" onclick="document.dispatchEvent(new KeyboardEvent('keydown', {'key': 'p'}))">PING</button>
                     <button id="btnUp" class="dpad-btn" aria-label="Move North">▲</button>
                     <button id="btnDeepScan" class="dpad-btn" title="Deep Stellar Scan (V)" style="font-size:12px; font-weight:bold; color: var(--gold-text);" onclick="document.dispatchEvent(new KeyboardEvent('keydown', {'key': 'v'}))">SCAN</button>
                 </div>
@@ -984,7 +985,7 @@
                     ['W / Ω', '#FFB800', 'Wormhole / Stabilized Stargate (Jump [T])'],
                     ['?', '#FF33FF', 'Spatial Anomaly (Containment / Astrometrics)'],
                     ['D', '#88AACC', 'Derelict Ship (Scan, Salvage, or Breach)'],
-                    ['Ψ', '#9933FF', 'Precursor Monolith / Unique Landmark'],
+                    ['Ψ ❖ ◈', '#9933FF', 'Precursor Monoliths & Unique Deep-Space Landmarks'],
                     ['^', '#FF4444', 'Hidden Cartel Outpost (Marine Ground Raid)'],
                     ['&', '#40E0D0', 'The First Nexus (Precursor Endgame Site)'],
                     ['P C $ M N', '#00FFAA', 'POIs: Pod, Cache, Relay, Space Mine, Nav-Buoy'],
@@ -1099,6 +1100,7 @@
                         <span style="color:var(--success); font-weight:bold;">T</span> : Traverse Wormhole / Stargate<br>
                         <span style="color:var(--success); font-weight:bold;">I</span> : Cargo Manifest &nbsp;|&nbsp; <span style="color:var(--success); font-weight:bold;">J</span> : Galactic Codex<br>
                         <span style="color:var(--success); font-weight:bold;">U</span> : Engineering Workbench (Crafting)<br>
+                        <span style="color:var(--success); font-weight:bold;">1–9</span> : Manage Colony (At Star System)<br>
                         <span style="color:var(--success); font-weight:bold;">Z / X</span> : Distress Beacon / Self-Destruct<br>
                         <span style="color:var(--success); font-weight:bold;">F6 / F7</span> : Quick Manual Save / Load<br>
                         <span style="color:var(--success); font-weight:bold;">ESC / L</span> : Close Modal / Leave System
@@ -1222,7 +1224,7 @@
                 document.body.appendChild(a);
                 a.click();
                 a.remove();
-                URL.revokeObjectURL(url);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
                 const status = document.getElementById('saveVaultStatus');
                 if (status) { status.style.color = 'var(--success)'; status.textContent = "Backup archive downloaded successfully."; }
                 if (typeof showToast === 'function') showToast("SAVE VAULT EXPORTED", "success");
@@ -1245,7 +1247,7 @@
             reader.readAsText(file);
         }
 
-        function importWayfinderBackupFromText() {
+        function importWayfinderBackupFromText(skipConfirm = false) {
             const ta = document.getElementById('saveVaultInput');
             const status = document.getElementById('saveVaultStatus');
             if (!ta || !ta.value.trim()) {
@@ -1257,16 +1259,32 @@
                 if (!parsed || typeof parsed.keys !== 'object' || Array.isArray(parsed.keys) || parsed.keys === null) {
                     throw new Error("Invalid Wayfinder backup format (missing keys object).");
                 }
-                let restored = 0;
+
+                // Pre-validate keys and verify campaign save slots parse cleanly as JSON
+                const validEntries = [];
                 Object.keys(parsed.keys).forEach(k => {
-                    if (k.startsWith('wayfinder') && typeof parsed.keys[k] === 'string') {
-                        localStorage.setItem(k, parsed.keys[k]);
-                        restored++;
+                    if (k.startsWith('wayfinder') && typeof parsed.keys[k] === 'string' && parsed.keys[k].length > 0) {
+                        if (k.includes('manual_') || k.includes('auto_') || k.includes('Save')) {
+                            JSON.parse(parsed.keys[k]); // Throws if corrupted
+                        }
+                        validEntries.push([k, parsed.keys[k]]);
                     }
                 });
-                if (restored === 0) throw new Error("No valid wayfinder_* entries found in archive.");
-                if (status) { status.style.color = 'var(--success)'; status.textContent = `Restored ${restored} entries! Reloading terminal...`; }
-                if (typeof showToast === 'function') showToast(`RESTORED ${restored} SAVE KEYS`, "success");
+
+                if (validEntries.length === 0) throw new Error("No valid wayfinder_* entries found in archive.");
+
+                if (!skipConfirm && typeof showConfirmationModal === 'function') {
+                    showConfirmationModal(
+                        `Restore ${validEntries.length} Wayfinder archive key(s)? Matching local saves and preferences will be overwritten and the page will reload.`,
+                        () => importWayfinderBackupFromText(true)
+                    );
+                    return;
+                }
+
+                validEntries.forEach(([k, v]) => localStorage.setItem(k, v));
+
+                if (status) { status.style.color = 'var(--success)'; status.textContent = `Restored ${validEntries.length} entries! Reloading terminal...`; }
+                if (typeof showToast === 'function') showToast(`RESTORED ${validEntries.length} SAVE KEYS`, "success");
                 window._skipSaveOnUnload = true;
                 setTimeout(() => location.reload(), 900);
             } catch (err) {
@@ -1274,13 +1292,37 @@
             }
         }
 
-        // Sync CRT toggle label, audio volume sliders, #stationInfoBar & mobile theme-color after DOM load
+        // Sync CRT toggle label, theme button text, audio volume sliders, menu auto-close & mobile theme-color after DOM load
         window.addEventListener('DOMContentLoaded', () => {
             try {
                 const crtBtn = document.getElementById('crtToggleButton');
                 if (crtBtn) {
                     crtBtn.textContent = document.body.classList.contains('crt') ? "CRT Scanlines: ON" : "CRT Scanlines: OFF";
                 }
+
+                const themeBtn = document.getElementById('themeButton');
+                if (themeBtn) {
+                    themeBtn.textContent = document.body.classList.contains('light-mode') ? "Dark Mode" : "Light Mode";
+                    themeBtn.addEventListener('click', () => {
+                        setTimeout(() => {
+                            const metaTheme = document.getElementById('metaThemeColor');
+                            if (metaTheme) {
+                                metaTheme.setAttribute('content', document.body.classList.contains('light-mode') ? '#FFFFFF' : '#050510');
+                            }
+                        }, 0);
+                    });
+                }
+
+                // Close #systemMenu cleanly after clicking Manual Save or Load Manual Save
+                ['saveButton', 'loadButton'].forEach(id => {
+                    const btn = document.getElementById(id);
+                    if (btn) {
+                        btn.addEventListener('click', () => {
+                            const sysMenu = document.getElementById('systemMenu');
+                            if (sysMenu) sysMenu.classList.add('hidden');
+                        });
+                    }
+                });
 
                 const masterSlider = document.getElementById('masterVolSlider');
                 const musicSlider = document.getElementById('musicVolSlider');
@@ -1291,31 +1333,6 @@
                 if (masterSlider && !isNaN(savedMaster)) masterSlider.value = savedMaster;
                 if (musicSlider && !isNaN(savedMusic)) musicSlider.value = savedMusic;
                 if (sfxSlider && !isNaN(savedSfx)) sfxSlider.value = savedSfx;
-
-                // Keep #stationInfoBar populated whenever Station Concourse opens
-                if (typeof window.openStationView === 'function' && !window._indexStationBarHooked) {
-                    const origOpenStation = window.openStationView;
-                    window.openStationView = function() {
-                        origOpenStation.apply(this, arguments);
-                        if (typeof updateModalInfoBar === 'function') {
-                            updateModalInfoBar('stationInfoBar');
-                        }
-                    };
-                    window._indexStationBarHooked = true;
-                }
-
-                // Keep mobile browser address bar color synced when toggling light/dark theme
-                const themeBtn = document.getElementById('themeButton');
-                if (themeBtn) {
-                    themeBtn.addEventListener('click', () => {
-                        setTimeout(() => {
-                            const metaTheme = document.getElementById('metaThemeColor');
-                            if (metaTheme) {
-                                metaTheme.setAttribute('content', document.body.classList.contains('light-mode') ? '#FFFFFF' : '#050510');
-                            }
-                        }, 0);
-                    });
-                }
             } catch (e) {}
         });
     </script>
