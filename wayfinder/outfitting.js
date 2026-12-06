@@ -1493,6 +1493,9 @@ function refuelShip() {
 // --- CENTRALIZED STAT CALCULATION ENGINE ---
 function applyPlayerShipStats() {
     if (typeof SHIP_CLASSES === 'undefined' || typeof playerShip === 'undefined') return;
+    const prevMaxHull = typeof MAX_PLAYER_HULL !== 'undefined' ? MAX_PLAYER_HULL : 100;
+    const prevMaxShields = typeof MAX_SHIELDS !== 'undefined' ? MAX_SHIELDS : 50;
+    const prevMaxFuel = typeof MAX_FUEL !== 'undefined' ? MAX_FUEL : 220;
     const shipClassData = SHIP_CLASSES[playerShip.shipClass] || { baseHull: 100, cargoCapacity: 50, baseEvasion: 0, baseSignature: 1.0 };
 
     // 1. Base Chassis Stats
@@ -1639,10 +1642,16 @@ function applyPlayerShipStats() {
         }
     }
 
-    // 9. Cap Current Vitals
-    if (typeof playerHull !== 'undefined') playerHull = Math.min(playerHull, MAX_PLAYER_HULL);
-    if (typeof playerShields !== 'undefined') playerShields = Math.min(playerShields, MAX_SHIELDS);
-    if (typeof playerFuel !== 'undefined') playerFuel = Math.min(playerFuel, MAX_FUEL);
+    // 9. Only clamp current vitals if their maximum decreased (preserves overcharged shields/fuel)
+    if (typeof playerHull !== 'undefined' && MAX_PLAYER_HULL < prevMaxHull) {
+        playerHull = Math.min(playerHull, MAX_PLAYER_HULL);
+    }
+    if (typeof playerShields !== 'undefined' && MAX_SHIELDS < prevMaxShields) {
+        playerShields = Math.min(playerShields, MAX_SHIELDS);
+    }
+    if (typeof playerFuel !== 'undefined' && MAX_FUEL < prevMaxFuel) {
+        playerFuel = Math.min(playerFuel, MAX_FUEL);
+    }
 
     // Tell the Bus
     if (typeof GameBus !== 'undefined') GameBus.emit('UI_REFRESH_REQUESTED');
