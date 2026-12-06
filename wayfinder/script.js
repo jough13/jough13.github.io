@@ -935,7 +935,7 @@ window.MISSIONS_DATABASE = window.MISSIONS_DATABASE || {};
      {
          id_prefix: "DELIVERY_",
          type: "DELIVERY",
-         weight: 4, // <-- ADD THIS
+         weight: 4,
          title_template: "Urgent Delivery to {destinationName}",
          briefing_template: "{destinationName} requires an immediate shipment of {itemName}.",
          description_template: "A priority one request from {destinationName}. They need {count} units of {itemName} for critical operations. Deliver the goods and return here for payment.",
@@ -945,10 +945,10 @@ window.MISSIONS_DATABASE = window.MISSIONS_DATABASE || {};
              count: [5, 15],
              destinationType: ["PLANET", "OUTPOST"]
          }],
-         rewards_template: {
+                  rewards_template: {
              credits: [150, 400],
              xp: [30, 60],
-             notoriety: [1, 3]
+             notoriety: [-2, -1]
          },
          prerequisites: {
              minLevel: 1
@@ -957,7 +957,7 @@ window.MISSIONS_DATABASE = window.MISSIONS_DATABASE || {};
      {
          id_prefix: "SURVEY_ANOMALY_",
          type: "SURVEY",
-         weight: 2, // <-- ADD THIS
+         weight: 2,
          title_template: "Investigate {subtype} Anomaly",
          briefing_template: "Concord Science Division requires scan data on a nearby anomaly.",
          description_template: "We've detected a faint {subtype} signature. We need a ship on-site to perform a detailed scan. The anomaly could be anywhere, so keep your sensors active. Return here with the data.",
@@ -970,7 +970,7 @@ window.MISSIONS_DATABASE = window.MISSIONS_DATABASE || {};
          rewards_template: {
              credits: [200, 350],
              xp: [50, 80],
-             notoriety: [1, 2]
+             notoriety: [-2, -1]
          },
          prerequisites: {
              minLevel: 2
@@ -991,7 +991,7 @@ window.MISSIONS_DATABASE = window.MISSIONS_DATABASE || {};
          rewards_template: {
              credits: [500, 1200],
              xp: [70, 150],
-             notoriety: [2, 4]
+             notoriety: [-3, -1]
          },
          prerequisites: {
              minLevel: 3
@@ -2912,17 +2912,24 @@ GameBus.on('TICK_PROCESSED', (tick) => {
             if (tile.isPlayerOwned && tile.isTinyOutpost) {
                 const tier = tile.outpostTier || 1;
                 const baseToll = Math.floor(Math.random() * 25) + 15;
-                tile.treasury = (tile.treasury || 0) + (baseToll * tier); 
-                
+                const newTreasury = (tile.treasury || 0) + (baseToll * tier);
+                tile.treasury = newTreasury;
+
+                const coords = key.split('_')[0].split(',');
+                const sx = parseInt(coords[0], 10), sy = parseInt(coords[1], 10);
+
+                if (!isNaN(sx) && !isNaN(sy)) {
+                    // Sync toll accrual to the loaded chunk tile so returning immediately shows it
+                    updateWorldState(sx, sy, { treasury: newTreasury });
+                }
+
                 if (tier === 3 && typeof activeEnemies !== 'undefined') {
-                    const coords = key.split('_')[0].split(',');
-                    const sx = parseInt(coords[0], 10), sy = parseInt(coords[1], 10);
                     if (!isNaN(sx) && !isNaN(sy)) {
                         for (let i = activeEnemies.length - 1; i >= 0; i--) {
                             const enemy = activeEnemies[i];
-                            
-                            // Don't shoot probes, and don't snipe legendary quest bosses from across the map!
-                            if (enemy.isProbe || enemy.isLegendary || enemy.isBoss) continue;
+
+                            // Don't shoot probes, bounty targets, or legendary quest bosses
+                            if (enemy.isProbe || enemy.isBountyTarget || enemy.isLegendary || enemy.isBoss) continue;
 
                             const dist = Math.max(Math.abs(enemy.x - sx), Math.abs(enemy.y - sy));
                             if (dist <= 5) {
@@ -3085,19 +3092,28 @@ GameBus.on('TICK_PROCESSED', (tick) => {
     }
 
     // 6. Handle Random Events / Tile Interaction
-    let encounterChance = PIRATE_ENCOUNTER_CHANCE;
-    
-    // 🚨 ADD THIS: 85% less likely to be ambushed while stealthed!
-    if (isSilentRunning) encounterChance *= 0.15; 
+    const landedTile = chunkManager.getTile(playerX, playerY);
+    const landedChar = getTileChar(landedTile);
+    const isOpenSpace = landedChar === EMPTY_SPACE_CHAR_VAL && (!landedTile || landedTile.type !== 'location');
 
-    const encounterRoll = Math.random();
-    if (encounterRoll < encounterChance) {
-        if (typeof spawnPirateNearPlayer === "function") spawnPirateNearPlayer();
-        else startCombat(); 
-    } else if (encounterRoll < encounterChance + 0.015) {
-        triggerRandomEvent(); 
-    } else {
-        handleInteraction(); 
+    if (isOpenSpace) {
+        let encounterChance = PIRATE_ENCOUNTER_CHANCE;
+
+        // 85% less likely to be ambushed while stealthed
+        if (isSilentRunning) encounterChance *= 0.15;
+
+        const encounterRoll = Math.random();
+        if (encounterRoll < encounterChance) {
+            if (typeof spawnPirateNearPlayer === "function") spawnPirateNearPlayer();
+            else startCombat();
+        } else if (encounterRoll < encounterChance + 0.015) {
+            triggerRandomEvent();
+        }
+    }
+
+    // Always resolve tile interaction & refresh contextual actions unless combat/level-up took over
+    if (currentGameState === GAME_STATES.GALACTIC_MAP && !currentCombatContext) {
+        handleInteraction();
     }
 }
 
