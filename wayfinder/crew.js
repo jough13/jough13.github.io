@@ -658,7 +658,7 @@ function displayCrewRoster(selectedIndex = 0) {
 
     const headerImageHTML = `
         <div style="width: 100%; height: 180px; border-radius: 4px; border: 1px solid var(--success); margin-bottom: 15px; box-shadow: 0 0 25px rgba(0, 170, 170, 0.2); flex-shrink: 0; overflow: hidden; background: rgba(0,0,0,0.5);">
-            <img src="assets/roster_banner.jpg" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.9;" onerror="this.onerror=null; this.src='assets/roster_banner.png';">
+            <img src="assets/roster_banner.png" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.9;" onerror="this.onerror=null; this.src='assets/roster_banner.png';">
         </div>
     `;
 
