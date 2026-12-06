@@ -499,7 +499,7 @@ function renderVaultRoom(preservedInput = "") {
         if (typeof autoSaveGame === 'function') autoSaveGame();
 
         if (!leveledUp) {
-            openGenericModal("VAULT SECURED");
+            openGenericModal("VAULT SECURED", "assets/vault_banner.png");
             const listEl = document.getElementById('genericModalList');
             const detailEl = document.getElementById('genericDetailContent');
             const actionsEl = document.getElementById('genericModalActions');
@@ -530,8 +530,8 @@ function renderVaultRoom(preservedInput = "") {
     const room = activeVaultSequence[currentVaultRoom];
     if (!room) return;
 
-    openGenericModal(`PRECURSOR VAULT: ${room.room}`);
-
+    openGenericModal(`PRECURSOR VAULT: ${room.room}`, "assets/vault_banner.png");
+    
     const listEl = document.getElementById('genericModalList');
     const detailEl = document.getElementById('genericDetailContent');
     const actionsEl = document.getElementById('genericModalActions');
