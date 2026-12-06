@@ -197,7 +197,15 @@ let activeSynergy = null;
 const SYNERGIES_DATABASE = {
     "CONCORD": { id: "CONCORD", name: "Concord Authority", req: 3, desc: "+20 Max Shields", effect: () => { MAX_SHIELDS += 20; } },
     "KTHARR": { id: "KTHARR", name: "K'tharr Blood-Iron", req: 3, desc: "+5 Weapon Damage", effect: () => { PLAYER_ATTACK_DAMAGE += 5; } },
-    "ECLIPSE": { id: "ECLIPSE", name: "Eclipse Shadow", req: 3, desc: "+15% Evasion", effect: () => { /* Passive combat hook */ } },
+
+    "ECLIPSE": {
+        id: "ECLIPSE",
+        name: "Eclipse Shadow",
+        req: 3,
+        desc: "+15% Evasion",
+        effect: () => { PLAYER_EVASION = Math.min(0.85, (PLAYER_EVASION || 0) + 0.15); }
+    },
+    
     "FRONTIER": { id: "FRONTIER", name: "Scrapper's Luck", req: 3, desc: "+50 Max Fuel", effect: () => { MAX_FUEL += 50; } }
 };
 
