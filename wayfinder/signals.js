@@ -1,11 +1,12 @@
 // --- START OF FILE signals.js ---
 
 // ==========================================
-// --- DYNAMIC SIGNAL INTERCEPTS & USS (V2) ---
+// --- DYNAMIC SIGNAL INTERCEPTS & USS (V3) ---
 // ==========================================
 
 (function initSignalsModule() {
     let _lastInterceptId = null;
+    let _interceptResolved = false;
 
     // ==========================================
     // --- INTERNAL HELPERS ---
@@ -56,10 +57,56 @@
         return actual;
     }
 
+    function _getSignalsLedger() {
+        if (typeof worldStateDeltas === 'undefined' || !worldStateDeltas) {
+            return { interceptsResolved: 0, ussResolved: 0, milestone10: false, isUnique: true };
+        }
+        if (!worldStateDeltas['SIGNALS_LEDGER']) {
+            worldStateDeltas['SIGNALS_LEDGER'] = {
+                interceptsResolved: 0,
+                ussResolved: 0,
+                milestone10: false,
+                isUnique: true
+            };
+        }
+        const ledger = worldStateDeltas['SIGNALS_LEDGER'];
+        ledger.isUnique = true;
+        return ledger;
+    }
+
+    function _recordSignalStat(kind) {
+        const ledger = _getSignalsLedger();
+        if (kind === 'USS') ledger.ussResolved = (ledger.ussResolved || 0) + 1;
+        else ledger.interceptsResolved = (ledger.interceptsResolved || 0) + 1;
+
+        const total = (ledger.interceptsResolved || 0) + (ledger.ussResolved || 0);
+        if (total >= 10 && !ledger.milestone10) {
+            ledger.milestone10 = true;
+            if (typeof addMilestone === 'function') {
+                addMilestone("Deep-Space Signal Analyst: Investigated 10 subspace intercepts and Unidentified Signal Sources.");
+            }
+        }
+    }
+
+    function _advanceActiveSurveyMissionIfAny() {
+        if (typeof playerActiveMission !== 'undefined' && playerActiveMission &&
+            playerActiveMission.type === "SURVEY" && !playerActiveMission.isComplete) {
+            const progress = playerActiveMission.progress && (playerActiveMission.progress.survey_0 || playerActiveMission.progress.scan_object_0);
+            if (progress && !progress.complete) {
+                progress.scanned = true;
+                progress.complete = true;
+                if (typeof checkMissionObjectiveCompletion === 'function') checkMissionObjectiveCompletion();
+                if (typeof renderMissionTracker === 'function') renderMissionTracker();
+            }
+        }
+    }
+
     function _sigFinishModalOutcome(title, color, htmlBody, gainedXP = false) {
         const detailEl = document.getElementById('genericDetailContent');
         const actionsEl = document.getElementById('genericModalActions');
 
+        _recordSignalStat('INTERCEPT');
+        if (typeof advanceGameTime === 'function') advanceGameTime(0.05);
         if (typeof renderUIStats === 'function') renderUIStats();
         if (typeof updateModalInfoBar === 'function') updateModalInfoBar('genericInfoBar');
 
@@ -97,6 +144,7 @@
                     label: "HAIL CONVOY & TRADE",
                     styleColor: "var(--success)",
                     run: () => {
+                        _recordSignalStat('INTERCEPT');
                         if (typeof interceptTradeConvoy === 'function') interceptTradeConvoy();
                         else if (typeof closeGenericModal === 'function') closeGenericModal();
                     }
@@ -117,6 +165,7 @@
                     label: "INVESTIGATE SIGNAL",
                     styleColor: "#9933FF",
                     run: () => {
+                        _recordSignalStat('INTERCEPT');
                         if (typeof investigateStrangeSignal === 'function') investigateStrangeSignal();
                         else if (typeof closeGenericModal === 'function') closeGenericModal();
                     }
@@ -151,6 +200,7 @@
 
                         if (typeof unlockLoreEntry === 'function') unlockLoreEntry("XENO_DERELICTS");
                         if (typeof soundManager !== 'undefined') soundManager.playGain();
+                        _advanceActiveSurveyMissionIfAny();
 
                         const msg = `Recovered maritime insurance bounty (<b>+${_sigFormat(creds)}c</b>, <b>+${xp} XP</b>)${added > 0 ? ` and stowed <b>1x ${_sigEscapeHtml(dropName)}</b>` : ' (hold full — physical casing left adrift)'}.`;
                         if (typeof logMessage === 'function') logMessage(`<span style="color:var(--warning)">[ SIGNAL INTERCEPT ]</span> ${msg}`);
@@ -189,6 +239,7 @@
 
                         if (typeof unlockLoreEntry === 'function') unlockLoreEntry("PRECURSOR_ORIGINS");
                         if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
+                        _advanceActiveSurveyMissionIfAny();
 
                         const msg = `Shields restored to <b>100%</b>, reactor heat sinks flushed, and harmonic constants archived (<b>+${xp} XP</b>).${bonusText}`;
                         if (typeof logMessage === 'function') logMessage(`<span style="color:#40E0D0">[ HARMONIC ECHO ]</span> ${msg}`);
@@ -287,6 +338,7 @@
 
                         if (typeof unlockLoreEntry === 'function') unlockLoreEntry("LOCATION_CYGNUS_PRIME");
                         if (typeof soundManager !== 'undefined') soundManager.playScan();
+                        _advanceActiveSurveyMissionIfAny();
 
                         const msg = `Baseline lock achieved! University of Cygnus wired a <b>${stipend}c</b> telemetry stipend (<b>+${xp} XP</b>).${extraDrop}`;
                         if (typeof logMessage === 'function') logMessage(`<span style="color:var(--accent-color)">[ CYGNUS RELAY ]</span> ${msg}`);
@@ -359,6 +411,7 @@
         if (!encounter) return;
 
         _lastInterceptId = encounter.id;
+        _interceptResolved = false;
 
         if (typeof soundManager !== 'undefined') {
             if (typeof soundManager.playTransmission === 'function') soundManager.playTransmission();
@@ -371,14 +424,16 @@
         const actionsEl = document.getElementById('genericModalActions');
         if (!detailEl || !listEl || !actionsEl) return;
 
+        const ledger = _getSignalsLedger();
         const seed = Math.abs(((typeof playerX !== 'undefined' ? playerX : 1) * 17) ^ ((typeof playerY !== 'undefined' ? playerY : 1) * 29) ^ encounter.id.length);
         const snr = 68 + (seed % 31);
         const rangeMm = 8 + (seed % 36);
 
         listEl.innerHTML = `
             <div style="padding:16px;">
-                <div style="font-size:10px; color:${encounter.color}; letter-spacing:2px; margin-bottom:10px; border-bottom:1px solid #333; padding-bottom:6px;">
-                    SUBSPACE INTERCEPT TELEMETRY
+                <div style="font-size:10px; color:${encounter.color}; letter-spacing:2px; margin-bottom:10px; border-bottom:1px solid #333; padding-bottom:6px; display:flex; justify-content:space-between;">
+                    <span>INTERCEPT TELEMETRY</span>
+                    <span>LOGGED: ${(ledger.interceptsResolved || 0) + (ledger.ussResolved || 0)}</span>
                 </div>
                 <div class="trade-math-area" style="text-align:left; font-size:12px;">
                     <div class="trade-stat-row"><span>Carrier Band:</span> <span style="color:${encounter.color}; font-weight:bold;">${_sigEscapeHtml(encounter.band || 'WIDEBAND')}</span></div>
@@ -411,7 +466,11 @@
             btn.style.borderColor = btnColor;
             btn.style.color = btnColor;
             btn.textContent = typeof act.label === 'function' ? act.label() : act.label;
-            btn.onclick = () => act.run();
+            btn.onclick = () => {
+                if (_interceptResolved) return;
+                _interceptResolved = true;
+                act.run();
+            };
             actionsEl.appendChild(btn);
         });
 
@@ -421,6 +480,7 @@
         ignoreBtn.style.color = '#888';
         ignoreBtn.textContent = "IGNORE SIGNAL";
         ignoreBtn.onclick = () => {
+            _interceptResolved = true;
             if (typeof closeGenericModal === 'function') closeGenericModal();
         };
         actionsEl.appendChild(ignoreBtn);
@@ -433,13 +493,17 @@
     const USS_OUTCOMES = [
         {
             id: "AMBUSH",
-            weight: 22,
+            weight: 20,
             run: () => {
                 const fac = (typeof getFactionAt === 'function') ? getFactionAt(playerX, playerY) : 'INDEPENDENT';
+                const wanted = typeof playerNotoriety !== 'undefined' && playerNotoriety >= 15;
                 let specific = null;
                 let msg = "<span style='color:var(--danger); font-weight:bold;'>[ USS CLASSIFIED ] Cartel Ambush! Weapons hot!</span>";
 
-                if (fac === 'KTHARR') {
+                if (fac === 'CONCORD' && wanted) {
+                    specific = { shipClassKey: 'CONCORD_PATROL', name: "Aegis Sting Interceptor" };
+                    msg = "<span style='color:var(--danger); font-weight:bold;'>[ USS CLASSIFIED ] SEC-COM Sting! Aegis interceptors decloak around your hull!</span>";
+                } else if (fac === 'KTHARR') {
                     specific = { shipClassKey: 'KTHARR_SCOUT', name: "K'tharr Ambush Vanguard" };
                     msg = "<span style='color:var(--danger); font-weight:bold;'>[ USS CLASSIFIED ] K'tharr War-Vanguard decloaks from the signal buoy!</span>";
                 } else if (fac === 'ECLIPSE') {
@@ -453,7 +517,7 @@
         },
         {
             id: "SALVAGE_POD",
-            weight: 24,
+            weight: 22,
             run: () => {
                 const mult = _sigHasScavenger() ? 2 : 1;
                 const salvageTable = [
@@ -488,14 +552,15 @@
                     if (typeof showToast === 'function') showToast("HOLD FULL — SALVAGE LEFT", "warning");
                 }
 
-                if (typeof checkLevelUp === 'function') checkLevelUp();
+                const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
                 if (typeof renderUIStats === 'function') renderUIStats();
+                if (!leveledUp && typeof render === 'function') render();
                 if (typeof autoSaveGame === 'function') autoSaveGame();
             }
         },
         {
             id: "DERELICT_HULL",
-            weight: 20,
+            weight: 18,
             run: () => {
                 if (typeof logMessage === 'function') {
                     logMessage("<span style='color:var(--warning); font-weight:bold;'>[ USS CLASSIFIED ] A derelict Concord patrol craft drifts silently ahead.</span>");
@@ -506,8 +571,12 @@
                         type: 'derelict',
                         studied: false,
                         looted: false,
+                        fuelSiphoned: false,
                         lastInteraction: typeof currentGameDate !== 'undefined' ? currentGameDate : 0
                     });
+                }
+                if (typeof renderContextualActions === 'function' && typeof openDerelictView === 'function') {
+                    renderContextualActions([{ label: 'Board Derelict', key: 'e', onclick: openDerelictView }]);
                 }
                 if (typeof render === 'function') render();
                 if (typeof openDerelictView === 'function') openDerelictView();
@@ -516,7 +585,7 @@
         },
         {
             id: "SPATIAL_ANOMALY",
-            weight: 18,
+            weight: 16,
             run: () => {
                 if (typeof logMessage === 'function') {
                     logMessage("<span style='color:#9933FF; font-weight:bold;'>[ USS CLASSIFIED ] An uncharted stellar anomaly ripples across spacetime.</span>");
@@ -527,10 +596,16 @@
                         type: 'anomaly',
                         studied: false,
                         anomalyTargets: null,
+                        phenomenonId: null,
+                        savedVals: null,
+                        lastResonance: 0,
                         lastInteraction: typeof currentGameDate !== 'undefined' ? currentGameDate : 0
                     });
                 }
                 const anomalyTile = typeof chunkManager !== 'undefined' ? chunkManager.getTile(playerX, playerY) : null;
+                if (typeof renderContextualActions === 'function' && typeof handleAnomalyEncounter === 'function') {
+                    renderContextualActions([{ label: 'Investigate Anomaly', key: 'e', onclick: () => handleAnomalyEncounter(chunkManager.getTile(playerX, playerY)) }]);
+                }
                 if (typeof render === 'function') render();
                 if (typeof handleAnomalyEncounter === 'function') {
                     handleAnomalyEncounter(anomalyTile);
@@ -558,13 +633,53 @@
                     }
                 }
 
+                _advanceActiveSurveyMissionIfAny();
+
                 if (typeof logMessage === 'function') {
                     logMessage(`<span style='color:var(--accent-color); font-weight:bold;'>[ USS CLASSIFIED ]</span> Drifting telemetry buoy decoded! Awarded <b>+${_sigFormat(creds)}c</b> &amp; <b>+${xp} XP</b>.${lootMsg}`);
                 }
                 if (typeof showToast === 'function') showToast(`TELEMETRY BUOY (+${_sigFormat(creds)}c)`, "success");
                 if (typeof soundManager !== 'undefined') soundManager.playScan();
-                if (typeof checkLevelUp === 'function') checkLevelUp();
+                const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
                 if (typeof renderUIStats === 'function') renderUIStats();
+                if (!leveledUp && typeof render === 'function') render();
+                if (typeof autoSaveGame === 'function') autoSaveGame();
+            }
+        },
+        {
+            id: "STRANDED_COURIER",
+            weight: 8,
+            run: () => {
+                const mult = _sigHasScavenger() ? 2 : 1;
+                const hasFuelToSpare = typeof playerFuel !== 'undefined' && playerFuel >= 18;
+                const xp = 65;
+                if (typeof playerXP !== 'undefined') playerXP += xp;
+
+                if (hasFuelToSpare) {
+                    playerFuel = Math.max(0, Math.round((playerFuel - 10) * 10) / 10);
+                    const reward = 450 * mult;
+                    if (typeof playerCredits !== 'undefined') playerCredits += reward;
+                    if (typeof playerFactionStanding !== 'undefined') {
+                        playerFactionStanding['FUEL_RATS'] = (playerFactionStanding['FUEL_RATS'] || 0) + 2;
+                    }
+                    if (typeof logMessage === 'function') {
+                        logMessage(`<span style='color:var(--warning); font-weight:bold;'>[ USS CLASSIFIED ]</span> Assisted a stranded courier with 10 reserve Fuel! They wired <b>+${_sigFormat(reward)}c</b> (+${xp} XP, +2 Fuel Rats Rep).`);
+                    }
+                    if (typeof showToast === 'function') showToast(`COURIER AIDED (+${_sigFormat(reward)}c)`, "success");
+                    if (typeof soundManager !== 'undefined') soundManager.playBuy();
+                } else {
+                    const reward = 200 * mult;
+                    if (typeof playerCredits !== 'undefined') playerCredits += reward;
+                    if (typeof logMessage === 'function') {
+                        logMessage(`<span style='color:var(--accent-color); font-weight:bold;'>[ USS CLASSIFIED ]</span> Relayed a stranded courier's distress coordinates to Port Nomad! Wired <b>+${_sigFormat(reward)}c</b> (+${xp} XP).`);
+                    }
+                    if (typeof showToast === 'function') showToast(`BEACON RELAYED (+${_sigFormat(reward)}c)`, "success");
+                    if (typeof soundManager !== 'undefined') soundManager.playHail();
+                }
+
+                const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
+                if (typeof renderUIStats === 'function') renderUIStats();
+                if (!leveledUp && typeof render === 'function') render();
                 if (typeof autoSaveGame === 'function') autoSaveGame();
             }
         },
@@ -583,13 +698,15 @@
 
                 if (typeof unlockLoreEntry === 'function') unlockLoreEntry("XENO_PRECURSORS");
                 if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
+                _advanceActiveSurveyMissionIfAny();
 
                 if (typeof logMessage === 'function') {
                     logMessage(`<span style='color:#40E0D0; font-weight:bold;'>[ USS CLASSIFIED ]</span> Luminous Precursor harmonic pocket! Shields maxed, heat flushed (+${xp} XP)${added > 0 ? `, materialized <b>1x ${_sigEscapeHtml(dropName)}</b>` : ''}!`);
                 }
                 if (typeof showToast === 'function') showToast("PRECURSOR RESONANCE (+100 XP)", "success");
-                if (typeof checkLevelUp === 'function') checkLevelUp();
+                const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
                 if (typeof renderUIStats === 'function') renderUIStats();
+                if (!leveledUp && typeof render === 'function') render();
                 if (typeof autoSaveGame === 'function') autoSaveGame();
             }
         }
@@ -607,6 +724,8 @@
             }
             return;
         }
+
+        _recordSignalStat('USS');
 
         const totalWeight = USS_OUTCOMES.reduce((sum, o) => sum + (o.weight || 1), 0);
         let roll = Math.random() * totalWeight;
@@ -649,6 +768,7 @@
             else USS_OUTCOMES.push(normalized);
             return true;
         },
+        getCareerStats: () => ({ ..._getSignalsLedger() }),
         getCatalogStats: () => ({
             interceptCount: SIGNAL_INTERCEPTS.length,
             ussOutcomeCount: USS_OUTCOMES.length
