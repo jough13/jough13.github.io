@@ -105,14 +105,29 @@ function openStationView() {
         }
 
         let targetSrc = 'assets/outpost.png';
+        const staticDef = (typeof LocationUtils !== 'undefined' && typeof LocationUtils.getLocation === 'function')
+            ? LocationUtils.getLocation(location.name)
+            : null;
+        const customImg = location.image || (staticDef && staticDef.image) || null;
 
         img.style.maxWidth = '240px';
         img.style.borderColor = 'var(--border-color)';
         img.style.boxShadow = '0 0 20px rgba(0,224,224,0.2)';
 
-        if (location.name === 'The Rusty Anchor') {
+        if (customImg) {
+            targetSrc = customImg;
+            if (location.isBlackMarket || faction === 'ECLIPSE') {
+                img.style.borderColor = '#9C27B0';
+                img.style.boxShadow = '0 0 28px rgba(156, 39, 176, 0.4)';
+            } else if (faction === 'KTHARR') {
+                img.style.borderColor = '#4CAF50';
+                img.style.boxShadow = '0 0 28px rgba(76, 175, 80, 0.35)';
+            } else if (location.customColor) {
+                img.style.borderColor = location.customColor;
+                img.style.boxShadow = `0 0 24px ${location.customColor}55`;
+            }
+        } else if (location.name === 'The Rusty Anchor') {
             targetSrc = 'assets/rusty_anchor.png';
-            img.style.maxWidth = '240px';
             img.style.borderColor = '#9C27B0';
             img.style.boxShadow = '0 0 30px rgba(156, 39, 176, 0.4)';
         } else if (location.name === 'Aegis Dyson Sphere') {
