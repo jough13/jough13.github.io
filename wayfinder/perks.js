@@ -827,6 +827,9 @@ window.PerkUtils = PerkUtils;
                 const prevHull = typeof playerHull !== 'undefined' ? playerHull : 100;
                 const prevShields = typeof playerShields !== 'undefined' ? playerShields : 50;
                 const prevFuel = typeof playerFuel !== 'undefined' ? playerFuel : 220;
+                const prevMaxHull = typeof MAX_PLAYER_HULL !== 'undefined' ? MAX_PLAYER_HULL : 100;
+                const prevMaxShields = typeof MAX_SHIELDS !== 'undefined' ? MAX_SHIELDS : 50;
+                const prevMaxFuel = typeof MAX_FUEL !== 'undefined' ? MAX_FUEL : 220;
 
                 originalApplyStats.apply(this, arguments);
 
@@ -884,15 +887,15 @@ window.PerkUtils = PerkUtils;
                     if (typeof MAX_SHIELDS !== 'undefined') MAX_SHIELDS += 15;
                 }
 
-                // Restore vitals up to the newly boosted maximums
+                // Preserve overcharged vitals unless max capacity actually decreased
                 if (typeof playerHull !== 'undefined' && typeof MAX_PLAYER_HULL !== 'undefined') {
-                    playerHull = Math.min(prevHull, MAX_PLAYER_HULL);
+                    playerHull = MAX_PLAYER_HULL < prevMaxHull ? Math.min(prevHull, MAX_PLAYER_HULL) : prevHull;
                 }
                 if (typeof playerShields !== 'undefined' && typeof MAX_SHIELDS !== 'undefined') {
-                    playerShields = Math.min(prevShields, MAX_SHIELDS);
+                    playerShields = MAX_SHIELDS < prevMaxShields ? Math.min(prevShields, MAX_SHIELDS) : prevShields;
                 }
                 if (typeof playerFuel !== 'undefined' && typeof MAX_FUEL !== 'undefined') {
-                    playerFuel = Math.min(prevFuel, MAX_FUEL);
+                    playerFuel = MAX_FUEL < prevMaxFuel ? Math.min(prevFuel, MAX_FUEL) : prevFuel;
                 }
             };
             window._perksStatsHooked = true;
