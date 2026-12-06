@@ -5,12 +5,26 @@
 // ==========================================
 
 function _locEscapeHtml(value) {
+    if (typeof UI !== 'undefined' && typeof UI.escapeHtml === 'function') {
+        return UI.escapeHtml(value);
+    }
     return String(value === undefined || value === null ? "" : value)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+}
+
+function _locEscapeJsArg(value) {
+    return String(value === undefined || value === null ? "" : value)
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'");
+}
+
+function _locFormat(num) {
+    if (typeof formatNumber === 'function') return formatNumber(num);
+    return String(Math.trunc(Number(num) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
 function _locSafeAddCargo(itemId, qty) {
@@ -84,6 +98,7 @@ const LOCATIONS_DATA = {
         region: "Sol Core",
         securityLevel: "HIGH",
         portSpecialty: "Trade Exchange, Pioneer Charters & Fleet Logistics",
+        dockingTip: "Best starting port for Colony Charters, Station Cores, and steady Mineral/Alloy turn-ins.",
         welcomeHail: "Starbase Alpha Traffic Control: Docking clamps locked. Welcome back to Sol Sector, Commander.",
         coords: {
             y: MAP_HEIGHT - 5,
@@ -144,6 +159,7 @@ const LOCATIONS_DATA = {
         region: "Sol Fringe",
         securityLevel: "LAWLESS",
         portSpecialty: "Illicit Stims, Discount Cybernetics & Shadow Cantina",
+        dockingTip: "Closest Shadow Broker to Sol—pays double for Medical Supplies and fences foreign contraband.",
         welcomeHail: "Anchor Dock-Master: Cut your transponder and pay your bay fee in cash. No Concord badges past airlock three.",
         coords: {
             y: MAP_HEIGHT - 3,
@@ -184,6 +200,7 @@ const LOCATIONS_DATA = {
         region: "Sol Core",
         securityLevel: "MAXIMUM",
         portSpecialty: "Megastructure Industrial Bulk & Naval Logistics",
+        dockingTip: "Cheap bulk Food, Water, Minerals, and Combat Drones—prime exporter for colonial runs.",
         welcomeHail: "Aegis Orbital Control: Solar collector aperture cleared. Maintain strict approach corridor, Captain.",
         coords: { y: 7, x: 7 },
         type: PLANET_CHAR_VAL,
@@ -227,6 +244,7 @@ const LOCATIONS_DATA = {
         region: "Inner Rim (South-West)",
         securityLevel: "NONE",
         portSpecialty: "Precursor Harmonic Monolith",
+        dockingTip: "Harmonize once for +50 Hull & +100 XP. Only touch the singularity core with the Void Diver perk.",
         isLandmark: true,
         coords: { x: -20, y: 35 },
         type: 'location',
@@ -252,6 +270,7 @@ const LOCATIONS_DATA = {
         region: "Core Rim (North-East)",
         securityLevel: "NONE",
         portSpecialty: "Precursor Conduit & Nav-Core Cache",
+        dockingTip: "Synchronize for a Precursor Nav-Core & Star Map Fragment; return anytime to max shields for free.",
         isLandmark: true,
         coords: { x: 39, y: -17 }, // Matches Encrypted Engram hint: Sector [39, 17]
         type: 'location',
@@ -331,10 +350,11 @@ const LOCATIONS_DATA = {
         region: "Western Frontier",
         securityLevel: "NONE",
         portSpecialty: "Children of the Void Pilgrimage Reliquary",
+        dockingTip: "Offer 1x Void Crystal anytime for 100% Hull/Shields, +200 XP, and an Engram or Precursor Cipher.",
         isLandmark: true,
         coords: { x: -115, y: 145 },
         type: 'location',
-        char: 'A', // BUG FIX: Distinct unused char avoids colliding with CARGO_CACHE_CHAR_VAL ('C') in config.js
+        char: 'A',
         displayChar: 'Ψ',
         customColor: "#DDA0DD",
         scanFlavor: "Choir Spire Alpha: A silent, crystal-encrusted pilgrimage reliquary at [-115, -145] tended by the Children of the Void. Subspace hymns resonate across every open comms frequency.",
@@ -388,7 +408,7 @@ const LOCATIONS_DATA = {
                         ? ` and bestowed <b>1x ${giftName}</b>`
                         : ` <span style="color:var(--warning)">(cargo bay over capacity — return gift could not be stowed)</span>`;
 
-                    logMessage(`<span style='color:#DDA0DD; font-weight:bold;'>[ OFFERING ACCEPTED ]</span> The Spire flares violet! Hull & Shields fully restored (+200 XP)${giftNote}.`);
+                    logMessage(`<span style='color:#DDA0DD; font-weight:bold;'>[ OFFERING ACCEPTED ]</span> The Spire flares violet! Hull &amp; Shields fully restored (+200 XP)${giftNote}.`);
                     if (typeof soundManager !== 'undefined') soundManager.playGain();
                     if (typeof showToast === 'function') showToast("CHOIR BLESSING GRANTED", "success");
                     if (typeof renderUIStats === 'function') renderUIStats();
@@ -404,7 +424,8 @@ const LOCATIONS_DATA = {
                         "\"The Archivist watches from the hull graveyard at [-240, -260].\"",
                         "\"A crystalline Precursor conduit still sings at [39, 17].\"",
                         "\"At the edge of the Silentium Expanse [280, 240], Relay Zero remembers the First Chord.\"",
-                        "\"South of here at [-85, -220], the Whispering Prism bends starlight into harmonic glass.\""
+                        "\"South of here at [-85, -220], the Whispering Prism bends starlight into harmonic glass.\"",
+                        "\"Far to the north at [145, 290], the Frozen Choir sleeps in frosted stasis rings.\""
                     ];
                     const msg = clues[Math.floor(Math.random() * clues.length)];
                     logMessage(`<span style='color:#DDA0DD'>[ CHOIR WHISPER ]</span> <i>${msg}</i>`);
@@ -427,6 +448,7 @@ const LOCATIONS_DATA = {
         region: "Silentium Approach (North-East)",
         securityLevel: "NONE",
         portSpecialty: "Precursor Deep-Rim Warning Buoy",
+        dockingTip: "Holds an Ancient Archive & Star Map Fragment; triangulates The First Nexus with a Wayfinder Core.",
         isLandmark: true,
         coords: { x: 280, y: -240 },
         type: 'location',
@@ -507,6 +529,7 @@ const LOCATIONS_DATA = {
         region: "North-West Outer Rim",
         securityLevel: "NONE",
         portSpecialty: "2144 CE Terran Diaspora Generation Ark",
+        dockingTip: "Bring 2x Tech Parts to repair its 2144 CE relay for 1,200c and +10 Concord Standing.",
         isLandmark: true,
         coords: { x: -145, y: -185 }, // HUD [-145, 185]
         type: 'location',
@@ -591,7 +614,7 @@ const LOCATIONS_DATA = {
             return acts;
         },
         onInteract: function(tileObj) {
-            _locRecordDiscovery("The Sleeping Ark (CSS Hesperia)", ["TECH_FTL_DRIVES", "XENO_DERELICTS"]);
+            _locRecordDiscovery("The Sleeping Ark (CSS Hesperia)", ["TECH_FTL_DRIVES", "XENO_DERELICTS", "LEGEND_DIASPORA_ARKS"]);
             logMessage("<span style='color:#AADDFF; font-weight:bold;'>[ THE SLEEPING ARK ]</span> The weathered kilometer-long hull of the 2144 CE colony ark 'CSS Hesperia' drifts silently in the dark.");
             if (typeof renderContextualActions === 'function') {
                 renderContextualActions(this.getLandmarkActions(tileObj));
@@ -604,6 +627,7 @@ const LOCATIONS_DATA = {
         region: "Eastern Frontier",
         securityLevel: "LOW",
         portSpecialty: "K'tharr Warrior Memorial Shrine",
+        dockingTip: "Return a K'tharr Ancestral Blade here for +25 K'tharr Standing, 1,500c, and a full ship restore.",
         isLandmark: true,
         coords: { x: 310, y: 210 }, // HUD [310, -210]
         type: 'location',
@@ -615,7 +639,7 @@ const LOCATIONS_DATA = {
             const acts = [];
             if (!tileObj || !tileObj.studied) {
                 acts.push({
-                    label: 'Transmit Honor Salute (+K\'tharr Rep)',
+                    label: "Transmit Honor Salute (+K'tharr Rep)",
                     key: 'e',
                     onclick: () => {
                         if (tileObj && tileObj.studied) return;
@@ -662,7 +686,7 @@ const LOCATIONS_DATA = {
                     if (typeof MAX_PLAYER_HULL !== 'undefined') playerHull = MAX_PLAYER_HULL;
                     if (typeof MAX_SHIELDS !== 'undefined') playerShields = MAX_SHIELDS;
 
-                    logMessage("<span style='color:#4CAF50; font-weight:bold;'>[ SACRED RELIC RESTORED ]</span> You anchor the Ancestral Blade into the cairn! K'tharr Void-Priests transmit a blood-tithe of <b>1,500c</b>, <b>+25 K'tharr Standing</b>, and +300 XP (Hull & Shields restored)!");
+                    logMessage("<span style='color:#4CAF50; font-weight:bold;'>[ SACRED RELIC RESTORED ]</span> You anchor the Ancestral Blade into the cairn! K'tharr Void-Priests transmit a blood-tithe of <b>1,500c</b>, <b>+25 K'tharr Standing</b>, and +300 XP (Hull &amp; Shields restored)!");
                     if (typeof soundManager !== 'undefined') soundManager.playGain();
                     if (typeof showToast === 'function') showToast("+25 K'THARR REP & +1,500c", "success");
                     if (typeof renderUIStats === 'function') renderUIStats();
@@ -686,6 +710,7 @@ const LOCATIONS_DATA = {
         region: "Southern Rim",
         securityLevel: "NONE",
         portSpecialty: "Precursor Optical Lattice",
+        dockingTip: "Yields Quantum Lens & Pulsar Data; revisit anytime to overcharge shields to 125% and flush heat.",
         isLandmark: true,
         coords: { x: -85, y: 220 }, // HUD [-85, -220]
         type: 'location',
@@ -754,11 +779,207 @@ const LOCATIONS_DATA = {
         }
     },
 
+    "The Frozen Choir": {
+        name: "The Frozen Choir (Cryo-Reliquary)",
+        region: "Deep Northern Rim",
+        securityLevel: "NONE",
+        portSpecialty: "Precursor Cryo-Stasis Ring & Deuterium Vent",
+        dockingTip: "Download Cryo-Harmonics for an Engram & Quantum Fluid; tap deuterium vents once per Stardate (+45 Fuel).",
+        isLandmark: true,
+        coords: { x: 145, y: -290 }, // HUD [145, 290]
+        type: 'location',
+        char: 'L',
+        displayChar: '❖',
+        customColor: "#66DDFF",
+        scanFlavor: "The Frozen Choir: A silent halo of frosted Precursor stasis pods drifting at [145, 290]. Pressurized cryogenic radiator fins bleed ultra-pure deuterium frost into the vacuum.",
+        getLandmarkActions: function(tileObj) {
+            const acts = [];
+            const nowDate = typeof currentGameDate !== 'undefined' ? currentGameDate : 0;
+            const lastVent = (tileObj && typeof tileObj.lastVentDate === 'number') ? tileObj.lastVentDate : -999;
+            const ventReady = (nowDate < lastVent) || ((nowDate - lastVent) >= 1.0);
+
+            if (!tileObj || !tileObj.studied) {
+                acts.push({
+                    label: 'Scan Cryo-Harmonics',
+                    key: 'e',
+                    onclick: () => {
+                        if (tileObj && tileObj.studied) return;
+                        const xp = 220;
+                        playerXP += xp;
+                        if (typeof MAX_SHIELDS !== 'undefined') playerShields = MAX_SHIELDS;
+
+                        const gotEngram = _locSafeAddCargo('ENCRYPTED_ENGRAM', 1);
+                        const gotFluid = _locSafeAddCargo('QUANTUM_FLUID', 1);
+                        const finds = [];
+                        if (gotEngram > 0) finds.push("<b>1x Encrypted Engram</b>");
+                        if (gotFluid > 0) finds.push("<b>1x Quantum Fluid</b>");
+
+                        if (typeof updateWorldState === 'function') {
+                            updateWorldState(playerX, playerY, { studied: true, isUnique: true, lastInteraction: nowDate });
+                        }
+                        if (tileObj) tileObj.studied = true;
+
+                        logMessage(`<span style='color:#66DDFF; font-weight:bold;'>[ FROZEN CHOIR SCANNED ]</span> Decoded Precursor stasis harmonics (+${xp} XP, Shields 100%)${finds.length > 0 ? ` and recovered ${finds.join(' & ')}` : ''}!`);
+                        if (typeof soundManager !== 'undefined') soundManager.playGain();
+                        if (typeof showToast === 'function') showToast("CRYO-RELIQUARY SCANNED", "success");
+                        if (typeof renderUIStats === 'function') renderUIStats();
+
+                        const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
+                        if (!leveledUp && typeof renderContextualActions === 'function') {
+                            renderContextualActions(LOCATIONS_DATA["The Frozen Choir"].getLandmarkActions(tileObj));
+                        }
+                        if (typeof autoSaveGame === 'function') autoSaveGame();
+                    }
+                });
+            }
+
+            acts.push({
+                label: ventReady ? 'Siphon Cryo-Vanes (+45 Fuel)' : 'Cryo-Vanes Recharging (1 SD)',
+                key: 'x',
+                onclick: () => {
+                    const liveNow = typeof currentGameDate !== 'undefined' ? currentGameDate : 0;
+                    const liveLast = (tileObj && typeof tileObj.lastVentDate === 'number') ? tileObj.lastVentDate : -999;
+                    if (liveNow >= liveLast && (liveNow - liveLast) < 1.0) {
+                        if (typeof showToast === 'function') showToast("CRYO-VANES RECHARGING (1 SD)", "info");
+                        return;
+                    }
+                    const maxF = typeof MAX_FUEL !== 'undefined' ? MAX_FUEL : 220;
+                    if (typeof playerFuel !== 'undefined') {
+                        playerFuel = Math.min(maxF, Math.round((playerFuel + 45) * 10) / 10);
+                    }
+                    if (typeof stealthHeat !== 'undefined') stealthHeat = 0;
+
+                    if (typeof updateWorldState === 'function') {
+                        updateWorldState(playerX, playerY, { lastVentDate: liveNow, isUnique: true, lastInteraction: liveNow });
+                    }
+                    if (tileObj) tileObj.lastVentDate = liveNow;
+
+                    logMessage("<span style='color:#66DDFF'>[ CRYO-RELIQUARY ]</span> Condensed +45 Deuterium Fuel from the frosted stasis fins and flushed Stealth Heat to 0.");
+                    if (typeof soundManager !== 'undefined') soundManager.playBuy();
+                    if (typeof showToast === 'function') showToast("+45 FUEL & HEAT FLUSHED", "success");
+                    if (typeof renderUIStats === 'function') renderUIStats();
+                    if (typeof renderContextualActions === 'function') {
+                        renderContextualActions(LOCATIONS_DATA["The Frozen Choir"].getLandmarkActions(tileObj));
+                    }
+                    if (typeof autoSaveGame === 'function') autoSaveGame();
+                }
+            });
+
+            return acts;
+        },
+        onInteract: function(tileObj) {
+            _locRecordDiscovery("The Frozen Choir (Cryo-Reliquary)", ["XENO_PRECURSORS", "PRECURSOR_ORIGINS"]);
+            logMessage("<span style='color:#66DDFF; font-weight:bold;'>[ THE FROZEN CHOIR ]</span> A crystalline halo of ancient stasis pods orbits silently in deep northern space.");
+            if (typeof renderContextualActions === 'function') {
+                renderContextualActions(this.getLandmarkActions(tileObj));
+            }
+        }
+    },
+
+    "The Shattered Dreadnought": {
+        name: "The Shattered Dreadnought (CSV Valiant)",
+        region: "Far South-West Wreckage Field",
+        securityLevel: "NONE",
+        portSpecialty: "Terran Resource Wars Flagship Wreck",
+        dockingTip: "Recover its War-Room Black Box & Concord Ribbon, or cut reactive armor plating from the broken spine.",
+        isLandmark: true,
+        coords: { x: -335, y: 195 }, // HUD [-335, -195]
+        type: 'location',
+        char: 'Y',
+        displayChar: '◈',
+        customColor: "#FF7755",
+        scanFlavor: "The Shattered Dreadnought (CSV Valiant): The broken, kilometer-long spine of an old Terran Resource Wars battleship drifting at [-335, -195]. Scorched reactive armor bulkheads still gleam against the black.",
+        getLandmarkActions: function(tileObj) {
+            const acts = [];
+            if (!tileObj || !tileObj.studied) {
+                acts.push({
+                    label: 'Recover War-Room Black Box',
+                    key: 'e',
+                    onclick: () => {
+                        if (tileObj && tileObj.studied) return;
+                        const xp = 260;
+                        playerXP += xp;
+                        const gotBox = _locSafeAddCargo('DERELICT_BLACK_BOX', 1);
+                        const gotRibbon = _locSafeAddCargo('CONCORD_COMMENDATION', 1);
+                        const finds = [];
+                        if (gotBox > 0) finds.push("<b>1x Salvaged Flight Recorder</b>");
+                        if (gotRibbon > 0) finds.push("<b>1x Concord Service Ribbon</b>");
+
+                        if (typeof updateWorldState === 'function') {
+                            updateWorldState(playerX, playerY, { studied: true, isUnique: true, lastInteraction: typeof currentGameDate !== 'undefined' ? currentGameDate : 0 });
+                        }
+                        if (tileObj) tileObj.studied = true;
+
+                        logMessage(`<span style='color:#FF7755; font-weight:bold;'>[ CSV VALIANT BRIDGE ]</span> Extracted final battle telemetry from the split command deck (+${xp} XP)${finds.length > 0 ? `. Recovered ${finds.join(' & ')}` : ''}!`);
+                        if (typeof soundManager !== 'undefined') soundManager.playGain();
+                        if (typeof showToast === 'function') showToast("WAR-ROOM ARCHIVES RECOVERED", "success");
+                        if (typeof renderUIStats === 'function') renderUIStats();
+
+                        const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
+                        if (!leveledUp && typeof renderContextualActions === 'function') {
+                            renderContextualActions(LOCATIONS_DATA["The Shattered Dreadnought"].getLandmarkActions(tileObj));
+                        }
+                        if (typeof autoSaveGame === 'function') autoSaveGame();
+                    }
+                });
+            }
+            if (!tileObj || !tileObj.armorCut) {
+                const safeCut = _locHasPerk('DEEP_CORE_MINING') || _locHasPerk('SCAVENGER_PROTOCOL');
+                acts.push({
+                    label: safeCut ? 'Cut Reactive Armor (Safe — Perk)' : 'Cut Reactive Armor (Risk -10 Hull)',
+                    key: 'x',
+                    onclick: () => {
+                        if (tileObj && tileObj.armorCut) return;
+                        let hazardNote = "";
+                        if (!safeCut && Math.random() < 0.45) {
+                            if (typeof GameBus !== 'undefined') {
+                                GameBus.emit('HULL_DAMAGED', { amount: 10, reason: "CSV Valiant Unexploded Ordinance" });
+                            } else if (typeof playerHull !== 'undefined') {
+                                playerHull -= 10;
+                            }
+                            if (typeof playerHull !== 'undefined' && playerHull <= 0) return;
+                            hazardNote = " <span style='color:var(--danger)'>(Residual reactive charge scorched hull -10!)</span>";
+                        }
+
+                        const gotAlloy = _locSafeAddCargo('REFINED_ALLOY', 2);
+                        const gotObs = _locSafeAddCargo('OBSIDIAN_TEAR_PLATING', 1);
+                        const parts = [];
+                        if (gotAlloy > 0) parts.push(`<b>${gotAlloy}x Refined Alloy</b>`);
+                        if (gotObs > 0) parts.push(`<b>${gotObs}x Obsidian Tear Plating</b>`);
+
+                        if (typeof updateWorldState === 'function') {
+                            updateWorldState(playerX, playerY, { armorCut: true, isUnique: true, lastInteraction: typeof currentGameDate !== 'undefined' ? currentGameDate : 0 });
+                        }
+                        if (tileObj) tileObj.armorCut = true;
+
+                        logMessage(`<span style='color:var(--warning); font-weight:bold;'>[ HEAVY SALVAGE ]</span> Sheared intact dreadnought plating${parts.length > 0 ? `: ${parts.join(' & ')}` : ' (hold full)'}.${hazardNote}`);
+                        if (typeof soundManager !== 'undefined') soundManager.playMining();
+                        if (typeof showToast === 'function') showToast("DREADNOUGHT ARMOR SALVAGED", "success");
+                        if (typeof renderUIStats === 'function') renderUIStats();
+                        if (typeof renderContextualActions === 'function') {
+                            renderContextualActions(LOCATIONS_DATA["The Shattered Dreadnought"].getLandmarkActions(tileObj));
+                        }
+                        if (typeof autoSaveGame === 'function') autoSaveGame();
+                    }
+                });
+            }
+            return acts;
+        },
+        onInteract: function(tileObj) {
+            _locRecordDiscovery("The Shattered Dreadnought (CSV Valiant)", ["XENO_DERELICTS", "LORE_SHIP_DREADNOUGHT", "FACTION_CONCORD"]);
+            logMessage("<span style='color:#FF7755; font-weight:bold;'>[ CSV VALIANT ]</span> The sundered hull of a Terran Resource Wars dreadnought drifts slowly across your bow.");
+            if (typeof renderContextualActions === 'function') {
+                renderContextualActions(this.getLandmarkActions(tileObj));
+            }
+        }
+    },
+
     "Planet Xerxes": {
         name: "Planet Xerxes",
         region: "Sol Fringe",
         securityLevel: "LAWLESS",
         portSpecialty: "The Precursor Spire & Shadow Network Vault",
+        dockingTip: "Decrypt Layer 1 to open Shadow Markets; Cryptarch decryption yields 2x XP here.",
         welcomeHail: "Xerxes Spire Automated Relay: Toxic atmosphere confirmed. Decrypt Layer 1 to access inner market vaults.",
         coords: {
             y: 3,
@@ -793,9 +1014,11 @@ const LOCATIONS_DATA = {
 
     "Karak-Tor": {
         name: "Karak-Tor",
+        image: "assets/karak_tor.png",
         region: "K'tharr Heartworld (South-East)",
         securityLevel: "HIGH (K'THARR)",
         portSpecialty: "Magma Forges, Blood-Barges & Proving Grounds",
+        dockingTip: "Pays 180% for Food Supplies & 160% for Genetic Samples; commission Blood-Barges at 30+ Rep.",
         welcomeHail: "Karak-Tor Forge Control: Outlander hull recognized. Keep weapons cold in the docking pit—save blood for the arena.",
         coords: {
             y: 485,
@@ -832,9 +1055,11 @@ const LOCATIONS_DATA = {
 
     "Fortress Drakon": {
         name: "Fortress Drakon",
+        image: "assets/fortress_drakon.png",
         region: "K'tharr Border (East)",
         securityLevel: "HIGH (K'THARR)",
         portSpecialty: "Eastern War-Bastion & Relic Redemption",
+        dockingTip: "Pays 220% for K'tharr Ancestral Blades and 150% for Refined Alloy & Medical Supplies.",
         welcomeHail: "Fortress Drakon Garrison: State your clan or your cargo, outlander. Alloys and lost Ancestral Blades earn respect here.",
         coords: {
             y: -75,
@@ -870,11 +1095,56 @@ const LOCATIONS_DATA = {
         scanFlavor: "Fortress Drakon: The primary K'tharr Ascendancy border bastion guarding the eastern approaches. Warlords gather here to outfit assault fleets and reward outlanders bold enough to return lost Ancestral Blades."
     },
 
+    "Ironclad Anchorage": {
+        name: "Ironclad Anchorage",
+        image: "assets/fortress_drakon.png",
+        region: "South-East K'tharr Frontier",
+        securityLevel: "MODERATE (K'THARR)",
+        portSpecialty: "Orbital Slag-Foundry & Border Salvage Dock",
+        dockingTip: "Strategic refuel & alloy depot halfway to Karak-Tor; pays 150% for raw Platinum & Rare Metals.",
+        welcomeHail: "Ironclad Foundry Control: Anchor to gantry 3. Bring raw platinum or flight logs—slag speaks louder than treaties.",
+        coords: {
+            y: 315,
+            x: 285
+        },
+        type: OUTPOST_CHAR_VAL,
+        char: OUTPOST_CHAR_VAL,
+        displayChar: "H",
+        customColor: "#4CAF50",
+        faction: "KTHARR",
+        isMajorHub: false,
+        sells: [
+            { id: "REFINED_ALLOY", priceMod: 0.85, stock: 90 },
+            { id: "WEAPONS", priceMod: 0.9, stock: 50 },
+            { id: "KTHARR_WAR_TROPHY", priceMod: 0.9, stock: 6 },
+            { id: "LIVING_HULL_TISSUE", priceMod: 1.05, stock: 5 },
+            { id: "DROID_SERVOS", priceMod: 0.9, stock: 45 },
+            { id: "FUEL_CELLS", priceMod: 0.95, stock: 140 }
+        ],
+        buys: [
+            { id: "PLATINUM_ORE", priceMod: 1.5, stock: 70 },
+            { id: "RARE_METALS", priceMod: 1.5, stock: 70 },
+            { id: "MINERALS", priceMod: 1.35, stock: 160 },
+            { id: "MEDICAL_SUPPLIES", priceMod: 1.5, stock: 45 },
+            { id: "DERELICT_BLACK_BOX", priceMod: 1.6, stock: 10 },
+            { id: "KTHARR_ANCESTRAL_BLADE", priceMod: 2.0, stock: 5 }
+        ],
+        factory: {
+            consumes: "MINERALS",
+            produces: "REFINED_ALLOY",
+            consumeQty: 6,
+            produceQty: 2
+        },
+        scanFlavor: "Ironclad Anchorage: A scorched K'tharr orbital foundry anchored along the deep southeastern border lanes. Smelts raw belt ore into heavy warship alloy and serves as the final staging stop before Karak-Tor."
+    },
+
     "Station Umbra": {
         name: "Station Umbra",
+        image: "assets/station_umbra.png",
         region: "Eclipse Deep Rim (West)",
         securityLevel: "LAWLESS",
         portSpecialty: "Cartel Flagship Hub, Shadow Brokers & Night-Runners",
+        dockingTip: "Commission Night-Runners at 30+ Eclipse Rep; buys Fuel Cells & AI Cores at steep rim markups.",
         welcomeHail: "Station Umbra Encrypted Relay: Cloaking veil parted for docking bay 9. Welcome to the Shadow Network.",
         coords: {
             y: -150,
@@ -917,6 +1187,7 @@ const LOCATIONS_DATA = {
         region: "Eclipse Border (South-West)",
         securityLevel: "LAWLESS",
         portSpecialty: "Smuggler Staging Port, Identity Forger & Contraband Fence",
+        dockingTip: "Closest Identity Forger to Concord Core; pays 250% for Stolen Concord Medals & 200% for Illegal Organs.",
         welcomeHail: "Port Erebus Shadow-Tower: Dust cloud masks our approach. Watch your credits in the lower alleys.",
         coords: {
             y: 80,
@@ -955,9 +1226,11 @@ const LOCATIONS_DATA = {
 
     "Cygnus Prime": {
         name: "Cygnus Prime",
+        image: "assets/cygnus_prime.png",
         region: "Core Academic Belt (North-East)",
         securityLevel: "HIGH",
         portSpecialty: "Astrophysics Grants, Spectroscopy & Xeno-Archaeology",
+        dockingTip: "Pays 160%–200% for Pulsar/Magnetar/Singularity/Quasar telemetry and 300% for Precursor Datacubes.",
         welcomeHail: "University of Cygnus Prime: Welcome, scholar. Submit fresh pulsar, quasar, or Precursor telemetry at the science desk.",
         coords: {
             y: -65,
@@ -996,11 +1269,54 @@ const LOCATIONS_DATA = {
         scanFlavor: "University of Cygnus Prime: The premier astrophysical and xeno-archaeological research complex in Concord space. Academic grants fund top-credit bounties for planetary telemetry, pulsar/quasar spectroscopy, and intact Precursor Datacubes."
     },
 
+    "Vespera Bio-Dome": {
+        name: "Vespera Bio-Dome",
+        image: "assets/vespera_biodome.png",
+        region: "North-East Frontier Belt",
+        securityLevel: "LOW",
+        portSpecialty: "Orbital Hydroponics, Pioneer Pods & Bio-Sanctuary",
+        dockingTip: "Cheapest Food, Water, and Cryo-Settler Pods in the NE Rim; buys Xeno-Spore Vials & Atmo-Processors.",
+        welcomeHail: "Vespera Agricultural Dome: Greenhouse seals nominal. Stock up on fresh rations or settlers before pushing toward the Silentium.",
+        coords: {
+            y: -155,
+            x: 235
+        },
+        type: OUTPOST_CHAR_VAL,
+        char: OUTPOST_CHAR_VAL,
+        displayChar: "H",
+        customColor: "#00FFAA",
+        faction: "INDEPENDENT",
+        isMajorHub: false,
+        sells: [
+            { id: "FOOD_SUPPLIES", priceMod: 0.65, stock: 220 },
+            { id: "WATER", priceMod: 0.65, stock: 220 },
+            { id: "GENETIC_SAMPLES", priceMod: 0.8, stock: 35 },
+            { id: "SETTLER_MANIFEST", priceMod: 0.85, stock: 12 },
+            { id: "HAB_MODULE", priceMod: 0.9, stock: 15 },
+            { id: "MEDICAL_SUPPLIES", priceMod: 0.9, stock: 35 }
+        ],
+        buys: [
+            { id: "ATMOSPHERIC_PROCESSORS", priceMod: 1.55, stock: 35 },
+            { id: "QUANTUM_FLUID", priceMod: 1.5, stock: 25 },
+            { id: "XENO_SPORE_VIAL", priceMod: 1.75, stock: 15 },
+            { id: "HYDROGEN_3", priceMod: 1.5, stock: 30 },
+            { id: "PLANETARY_DATA", priceMod: 1.45, stock: 20 }
+        ],
+        factory: {
+            consumes: "WATER",
+            produces: "FOOD_SUPPLIES",
+            consumeQty: 4,
+            produceQty: 5
+        },
+        scanFlavor: "Vespera Bio-Dome: A luminous chain of independent hydroponic glass spheres anchored around a drifting ice comet at [235, 155]. Supplies outer-rim colonists with fresh provisions and cryo-settlers."
+    },
+
     "Kepler Listening Post": {
         name: "Kepler Listening Post",
         region: "Kepler Approaches (North-West)",
         securityLevel: "MODERATE",
         portSpecialty: "SEC-COM Recon Gear & Intelligence Bounties",
+        dockingTip: "Discount Subspace Beacons & Overcharge Cells; pays 200% for Syndicate Ledgers & 160% for Encrypted Data.",
         welcomeHail: "Kepler Signal Relay: Transponder verified. Report any Eclipse Cartel movements along the nebula fringe.",
         coords: {
             y: -42,
@@ -1040,6 +1356,7 @@ const LOCATIONS_DATA = {
         region: "Northern Concord Rim",
         securityLevel: "HIGH",
         portSpecialty: "Heavy Drydocks, Drones & Alloy Fabrication",
+        dockingTip: "Discount Tech Parts, Drones, and Station Cores; buys raw Platinum & Rare Metals at 150%.",
         welcomeHail: "Ceti Alpha Yardmaster: Slipway 4 open. Watch the welding arcs—our cranes run round the clock.",
         coords: {
             y: -130,
@@ -1079,6 +1396,7 @@ const LOCATIONS_DATA = {
         region: "Southern Concord Rim",
         securityLevel: "MODERATE",
         portSpecialty: "Xy-Corp Smelting, Refined Alloy & Colony Prefabs",
+        dockingTip: "Cheapest Refined Alloy & Prefab Colony Cores in Concord space; pays 150% for Water & Hydrogen-3.",
         welcomeHail: "Helios Corporate Automated Greeting: Xy-Corp welcomes you—Progress Through Profit. Please clear ore bays promptly.",
         coords: {
             y: 110,
@@ -1116,6 +1434,7 @@ const LOCATIONS_DATA = {
         region: "South-East Frontier",
         securityLevel: "MODERATE",
         portSpecialty: "Outer-Rim Xeno-Biology & Cryo-Medicine",
+        dockingTip: "Cheap Medical Supplies (75% base)—haul them to The Rusty Anchor or K'tharr ports for easy margin.",
         welcomeHail: "Solitude Bio-Dome Control: Decontamination mist active in bay 2. Welcome to the outer-rim frontier, Commander.",
         coords: {
             y: 175,
@@ -1156,6 +1475,7 @@ const LOCATIONS_DATA = {
         region: "Eastern Asteroid Belt",
         securityLevel: "LOW",
         portSpecialty: "Raw Ores, Crystalline Geodes & Prospector Trade",
+        dockingTip: "Cheap Minerals (65%) & Geodes (80%); pays 180% for Frothy Moon Ale and 160% for Food/Water.",
         welcomeHail: "Valkyrie Drift Ore-Boss: Clamp onto pylon 6 and watch the conveyor belts. Got fresh ale or droid servos aboard?",
         coords: {
             y: 120,
@@ -1196,6 +1516,7 @@ const LOCATIONS_DATA = {
         region: "Western Rim Corridor",
         securityLevel: "LAWLESS",
         portSpecialty: "Scrap Bazaar, Repair Kits & Deep-Rim Salvage",
+        dockingTip: "Last shadow stop before Station Umbra; discount Nano-Repair Kits and 190% payout for Precursor Artifacts.",
         welcomeHail: "Sunken Compass Salvage-Chief: Tie down to the stern ribs, spacer. We trade parts, geodes, and quiet favors—no questions asked.",
         coords: {
             y: -95,
@@ -1235,9 +1556,11 @@ const LOCATIONS_DATA = {
 
     "Frothy Moon Outpost": {
         name: "Frothy Moon Outpost",
+        image: "assets/frothy_moon.png",
         region: "Sol Outer Ridge (East)",
         securityLevel: "LOW",
         portSpecialty: "Lunar Observatory, Craft Synth-Ale & Star Charts",
+        dockingTip: "Buy Frothy Moon Ale here at 60% base and haul it to Valkyrie Drift [135, -120] for triple margins.",
         welcomeHail: "Frothy Moon Taproom & Observatory: Clear skies tonight, Commander! Fresh dark synth-ale is on tap up on the dome deck.",
         coords: {
             y: MAP_HEIGHT - 14,
@@ -1273,9 +1596,11 @@ const LOCATIONS_DATA = {
 
     "Port Nomad": {
         name: "Port Nomad",
+        image: "assets/port_nomad.png",
         region: "Northern Frontier",
         securityLevel: "NEUTRAL SANCTUARY",
         portSpecialty: "Fuel Rats Collective HQ, Discount Fuel & Stargates",
+        dockingTip: "50% off Fuel Cells, rare Wormhole Stabilizers, and free VIP refuel/repairs at 5+ Fuel Rats Rep.",
         welcomeHail: "Port Nomad Dispatch: Fuel Rats Sanctuary welcomes all hulls. Top off your tanks, grab a hot coffee, and fly safe.",
         coords: {
             y: -210,
@@ -1311,9 +1636,11 @@ const LOCATIONS_DATA = {
 
     "The Archivist's Vault": {
         name: "The Archivist's Vault",
+        image: "assets/archivists_vault.png",
         region: "South-West Hull Graveyard",
         securityLevel: "LAWLESS",
         portSpecialty: "Forbidden Histories, Engrams & Precursor Relics",
+        dockingTip: "Stocks Encrypted Engrams, Ancient Archives & Wayfinder Cores; pays 220% for Quasar/Artifact finds.",
         welcomeHail: "The Archivist: Ah, a curious mind enters the graveyard of iron. What forgotten light have you brought to trade?",
         coords: {
             y: 260,
@@ -1353,18 +1680,31 @@ if (typeof GameRegistry !== 'undefined') {
 }
 
 // ==========================================
-// --- PUBLIC LOCATION UTILITY & REGISTRY API ---
+// --- O(1) LOCATION INDEXES & UTILITY API ---
 // ==========================================
 
 const _staticChunkIndex = new Map();
+const _locationByName = new Map();
+let _cachedStaticEntries = null;
 
-function _rebuildStaticChunkIndex() {
+function _rebuildLocationIndexes() {
     _staticChunkIndex.clear();
+    _locationByName.clear();
+    _cachedStaticEntries = [];
+
     const chunkSize = (typeof chunkManager !== 'undefined' && chunkManager.CHUNK_SIZE) ? chunkManager.CHUNK_SIZE : 16;
 
     for (const key in LOCATIONS_DATA) {
         const loc = LOCATIONS_DATA[key];
-        if (!loc || !loc.coords || loc.isProcedural) continue;
+        if (!loc || !loc.coords) continue;
+
+        _locationByName.set(key, loc);
+        if (loc.name) _locationByName.set(loc.name, loc);
+
+        if (loc.isProcedural) continue;
+
+        _cachedStaticEntries.push({ key, loc });
+
         const wx = loc.coords.x;
         const wy = loc.coords.y;
         const cx = Math.floor(wx / chunkSize);
@@ -1378,27 +1718,64 @@ function _rebuildStaticChunkIndex() {
     }
 }
 
+function _getStaticEntries() {
+    if (!_cachedStaticEntries) _rebuildLocationIndexes();
+    return _cachedStaticEntries;
+}
+
 function _isXerxesLocked() {
     return typeof xerxesPuzzleLevel === 'undefined' || xerxesPuzzleLevel < 1;
+}
+
+function _isStaticEntryKnown(entry) {
+    if (!entry) return false;
+    if (entry.key === "Starbase Alpha") return true;
+    if (typeof discoveredLocations === 'undefined' || !discoveredLocations.has) return false;
+    return discoveredLocations.has(entry.loc.name) || discoveredLocations.has(entry.key);
 }
 
 const LocationUtils = {
     getLocation(nameOrKey) {
         if (!nameOrKey) return null;
-        if (LOCATIONS_DATA[nameOrKey]) return LOCATIONS_DATA[nameOrKey];
-        for (const k in LOCATIONS_DATA) {
-            if (LOCATIONS_DATA[k] && LOCATIONS_DATA[k].name === nameOrKey) return LOCATIONS_DATA[k];
-        }
-        return null;
+        if (_locationByName.size === 0) _rebuildLocationIndexes();
+        return _locationByName.get(nameOrKey) || LOCATIONS_DATA[nameOrKey] || null;
     },
     getByFaction(faction) {
-        return Object.values(LOCATIONS_DATA).filter(loc => loc && !loc.isProcedural && loc.faction === faction);
+        return _getStaticEntries().filter(e => e.loc.faction === faction).map(e => e.loc);
     },
     getLandmarks() {
-        return Object.values(LOCATIONS_DATA).filter(loc => loc && !loc.isProcedural && loc.isLandmark);
+        return _getStaticEntries().filter(e => e.loc.isLandmark).map(e => e.loc);
     },
     getTradePorts() {
-        return Object.values(LOCATIONS_DATA).filter(loc => loc && !loc.isProcedural && !loc.isLandmark && (Array.isArray(loc.sells) || Array.isArray(loc.buys)));
+        return _getStaticEntries()
+            .filter(e => !e.loc.isLandmark && (Array.isArray(e.loc.sells) || Array.isArray(e.loc.buys)))
+            .map(e => e.loc);
+    },
+    getDiscoveryStats() {
+        const entries = _getStaticEntries();
+        let totalPorts = 0, portsDiscovered = 0, totalLandmarks = 0, landmarksDiscovered = 0;
+        for (let i = 0; i < entries.length; i++) {
+            const e = entries[i];
+            const known = _isStaticEntryKnown(e);
+            if (e.loc.isLandmark) {
+                totalLandmarks++;
+                if (known) landmarksDiscovered++;
+            } else {
+                totalPorts++;
+                if (known) portsDiscovered++;
+            }
+        }
+        const total = totalPorts + totalLandmarks;
+        const discovered = portsDiscovered + landmarksDiscovered;
+        return {
+            portsDiscovered,
+            totalPorts,
+            landmarksDiscovered,
+            totalLandmarks,
+            discovered,
+            total,
+            percent: total > 0 ? Math.round((discovered / total) * 100) : 0
+        };
     },
     getDistanceAndBearing(fromX, fromY, toX, toY) {
         const dx = toX - fromX;
@@ -1407,6 +1784,39 @@ const LocationUtils = {
             distance: Math.floor(Math.sqrt(dx * dx + dy * dy)),
             bearing: _locBearing(dx, dy)
         };
+    },
+    getEstimatedFuelCost(fromX, fromY, toX, toY) {
+        const steps = Math.max(Math.abs(toX - fromX), Math.abs(toY - fromY));
+        const baseBurn = typeof BASE_FUEL_PER_MOVE !== 'undefined' ? BASE_FUEL_PER_MOVE : 0.8;
+        let burnPerMove = baseBurn * (window.PLAYER_FUEL_EFFICIENCY || 1.0);
+        if (_locHasPerk('EFFICIENT_THRUSTERS')) burnPerMove *= 0.8;
+        if (typeof hasCrewPerk === 'function' && hasCrewPerk('FUEL_EFFICIENCY')) burnPerMove *= 0.75;
+        return Math.ceil(steps * burnPerMove);
+    },
+    plotVectorTo(nameOrKey) {
+        const loc = this.getLocation(nameOrKey);
+        if (!loc || !loc.coords) return null;
+
+        const px = typeof playerX !== 'undefined' ? playerX : 0;
+        const py = typeof playerY !== 'undefined' ? playerY : 0;
+        const nav = this.getDistanceAndBearing(px, py, loc.coords.x, loc.coords.y);
+        const estFuel = this.getEstimatedFuelCost(px, py, loc.coords.x, loc.coords.y);
+        const fuelOk = typeof playerFuel === 'undefined' || playerFuel >= estFuel;
+
+        if (typeof logMessage === 'function') {
+            logMessage(
+                `<span style="color:var(--accent-color); font-weight:bold;">[ STAR ATLAS VECTOR ]</span> ` +
+                `<b>${_locEscapeHtml(loc.name || nameOrKey)}</b> at <b>[${loc.coords.x}, ${-loc.coords.y}]</b> — ` +
+                `${nav.distance}u <b>${nav.bearing}</b> · Est. Fuel: <span style="color:${fuelOk ? 'var(--success)' : 'var(--warning)'};">~${estFuel}u</span>`
+            );
+        }
+        if (typeof showToast === 'function') {
+            showToast(`VECTOR: ${loc.name || nameOrKey} (${nav.distance}u ${nav.bearing})`, "info");
+        }
+        if (typeof soundManager !== 'undefined' && typeof soundManager.playScan === 'function') {
+            soundManager.playScan();
+        }
+        return { name: loc.name || nameOrKey, coords: loc.coords, ...nav, estFuel };
     },
     getNearest(x, y, filterFn = null) {
         let best = null;
@@ -1425,39 +1835,41 @@ const LocationUtils = {
         }
         return best;
     },
-    findBestBuyer(itemId, options = {}) {
+    getPortsSelling(itemId, options = {}) {
         const includeLockedXerxes = Boolean(options.includeLockedXerxes);
-        let best = null;
-        for (const key in LOCATIONS_DATA) {
-            if (!includeLockedXerxes && key === "Planet Xerxes" && _isXerxesLocked()) continue;
-            const loc = LOCATIONS_DATA[key];
-            if (!loc || !Array.isArray(loc.buys)) continue;
-            const entry = loc.buys.find(b => (b.id === itemId) || (b === itemId));
-            if (entry) {
-                const mod = entry.priceMod || 1.0;
-                if (!best || mod > best.priceMod) {
-                    best = { name: loc.name || key, coords: loc.coords, priceMod: mod };
-                }
-            }
-        }
-        return best;
-    },
-    findBestSeller(itemId, options = {}) {
-        const includeLockedXerxes = Boolean(options.includeLockedXerxes);
-        let best = null;
+        const results = [];
         for (const key in LOCATIONS_DATA) {
             if (!includeLockedXerxes && key === "Planet Xerxes" && _isXerxesLocked()) continue;
             const loc = LOCATIONS_DATA[key];
             if (!loc || !Array.isArray(loc.sells)) continue;
             const entry = loc.sells.find(s => (s.id === itemId) || (s === itemId));
             if (entry) {
-                const mod = entry.priceMod || 1.0;
-                if (!best || mod < best.priceMod) {
-                    best = { name: loc.name || key, coords: loc.coords, priceMod: mod };
-                }
+                results.push({ name: loc.name || key, coords: loc.coords, priceMod: entry.priceMod || 1.0, stock: entry.stock });
             }
         }
-        return best;
+        return results.sort((a, b) => a.priceMod - b.priceMod);
+    },
+    getPortsBuying(itemId, options = {}) {
+        const includeLockedXerxes = Boolean(options.includeLockedXerxes);
+        const results = [];
+        for (const key in LOCATIONS_DATA) {
+            if (!includeLockedXerxes && key === "Planet Xerxes" && _isXerxesLocked()) continue;
+            const loc = LOCATIONS_DATA[key];
+            if (!loc || !Array.isArray(loc.buys)) continue;
+            const entry = loc.buys.find(b => (b.id === itemId) || (b === itemId));
+            if (entry) {
+                results.push({ name: loc.name || key, coords: loc.coords, priceMod: entry.priceMod || 1.0, stock: entry.stock });
+            }
+        }
+        return results.sort((a, b) => b.priceMod - a.priceMod);
+    },
+    findBestBuyer(itemId, options = {}) {
+        const buyers = this.getPortsBuying(itemId, options);
+        return buyers.length > 0 ? buyers[0] : null;
+    },
+    findBestSeller(itemId, options = {}) {
+        const sellers = this.getPortsSelling(itemId, options);
+        return sellers.length > 0 ? sellers[0] : null;
     },
     findBestTradeRoutes(options = {}) {
         if (typeof COMMODITIES === 'undefined') return [];
@@ -1465,17 +1877,14 @@ const LocationUtils = {
         const onlyDiscovered = Boolean(options.onlyDiscovered);
         const includeIllegal = options.includeIllegal !== false;
 
+        const entries = _getStaticEntries();
         const ports = [];
-        for (const key in LOCATIONS_DATA) {
-            const loc = LOCATIONS_DATA[key];
-            if (!loc || loc.isProcedural || loc.isLandmark || !loc.coords) continue;
-            if (key === "Planet Xerxes" && _isXerxesLocked()) continue;
-            if (onlyDiscovered && typeof discoveredLocations !== 'undefined' && discoveredLocations.has) {
-                if (key !== "Starbase Alpha" && !discoveredLocations.has(loc.name || key) && !discoveredLocations.has(key)) {
-                    continue;
-                }
-            }
-            ports.push(loc);
+        for (let i = 0; i < entries.length; i++) {
+            const e = entries[i];
+            if (e.loc.isLandmark) continue;
+            if (e.key === "Planet Xerxes" && _isXerxesLocked()) continue;
+            if (onlyDiscovered && !_isStaticEntryKnown(e)) continue;
+            ports.push(e.loc);
         }
 
         const routes = [];
@@ -1534,7 +1943,7 @@ const LocationUtils = {
         if (!key || !def || !def.coords) return false;
         if (!def.name) def.name = key;
         LOCATIONS_DATA[key] = def;
-        _rebuildStaticChunkIndex();
+        _rebuildLocationIndexes();
         if (typeof chunkManager !== 'undefined' && typeof chunkManager.initializeStaticLocations === 'function') {
             chunkManager.initializeStaticLocations();
             chunkManager.loadedChunks = {};
@@ -1552,6 +1961,18 @@ const LocationUtils = {
                 };
                 if (typeof window.cachedTotalLore !== 'undefined') window.cachedTotalLore = null;
             }
+        }
+        return true;
+    },
+    unregisterLocation(key) {
+        if (!key || !LOCATIONS_DATA[key]) return false;
+        delete LOCATIONS_DATA[key];
+        _rebuildLocationIndexes();
+        if (typeof chunkManager !== 'undefined' && typeof chunkManager.initializeStaticLocations === 'function') {
+            chunkManager.initializeStaticLocations();
+            chunkManager.loadedChunks = {};
+            chunkManager.lastChunkKey = null;
+            chunkManager.lastChunkRef = null;
         }
         return true;
     }
@@ -1580,18 +2001,8 @@ function _renderStarAtlasTabHtml() {
     const px = typeof playerX !== 'undefined' ? playerX : 0;
     const py = typeof playerY !== 'undefined' ? playerY : 0;
 
-    const staticEntries = Object.keys(LOCATIONS_DATA)
-        .filter(k => LOCATIONS_DATA[k] && !LOCATIONS_DATA[k].isProcedural && LOCATIONS_DATA[k].coords)
-        .map(k => ({ key: k, loc: LOCATIONS_DATA[k] }));
-
-    const isKnown = (entry) => {
-        if (entry.key === "Starbase Alpha") return true;
-        if (typeof discoveredLocations === 'undefined' || !discoveredLocations.has) return false;
-        return discoveredLocations.has(entry.loc.name) || discoveredLocations.has(entry.key);
-    };
-
-    const totalCount = staticEntries.length;
-    const discoveredCount = staticEntries.filter(isKnown).length;
+    const staticEntries = _getStaticEntries();
+    const stats = LocationUtils.getDiscoveryStats();
 
     const filters = ['ALL', 'CONCORD', 'ECLIPSE', 'KTHARR', 'INDEPENDENT', 'LANDMARKS', 'ROUTES'];
     const filterBarHtml = `
@@ -1618,18 +2029,21 @@ function _renderStarAtlasTabHtml() {
                     <div style="background:rgba(0,0,0,0.35); border-left:3px solid ${r.illegal ? 'var(--danger)' : 'var(--gold-text)'}; padding:8px 10px; margin-bottom:8px; border-radius:0 4px 4px 0; font-size:11px;">
                         <div style="display:flex; justify-content:space-between; font-weight:bold;">
                             <span style="color:var(--item-name-color);">${_locEscapeHtml(r.itemName)} ${r.illegal ? '<span style="color:var(--danger); font-size:9px;">[ILLEGAL]</span>' : ''}</span>
-                            <span style="color:var(--success);">+${typeof formatNumber === 'function' ? formatNumber(r.profitPerUnit) : r.profitPerUnit}c / u</span>
+                            <span style="color:var(--success);">+${_locFormat(r.profitPerUnit)}c / u</span>
                         </div>
                         <div style="color:var(--text-color); margin-top:4px;">
                             Buy: <b>${_locEscapeHtml(r.from)}</b> [${r.fromCoords.x}, ${-r.fromCoords.y}] (${r.buyCost}c) → Sell: <b>${_locEscapeHtml(r.to)}</b> [${r.toCoords.x}, ${-r.toCoords.y}] (${r.sellRevenue}c)
                         </div>
-                        <div style="color:var(--item-desc-color); font-size:10px; margin-top:2px;">Lane Distance: ${r.distance}u</div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; color:var(--item-desc-color); font-size:10px; margin-top:4px;">
+                            <span>Lane Distance: ${r.distance}u</span>
+                            <button type="button" class="icon-btn" style="padding:2px 6px; font-size:9px;" onclick="LocationUtils.plotVectorTo('${_locEscapeJsArg(r.from)}')">📍 PLOT BUY PORT</button>
+                        </div>
                     </div>
                 `).join('')}
             `;
         }
     } else {
-        let filtered = staticEntries.filter(entry => {
+        const filtered = staticEntries.filter(entry => {
             if (activeFilter === 'LANDMARKS') return Boolean(entry.loc.isLandmark);
             if (activeFilter === 'CONCORD' || activeFilter === 'ECLIPSE' || activeFilter === 'KTHARR' || activeFilter === 'INDEPENDENT') {
                 return !entry.loc.isLandmark && entry.loc.faction === activeFilter;
@@ -1639,8 +2053,8 @@ function _renderStarAtlasTabHtml() {
 
         // Sort discovered first, then nearest distance
         filtered.sort((a, b) => {
-            const ka = isKnown(a) ? 1 : 0;
-            const kb = isKnown(b) ? 1 : 0;
+            const ka = _isStaticEntryKnown(a) ? 1 : 0;
+            const kb = _isStaticEntryKnown(b) ? 1 : 0;
             if (ka !== kb) return kb - ka;
             const da = Math.pow(a.loc.coords.x - px, 2) + Math.pow(a.loc.coords.y - py, 2);
             const db = Math.pow(b.loc.coords.x - px, 2) + Math.pow(b.loc.coords.y - py, 2);
@@ -1649,7 +2063,7 @@ function _renderStarAtlasTabHtml() {
 
         bodyHtml = filtered.map(entry => {
             const loc = entry.loc;
-            const known = isKnown(entry);
+            const known = _isStaticEntryKnown(entry);
             const nav = LocationUtils.getDistanceAndBearing(px, py, loc.coords.x, loc.coords.y);
 
             let facColor = 'var(--accent-color)';
@@ -1673,24 +2087,35 @@ function _renderStarAtlasTabHtml() {
                 `;
             }
 
+            const estFuel = LocationUtils.getEstimatedFuelCost(px, py, loc.coords.x, loc.coords.y);
+            const safeLocArg = _locEscapeJsArg(entry.key);
+
             let refineryLine = '';
             if (loc.factory && typeof COMMODITIES !== 'undefined') {
                 const inName = COMMODITIES[loc.factory.consumes] ? COMMODITIES[loc.factory.consumes].name : loc.factory.consumes;
                 const outName = COMMODITIES[loc.factory.produces] ? COMMODITIES[loc.factory.produces].name : loc.factory.produces;
-                refineryLine = `<div style="font-size:10px; color:var(--success); margin-top:3px;">⚙️ Refinery: ${inName} → ${outName}</div>`;
+                refineryLine = `<div style="font-size:10px; color:var(--success); margin-top:3px;">⚙️ Refinery: ${_locEscapeHtml(inName)} → ${_locEscapeHtml(outName)}</div>`;
             }
+
+            const tipLine = loc.dockingTip
+                ? `<div style="font-size:10px; color:var(--item-desc-color); font-style:italic; margin-top:3px;">${_locEscapeHtml(loc.dockingTip)}</div>`
+                : '';
 
             return `
                 <div style="background:rgba(0,0,0,0.35); border-left:3px solid ${facColor}; padding:8px 10px; margin-bottom:7px; border-radius:0 4px 4px 0; font-size:11px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
                         <span style="color:${facColor}; font-weight:bold; font-size:12px;">${_locEscapeHtml(loc.name)}</span>
-                        <span style="color:var(--accent-color); font-weight:bold;">[${loc.coords.x}, ${-loc.coords.y}] · ${nav.distance}u ${nav.bearing}</span>
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="color:var(--accent-color); font-weight:bold;">[${loc.coords.x}, ${-loc.coords.y}] · ${nav.distance}u ${nav.bearing}</span>
+                            <button type="button" class="icon-btn" style="padding:2px 6px; font-size:9px;" title="Log course vector &amp; fuel estimate (~${estFuel} Fuel)" onclick="LocationUtils.plotVectorTo('${safeLocArg}')">📍</button>
+                        </div>
                     </div>
                     <div style="color:var(--item-desc-color); font-size:10px; margin-top:3px;">
-                        ${_locEscapeHtml(loc.region || 'Deep Space')} · Security: <b>${_locEscapeHtml(loc.securityLevel || 'UNKNOWN')}</b>${loc.isBlackMarket ? ' · <span style="color:#DDA0DD;">SHADOW NODE</span>' : ''}
+                        ${_locEscapeHtml(loc.region || 'Deep Space')} · Security: <b>${_locEscapeHtml(loc.securityLevel || 'UNKNOWN')}</b> · Est. Fuel: <b>~${estFuel}u</b>${loc.isBlackMarket ? ' · <span style="color:#DDA0DD;">SHADOW NODE</span>' : ''}
                     </div>
                     ${loc.portSpecialty ? `<div style="color:var(--text-color); font-size:10px; margin-top:3px;">${_locEscapeHtml(loc.portSpecialty)}</div>` : ''}
                     ${refineryLine}
+                    ${tipLine}
                 </div>
             `;
         }).join('');
@@ -1699,8 +2124,13 @@ function _renderStarAtlasTabHtml() {
     return `
         <div style="padding:4px 0;">
             <div style="display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid #333; padding-bottom:10px; margin-bottom:12px;">
-                <h3 style="color:var(--accent-color); margin:0;">GALACTIC STAR ATLAS</h3>
-                <span style="font-size:10px; color:var(--gold-text); letter-spacing:1px;">${discoveredCount} / ${totalCount} CHARTED</span>
+                <div>
+                    <h3 style="color:var(--accent-color); margin:0;">GALACTIC STAR ATLAS</h3>
+                    <div style="font-size:10px; color:var(--item-desc-color); margin-top:3px;">
+                        Ports: <b>${stats.portsDiscovered}/${stats.totalPorts}</b> · Landmarks: <b>${stats.landmarksDiscovered}/${stats.totalLandmarks}</b>
+                    </div>
+                </div>
+                <span style="font-size:10px; color:var(--gold-text); letter-spacing:1px;">${stats.discovered} / ${stats.total} (${stats.percent}%)</span>
             </div>
             ${filterBarHtml}
             <div style="max-height:330px; overflow-y:auto; padding-right:4px;">
@@ -1751,9 +2181,10 @@ function _renderStarAtlasTabHtml() {
     function syncLocationLoreEntries() {
         if (typeof LORE_DATABASE === 'undefined') return;
 
-        for (const locKey in LOCATIONS_DATA) {
-            const loc = LOCATIONS_DATA[locKey];
-            if (!loc || !loc.name || !loc.scanFlavor || loc.isProcedural) continue;
+        const entries = _getStaticEntries();
+        for (let i = 0; i < entries.length; i++) {
+            const loc = entries[i].loc;
+            if (!loc || !loc.name || !loc.scanFlavor) continue;
 
             const normalizedKey = `LOCATION_${loc.name.replace(/[\s-]+/g, '_').toUpperCase()}`;
             if (!LORE_DATABASE[normalizedKey]) {
@@ -1769,8 +2200,8 @@ function _renderStarAtlasTabHtml() {
 
     function attachLocationPatches() {
         ensureLocationCommodities();
+        _rebuildLocationIndexes();
         syncLocationLoreEntries();
-        _rebuildStaticChunkIndex();
 
         if (typeof GameRegistry !== 'undefined') {
             GameRegistry.locations = LOCATIONS_DATA;
@@ -1816,15 +2247,16 @@ function _renderStarAtlasTabHtml() {
             window._locDeltaPatched = true;
         }
 
-        // 4. Route keyboard hotkeys for Static Interactive Landmarks BEFORE TILE_INTERACTIONS / generic map keys
+        // 4. Route keyboard hotkeys (including Enter -> primary 'e' action) for Static Interactive Landmarks
         if (typeof window.handleGalacticMapInput === 'function' && !window._locLandmarkInputPatched) {
             const origMapInput = window.handleGalacticMapInput;
             window.handleGalacticMapInput = function(key) {
                 if (typeof key === 'string' && typeof chunkManager !== 'undefined') {
                     const tileObj = chunkManager.getTile(playerX, playerY);
                     if (tileObj && typeof tileObj.getLandmarkActions === 'function') {
+                        const normalizedKey = key.toLowerCase() === 'enter' ? 'e' : key.toLowerCase();
                         const acts = tileObj.getLandmarkActions(tileObj) || [];
-                        const matched = acts.find(a => a && a.key && a.key.toLowerCase() === key.toLowerCase());
+                        const matched = acts.find(a => a && a.key && a.key.toLowerCase() === normalizedKey);
                         if (matched && typeof matched.onclick === 'function') {
                             matched.onclick();
                             return true;
@@ -1891,9 +2323,10 @@ function _renderStarAtlasTabHtml() {
                     }
                 }
 
-                // Log station welcome hail once per docking visit
+                // Log station welcome hail once per docking visit (scoped to campaign & Stardate)
                 if (staticDef && staticDef.welcomeHail && typeof logMessage === 'function') {
-                    const visitKey = `${staticDef.name}_${Math.floor(typeof currentGameDate !== 'undefined' ? currentGameDate : 0)}`;
+                    const campId = (typeof currentCampaignId !== 'undefined' && currentCampaignId) ? currentCampaignId : 'SESSION';
+                    const visitKey = `${campId}_${staticDef.name}_${Math.floor(typeof currentGameDate !== 'undefined' ? currentGameDate : 0)}`;
                     if (_lastWelcomePortKey !== visitKey) {
                         _lastWelcomePortKey = visitKey;
                         logMessage(`<span style="color:var(--accent-color)">[ PORT COMMS ]</span> <i>"${_locEscapeHtml(staticDef.welcomeHail)}"</i>`);
@@ -1975,7 +2408,7 @@ function _renderStarAtlasTabHtml() {
                     rewardBtn.innerHTML = `
                         <div class="btn-icon">🏆</div>
                         <div>
-                            <div class="btn-label" style="color:var(--success);">Claim Contract Reward (${formatNumber(playerActiveMission.rewards.credits)}c)</div>
+                            <div class="btn-label" style="color:var(--success);">Claim Contract Reward (${_locFormat(playerActiveMission.rewards.credits)}c)</div>
                             <span class="btn-sub" style="color:var(--text-color);">${_locEscapeHtml(playerActiveMission.title)}</span>
                         </div>
                     `;
