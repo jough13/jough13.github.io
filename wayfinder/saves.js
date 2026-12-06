@@ -68,7 +68,13 @@ function saveGame() {
 
 // 2. Auto Save
 function autoSaveGame() {
-    if (currentGameState === GAME_STATES.TITLE_SCREEN || playerHull <= 0) return;
+    if (currentGameState === GAME_STATES.TITLE_SCREEN ||
+        currentGameState === GAME_STATES.GAME_OVER ||
+        currentGameState === GAME_STATES.COMBAT ||
+        currentGameState === GAME_STATES.LEVEL_UP ||
+        playerHull <= 0) {
+        return;
+    }
     performSave('AUTO');
     console.log("Autosave complete.");
 }
@@ -395,6 +401,7 @@ function loadGameData(jsonString) {
         window.concordEscortJumps = savedState.concordEscortJumps || 0;
 
         GameState.player.milestones = savedState.coreState?.player?.milestones || [];
+        GameState.player.pendingPerkPicks = savedState.coreState?.player?.pendingPerkPicks || 0;
         GameState.world.factionOffsets = savedState.coreState?.world?.factionOffsets || { ECLIPSE: -22, KTHARR: 22 };
 
         isAwaitingRescue = savedState.isAwaitingRescue || false;
@@ -560,6 +567,10 @@ function loadGameData(jsonString) {
         handleInteraction({ fromLoad: true });
         if (typeof renderMissionTracker === 'function') renderMissionTracker();
         render();
+
+        if (GameState.player.pendingPerkPicks > 0 && typeof resumePendingLevelUpIfNeeded === 'function') {
+            resumePendingLevelUpIfNeeded();
+        }
 
         // START AUTOSAVE TIMER
         if (typeof autoSaveInterval !== 'undefined' && autoSaveInterval) clearInterval(autoSaveInterval);
