@@ -333,7 +333,27 @@ function handleCombatAction(action) {
     
     // --- 1. PLAYER TURN ---
     if (action === 'fight') {
+        
         const weaponId = (playerShip && playerShip.components && playerShip.components.weapon) || 'WEAPON_PULSE_LASER_MK1';
+        const weapon = (typeof COMPONENTS_DATABASE !== 'undefined' && COMPONENTS_DATABASE[weaponId])
+            ? COMPONENTS_DATABASE[weaponId]
+            : { name: "Pulse Laser", stats: {} };
+
+        let ammoLabel = "";
+        let isOutOfAmmo = false;
+        if (weapon.stats && weapon.stats.maxAmmo) {
+            const curAmmo = (playerShip.ammo && playerShip.ammo[weaponId] !== undefined)
+                ? playerShip.ammo[weaponId]
+                : weapon.stats.maxAmmo;
+            ammoLabel = ` [${curAmmo}/${weapon.stats.maxAmmo}]`;
+            isOutOfAmmo = curAmmo <= 0;
+        }
+
+        const combatItemIds = ['COMBAT_DRONE_MK1', 'NEURAL_STIM_PACK', 'PROHIBITED_STIMS', 'NANO_REPAIR_KIT', 'OVERCLOCK_CELL', 'WEAPONS'];
+        const readyConsumables = (typeof playerCargo !== 'undefined')
+            ? combatItemIds.reduce((sum, id) => sum + (playerCargo[id] || 0), 0)
+            : 0;
+
         const weaponDef = (typeof COMPONENTS_DATABASE !== 'undefined' && COMPONENTS_DATABASE[weaponId])
             ? COMPONENTS_DATABASE[weaponId]
             : (typeof COMPONENTS_DATABASE !== 'undefined' ? COMPONENTS_DATABASE['WEAPON_PULSE_LASER_MK1'] : null);
@@ -1090,8 +1110,10 @@ function renderCombatView() {
             ${boardingBtnHtml}
 
             <!-- STANDARD ACTIONS -->
-            <button class="action-button" onclick="handleCombatAction('fight')" style="padding: 16px; border-color: ${playerIsChargingAttack ? 'var(--gold-text)' : 'var(--danger)'}; color: ${playerIsChargingAttack ? 'var(--gold-text)' : 'var(--danger)'}; font-weight: bold;">
-                ${playerIsChargingAttack ? `⚡ FIRE CHARGED (${weapon.name})` : `FIRE (${weapon.name})`}
+            <button class="action-button" onclick="handleCombatAction('fight')" style="padding: 16px; border-color: ${isOutOfAmmo ? '#666' : (playerIsChargingAttack ? 'var(--gold-text)' : 'var(--danger)')}; color: ${isOutOfAmmo ? '#888' : (playerIsChargingAttack ? 'var(--gold-text)' : 'var(--danger)')}; font-weight: bold;">
+                ${isOutOfAmmo
+                    ? `EMPTY (${weapon.name}${ammoLabel})`
+                    : (playerIsChargingAttack ? `⚡ FIRE CHARGED (${weapon.name}${ammoLabel})` : `FIRE (${weapon.name}${ammoLabel})`)}
             </button>
             <button class="action-button" onclick="handleCombatAction('charge')" ${playerIsChargingAttack ? 'disabled' : ''} style="padding: 16px; color: var(--item-name-color);">
                 ${playerIsChargingAttack ? '✓ WEAPON CHARGED (2.5x)' : 'CHARGE WEAPON'}
@@ -1108,8 +1130,11 @@ function renderCombatView() {
                 ESCAPE (${RUN_FUEL_COST} Fuel)
             </button>
             
-            <button class="action-button" style="grid-column: 1 / -1; padding: 14px; border-color: #AADD99; color: #AADD99;" onclick="handleCombatAction('hail')">
+            <button class="action-button" style="padding: 14px; border-color: #AADD99; color: #AADD99;" onclick="handleCombatAction('hail')">
                 OPEN COMMS (HAIL)
+            </button>
+            <button class="action-button" style="padding: 14px; border-color: var(--accent-color); color: var(--accent-color);" onclick="if(typeof openCargoModal === 'function') openCargoModal()">
+                📦 TACTICAL CARGO (I)${readyConsumables > 0 ? ` · ${readyConsumables}` : ''}
             </button>
         </div>
     </div>
