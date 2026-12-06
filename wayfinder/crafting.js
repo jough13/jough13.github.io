@@ -1,49 +1,76 @@
 // --- START OF FILE crafting.js ---
 
 // ==========================================
-// --- SHIPBOARD SYNTHESIS (DEEP CRAFTING V2) ---
+// --- SHIPBOARD SYNTHESIS (DEEP CRAFTING V3) ---
 // ==========================================
 
-// Safely store permanent bonuses inside worldStateDeltas so they persist across saves
+// Safely store permanent bonuses & career stats inside worldStateDeltas so they persist across saves
 function getCraftingBonuses() {
-    if (typeof worldStateDeltas === 'undefined') return { hull: 0, shields: 0, fuel: 0, damage: 0 };
-    if (!worldStateDeltas['CRAFTING_BONUSES']) {
-        worldStateDeltas['CRAFTING_BONUSES'] = { hull: 0, shields: 0, fuel: 0, damage: 0 };
+    if (typeof worldStateDeltas === 'undefined') {
+        return { hull: 0, shields: 0, fuel: 0, damage: 0, totalSynthesized: 0, prototypesBuilt: 0, permanentUpgrades: 0, isUnique: true };
     }
-    return worldStateDeltas['CRAFTING_BONUSES'];
+    if (!worldStateDeltas['CRAFTING_BONUSES']) {
+        worldStateDeltas['CRAFTING_BONUSES'] = {
+            hull: 0,
+            shields: 0,
+            fuel: 0,
+            damage: 0,
+            totalSynthesized: 0,
+            prototypesBuilt: 0,
+            permanentUpgrades: 0,
+            isUnique: true
+        };
+    }
+    const b = worldStateDeltas['CRAFTING_BONUSES'];
+    b.isUnique = true;
+    if (typeof b.totalSynthesized !== 'number') b.totalSynthesized = 0;
+    if (typeof b.prototypesBuilt !== 'number') b.prototypesBuilt = 0;
+    if (typeof b.permanentUpgrades !== 'number') b.permanentUpgrades = 0;
+    return b;
 }
 
 const CRAFTING_RECIPES = {
     CONSUMABLES: [
-        { id: "TELEMETRY_PROBE", name: "Telemetry Probe", icon: "🛰️", desc: "A single-use sensor probe for mapping deep space anomalies over time.", yield: 1, type: "item", xp: 12, req: { TECH_PARTS: 2, MINERALS: 3 } },
-        { id: "PRECURSOR_CIPHER", name: "Precursor Cipher", icon: "🔑", desc: "A quantum decryption key. Crucial for cracking Encrypted Engrams or bypassing Vault locks.", yield: 1, type: "item", xp: 20, req: { TECH_PARTS: 4, RARE_METALS: 2, VOID_CRYSTALS: 1 } },
-        { id: "MEDICAL_SUPPLIES", name: "Medical Supplies", icon: "⚕️", desc: "Synthesize trauma kits and stims. Highly valued during colony outbreaks or emergency patching.", yield: 1, type: "item", xp: 10, req: { GENETIC_SAMPLES: 2, FOOD_SUPPLIES: 1 } },
         { id: "FUEL_CELLS", name: "Emergency Fuel Cells", icon: "🔋", desc: "Refine raw minerals into reserve hydrogen fuel cells.", yield: 10, type: "item", xp: 8, req: { MINERALS: 5 } },
         { id: "NANO_REPAIR_KIT", name: "Nano-Repair Kit", icon: "🔧", desc: "A portable canister of smart-matter. Use from cargo hold to repair 35 Hull.", yield: 1, type: "item", xp: 10, req: { MINERALS: 4, TECH_PARTS: 2 } },
         { id: "EMERGENCY_COOLANT_CELL", name: "Cryo-Coolant Cartridge", icon: "🧊", desc: "Pressurized helium flush canister. Zeros out Stealth Heat and patches +10 Hull.", yield: 1, type: "item", xp: 10, req: { WATER: 4, TECH_PARTS: 1 } },
+        { id: "MEDICAL_SUPPLIES", name: "Medical Supplies", icon: "⚕️", desc: "Synthesize trauma kits and stims. Highly valued during colony outbreaks or emergency patching.", yield: 1, type: "item", xp: 10, req: { GENETIC_SAMPLES: 2, FOOD_SUPPLIES: 1 } },
+        { id: "MINING_DRONE", name: "Survey Drone", icon: "🛰️", desc: "Single-use planetary geo-survey probe for compiling high-value Planetary Data.", yield: 1, type: "item", xp: 8, req: { TECH_PARTS: 1, MINERALS: 2 } },
+        { id: "WEAPONS", name: "Ordnance Munitions Crate", icon: "🔫", desc: "Press fresh kinetic slugs and missile charges. Activate in Cargo to reload ammo weapons.", yield: 2, type: "item", xp: 12, req: { REFINED_ALLOY: 1, MINERALS: 4 } },
+        { id: "TELEMETRY_PROBE", name: "Telemetry Probe", icon: "📡", desc: "Autonomous deep-space relay probe that passively harvests rare astrometric drives over time.", yield: 1, type: "item", xp: 12, req: { TECH_PARTS: 2, MINERALS: 3 } },
+        { id: "SUBSPACE_BEACON", name: "Subspace Recon Beacon", icon: "📶", desc: "Disposable sensor buoy for zero-fuel 12-tile deep-space radar sweeps.", yield: 1, type: "item", xp: 12, req: { TECH_PARTS: 3, MINERALS: 2 } },
         { id: "OVERCLOCK_CELL", name: "Capacitor Overcharge Cell", icon: "⚡", desc: "High-density plasma capacitor. Instantly restores +60 Shields and vents Stealth Heat.", yield: 1, type: "item", xp: 15, req: { TECH_PARTS: 3, QUANTUM_FLUID: 1 } },
-        { id: "SUBSPACE_BEACON", name: "Subspace Recon Beacon", icon: "📡", desc: "Disposable sensor buoy for zero-fuel 12-tile deep-space radar sweeps.", yield: 1, type: "item", xp: 12, req: { TECH_PARTS: 3, MINERALS: 2 } },
         { id: "SENSOR_DECOY", name: "Sensor Decoy", icon: "🛰️", desc: "Spoofing buoy that drops Concord Notoriety by 1 and shakes nearby pursuers.", yield: 1, type: "item", xp: 15, req: { TECH_PARTS: 4, REFINED_ALLOY: 1 } },
+        { id: "NEURAL_STIM_PACK", name: "Neural Reflex Injector", icon: "💉", desc: "Refined illicit neuro-accelerant. Resets Combat Ability CD, engages Evade, and locks next shot.", yield: 1, type: "item", xp: 20, req: { PROHIBITED_STIMS: 1, QUANTUM_FLUID: 1 } },
+        { id: "PRECURSOR_CIPHER", name: "Precursor Cipher", icon: "🔑", desc: "A quantum decryption key. Crucial for cracking Encrypted Engrams or bypassing Vault locks.", yield: 1, type: "item", xp: 20, req: { TECH_PARTS: 4, RARE_METALS: 2, VOID_CRYSTALS: 1 } },
+        { id: "LIVING_HULL_TISSUE", name: "Bio-Regen Hull Graft", icon: "🥩", desc: "Culture illicit bio-armor symbiote. Activate in Cargo for +60 emergency Hull repair.", yield: 1, type: "item", xp: 22, req: { GENETIC_SAMPLES: 3, MEDICAL_SUPPLIES: 2 } },
         { id: "MINING_DRONE_MK2", name: "Auto-Miner Drone", icon: "🛸", desc: "Autonomous drone that finds, mines, and returns asteroid ore automatically.", yield: 1, type: "item", xp: 18, req: { TECH_PARTS: 3, MINERALS: 10 } },
-        { id: "COMBAT_DRONE_MK1", name: "Combat Drone", icon: "🚁", desc: "Deploys in combat to deal passive damage and intercept enemy fire.", yield: 1, type: "item", xp: 20, req: { TECH_PARTS: 5, REFINED_ALLOY: 2 } }
+        { id: "COMBAT_DRONE_MK1", name: "Combat Swarm Drone", icon: "🚁", desc: "Deploys in combat to deal passive damage and intercept enemy fire.", yield: 1, type: "item", xp: 20, req: { TECH_PARTS: 5, REFINED_ALLOY: 2 } }
     ],
     REFINERY: [
         { id: "REFINED_ALLOY", name: "Refined Alloy", icon: "⚙️", desc: "Smelt common minerals into high-grade industrial alloy.", yield: 1, type: "item", xp: 10, req: { MINERALS: 10 } },
         { id: "TECH_PARTS", name: "Tech Parts Assembly", icon: "🔌", desc: "Fabricate commercial-grade circuitry from raw ores and rare metals.", yield: 3, type: "item", xp: 12, req: { MINERALS: 6, RARE_METALS: 2 } },
+        { id: "RARE_METALS", name: "Isotope Sifting", icon: "✨", desc: "Extract concentrated platinum-group Rare Metals from raw Platinum Ore and ferric slag.", yield: 2, type: "item", xp: 14, req: { PLATINUM_ORE: 2, MINERALS: 4 } },
         { id: "HYDROGEN_3", name: "Tritium Enrichment", icon: "❄️", desc: "Concentrate heavy Hydrogen-3 isotopes from purified water and mineral catalysts.", yield: 2, type: "item", xp: 12, req: { WATER: 6, MINERALS: 4 } },
         { id: "QUANTUM_FLUID", name: "Cryo-Gel Condensation", icon: "🧪", desc: "Stabilize super-cooled conductive Quantum Fluid using void crystal lattices.", yield: 2, type: "item", xp: 15, req: { WATER: 4, VOID_CRYSTALS: 1 } },
         { id: "QUANTUM_LENS", name: "Quantum Lens", icon: "👁️", desc: "Focus void energy through tech parts to create a stable quantum lens.", yield: 1, type: "item", xp: 20, req: { VOID_CRYSTALS: 3, TECH_PARTS: 5 } },
-        { id: "PHASE_SHIFTED_ALLOY", name: "Phase-Shifted Alloy", icon: "🪞", desc: "Sinter refined alloys under focused void optics to induce quantum phase-shifting.", yield: 1, type: "item", xp: 35, req: { REFINED_ALLOY: 4, VOID_CRYSTALS: 3, QUANTUM_LENS: 1 } }
+        { id: "OBSIDIAN_TEAR_PLATING", name: "Obsidian Armor Sintering", icon: "🛡️", desc: "Compress refined alloys and void dust into sensor-absorbent stealth hull plating.", yield: 1, type: "item", xp: 28, req: { REFINED_ALLOY: 3, TECH_PARTS: 4, VOID_CRYSTALS: 1 } },
+        { id: "PHASE_SHIFTED_ALLOY", name: "Phase-Shifted Alloy", icon: "🪞", desc: "Sinter refined alloys under focused void optics to induce quantum phase-shifting.", yield: 1, type: "item", xp: 35, req: { REFINED_ALLOY: 4, VOID_CRYSTALS: 3, QUANTUM_LENS: 1 } },
+        { id: "AI_CORE", name: "Neural Logic Matrix", icon: "🧠", desc: "Assemble a Concord-compliant AI Core for Station Cores and Tier 3–4 Colony Megastructures.", yield: 1, type: "item", xp: 45, req: { TECH_PARTS: 10, QUANTUM_FLUID: 3, RARE_METALS: 4 } }
     ],
     PROTOTYPES: [
         { id: "WEAPON_VOID_CASTER", name: "Void Caster", icon: "🔫", desc: "Experimental weapon firing coherent void energy. Automatically equips upon fabrication.", yield: 1, type: "component", slot: "weapon", xp: 150, req: { QUANTUM_LENS: 2, REFINED_ALLOY: 5, RARE_METALS: 5 } },
         { id: "SHIELD_AETHER_WARD", name: "Aether Ward", icon: "🛡️", desc: "Prototype shield utilizing phase-shifted tech. Automatically equips upon fabrication.", yield: 1, type: "component", slot: "shield", xp: 150, req: { PHASE_SHIFTED_ALLOY: 1, REFINED_ALLOY: 8, TECH_PARTS: 10 } },
         { id: "ENGINE_SLIPSTREAM", name: "Slipstream Drive", icon: "🚀", desc: "Ultimate sublight engine, reverse-engineered from Precursor tech. Automatically equips.", yield: 1, type: "component", slot: "engine", xp: 200, req: { VOID_ENGINE_CORE: 1, REFINED_ALLOY: 10 } },
-        { id: "WORMHOLE_STABILIZER", name: "Stargate Ring", icon: "🌌", desc: "Deploy in empty space to anchor a permanent, 0-risk fast travel Stargate.", yield: 1, type: "item", xp: 200, req: { QUANTUM_LENS: 2, PHASE_SHIFTED_ALLOY: 1, TECH_PARTS: 20 } },
-        { id: "STATION_CORE", name: "Waystation Core", icon: "🛰️", desc: "Self-assembling orbital core. Deploy in empty space to construct your own Waystation.", yield: 1, type: "item", xp: 180, req: { REFINED_ALLOY: 25, TECH_PARTS: 20, AI_CORE: 1 } }
+        { id: "WAYFINDER_CORE", name: "Wayfinder Core Assembly", icon: "🧭", desc: "Align three shattered Star Map Fragments through a Quantum Lens to restore an intact Wayfinder Core.", yield: 1, type: "item", xp: 250, req: { PRECURSOR_STAR_MAP_FRAGMENT: 3, QUANTUM_LENS: 1 } },
+        { id: "PREFAB_COLONY_CORE", name: "Prefab Colony Core", icon: "🏙️", desc: "Self-unpacking frontier citadel. Deploy at any established Colony for instant buildings, supplies & +100 settlers.", yield: 1, type: "item", xp: 140, req: { REFINED_ALLOY: 20, TECH_PARTS: 12, FOOD_SUPPLIES: 15, WATER: 15 } },
+        { id: "STATION_CORE", name: "Waystation Core", icon: "🛰️", desc: "Self-assembling orbital core. Deploy in empty space to construct your own Waystation.", yield: 1, type: "item", xp: 180, req: { REFINED_ALLOY: 25, TECH_PARTS: 20, AI_CORE: 1 } },
+        { id: "WORMHOLE_STABILIZER", name: "Stargate Ring", icon: "🌌", desc: "Deploy in empty space to anchor a permanent, 0-risk fast travel Stargate.", yield: 1, type: "item", xp: 200, req: { QUANTUM_LENS: 2, PHASE_SHIFTED_ALLOY: 1, TECH_PARTS: 20 } }
     ],
     UPGRADES: [
         { id: "HEAL", name: "Field Repairs", icon: "🩹", desc: "Instantly patches 25 Hull integrity.", type: "stat", yield: 25, xp: 5, req: { MINERALS: 10 } },
+        { id: "SHIELD_RECHARGE", name: "Shield & Heat Flush", icon: "❄️", desc: "Instantly restores Shields to 100% and flushes Stealth Heat to 0.", type: "stat", yield: 100, xp: 8, req: { WATER: 4, TECH_PARTS: 2 } },
+        { id: "AMMO_RELOAD", name: "Field Magazine Press", icon: "🧨", desc: "Fabricates a full magazine reload for your currently equipped ammo weapon.", type: "stat", yield: 1, xp: 8, req: { MINERALS: 6, TECH_PARTS: 1 } },
         { id: "MAX_HULL", name: "Reinforced Plating", icon: "🧱", desc: "+5 Max Hull (Permanent)", type: "stat", yield: 5, xp: 25, req: { REFINED_ALLOY: 3, RARE_METALS: 2 } },
         { id: "MAX_SHIELD", name: "Capacitor Overclock", icon: "⚡", desc: "+5 Max Shields (Permanent)", type: "stat", yield: 5, xp: 25, req: { QUANTUM_LENS: 1, TECH_PARTS: 5 } },
         { id: "MAX_FUEL", name: "Fuel Compression", icon: "🛢️", desc: "+10 Max Fuel (Permanent)", type: "stat", yield: 10, xp: 25, req: { TECH_PARTS: 5, VOID_CRYSTALS: 2 } },
@@ -56,6 +83,7 @@ window.CRAFTING_RECIPES = CRAFTING_RECIPES;
 let activeCraftingTab = 'CONSUMABLES';
 let _selectedCraftingIdx = null;
 let _suppressCraftingUiRefresh = false;
+let _craftingReadyOnly = false;
 
 // ==========================================
 // --- INTERNAL HELPERS ---
@@ -66,11 +94,13 @@ function _craftEscapeHtml(value) {
         return UI.escapeHtml(value);
     }
     return String(value === undefined || value === null ? "" : value)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function _craftFormat(num) {
+    if (typeof formatNumber === 'function') return formatNumber(num);
+    return String(Math.trunc(Number(num) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
 function _getRecipeNetWeightDelta(rec) {
@@ -84,8 +114,44 @@ function _getRecipeNetWeightDelta(rec) {
     return (prodW * (rec.yield || 1)) - weightRemoved;
 }
 
+function _getEquippedAmmoState() {
+    if (typeof playerShip === 'undefined' || !playerShip.components || typeof COMPONENTS_DATABASE === 'undefined') {
+        return { usesAmmo: false, needsAmmo: false, cur: 0, max: 0, weaponId: null };
+    }
+    const weaponId = playerShip.components.weapon;
+    const def = weaponId ? COMPONENTS_DATABASE[weaponId] : null;
+    if (!def || !def.stats || !def.stats.maxAmmo) {
+        return { usesAmmo: false, needsAmmo: false, cur: 0, max: 0, weaponId };
+    }
+    const max = def.stats.maxAmmo;
+    const cur = (playerShip.ammo && playerShip.ammo[weaponId] !== undefined) ? playerShip.ammo[weaponId] : max;
+    return { usesAmmo: true, needsAmmo: cur < max, cur, max, weaponId };
+}
+
+function _getRecipeBlockReason(rec) {
+    if (!rec) return "INVALID RECIPE";
+    if (rec.id === "HEAL" && typeof playerHull !== 'undefined' && typeof MAX_PLAYER_HULL !== 'undefined' && playerHull >= MAX_PLAYER_HULL) {
+        return "HULL ALREADY AT MAXIMUM";
+    }
+    if (rec.id === "SHIELD_RECHARGE") {
+        const shldFull = typeof playerShields !== 'undefined' && typeof MAX_SHIELDS !== 'undefined' && playerShields >= MAX_SHIELDS;
+        const heatClear = typeof stealthHeat === 'undefined' || stealthHeat <= 0;
+        if (shldFull && heatClear) return "SHIELDS FULL & HEAT NOMINAL";
+    }
+    if (rec.id === "AMMO_RELOAD") {
+        const ammo = _getEquippedAmmoState();
+        if (!ammo.usesAmmo) return "EQUIPPED WEAPON USES ENERGY";
+        if (!ammo.needsAmmo) return "ORDNANCE MAGAZINES FULL";
+    }
+    if (rec.type === 'component' && typeof playerShip !== 'undefined' && playerShip.components && playerShip.components[rec.slot] === rec.id) {
+        return "PROTOTYPE ALREADY INSTALLED";
+    }
+    return null;
+}
+
 function getMaxCraftableCount(rec) {
     if (!rec || !rec.req || typeof playerCargo === 'undefined') return 0;
+    if (_getRecipeBlockReason(rec) !== null) return 0;
 
     let maxByIngredients = Infinity;
     for (const req in rec.req) {
@@ -108,32 +174,91 @@ function getMaxCraftableCount(rec) {
     return maxByIngredients;
 }
 
+function _countCraftableInTab(tab) {
+    const list = CRAFTING_RECIPES[tab] || [];
+    let n = 0;
+    for (let i = 0; i < list.length; i++) {
+        if (getMaxCraftableCount(list[i]) > 0) n++;
+    }
+    return n;
+}
+
+function _buildPrototypeStatsHtml(rec) {
+    if (!rec || rec.type !== 'component' || typeof COMPONENTS_DATABASE === 'undefined') return '';
+    const comp = COMPONENTS_DATABASE[rec.id];
+    if (!comp || !comp.stats) return '';
+    const s = comp.stats;
+    const parts = [];
+    if (s.damage) parts.push(`${s.damage} DMG`);
+    if (s.hitChance) parts.push(`${Math.round(s.hitChance * 100)}% Hit`);
+    if (s.critChance) parts.push(`${Math.round(s.critChance * 100)}% Crit`);
+    if (s.vsShieldBonus) parts.push(`+${s.vsShieldBonus} vs Shield`);
+    if (s.maxShields) parts.push(`${s.maxShields} Max Shields`);
+    if (s.rechargeRate) parts.push(`${s.rechargeRate} Regen`);
+    if (s.maxFuel) parts.push(`${s.maxFuel} Max Fuel`);
+    if (s.fuelEfficiency) parts.push(`${Math.round(s.fuelEfficiency * 100)}% Burn`);
+    if (s.evasionBonus) parts.push(`+${Math.round(s.evasionBonus * 100)}% Evasion`);
+    if (parts.length === 0) return '';
+
+    return `
+        <div style="margin-top:8px; padding:7px 10px; background:rgba(153,51,255,0.1); border-left:2px solid #DDA0DD; border-radius:3px; font-size:11px; color:#DDA0DD; text-align:left;">
+            <b>SPECIFICATION (${rec.slot.toUpperCase()}):</b> ${parts.join(' · ')}
+        </div>
+    `;
+}
+
 // ==========================================
 // --- WORKBENCH UI ---
 // ==========================================
 
+function toggleCraftingReadyFilter() {
+    _craftingReadyOnly = !_craftingReadyOnly;
+    if (typeof soundManager !== 'undefined' && typeof soundManager.playUIHover === 'function') {
+        soundManager.playUIHover();
+    }
+    openCraftingMenu(activeCraftingTab, _selectedCraftingIdx);
+}
+
 function openCraftingMenu(tab = 'CONSUMABLES', keepSelectionIdx = null) {
+    const prevList = document.getElementById('genericModalList');
+    const savedScroll = prevList ? prevList.scrollTop : 0;
+
     activeCraftingTab = CRAFTING_RECIPES[tab] ? tab : 'CONSUMABLES';
     _selectedCraftingIdx = keepSelectionIdx;
 
     if (typeof openGenericModal !== 'function') return;
-    openGenericModal("ENGINEERING WORKBENCH");
+    openGenericModal("ENGINEERING WORKBENCH", "assets/workbench_banner.png");
 
     const listEl = document.getElementById('genericModalList');
     const detailEl = document.getElementById('genericDetailContent');
     const actionsEl = document.getElementById('genericModalActions');
     if (!listEl || !detailEl || !actionsEl) return;
 
+    const tabNames = ['CONSUMABLES', 'REFINERY', 'PROTOTYPES', 'UPGRADES'];
     const tabsHTML = `
-        <div style="display:flex; border-bottom: 1px solid var(--border-color); margin-bottom: 10px; position: sticky; top: 0; background: var(--bg-color); z-index: 5;">
-            ${['CONSUMABLES', 'REFINERY', 'PROTOTYPES', 'UPGRADES'].map(t => `
-                <div onclick="openCraftingMenu('${t}')" style="flex:1; text-align:center; padding:12px 4px; cursor:pointer; font-size:10px; font-weight:bold; letter-spacing:1px; transition: all 0.2s; ${activeCraftingTab === t ? 'border-bottom:2px solid var(--accent-color); color:var(--accent-color); background: rgba(0,224,224,0.06);' : 'color:var(--item-desc-color);'}">${t}</div>
-            `).join('')}
+        <div style="position: sticky; top: 0; background: var(--panel-bg); z-index: 5; border-bottom: 1px solid var(--border-color); margin-bottom: 6px;">
+            <div style="display:flex;">
+                ${tabNames.map(t => {
+                    const readyCount = _countCraftableInTab(t);
+                    const isAct = activeCraftingTab === t;
+                    const shortLabel = t === 'CONSUMABLES' ? 'ITEMS' : (t === 'PROTOTYPES' ? 'PROTOS' : t);
+                    return `<div onclick="openCraftingMenu('${t}')" style="flex:1; text-align:center; padding:10px 3px; cursor:pointer; font-size:10px; font-weight:bold; letter-spacing:1px; transition: all 0.2s; ${isAct ? 'border-bottom:2px solid var(--accent-color); color:var(--accent-color); background: rgba(0,224,224,0.08);' : 'color:var(--item-desc-color);'}">
+                        ${shortLabel}${readyCount > 0 ? ` <span style="color:var(--success); font-size:9px;">(${readyCount})</span>` : ''}
+                    </div>`;
+                }).join('')}
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:5px 10px; background:rgba(0,0,0,0.25); font-size:10px;">
+                <span style="color:var(--item-desc-color);">${activeCraftingTab} MANIFEST</span>
+                <button type="button" onclick="CraftingUtils.toggleReadyOnly()" style="padding:2px 7px; font-size:9px; font-family:var(--title-font); cursor:pointer; border-radius:3px; font-weight:bold; background:${_craftingReadyOnly ? 'rgba(0,255,100,0.15)' : 'transparent'}; border:1px solid ${_craftingReadyOnly ? 'var(--success)' : '#444'}; color:${_craftingReadyOnly ? 'var(--success)' : 'var(--item-desc-color)'};">
+                    ${_craftingReadyOnly ? '✓ READY ONLY' : 'FILTER: ALL'}
+                </button>
+            </div>
         </div>
     `;
 
     let listHTML = tabsHTML;
     const recipes = CRAFTING_RECIPES[activeCraftingTab] || [];
+    let visibleCount = 0;
 
     recipes.forEach((rec, idx) => {
         const maxCraft = getMaxCraftableCount(rec);
@@ -141,15 +266,23 @@ function openCraftingMenu(tab = 'CONSUMABLES', keepSelectionIdx = null) {
         const isSelected = _selectedCraftingIdx === idx;
         const isInstalledProto = rec.type === 'component' && typeof playerShip !== 'undefined' && playerShip.components && playerShip.components[rec.slot] === rec.id;
 
+        if (_craftingReadyOnly && !canCraft) return;
+        visibleCount++;
+
+        const subBadge = rec.type === 'stat'
+            ? `<span style="color:var(--success); font-size:9px;">${rec.id === 'HEAL' || rec.id === 'SHIELD_RECHARGE' || rec.id === 'AMMO_RELOAD' ? 'FIELD SERVICE' : 'PERMANENT UPGRADE'}</span>`
+            : (rec.type === 'component'
+                ? `<span style="color:#DDA0DD; font-size:9px;">${isInstalledProto ? '✓ INSTALLED' : 'PROTOTYPE GEAR'}</span>`
+                : '');
+
         listHTML += `
-            <div class="trade-item-row" style="cursor:pointer; opacity:${canCraft || isInstalledProto ? '1' : '0.45'}; background:${isSelected ? 'rgba(0,224,224,0.1)' : 'transparent'}; border-left:3px solid ${isInstalledProto ? 'var(--success)' : (canCraft ? 'var(--accent-color)' : 'transparent')}; transition: background 0.2s;" onclick="showCraftingDetails('${activeCraftingTab}', ${idx})">
+            <div class="trade-item-row" data-craft-idx="${idx}" style="cursor:pointer; opacity:${canCraft || isInstalledProto ? '1' : '0.45'}; background:${isSelected ? 'rgba(0,224,224,0.12)' : 'transparent'}; border-left:3px solid ${isInstalledProto ? 'var(--success)' : (canCraft ? 'var(--accent-color)' : 'transparent')}; transition: background 0.2s;" onclick="showCraftingDetails('${activeCraftingTab}', ${idx})">
                 <div style="display:flex; align-items:center; justify-content:space-between; width:100%; gap:10px;">
                     <div style="display:flex; align-items:center; gap:10px;">
                         <span style="font-size:18px; filter: drop-shadow(0 0 5px ${canCraft ? 'var(--accent-color)' : 'transparent'});">${rec.icon}</span>
                         <div style="display:flex; flex-direction:column; gap: 3px;">
                             <span style="color:${canCraft ? 'var(--item-name-color)' : 'var(--item-desc-color)'}; font-weight:bold; font-size:12px;">${_craftEscapeHtml(rec.name.toUpperCase())}</span>
-                            ${rec.type === 'stat' ? `<span style="color:var(--success); font-size:9px;">PERMANENT UPGRADE</span>` : ''}
-                            ${rec.type === 'component' ? `<span style="color:#DDA0DD; font-size:9px;">${isInstalledProto ? '✓ INSTALLED' : 'PROTOTYPE GEAR'}</span>` : ''}
+                            ${subBadge}
                         </div>
                     </div>
                     ${(rec.type === 'item' && maxCraft > 0) ? `<span style="color:var(--success); font-size:10px; font-weight:bold;">x${maxCraft}</span>` : ''}
@@ -158,7 +291,12 @@ function openCraftingMenu(tab = 'CONSUMABLES', keepSelectionIdx = null) {
         `;
     });
 
+    if (visibleCount === 0) {
+        listHTML += `<div style="padding:18px 12px; color:#777; font-size:11px; font-style:italic; text-align:center;">No schematics in ${activeCraftingTab} can be synthesized with your current cargo. Click <b>READY ONLY</b> to view all blueprints.</div>`;
+    }
+
     listEl.innerHTML = listHTML;
+    if (savedScroll > 0) listEl.scrollTop = savedScroll;
 
     if (keepSelectionIdx !== null && recipes[keepSelectionIdx]) {
         showCraftingDetails(activeCraftingTab, keepSelectionIdx);
@@ -166,23 +304,24 @@ function openCraftingMenu(tab = 'CONSUMABLES', keepSelectionIdx = null) {
     }
 
     const bonuses = getCraftingBonuses();
-    const bonusSummaryHtml = (activeCraftingTab === 'UPGRADES' || bonuses.hull || bonuses.shields || bonuses.fuel || bonuses.damage)
-        ? `
-            <div class="trade-math-area" style="text-align:left; margin-top:16px; font-size:11px;">
-                <div style="font-size:10px; color:var(--success); letter-spacing:1px; margin-bottom:6px; border-bottom:1px solid #333; padding-bottom:4px;">INSTALLED WORKBENCH AUGMENTATIONS</div>
-                <div class="trade-stat-row"><span>Bonus Max Hull:</span> <span style="color:var(--success); font-weight:bold;">+${bonuses.hull || 0}</span></div>
-                <div class="trade-stat-row"><span>Bonus Max Shields:</span> <span style="color:var(--accent-color); font-weight:bold;">+${bonuses.shields || 0}</span></div>
-                <div class="trade-stat-row"><span>Bonus Max Fuel:</span> <span style="color:var(--warning); font-weight:bold;">+${bonuses.fuel || 0}</span></div>
-                <div class="trade-stat-row"><span>Bonus Base Damage:</span> <span style="color:var(--danger); font-weight:bold;">+${bonuses.damage || 0}</span></div>
+    const bonusSummaryHtml = `
+        <div class="trade-math-area" style="text-align:left; margin-top:16px; font-size:11px;">
+            <div style="font-size:10px; color:var(--success); letter-spacing:1px; margin-bottom:6px; border-bottom:1px solid #333; padding-bottom:4px; display:flex; justify-content:space-between;">
+                <span>WORKBENCH AUGMENTATIONS</span>
+                <span style="color:var(--accent-color);">SYNTHESIZED: ${bonuses.totalSynthesized || 0}</span>
             </div>
-        `
-        : '';
+            <div class="trade-stat-row"><span>Bonus Max Hull:</span> <span style="color:var(--success); font-weight:bold;">+${bonuses.hull || 0}</span></div>
+            <div class="trade-stat-row"><span>Bonus Max Shields:</span> <span style="color:var(--accent-color); font-weight:bold;">+${bonuses.shields || 0}</span></div>
+            <div class="trade-stat-row"><span>Bonus Max Fuel:</span> <span style="color:var(--warning); font-weight:bold;">+${bonuses.fuel || 0}</span></div>
+            <div class="trade-stat-row"><span>Bonus Base Damage:</span> <span style="color:var(--danger); font-weight:bold;">+${bonuses.damage || 0}</span></div>
+        </div>
+    `;
 
     detailEl.innerHTML = `
-        <div style="text-align:center; padding: 32px 20px;">
-            <div style="font-size:56px; margin-bottom:12px; opacity:0.35; filter: drop-shadow(0 0 15px var(--accent-color));">⚗️</div>
-            <h3 style="color:var(--text-color); margin:0 0 10px 0; letter-spacing:2px;">FABRICATOR IDLE</h3>
-            <p style="color:var(--item-desc-color); font-size:13px; line-height:1.6;">
+        <div style="text-align:center; padding: 26px 18px;">
+            <div style="font-size:52px; margin-bottom:10px; opacity:0.38; filter: drop-shadow(0 0 15px var(--accent-color));">⚗️</div>
+            <h3 style="color:var(--text-color); margin:0 0 8px 0; letter-spacing:2px;">FABRICATOR IDLE</h3>
+            <p style="color:var(--item-desc-color); font-size:12px; line-height:1.55;">
                 Select a schematic from the manifest to review required materials and initiate molecular synthesis.
             </p>
             ${bonusSummaryHtml}
@@ -192,12 +331,20 @@ function openCraftingMenu(tab = 'CONSUMABLES', keepSelectionIdx = null) {
 }
 
 function showCraftingDetails(tab, idx) {
+    const listEl = document.getElementById('genericModalList');
     const detailEl = document.getElementById('genericDetailContent');
     const actionsEl = document.getElementById('genericModalActions');
     const rec = CRAFTING_RECIPES[tab] && CRAFTING_RECIPES[tab][idx];
     if (!detailEl || !actionsEl || !rec) return;
 
     _selectedCraftingIdx = idx;
+
+    // Live-update active row highlight on the left pane without losing scroll position
+    if (listEl) {
+        listEl.querySelectorAll('.trade-item-row').forEach(row => {
+            row.style.background = (Number(row.dataset.craftIdx) === idx) ? 'rgba(0,224,224,0.12)' : 'transparent';
+        });
+    }
 
     let hasAllIngredients = true;
     let reqHtml = '';
@@ -216,24 +363,28 @@ function showCraftingDetails(tab, idx) {
         `;
     }
 
+    const blockReason = _getRecipeBlockReason(rec);
     const maxCraftable = getMaxCraftableCount(rec);
-    const spaceBlocked = hasAllIngredients && maxCraftable <= 0 && rec.type === 'item';
+    const spaceBlocked = !blockReason && hasAllIngredients && maxCraftable <= 0 && rec.type === 'item';
 
     let yieldText = "";
     if (rec.type === 'item') yieldText = `<span style="color:var(--gold-text);">Yields: ${rec.yield}x ${_craftEscapeHtml(rec.name)}</span>`;
     else if (rec.type === 'stat') yieldText = `<span style="color:var(--success);">Effect: ${_craftEscapeHtml(rec.desc.split('(')[0])}</span>`;
     else if (rec.type === 'component') yieldText = `<span style="color:#DDA0DD;">Effect: Installs to ${rec.slot.toUpperCase()} Slot (stows/refunds old gear)</span>`;
 
+    const protoSpecHtml = _buildPrototypeStatsHtml(rec);
+
     detailEl.innerHTML = `
-        <div style="text-align:center; padding: 15px;">
-            <div style="font-size:48px; margin-bottom:10px; filter: drop-shadow(0 0 10px var(--accent-color));">${rec.icon}</div>
+        <div style="text-align:center; padding: 14px;">
+            <div style="font-size:46px; margin-bottom:8px; filter: drop-shadow(0 0 10px var(--accent-color));">${rec.icon}</div>
             <h3 style="color:var(--accent-color); margin:0; letter-spacing:1px;">${_craftEscapeHtml(rec.name.toUpperCase())}</h3>
-            <p style="font-size:12px; color:var(--item-desc-color); margin:12px 0; line-height:1.5;">${_craftEscapeHtml(rec.desc)}</p>
+            <p style="font-size:12px; color:var(--item-desc-color); margin:10px 0; line-height:1.5;">${_craftEscapeHtml(rec.desc)}</p>
+            ${protoSpecHtml}
             
-            <div style="background:rgba(0,0,0,0.3); border:1px solid var(--border-color); padding:14px; border-radius:4px; text-align:left;">
+            <div style="background:rgba(0,0,0,0.3); border:1px solid var(--border-color); padding:13px; border-radius:4px; text-align:left; margin-top:10px;">
                 <div style="color:var(--text-color); font-size:11px; margin-bottom:10px; font-weight:bold; letter-spacing:1px; border-bottom:1px solid var(--accent-color); padding-bottom:5px;">REQUIRED MATERIALS:</div>
                 ${reqHtml}
-                <div style="margin-top:12px; text-align:right; font-size:12px; font-weight:bold;">
+                <div style="margin-top:10px; text-align:right; font-size:12px; font-weight:bold;">
                     ${yieldText}
                 </div>
                 ${rec.xp ? `<div style="margin-top:4px; text-align:right; font-size:10px; color:var(--accent-color);">Engineering Bonus: +${rec.xp} XP</div>` : ''}
@@ -241,14 +392,9 @@ function showCraftingDetails(tab, idx) {
         </div>
     `;
 
-    if (rec.id === "HEAL" && typeof playerHull !== 'undefined' && typeof MAX_PLAYER_HULL !== 'undefined' && playerHull >= MAX_PLAYER_HULL) {
+    if (blockReason) {
         actionsEl.innerHTML = `
-            <button class="action-button danger-btn" disabled>HULL ALREADY AT MAXIMUM</button>
-            <button class="action-button" onclick="openCraftingMenu('${tab}')">BACK</button>
-        `;
-    } else if (rec.type === 'component' && typeof playerShip !== 'undefined' && playerShip.components && playerShip.components[rec.slot] === rec.id) {
-        actionsEl.innerHTML = `
-            <button class="action-button danger-btn" disabled>PROTOTYPE ALREADY INSTALLED</button>
+            <button class="action-button danger-btn" disabled>${_craftEscapeHtml(blockReason)}</button>
             <button class="action-button" onclick="openCraftingMenu('${tab}')">BACK</button>
         `;
     } else if (spaceBlocked) {
@@ -295,12 +441,10 @@ function executeCrafting(tab, idx, skipConfirm = false) {
             return false;
         }
     }
-    if (rec.id === "HEAL" && playerHull >= MAX_PLAYER_HULL) {
-        if (typeof showToast === 'function') showToast("HULL ALREADY AT MAXIMUM", "info");
-        return false;
-    }
-    if (rec.type === "component" && playerShip.components[rec.slot] === rec.id) {
-        if (typeof showToast === 'function') showToast("PROTOTYPE ALREADY INSTALLED", "info");
+
+    const blockReason = _getRecipeBlockReason(rec);
+    if (blockReason) {
+        if (typeof showToast === 'function') showToast(blockReason, "info");
         return false;
     }
 
@@ -335,20 +479,53 @@ function executeCrafting(tab, idx, skipConfirm = false) {
         }
     }
 
+    const bonuses = getCraftingBonuses();
+    bonuses.totalSynthesized = (bonuses.totalSynthesized || 0) + 1;
+
     // 2. Grant the product
     if (rec.type === "item") {
         playerCargo[rec.id] = (playerCargo[rec.id] || 0) + rec.yield;
+
+        // Special Nexus lock when assembling a Wayfinder Core on the Workbench
+        if (rec.id === 'WAYFINDER_CORE' && typeof mystery_first_nexus_location !== 'undefined' && !mystery_first_nexus_location) {
+            const seed = typeof WORLD_SEED !== 'undefined' ? WORLD_SEED : 1337;
+            const dist = 500 + Math.floor((typeof seededRandom === 'function' ? seededRandom(seed) : Math.random()) * 500);
+            const angle = (typeof seededRandom === 'function' ? seededRandom(seed + 1) : Math.random()) * Math.PI * 2;
+            mystery_first_nexus_location = {
+                x: Math.floor(Math.cos(angle) * dist),
+                y: Math.floor(Math.sin(angle) * dist)
+            };
+            if (typeof unlockLoreEntry === 'function') unlockLoreEntry("MYSTERY_WAYFINDER_QUEST_COMPLETED");
+            if (typeof addMilestone === 'function') addMilestone("Assembled an intact Wayfinder Core at the shipboard Engineering Workbench.");
+            if (typeof logMessage === 'function') {
+                logMessage(`<span style="color:#40E0D0; font-weight:bold;">! WAYFINDER CORE ASSEMBLED !</span> Coordinates to The First Nexus locked at [${mystery_first_nexus_location.x}, ${-mystery_first_nexus_location.y}]!`);
+            }
+        }
+
         if (!_suppressCraftingUiRefresh) {
-            logMessage(`<span style="color:var(--success)">[ SYNTHESIS ] Successfully fabricated ${rec.yield}x ${_craftEscapeHtml(rec.name)}.</span>`);
+            if (typeof logMessage === 'function') {
+                logMessage(`<span style="color:var(--success)">[ SYNTHESIS ] Successfully fabricated ${rec.yield}x ${_craftEscapeHtml(rec.name)}.</span>`);
+            }
             if (typeof showToast === 'function') showToast("SYNTHESIS COMPLETE", "success");
         }
     }
     else if (rec.type === "stat") {
         if (rec.id === 'HEAL') {
             playerHull = Math.min(MAX_PLAYER_HULL, playerHull + rec.yield);
-            logMessage(`<span style="color:var(--success)">[ SYNTHESIS ] Nano-sealant deployed. Hull restored by ${rec.yield}.</span>`);
+            if (typeof logMessage === 'function') logMessage(`<span style="color:var(--success)">[ SYNTHESIS ] Nano-sealant deployed. Hull restored by ${rec.yield}.</span>`);
+        } else if (rec.id === 'SHIELD_RECHARGE') {
+            if (typeof MAX_SHIELDS !== 'undefined') playerShields = MAX_SHIELDS;
+            if (typeof stealthHeat !== 'undefined') stealthHeat = 0;
+            if (typeof logMessage === 'function') logMessage(`<span style="color:var(--accent-color)">[ SYNTHESIS ] Deflector capacitors surged to 100% Shields and Stealth Heat flushed.</span>`);
+        } else if (rec.id === 'AMMO_RELOAD') {
+            const ammo = _getEquippedAmmoState();
+            if (ammo.usesAmmo && ammo.weaponId) {
+                if (!playerShip.ammo) playerShip.ammo = {};
+                playerShip.ammo[ammo.weaponId] = ammo.max;
+                if (typeof logMessage === 'function') logMessage(`<span style="color:var(--warning)">[ SYNTHESIS ] Pressed fresh ordnance rounds (${ammo.max}/${ammo.max}).</span>`);
+            }
         } else {
-            const bonuses = getCraftingBonuses();
+            bonuses.permanentUpgrades = (bonuses.permanentUpgrades || 0) + 1;
             if (rec.id === 'MAX_HULL') bonuses.hull += rec.yield;
             else if (rec.id === 'MAX_SHIELD') bonuses.shields += rec.yield;
             else if (rec.id === 'MAX_FUEL') bonuses.fuel += rec.yield;
@@ -361,7 +538,9 @@ function executeCrafting(tab, idx, skipConfirm = false) {
             else if (rec.id === 'MAX_SHIELD') playerShields = Math.min(MAX_SHIELDS, playerShields + rec.yield);
             else if (rec.id === 'MAX_FUEL') playerFuel = Math.min(MAX_FUEL, playerFuel + rec.yield);
 
-            logMessage(`<span style="color:var(--success)">[ SYNTHESIS ] Permanent upgrade applied: ${_craftEscapeHtml(rec.name)}.</span>`);
+            if (typeof logMessage === 'function') {
+                logMessage(`<span style="color:var(--success)">[ SYNTHESIS ] Permanent upgrade applied: ${_craftEscapeHtml(rec.name)}.</span>`);
+            }
         }
         if (typeof showToast === 'function') showToast("UPGRADE APPLIED", "success");
     }
@@ -378,23 +557,35 @@ function executeCrafting(tab, idx, skipConfirm = false) {
                 } else if (oldCompData.cost > 0) {
                     const salvageRefund = Math.floor(oldCompData.cost * 0.5);
                     playerCredits += salvageRefund;
-                    displacedMsg = ` (Salvaged ${oldCompData.name} for +${formatNumber(salvageRefund)}c.)`;
+                    displacedMsg = ` (Salvaged ${oldCompData.name} for +${_craftFormat(salvageRefund)}c.)`;
                 }
             }
         }
 
         playerShip.components[rec.slot] = rec.id;
 
+        if (!playerShip.ammo) playerShip.ammo = {};
         const newCompData = typeof COMPONENTS_DATABASE !== 'undefined' ? COMPONENTS_DATABASE[rec.id] : null;
         if (newCompData && newCompData.stats && newCompData.stats.maxAmmo) {
             playerShip.ammo[rec.id] = newCompData.stats.maxAmmo;
         }
         if (oldCompId !== rec.id && playerShip.ammo[oldCompId]) delete playerShip.ammo[oldCompId];
 
+        bonuses.prototypesBuilt = (bonuses.prototypesBuilt || 0) + 1;
+        if (bonuses.prototypesBuilt === 1 && typeof addMilestone === 'function') {
+            addMilestone(`Fabricated and installed experimental ship prototype: ${rec.name}.`);
+        }
+
         if (typeof applyPlayerShipStats === 'function') applyPlayerShipStats();
         if (rec.slot === 'shield') playerShields = MAX_SHIELDS;
-        logMessage(`<span style="color:#9933FF; font-weight:bold;">[ PROTOTYPE INSTALLED ]</span> The ${_craftEscapeHtml(rec.name)} has been hardwired into your vessel!${_craftEscapeHtml(displacedMsg)}`);
+        if (typeof logMessage === 'function') {
+            logMessage(`<span style="color:#9933FF; font-weight:bold;">[ PROTOTYPE INSTALLED ]</span> The ${_craftEscapeHtml(rec.name)} has been hardwired into your vessel!${_craftEscapeHtml(displacedMsg)}`);
+        }
         if (typeof showToast === 'function') showToast("PROTOTYPE INSTALLED", "success");
+    }
+
+    if (bonuses.totalSynthesized === 25 && typeof addMilestone === 'function') {
+        addMilestone("Master Shipboard Engineer: Completed 25 molecular synthesis operations.");
     }
 
     // Grant Engineering XP
@@ -463,6 +654,8 @@ window.CraftingUtils = {
     getPermanentBonuses: getCraftingBonuses,
     getMaxCraftableCount,
     craftBatch,
+    toggleReadyOnly: toggleCraftingReadyFilter,
+    getTotalCraftableCount: () => ['CONSUMABLES', 'REFINERY', 'PROTOTYPES', 'UPGRADES'].reduce((sum, t) => sum + _countCraftableInTab(t), 0),
     registerRecipe: (tab, recipeDef) => {
         if (!tab || !CRAFTING_RECIPES[tab] || !recipeDef || !recipeDef.id || !recipeDef.req) return false;
         const normalized = {
