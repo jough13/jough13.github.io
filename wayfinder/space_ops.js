@@ -360,6 +360,11 @@ function openPlayerOutpost(location) {
     const ox = location.x ?? (typeof playerX !== 'undefined' ? playerX : 0);
     const oy = location.y ?? (typeof playerY !== 'undefined' ? playerY : 0);
 
+    const deltaKey = `${ox},${oy}`;
+    if (typeof worldStateDeltas !== 'undefined' && worldStateDeltas[deltaKey] && typeof worldStateDeltas[deltaKey].treasury === 'number') {
+        location.treasury = worldStateDeltas[deltaKey].treasury;
+    }
+
     const tier = location.outpostTier || 1;
     let tierName = "CLASS-1 WAYSTATION";
     if (tier === 2) tierName = "CLASS-2 TRADE HUB";
