@@ -328,6 +328,10 @@
             worldLore: w.worldLore,
             realms: w.realms.map(r => ({ id: r.id, name: r.name, shortName: r.shortName, lore: r.lore })),
             landmarks: w.landmarks.map(l => ({ id: l.id, name: l.name, lore: l.lore })),
+            faiths: w.faiths,
+            guilds: w.guilds,
+            npcs: w.npcs,
+            timeline: w.timeline,
             pins: w.pins
         };
         const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -359,6 +363,11 @@
             data.realms.forEach(sr => { const r = w.realms[sr.id]; if (r) { r.name = sr.name; r.shortName = sr.shortName; r.lore = sr.lore; } });
             data.landmarks.forEach(sl => { const l = w.landmarks.find(x => x.id === sl.id); if (l) { l.name = sl.name; l.lore = sl.lore; } });
             w.pins = data.pins || [];
+
+            if (data.faiths) w.faiths = data.faiths;
+            if (data.guilds) w.guilds = data.guilds;
+            if (data.npcs) w.npcs = data.npcs;
+            if (data.timeline) w.timeline = data.timeline;
 
             Atlas.renderMasterArtwork();
             fitAtlasToView();
