@@ -1,20 +1,22 @@
 // --- START OF FILE security.js ---
 
 // ==========================================
-// --- CONCORD SEC-COM & SECURITY OFFICE ---
+// --- CONCORD SEC-COM & SECURITY OFFICE (V2) ---
 // ==========================================
 
 (function initSecurityModule() {
     const AMNESTY_COOLDOWN_SD = 30.0;
 
-    // Quest / endgame items never touched by Voluntary Contraband Amnesty
+    // Quest, endgame, relic, and utility items never touched by Voluntary Contraband Amnesty
     const AMNESTY_PROTECTED_IDS = new Set([
         'HOT_CARGO',
         'WAYFINDER_CORE',
         'VOID_ENGINE_CORE',
         'PHASE_SHIFTED_ALLOY',
         'PRECURSOR_DATACUBE',
-        'ANCIENT_RELICS'
+        'ANCIENT_RELICS',
+        'KTHARR_ANCESTRAL_BLADE',
+        'SENSOR_DECOY'
     ]);
 
     // Data-driven SEC-COM Evidence & Containment Turn-Ins
@@ -45,6 +47,24 @@
             rep: 3,
             xp: 35,
             loreKey: "FACTION_OBSIDIAN_DIRECTORATE"
+        },
+        {
+            id: "STARDUST_EXOTICA",
+            label: "Surrender Stardust Narcotics",
+            desc: "Turn over Void-Crystal narcotics to Concord Narcotics Enforcement for incineration.",
+            credits: 700,
+            rep: 4,
+            xp: 40,
+            loreKey: "COMMODITY_STARDUST_EXOTICA"
+        },
+        {
+            id: "LIVING_HULL_TISSUE",
+            label: "Quarantine Bio-Armor Tissue",
+            desc: "Deliver illicit K'tharr bio-matter to Concord Bio-Quarantine labs.",
+            credits: 720,
+            rep: 4,
+            xp: 45,
+            loreKey: "COMMODITY_LIVING_HULL_TISSUE"
         },
         {
             id: "ILLEGAL_ORGANS",
@@ -84,17 +104,24 @@
         }
     ];
 
-    const OFFICER_GREETINGS_CLEAN = [
-        "Concord Registry shows zero active warrants on your vessel. Keep your transponder unspoofed in Core lanes, and drop by our evidence desk if you recover Cartel ledgers or outlawed AI cores.",
-        "Telemetry matches your hull ID, Commander. Smooth flying out there—the rim's been noisy this cycle.",
-        "All green on the SEC-COM ledger. If you pull any flight recorders or stolen Aegis medals out of deep-space wreckage, bring them straight to Desk 4."
-    ];
-
-    const OFFICER_GREETINGS_WANTED = [
-        "You've got red on your SEC-COM ledger, Commander. Settle the full fine, pay down individual citations, or—if you know the right channels—we can reach an understanding.",
-        "Docking clamps registered an open warrant on your transponder. Clear your balance before an Aegis patrol decides to collect it in orbit.",
-        "Standard maritime code is 500 credits per infraction. Pay in full for a clean slate, or chip away one citation at a time."
-    ];
+    const OFFICER_GREETINGS = {
+        CLEAN: [
+            "Concord Registry shows zero active warrants on your vessel. Keep your transponder unspoofed in Core lanes, and drop by our evidence desk if you recover Cartel ledgers or outlawed AI cores.",
+            "Telemetry matches your hull ID, Commander. Smooth flying out there—the rim's been noisy this cycle.",
+            "All green on the SEC-COM ledger. If you pull any flight recorders or stolen Aegis medals out of deep-space wreckage, bring them straight to Desk 4.",
+            "Customs reports your bay is within maritime tolerances. Thank you for keeping Core space orderly, Captain."
+        ],
+        VANGUARD: [
+            "Desk Officer snaps a crisp salute: 'Aegis Vanguard clearance verified, Commander. All SEC-COM files and priority containment bounties are at your disposal.'",
+            "'Always an honor, Vanguard. Fleet Command sends regards—let us know if you need a Class-Omega dossier pulled from the vault.'"
+        ],
+        WANTED: [
+            "You've got red on your SEC-COM ledger, Commander. Settle the full fine, pay down individual citations, or—if you know the right channels—we can reach an understanding.",
+            "Docking clamps registered an open warrant on your transponder. Clear your balance before an Aegis patrol decides to collect it in orbit.",
+            "Standard maritime code is 500 credits per infraction. Pay in full for a clean slate, or chip away citations in installments.",
+            "SEC-COM flagged your callsign three sectors back. Settle your account here before patrol wings escalate to lethal interdiction."
+        ]
+    };
 
     // ==========================================
     // --- INTERNAL HELPERS ---
@@ -134,7 +161,7 @@
     // Persist SEC-COM ledger cleanly inside worldStateDeltas (isUnique: true protects it from GC)
     function _getSeccomLedger() {
         if (typeof worldStateDeltas === 'undefined' || !worldStateDeltas) {
-            return { lastAmnestyDate: -999, evidenceFiled: 0, finesPaid: 0, bribesPaid: 0, isUnique: true };
+            return { lastAmnestyDate: -999, evidenceFiled: 0, finesPaid: 0, bribesPaid: 0, milestone10: false, isUnique: true };
         }
         if (!worldStateDeltas['SECCOM_LEDGER']) {
             worldStateDeltas['SECCOM_LEDGER'] = {
@@ -142,11 +169,22 @@
                 evidenceFiled: 0,
                 finesPaid: 0,
                 bribesPaid: 0,
+                milestone10: false,
                 isUnique: true
             };
         }
         worldStateDeltas['SECCOM_LEDGER'].isUnique = true;
         return worldStateDeltas['SECCOM_LEDGER'];
+    }
+
+    function _checkEvidenceMilestone(ledger) {
+        if (!ledger || ledger.milestone10) return;
+        if ((ledger.evidenceFiled || 0) >= 10) {
+            ledger.milestone10 = true;
+            if (typeof addMilestone === 'function') {
+                addMilestone("Decorated SEC-COM Informant: Filed 10 contraband and black-box packages with Concord Security.");
+            }
+        }
     }
 
     function _secRefreshBars() {
@@ -180,13 +218,13 @@
             return { label: "AEGIS VANGUARD", color: "var(--gold-text)", nextHint: "Max Tier: Dreadnought, 15% Discount & Auxiliary Waiver." };
         }
         if (rep >= 35) {
-            return { label: "DEPUTIZED AUXILIARY", color: "var(--success)", nextHint: `Next: 50 Rep (Aegis Dreadnought & 15% Market Discount).` };
+            return { label: "DEPUTIZED AUXILIARY", color: "var(--success)", nextHint: "Next: 50 Rep (Aegis Dreadnought & 15% Market Discount)." };
         }
         if (rep >= 20) {
-            return { label: "ARMORY CLEARED", color: "var(--accent-color)", nextHint: `Next: 30 Rep (Gunship) · 35 Rep (Free Minor Waiver).` };
+            return { label: "ARMORY CLEARED", color: "var(--accent-color)", nextHint: "Next: 30 Rep (Gunship) · 35 Rep (Free Minor Waiver)." };
         }
         if (rep >= 0) {
-            return { label: "LICENSED CAPTAIN", color: "var(--text-color)", nextHint: `Next: 20 Rep (Aegis Armory Military Hardware).` };
+            return { label: "LICENSED CAPTAIN", color: "var(--text-color)", nextHint: "Next: 20 Rep (Aegis Armory Military Hardware)." };
         }
         return { label: "PROBATIONARY", color: "var(--warning)", nextHint: "File evidence or complete Concord contracts to restore trust." };
     }
@@ -195,6 +233,7 @@
         const infractions = Math.max(0, typeof playerNotoriety !== 'undefined' ? playerNotoriety : 0);
         const standardFine = infractions * 500;
         const singleCost = 500;
+        const batch5Cost = 2500;
         const bribeAmount = infractions > 0 ? Math.max(250, Math.floor(standardFine * 0.5)) : 0;
         const canBribe = _secHasPerk('SILVER_TONGUE') || (typeof hasCrewPerk === 'function' && hasCrewPerk('TRADE_BONUS'));
         const hasEnvoyRebate = _secHasPerk('FACTION_ENVOY');
@@ -211,6 +250,7 @@
             infractions,
             standardFine,
             singleCost,
+            batch5Cost,
             bribeAmount,
             canBribe,
             hasEnvoyRebate,
@@ -255,6 +295,27 @@
             <div style="margin-top:12px; padding:9px 10px; background:rgba(0,170,255,0.06); border:1px solid var(--border-color); border-left:3px solid var(--accent-color); border-radius:0 4px 4px 0; text-align:left; font-size:11px; line-height:1.55;">
                 <div style="font-size:9px; color:var(--accent-color); letter-spacing:1.5px; font-weight:bold; margin-bottom:4px;">SEC-COM DISPATCH WIRE</div>
                 ${alerts.join('<br>')}
+            </div>
+        `;
+    }
+
+    function _buildClearanceRoadmapHtml(concordRep) {
+        const tiers = [
+            { req: 20, label: "Aegis Armory Military Requisitions" },
+            { req: 30, label: "Aegis Gunship Shipyard Commission" },
+            { req: 35, label: "Auxiliary Minor Warrant Waiver (≤5 Citations)" },
+            { req: 50, label: "Aegis Dreadnought & 15% Concord Market Discount" }
+        ];
+        return `
+            <div class="trade-math-area" style="margin-top:14px; text-align:left; font-size:11px;">
+                <div style="font-size:9px; color:var(--accent-color); letter-spacing:1.5px; font-weight:bold; margin-bottom:6px; border-bottom:1px solid #333; padding-bottom:4px;">CONCORD CLEARANCE PRIVILEGES</div>
+                ${tiers.map(t => {
+                    const ok = concordRep >= t.req;
+                    return `<div class="trade-stat-row" style="margin-bottom:4px;">
+                        <span style="color:${ok ? 'var(--success)' : 'var(--item-desc-color)'};">${ok ? '✓' : '🔒'} ${t.req}+ Rep</span>
+                        <span style="color:${ok ? 'var(--text-color)' : '#666'}; font-weight:${ok ? 'bold' : 'normal'}; text-align:right;">${t.label}</span>
+                    </div>`;
+                }).join('')}
             </div>
         `;
     }
@@ -308,16 +369,13 @@
         const amnestyItems = _getAmnestySurrenderableItems();
 
         let totalBatchCreds = 0;
-        let totalBatchRep = 0;
         let totalBatchItems = 0;
         turnInMatches.forEach(item => {
             const q = playerCargo[item.id] || 0;
             totalBatchItems += q;
             totalBatchCreds += item.credits * q;
-            totalBatchRep += item.rep * q;
         });
 
-        // Waiver status line for dossier
         let waiverStatusText = "Need 35+ Rep";
         let waiverColor = "#888";
         if (quote.concordRep >= 35) {
@@ -406,12 +464,13 @@
         let amnestyDropHtml = '';
         if (amnestyItems.length > 0) {
             const totalUnits = amnestyItems.reduce((sum, i) => sum + i.qty, 0);
+            const repYield = Math.min(3, Math.max(1, Math.ceil(totalUnits / 4)));
             amnestyDropHtml = `
                 <div style="margin-top:12px; padding:10px; background:rgba(255,170,0,0.06); border:1px dashed var(--warning); border-radius:4px; text-align:left; font-size:11px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                         <div>
                             <div style="color:var(--warning); font-weight:bold; letter-spacing:1px; font-size:10px;">VOLUNTARY CONTRABAND AMNESTY</div>
-                            <div style="color:var(--item-desc-color); margin-top:2px;">Surrender ${totalUnits} unit(s) of non-evidence contraband (${amnestyItems.map(i => _secEscapeHtml(i.name)).slice(0, 2).join(', ')}${amnestyItems.length > 2 ? '...' : ''}) with zero fine (+1 Rep${isWanted ? ', -1 Notoriety' : ''}).</div>
+                            <div style="color:var(--item-desc-color); margin-top:2px;">Surrender ${totalUnits} unit(s) of non-evidence contraband (${amnestyItems.map(i => _secEscapeHtml(i.name)).slice(0, 2).join(', ')}${amnestyItems.length > 2 ? '...' : ''}) with zero fine (+${repYield} Rep${isWanted ? ', -1 Notoriety' : ''}).</div>
                         </div>
                         <button class="icon-btn" style="padding:5px 8px; font-size:10px; border-color:var(--warning); color:var(--warning); flex-shrink:0;" onclick="SecurityUtils.surrenderContraband()">SURRENDER</button>
                     </div>
@@ -420,7 +479,9 @@
         }
 
         const seedIdx = Math.floor(typeof currentGameDate !== 'undefined' ? currentGameDate : 0);
-        const greetingPool = isWanted ? OFFICER_GREETINGS_WANTED : OFFICER_GREETINGS_CLEAN;
+        const greetingPool = isWanted
+            ? OFFICER_GREETINGS.WANTED
+            : (quote.concordRep >= 50 ? OFFICER_GREETINGS.VANGUARD : OFFICER_GREETINGS.CLEAN);
         const greetingText = greetingPool[Math.abs(seedIdx) % greetingPool.length];
 
         if (isWanted) {
@@ -460,8 +521,9 @@
                     <p style="font-size: 13px; color:var(--item-desc-color); line-height: 1.55; background:rgba(0,0,0,0.3); padding:12px; border-left:2px solid var(--success);">
                         "${_secEscapeHtml(greetingText)}"
                     </p>
-                    ${evidenceHtml || `<div style="margin-top:14px; padding:12px; border:1px dashed var(--border-color); font-size:11px; color:var(--item-desc-color); border-radius:4px; line-height:1.5;">No SEC-COM evidence items detected in your hold.<br><span style="color:var(--accent-color);">Accepts:</span> Stolen Concord Medals, Salvaged Flight Recorders, Outlawed Texts, Bio-Stasis Contraband, Syndicate Ledgers, Cartel Hull Plating, and Unshackled AI Cores.</div>`}
+                    ${evidenceHtml || `<div style="margin-top:14px; padding:12px; border:1px dashed var(--border-color); font-size:11px; color:var(--item-desc-color); border-radius:4px; line-height:1.5;">No SEC-COM evidence items detected in your hold.<br><span style="color:var(--accent-color);">Accepts:</span> Stolen Concord Medals, Salvaged Flight Recorders, Outlawed Texts, Stardust Narcotics, Bio-Armor Tissue, Bio-Stasis Contraband, Syndicate Ledgers, Cartel Hull Plating, and Unshackled AI Cores.</div>`}
                     ${amnestyDropHtml}
+                    ${_buildClearanceRoadmapHtml(quote.concordRep)}
                 </div>
             `;
         }
@@ -479,7 +541,16 @@
                 btnHtml += `<button class="action-button" disabled>INSUFFICIENT FUNDS FOR FULL FINE (${_secFormat(quote.standardFine)}c)</button>`;
             }
 
-            if (quote.infractions > 1) {
+            if (quote.infractions > 5) {
+                const canPayOne = playerCredits >= quote.singleCost;
+                const canPayFive = playerCredits >= quote.batch5Cost;
+                btnHtml += `
+                    <div style="display:flex; gap:8px; width:100%;">
+                        <button class="action-button" ${!canPayOne ? 'disabled' : ''} style="flex:1; margin:0; padding:10px 6px; font-size:11px; border-color:var(--warning); color:var(--warning);" onclick="processBountyPayment(false, ${quote.singleCost}, 1)">PAY 1 (${_secFormat(quote.singleCost)}c)</button>
+                        <button class="action-button" ${!canPayFive ? 'disabled' : ''} style="flex:1; margin:0; padding:10px 6px; font-size:11px; border-color:var(--warning); color:var(--warning);" onclick="processBountyPayment(false, ${quote.batch5Cost}, 5)">PAY 5 (${_secFormat(quote.batch5Cost)}c)</button>
+                    </div>
+                `;
+            } else if (quote.infractions > 1) {
                 const canPayOne = playerCredits >= quote.singleCost;
                 btnHtml += `<button class="action-button" ${!canPayOne ? 'disabled' : ''} style="border-color:var(--warning); color:var(--warning);" onclick="processBountyPayment(false, ${quote.singleCost}, 1)">PAY 1 CITATION (${_secFormat(quote.singleCost)}c)</button>`;
             }
@@ -506,7 +577,7 @@
         if (prevNotoriety <= 0) return;
 
         const quote = getFineQuote();
-        let expectedAmt = isBribe
+        const expectedAmt = isBribe
             ? quote.bribeAmount
             : (infractionsToClear && infractionsToClear < prevNotoriety ? (infractionsToClear * quote.singleCost) : quote.standardFine);
         const payAmt = Math.max(0, Math.floor(Number(amount !== undefined ? amount : expectedAmt) || expectedAmt));
@@ -525,9 +596,9 @@
             ledger.finesPaid = (ledger.finesPaid || 0) + payAmt;
             if (typeof updateNotorietyTitle === 'function') updateNotorietyTitle();
             if (typeof logMessage === 'function') {
-                logMessage(`<span style="color:var(--warning)">[ CITATION PAID ] Settled ${infractionsToClear} infraction for ${_secFormat(payAmt)}c (${playerNotoriety} remaining).</span>`);
+                logMessage(`<span style="color:var(--warning)">[ CITATION PAID ] Settled ${infractionsToClear} infraction${infractionsToClear === 1 ? '' : 's'} for ${_secFormat(payAmt)}c (${playerNotoriety} remaining).</span>`);
             }
-            if (typeof showToast === 'function') showToast(`CLEARED ${infractionsToClear} INFRACTION`, "success");
+            if (typeof showToast === 'function') showToast(`CLEARED ${infractionsToClear} INFRACTION${infractionsToClear === 1 ? '' : 'S'}`, "success");
             if (typeof soundManager !== 'undefined') soundManager.playBuy();
             _secRefreshBars();
             if (typeof autoSaveGame === 'function') autoSaveGame();
@@ -612,6 +683,7 @@
 
         const ledger = _getSeccomLedger();
         ledger.evidenceFiled = (ledger.evidenceFiled || 0) + qty;
+        _checkEvidenceMilestone(ledger);
 
         const itemName = (typeof COMMODITIES !== 'undefined' && COMMODITIES[itemId]) ? COMMODITIES[itemId].name : itemId;
         if (typeof logMessage === 'function') {
@@ -662,6 +734,7 @@
 
         const ledger = _getSeccomLedger();
         ledger.evidenceFiled = (ledger.evidenceFiled || 0) + grandCount;
+        _checkEvidenceMilestone(ledger);
 
         if (typeof logMessage === 'function') {
             logMessage(`<span style="color:var(--accent-color); font-weight:bold;">[ SEC-COM BULK FILING ]</span> Surrendered ${grandCount} evidence item(s) for <b>+${_secFormat(grandCreds)}c</b>, <b>+${grandRep} Concord Rep</b>, and <b>+${grandXP} XP</b>!`);
@@ -680,9 +753,11 @@
         if (items.length === 0) return;
 
         const totalUnits = items.reduce((sum, i) => sum + i.qty, 0);
+        const repYield = Math.min(3, Math.max(1, Math.ceil(totalUnits / 4)));
+
         if (!skipConfirm && typeof showConfirmationModal === 'function') {
             showConfirmationModal(
-                `Voluntarily surrender ${totalUnits} unit(s) of contraband to Concord Security under Amnesty Protocol? You will receive no credits, +1 Concord Rep, and -1 Notoriety (if wanted).`,
+                `Voluntarily surrender ${totalUnits} unit(s) of contraband to Concord Security under Amnesty Protocol? You will receive no credits, +${repYield} Concord Rep, and -1 Notoriety (if wanted).`,
                 () => surrenderContraband(true)
             );
             return;
@@ -695,7 +770,7 @@
         if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
 
         if (typeof playerFactionStanding !== 'undefined') {
-            playerFactionStanding['CONCORD'] = (playerFactionStanding['CONCORD'] || 0) + 1;
+            playerFactionStanding['CONCORD'] = (playerFactionStanding['CONCORD'] || 0) + repYield;
         }
         let notNote = "";
         if (typeof playerNotoriety !== 'undefined' && playerNotoriety > 0 && typeof updatePlayerNotoriety === 'function') {
@@ -704,7 +779,7 @@
         }
 
         if (typeof logMessage === 'function') {
-            logMessage(`<span style="color:var(--success)">[ AMNESTY DROP ]</span> Voluntarily surrendered ${totalUnits} unit(s) of contraband to Concord Security (+1 Concord Rep${notNote}).`);
+            logMessage(`<span style="color:var(--success)">[ AMNESTY DROP ]</span> Voluntarily surrendered ${totalUnits} unit(s) of contraband to Concord Security (+${repYield} Concord Rep${notNote}).`);
         }
         if (typeof showToast === 'function') showToast("CONTRABAND SURRENDERED (AMNESTY)", "success");
         if (typeof soundManager !== 'undefined') soundManager.playBuy();
@@ -726,17 +801,35 @@
         getFineQuote,
         getClearanceTier,
         getSeccomRecord: () => ({ ..._getSeccomLedger() }),
+        getTurnInCatalog: () => SECCOM_TURNIN_ITEMS.slice(),
         invokeAuxiliaryWaiver,
         turnInEvidence,
         turnInAllEvidence,
         surrenderContraband,
         returnToConcourse: _secReturnToConcourse,
+        addProtectedAmnestyItem: (itemId) => {
+            if (!itemId || typeof itemId !== 'string') return false;
+            AMNESTY_PROTECTED_IDS.add(itemId);
+            return true;
+        },
         registerTurnInItem: (def) => {
             if (!def || !def.id || !def.label) return false;
             const normalized = { credits: 250, rep: 2, xp: 25, desc: "", ...def };
             const idx = SECCOM_TURNIN_ITEMS.findIndex(t => t.id === normalized.id);
             if (idx !== -1) SECCOM_TURNIN_ITEMS[idx] = normalized;
             else SECCOM_TURNIN_ITEMS.push(normalized);
+            return true;
+        },
+        unregisterTurnInItem: (id) => {
+            const idx = SECCOM_TURNIN_ITEMS.findIndex(t => t.id === id);
+            if (idx === -1) return false;
+            SECCOM_TURNIN_ITEMS.splice(idx, 1);
+            return true;
+        },
+        registerOfficerGreeting: (kind, text) => {
+            const k = String(kind || 'CLEAN').toUpperCase();
+            if (!OFFICER_GREETINGS[k] || !text || typeof text !== 'string') return false;
+            OFFICER_GREETINGS[k].push(text.trim());
             return true;
         }
     };
