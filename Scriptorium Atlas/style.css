@@ -1,0 +1,444 @@
+
+        :root {
+            --bg-desk: #1e1814;
+            --bg-panel: #29211b;
+            --bg-card: #332922;
+            --border-brass: #7d6342;
+            --border-subtle: #47392e;
+            --parchment: #f2e8d5;
+            --parchment-dark: #dfd0b4;
+            --ink: #2b2118;
+            --gold: #d4a656;
+            --gold-bright: #ecc478;
+            --crimson: #9e382e;
+            --text-main: #ede1cd;
+            --text-muted: #b3a28c;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: 'Crimson Pro', Georgia, serif;
+            background-color: var(--bg-desk);
+            color: var(--text-main);
+            height: 100vh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            user-select: none;
+        }
+
+        /* Header Bar */
+        header {
+            height: 54px;
+            background: linear-gradient(180deg, #2b221c 0%, #1f1914 100%);
+            border-bottom: 2px solid var(--border-brass);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 18px;
+            box-shadow: 0 4px 14px rgba(0,0,0,0.5);
+            z-index: 20;
+        }
+
+        .brand {
+            display: flex;
+            align-items: baseline;
+            gap: 12px;
+        }
+
+        .brand h1 {
+            font-family: 'Cinzel', serif;
+            font-size: 1.25rem;
+            letter-spacing: 0.1em;
+            color: var(--gold-bright);
+            text-shadow: 0 2px 4px rgba(0,0,0,0.6);
+        }
+
+        .brand span {
+            font-family: 'IM Fell English', serif;
+            font-style: italic;
+            color: var(--text-muted);
+            font-size: 0.95rem;
+        }
+
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        button, select, input[type="text"] {
+            font-family: 'Crimson Pro', serif;
+            font-size: 0.92rem;
+            border-radius: 4px;
+            transition: all 0.15s ease;
+        }
+
+        .btn {
+            background: var(--bg-card);
+            color: var(--text-main);
+            border: 1px solid var(--border-brass);
+            padding: 6px 12px;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .btn:hover {
+            background: #42352b;
+            border-color: var(--gold);
+            color: #fff;
+        }
+
+        .btn.active {
+            background: var(--crimson);
+            border-color: var(--gold-bright);
+            color: #fff;
+        }
+
+        .btn-primary {
+            background: linear-gradient(180deg, #8b6939 0%, #634924 100%);
+            border: 1px solid var(--gold);
+            color: #fff8eb;
+            font-family: 'Cinzel', serif;
+            font-weight: 700;
+            letter-spacing: 0.05em;
+            padding: 7px 15px;
+        }
+
+        .btn-primary:hover {
+            background: linear-gradient(180deg, #9e7842 0%, #75562b 100%);
+            box-shadow: 0 0 10px rgba(212, 166, 86, 0.35);
+        }
+
+        /* Main Workspace */
+        .workspace {
+            flex: 1;
+            display: flex;
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* Sidebars */
+        aside {
+            width: 285px;
+            background: var(--bg-panel);
+            border-right: 1px solid var(--border-brass);
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+            z-index: 10;
+        }
+
+        aside.right-panel {
+            width: 340px;
+            border-right: none;
+            border-left: 1px solid var(--border-brass);
+        }
+
+        .panel-section {
+            padding: 14px 16px;
+            border-bottom: 1px solid var(--border-subtle);
+        }
+
+        .panel-title {
+            font-family: 'Cinzel', serif;
+            font-size: 0.85rem;
+            letter-spacing: 0.09em;
+            text-transform: uppercase;
+            color: var(--gold);
+            margin-bottom: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .control-row {
+            margin-bottom: 10px;
+        }
+
+        .control-row:last-child { margin-bottom: 0; }
+
+        .control-label {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.88rem;
+            color: var(--text-muted);
+            margin-bottom: 4px;
+        }
+
+        .control-label strong { color: var(--text-main); font-weight: 600; }
+
+        input[type="range"] {
+            width: 100%;
+            accent-color: var(--gold);
+            cursor: pointer;
+        }
+
+        select, input[type="text"], textarea {
+            width: 100%;
+            background: #1b1511;
+            color: var(--text-main);
+            border: 1px solid var(--border-subtle);
+            padding: 6px 9px;
+        }
+
+        select:focus, input[type="text"]:focus, textarea:focus {
+            outline: none;
+            border-color: var(--gold);
+        }
+
+        .seed-group {
+            display: flex;
+            gap: 6px;
+        }
+
+        .toggle-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 7px;
+        }
+
+        .toggle-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.86rem;
+            color: var(--text-main);
+            cursor: pointer;
+            background: var(--bg-card);
+            padding: 5px 8px;
+            border-radius: 4px;
+            border: 1px solid var(--border-subtle);
+        }
+
+        .toggle-item input { accent-color: var(--gold); cursor: pointer; }
+
+        /* Map Canvas Viewport */
+        .viewport {
+            flex: 1;
+            position: relative;
+            background: radial-gradient(circle at center, #261e18 0%, #130f0c 100%);
+            overflow: hidden;
+        }
+
+        #viewCanvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            cursor: grab;
+        }
+
+        #viewCanvas:active { cursor: grabbing; }
+        #viewCanvas.pin-mode { cursor: crosshair !important; }
+
+        .hud-pill {
+            position: absolute;
+            background: rgba(27, 21, 17, 0.88);
+            border: 1px solid var(--border-brass);
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 0.84rem;
+            color: var(--text-main);
+            pointer-events: none;
+            backdrop-filter: blur(4px);
+            box-shadow: 0 3px 10px rgba(0,0,0,0.45);
+        }
+
+        #hudCoords { bottom: 14px; left: 14px; }
+        #hudHint { top: 14px; left: 50%; transform: translateX(-50%); color: var(--gold-bright); }
+        #hudZoom { bottom: 14px; right: 14px; pointer-events: auto; display: flex; gap: 6px; align-items: center; }
+
+        .zoom-btn {
+            background: none;
+            border: none;
+            color: var(--gold-bright);
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 1rem;
+            padding: 0 4px;
+        }
+
+        #hoverTooltip {
+            position: absolute;
+            display: none;
+            background: rgba(242, 232, 213, 0.96);
+            color: var(--ink);
+            border: 1px solid #6b5335;
+            padding: 6px 10px;
+            border-radius: 4px;
+            font-size: 0.86rem;
+            pointer-events: none;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.45);
+            z-index: 30;
+            max-width: 240px;
+        }
+
+        #hoverTooltip .tt-title {
+            font-family: 'Cinzel', serif;
+            font-weight: 700;
+            font-size: 0.9rem;
+        }
+
+        #hoverTooltip .tt-sub {
+            font-style: italic;
+            font-size: 0.8rem;
+            color: #5a4834;
+        }
+
+        /* Lore Chronicle Styling */
+        .lore-card {
+            background: linear-gradient(180deg, #352b23 0%, #2a221c 100%);
+            border: 1px solid var(--border-brass);
+            border-radius: 6px;
+            padding: 14px;
+            margin-bottom: 12px;
+        }
+
+        .lore-header {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            border-bottom: 1px solid var(--border-subtle);
+            padding-bottom: 10px;
+            margin-bottom: 10px;
+        }
+
+        .heraldry-box {
+            width: 48px;
+            height: 56px;
+            flex-shrink: 0;
+        }
+
+        .lore-name-input {
+            font-family: 'Cinzel', serif !important;
+            font-size: 1.05rem !important;
+            font-weight: 700;
+            color: var(--gold-bright) !important;
+            background: rgba(0,0,0,0.22) !important;
+            border: 1px solid transparent !important;
+            padding: 3px 6px !important;
+        }
+
+        .lore-name-input:hover, .lore-name-input:focus {
+            border-color: var(--border-brass) !important;
+        }
+
+        .lore-subtitle {
+            font-style: italic;
+            color: var(--text-muted);
+            font-size: 0.88rem;
+            margin-top: 2px;
+        }
+
+        .lore-meta {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            font-size: 0.84rem;
+            margin-bottom: 10px;
+        }
+
+        .meta-tag {
+            background: rgba(0,0,0,0.22);
+            padding: 5px 8px;
+            border-radius: 4px;
+            border-left: 2px solid var(--gold);
+        }
+
+        .meta-tag span {
+            display: block;
+            font-size: 0.72rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--text-muted);
+        }
+
+        .lore-textarea {
+            min-height: 120px;
+            line-height: 1.48;
+            font-size: 0.92rem;
+            resize: vertical;
+            user-select: text;
+        }
+
+        .world-tabs {
+            display: flex;
+            gap: 4px;
+            margin-bottom: 10px;
+        }
+
+        .tab-btn {
+            flex: 1;
+            padding: 6px;
+            background: #1f1914;
+            border: 1px solid var(--border-subtle);
+            color: var(--text-muted);
+            cursor: pointer;
+            font-family: 'Cinzel', serif;
+            font-size: 0.75rem;
+        }
+
+        .tab-btn.active {
+            background: var(--bg-card);
+            border-color: var(--gold);
+            color: var(--gold-bright);
+        }
+
+        .list-item {
+            padding: 7px 9px;
+            background: rgba(0,0,0,0.2);
+            border: 1px solid var(--border-subtle);
+            border-radius: 4px;
+            margin-bottom: 6px;
+            cursor: pointer;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.88rem;
+        }
+
+        .list-item:hover {
+            border-color: var(--gold);
+            background: rgba(212, 166, 86, 0.08);
+        }
+
+        .swatch {
+            width: 11px;
+            height: 11px;
+            border-radius: 2px;
+            display: inline-block;
+            margin-right: 6px;
+            border: 1px solid rgba(255,255,255,0.4);
+        }
+
+        #loadingOverlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(18, 14, 11, 0.78);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            gap: 10px;
+            z-index: 50;
+            backdrop-filter: blur(3px);
+        }
+
+        .spinner-seal {
+            width: 48px;
+            height: 48px;
+            border: 3px solid var(--border-brass);
+            border-top-color: var(--gold-bright);
+            border-radius: 50%;
+            animation: spin 0.9s linear infinite;
+        }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        ::-webkit-scrollbar { width: 7px; }
+        ::-webkit-scrollbar-track { background: #1c1612; }
+        ::-webkit-scrollbar-thumb { background: #594734; border-radius: 4px; }
+
