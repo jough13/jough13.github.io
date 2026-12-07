@@ -1,7 +1,7 @@
 // --- START OF FILE cartography.js ---
 
 // ==========================================
-// --- ASTROPHYSICS: SPECTRAL CLASSES (V3) ---
+// --- ASTROPHYSICS: SPECTRAL CLASSES (V4) ---
 // ==========================================
 
 const SPECTRAL_CLASSES = [
@@ -9,7 +9,7 @@ const SPECTRAL_CLASSES = [
         class: "O", color: "#99BBFF", name: "Blue Supergiant",
         lumClasses: ["Ia", "Ib", "III"],
         temp: "≥ 30,000K", peakNm: "≤ 97 nm (Extreme UV)", hzAU: "120 – 260 AU",
-        mass: "16 – 90 M☉", luminosity: "≥ 30,000 L☉", lifespan: "~3–10 Myr",
+        mass: "16 – 90 M☉", radius: "6.6 – 18 R☉", luminosity: "≥ 30,000 L☉", lifespan: "~3–10 Myr",
         absorption: "He II, Si IV, O III (Ionized)",
         bandPositions: [14, 22, 34, 48],
         hazard: "SEVERE RADIATION", rarity: 0.02, scoopYield: 150,
@@ -20,7 +20,7 @@ const SPECTRAL_CLASSES = [
         class: "B", color: "#BBCCFF", name: "Blue-White Giant",
         lumClasses: ["II", "III", "V"],
         temp: "10,000K – 30,000K", peakNm: "97 – 290 nm (UV)", hzAU: "8 – 45 AU",
-        mass: "2.1 – 16 M☉", luminosity: "25 – 30,000 L☉", lifespan: "~10–400 Myr",
+        mass: "2.1 – 16 M☉", radius: "1.8 – 6.6 R☉", luminosity: "25 – 30,000 L☉", lifespan: "~10–400 Myr",
         absorption: "He I (Neutral), H Balmer",
         bandPositions: [18, 28, 44, 62, 78],
         hazard: "HIGH RADIATION", rarity: 0.06, scoopYield: 100,
@@ -31,7 +31,7 @@ const SPECTRAL_CLASSES = [
         class: "A", color: "#FFFFFF", name: "White Star",
         lumClasses: ["IV", "V"],
         temp: "7,500K – 10,000K", peakNm: "290 – 386 nm (Near UV)", hzAU: "2.2 – 5.4 AU",
-        mass: "1.4 – 2.1 M☉", luminosity: "5 – 25 L☉", lifespan: "~0.5–2 Gyr",
+        mass: "1.4 – 2.1 M☉", radius: "1.4 – 1.8 R☉", luminosity: "5 – 25 L☉", lifespan: "~0.5–2 Gyr",
         absorption: "Strong H Balmer Series (Hα–Hδ)",
         bandPositions: [22, 38, 55, 82],
         hazard: "MODERATE GLARE", rarity: 0.12, scoopYield: 75,
@@ -42,7 +42,7 @@ const SPECTRAL_CLASSES = [
         class: "F", color: "#FFFFDD", name: "Yellow-White Dwarf",
         lumClasses: ["IV", "V"],
         temp: "6,000K – 7,500K", peakNm: "386 – 483 nm (Blue-White)", hzAU: "1.2 – 2.5 AU",
-        mass: "1.04 – 1.4 M☉", luminosity: "1.5 – 5 L☉", lifespan: "~2–7 Gyr",
+        mass: "1.04 – 1.4 M☉", radius: "1.15 – 1.4 R☉", luminosity: "1.5 – 5 L☉", lifespan: "~2–7 Gyr",
         absorption: "Ca II H&K, Weakening H, Ionized Metals",
         bandPositions: [16, 20, 42, 60, 82],
         hazard: "NONE", rarity: 0.15, scoopYield: 60,
@@ -53,7 +53,7 @@ const SPECTRAL_CLASSES = [
         class: "G", color: "#FFDD00", name: "Yellow Dwarf",
         lumClasses: ["V"],
         temp: "5,200K – 6,000K", peakNm: "483 – 557 nm (Visible)", hzAU: "0.95 – 1.38 AU",
-        mass: "0.8 – 1.04 M☉", luminosity: "0.6 – 1.5 L☉", lifespan: "~10 Gyr",
+        mass: "0.8 – 1.04 M☉", radius: "0.96 – 1.15 R☉", luminosity: "0.6 – 1.5 L☉", lifespan: "~10 Gyr",
         absorption: "Ca II H&K, Fe I, Na D Doublet",
         bandPositions: [16, 21, 46, 58, 70, 82],
         hazard: "NONE", rarity: 0.20, scoopYield: 50,
@@ -64,7 +64,7 @@ const SPECTRAL_CLASSES = [
         class: "K", color: "#FFAA00", name: "Orange Dwarf",
         lumClasses: ["III", "V"],
         temp: "3,700K – 5,200K", peakNm: "557 – 783 nm (Amber-Red)", hzAU: "0.45 – 0.85 AU",
-        mass: "0.45 – 0.8 M☉", luminosity: "0.08 – 0.6 L☉", lifespan: "~20–70 Gyr",
+        mass: "0.45 – 0.8 M☉", radius: "0.70 – 0.96 R☉", luminosity: "0.08 – 0.6 L☉", lifespan: "~20–70 Gyr",
         absorption: "Neutral Metals (Fe I, Ca I), CH Band",
         bandPositions: [25, 36, 50, 64, 72, 86],
         hazard: "NONE", rarity: 0.20, scoopYield: 40,
@@ -75,7 +75,7 @@ const SPECTRAL_CLASSES = [
         class: "M", color: "#FF5555", name: "Red Dwarf",
         lumClasses: ["V"],
         temp: "≤ 3,700K", peakNm: "≥ 783 nm (Near IR)", hzAU: "0.08 – 0.25 AU",
-        mass: "0.08 – 0.45 M☉", luminosity: "≤ 0.08 L☉", lifespan: "~100+ Gyr",
+        mass: "0.08 – 0.45 M☉", radius: "0.12 – 0.70 R☉", luminosity: "≤ 0.08 L☉", lifespan: "~100+ Gyr",
         absorption: "Dense Titanium Oxide (TiO) Molecular Bands",
         bandPositions: [30, 40, 52, 60, 68, 76, 85, 91],
         hazard: "SOLAR FLARES", rarity: 0.25, scoopYield: 25,
@@ -86,9 +86,20 @@ const SPECTRAL_CLASSES = [
 
 window.SPECTRAL_CLASSES = SPECTRAL_CLASSES;
 
-// Bounded per-seed cache for fast Observatory & Map lookups
+// Bounded per-seed cache & cached rarity sum for fast Observatory / Map lookups
 const _starDataCache = new Map();
 let _starDataCacheSeed = null;
+let _cachedTotalRarity = null;
+
+function _getTotalSpectralRarity() {
+    if (_cachedTotalRarity !== null) return _cachedTotalRarity;
+    let sum = 0;
+    for (let i = 0; i < SPECTRAL_CLASSES.length; i++) {
+        sum += Math.max(0, SPECTRAL_CLASSES[i].rarity || 0);
+    }
+    _cachedTotalRarity = sum > 0 ? sum : 1;
+    return _cachedTotalRarity;
+}
 
 function _cartoEscapeHtml(value) {
     if (typeof UI !== 'undefined' && typeof UI.escapeHtml === 'function') {
@@ -121,6 +132,22 @@ function _cartoSafeAddCargo(itemId, qty) {
         if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
     }
     return actual;
+}
+
+function _isScoopSafeForPlayer(starData) {
+    if (!starData) return { safe: true, label: "NOMINAL", color: "var(--success)" };
+    if (starData.class !== "O" && starData.class !== "B") {
+        return { safe: true, label: "SAFE CORONA", color: "var(--success)" };
+    }
+    const utilId = (typeof playerShip !== 'undefined' && playerShip.components) ? playerShip.components.utility : null;
+    const utilObj = (typeof COMPONENTS_DATABASE !== 'undefined' && utilId) ? COMPONENTS_DATABASE[utilId] : null;
+    const hasDosimetry = Boolean(utilObj && utilObj.stats && utilObj.stats.radImmunity);
+    const hasPhysicist = _cartoHasPerk('HEALTH_PHYSICIST');
+
+    if (hasDosimetry || hasPhysicist) {
+        return { safe: true, label: "SHIELDED (DOSIMETRY)", color: "var(--success)" };
+    }
+    return { safe: false, label: "UNSHIELDED (-20 HULL)", color: "var(--danger)" };
 }
 
 function _getCartographyLedger() {
@@ -233,16 +260,18 @@ function evaluateStar(starData, starId) {
     const actionsEl = document.getElementById('genericModalActions');
     if (!container || !listEl || !detailEl || !actionsEl) return;
 
-    // --- LAYOUT ENGINE RESET ---
+    // --- RESPONSIVE LAYOUT ENGINE ---
+    const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+
     container.style.display = 'flex';
     container.style.flexDirection = 'column';
-    container.style.height = '75vh';
+    container.style.height = isMobile ? '82vh' : '75vh';
     container.style.maxHeight = '650px';
     container.style.overflow = 'hidden';
 
     const panelWrapper = document.createElement('div');
     panelWrapper.style.display = 'flex';
-    panelWrapper.style.flexDirection = 'row';
+    panelWrapper.style.flexDirection = isMobile ? 'column' : 'row';
     panelWrapper.style.flex = '1';
     panelWrapper.style.overflow = 'hidden';
     panelWrapper.style.minHeight = '0';
@@ -253,10 +282,11 @@ function evaluateStar(starData, starId) {
     panelWrapper.appendChild(detailEl);
     container.appendChild(actionsEl);
 
-    listEl.style.flex = '0 0 40%';
+    listEl.style.flex = isMobile ? '0 0 42%' : '0 0 40%';
     listEl.style.minHeight = '0';
     listEl.style.overflowY = 'auto';
-    listEl.style.borderRight = '1px solid var(--border-color)';
+    listEl.style.borderRight = isMobile ? 'none' : '1px solid var(--border-color)';
+    listEl.style.borderBottom = isMobile ? '1px solid var(--border-color)' : 'none';
     listEl.style.padding = '0';
 
     detailEl.style.flex = '1';
@@ -269,6 +299,7 @@ function evaluateStar(starData, starId) {
     const isLight = document.body.classList.contains('light-mode');
     const displayColor = _getContrastColorForClass(starData.class, starData.color, isLight);
     const assetPath = `assets/${String(starData.class || 'g').toLowerCase()}_class.png`;
+    const scoopSafety = _isScoopSafeForPlayer(starData);
 
     // --- XP, FIRST-SCAN DISCOVERY & MK FELLOWSHIP LOGIC ---
     let xpMessage = "";
@@ -337,19 +368,21 @@ function evaluateStar(starData, starId) {
 
     const totalCataloged = _getCatalogedStarCount();
     const mkCode = starData.mkCode || `${starData.class}V`;
+    const fullMkLabel = starData.companionMk ? `${mkCode} + ${starData.companionMk}` : mkCode;
 
     // --- LEFT PANEL: SENSOR DATA, SPECTRUM BAR, H-R DIAGRAM & FELLOWSHIP TRACKER ---
     listEl.innerHTML = `
         <div style="padding: 15px; border-bottom: 1px solid var(--border-color); background: rgba(0,0,0,0.1);">
             <h4 style="color:var(--accent-color); margin: 0 0 10px 0; letter-spacing: 1px;">[ SENSOR TELEMETRY ]</h4>
             <div style="font-size: 11px; color: var(--success); font-family: 'Roboto Mono', monospace; line-height: 1.65;">
-                &gt; MK SPECTRAL... <span style="float:right; color:${displayColor}; font-weight:bold;">[${_cartoEscapeHtml(mkCode)}]</span><br>
+                &gt; MK SPECTRAL... <span style="float:right; color:${displayColor}; font-weight:bold;">[${_cartoEscapeHtml(fullMkLabel)}]</span><br>
                 &gt; PEAK WAVE... <span style="float:right;">[${_cartoEscapeHtml(starData.peakNm || 'Visible')}]</span><br>
-                &gt; STELLAR MASS... <span style="float:right;">[${_cartoEscapeHtml(starData.mass || 'OK')}]</span><br>
+                &gt; MASS / RADIUS... <span style="float:right;">[${_cartoEscapeHtml(starData.mass || 'OK')} · ${_cartoEscapeHtml(starData.radius || '1 R☉')}]</span><br>
                 &gt; LUMINOSITY... <span style="float:right;">[${_cartoEscapeHtml(starData.luminosity || 'OK')}]</span><br>
                 &gt; HABITABLE ZONE... <span style="float:right;">[${_cartoEscapeHtml(starData.hzAU || 'N/A')}]</span><br>
                 &gt; METALLICITY... <span style="float:right;">[${_cartoEscapeHtml(starData.metallicity || '+0.00')} Fe/H]</span><br>
-                &gt; LIFESPAN EST... <span style="float:right;">[${_cartoEscapeHtml(starData.lifespan || 'OK')}]</span>
+                &gt; LIFESPAN EST... <span style="float:right;">[${_cartoEscapeHtml(starData.lifespan || 'OK')}]</span><br>
+                &gt; SCOOP SAFETY... <span style="float:right; color:${scoopSafety.color}; font-weight:bold;">[${scoopSafety.label}]</span>
             </div>
             ${_generateAbsorptionSpectrumBar(starData)}
         </div>
@@ -376,7 +409,7 @@ function evaluateStar(starData, starId) {
         <div style="display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18px 0;">
             <div style="text-align: center;">
                 <h3 style="color:${displayColor}; margin: 0; font-size: 20px; text-transform: uppercase;">${_cartoEscapeHtml(starData.designation)}</h3>
-                <div style="color:var(--accent-color); font-size: 10px; letter-spacing: 2px;">REGION: ${_cartoEscapeHtml(starData.sectorName)} · ${_cartoEscapeHtml(mkCode)} ${_cartoEscapeHtml(starData.name.toUpperCase())}</div>
+                <div style="color:var(--accent-color); font-size: 10px; letter-spacing: 2px;">REGION: ${_cartoEscapeHtml(starData.sectorName)} · ${_cartoEscapeHtml(fullMkLabel)} ${_cartoEscapeHtml(starData.name.toUpperCase())}${starData.companionMk ? ' (BINARY)' : ''}</div>
             </div>
             
             <img src="${assetPath}" alt="Star" onerror="this.style.display='none'" style="width: 175px; height: 175px; object-fit: contain; filter: drop-shadow(0 0 30px ${displayColor}); animation: starPulse 4s infinite ease-in-out;">
@@ -426,6 +459,11 @@ function evaluateStar(starData, starId) {
         playerFuel < MAX_FUEL
     );
 
+    const scoopBtnColor = scoopSafety.safe ? 'var(--warning)' : 'var(--danger)';
+    const scoopBtnLabel = scoopSafety.safe
+        ? `⛽ SCOOP CORONA (${starData.scoopYield})`
+        : `☢️ SCOOP CORONA (${starData.scoopYield} · -20 HULL)`;
+
     actionsEl.innerHTML = `
         <div style="display:flex; gap:10px; justify-content:center; padding:8px 15px; flex-wrap:wrap;">
             ${isAtStar ? `
@@ -434,8 +472,8 @@ function evaluateStar(starData, starId) {
                 </button>
             ` : ''}
             ${canScoopNow ? `
-                <button class="action-button" onclick="closeGenericModal(); scoopHydrogen();" style="border-color: var(--warning); color: var(--warning); flex:1; min-width:150px; max-width:220px; margin:0;">
-                    ⛽ SCOOP CORONA (${starData.scoopYield})
+                <button class="action-button" onclick="closeGenericModal(); scoopHydrogen();" style="border-color: ${scoopBtnColor}; color: ${scoopBtnColor}; flex:1; min-width:150px; max-width:240px; margin:0;">
+                    ${scoopBtnLabel}
                 </button>
             ` : ''}
             <button class="action-button" onclick="closeGenericModal()" style="border-color: ${displayColor}; color: ${displayColor}; flex:1; min-width:140px; max-width:220px; margin:0;">
@@ -530,6 +568,9 @@ function generateStellarReport(starData, starId) {
     } else {
         chemistry = "Deep convective zones churning. High probability of sudden magnetic reconnection events (flares). The local heliosphere is dense with ionized iron and sluggish plasma.";
     }
+    if (starData.companionMk) {
+        chemistry += ` <span style="color:var(--accent-color);">Spectroscopic Doppler shifts confirm a close ${_cartoEscapeHtml(starData.companionMk)} binary companion perturbing outer asteroid orbits.</span>`;
+    }
 
     const alerts = [];
     if (hasPrecursor) alerts.push("<span style='color:#DDA0DD; font-weight:bold;'>🏛️ PRECURSOR ARCHITECTURE:</span> Sub-surface geometric vault echoes detected on orbital bodies.");
@@ -591,12 +632,14 @@ function generateStarData(x, y) {
     const seed = Math.abs(Math.sin(seedInput) * 43758.5453);
     const rand = seed - Math.floor(seed);
 
+    // Normalize roll by total weight so registered custom spectral classes are always reachable
+    const roll = rand * _getTotalSpectralRarity();
     let cumulative = 0;
     let selectedClass = SPECTRAL_CLASSES[SPECTRAL_CLASSES.length - 1];
 
     for (let i = 0; i < SPECTRAL_CLASSES.length; i++) {
-        cumulative += SPECTRAL_CLASSES[i].rarity;
-        if (rand <= cumulative) {
+        cumulative += Math.max(0, SPECTRAL_CLASSES[i].rarity || 0);
+        if (roll <= cumulative) {
             selectedClass = SPECTRAL_CLASSES[i];
             break;
         }
@@ -616,7 +659,7 @@ function generateStarData(x, y) {
     const greekModifier = greekLetters[Math.floor((seed * 100) % greekLetters.length)];
     const number = Math.floor(rand * 9000) + 1000;
 
-    // Deterministic MK sub-digit (0–9), luminosity class, and metallicity [Fe/H]
+    // Deterministic MK sub-digit (0–9), luminosity class, metallicity [Fe/H], and optional binary companion
     const subDigit = Math.floor((seed * 1000) % 10);
     const lumPool = Array.isArray(selectedClass.lumClasses) && selectedClass.lumClasses.length > 0
         ? selectedClass.lumClasses
@@ -627,11 +670,23 @@ function generateStarData(x, y) {
     const metalRaw = (((seed * 73) % 1) * 0.90) - 0.55; // -0.55 to +0.35 dex
     const metallicity = `${metalRaw >= 0 ? '+' : ''}${metalRaw.toFixed(2)}`;
 
+    // ~22% spectroscopic binary systems (cooler companion star)
+    let companionMk = null;
+    if (((seed * 137) % 1) < 0.22) {
+        const compClasses = ["K", "M", "M"];
+        const compLetter = compClasses[Math.floor((seed * 311) % compClasses.length)];
+        const compSub = Math.floor((seed * 521) % 10);
+        companionMk = `${compLetter}${compSub}V`;
+    }
+
     const result = {
         designation: `${actualSectorPrefix.toUpperCase()}-${greekModifier.toUpperCase()} ${number}`,
         sectorName: fullSectorName,
         mkCode,
+        subDigit,
+        lumClass,
         metallicity,
+        companionMk,
         ...selectedClass
     };
 
@@ -654,19 +709,38 @@ function generateHRDiagram(starClass, displayColor, isLight, mkCode = null) {
 
     const curve1 = isLight ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.04)";
     const curve2 = isLight ? "rgba(0,0,0,0.12)" : "rgba(255,255,255,0.10)";
+    const branchStroke = isLight ? "rgba(180,100,0,0.18)" : "rgba(255,180,80,0.16)";
     const crosshair = isLight ? "rgba(0,0,0,0.22)" : "rgba(255,255,255,0.32)";
 
     const classCoords = {
-        'O': { x: 14, y: 16 },
-        'B': { x: 28, y: 30 },
+        'O': { x: 14, y: 18 },
+        'B': { x: 28, y: 31 },
         'A': { x: 43, y: 48 },
         'F': { x: 58, y: 63 },
         'G': { x: 70, y: 74 },
         'K': { x: 83, y: 84 },
-        'M': { x: 93, y: 91 }
+        'M': { x: 92, y: 90 }
     };
 
-    const pos = classCoords[starClass] || { x: 50, y: 50 };
+    const basePos = classCoords[starClass] || { x: 50, y: 50 };
+    let posX = basePos.x;
+    let posY = basePos.y;
+
+    // Fine-tune position by MK sub-digit (0-9) and lift Supergiants/Giants above Main Sequence
+    if (mkCode) {
+        const m = String(mkCode).match(/^[A-Z](\d)?(Ia|Ib|II|III|IV|V)?/i);
+        if (m) {
+            const sub = m[1] !== undefined ? parseInt(m[1], 10) : 5;
+            const lum = m[2] || 'V';
+            posX = Math.max(8, Math.min(95, posX + ((sub - 5) * 0.7)));
+            if (lum === 'Ia') posY = Math.max(12, posY - 26);
+            else if (lum === 'Ib') posY = Math.max(15, posY - 20);
+            else if (lum === 'II') posY = Math.max(18, posY - 16);
+            else if (lum === 'III') posY = Math.max(24, posY - 18);
+            else if (lum === 'IV') posY = Math.max(28, posY - 6);
+        }
+    }
+
     const badgeLabel = mkCode ? mkCode : `CLASS-${starClass}`;
 
     return `
@@ -684,11 +758,15 @@ function generateHRDiagram(starClass, displayColor, isLight, mkCode = null) {
             <div style="position: absolute; left: 66%; top: 0; bottom: 0; border-left: 1px dashed ${gridColor};"></div>
 
             <svg viewBox="0 0 300 140" preserveAspectRatio="none" width="100%" height="100%" style="position: absolute; top: 0; left: 0;">
+                <!-- Main Sequence Band -->
                 <path d="M 18 14 Q 145 86 285 130" fill="none" stroke="${curve1}" stroke-width="28" stroke-linecap="round"/>
                 <path d="M 18 14 Q 145 86 285 130" fill="none" stroke="${curve2}" stroke-width="9" stroke-linecap="round"/>
+                <!-- Giant & Supergiant Branches -->
+                <path d="M 165 70 Q 225 46 282 38" fill="none" stroke="${branchStroke}" stroke-width="10" stroke-linecap="round"/>
+                <path d="M 55 16 Q 170 18 278 20" fill="none" stroke="${branchStroke}" stroke-width="6" stroke-dasharray="6 4" stroke-linecap="round"/>
             </svg>
             
-            <div style="position: absolute; left: ${pos.x}%; top: ${pos.y}%; transform: translate(-50%, -50%); z-index: 10;">
+            <div style="position: absolute; left: ${posX.toFixed(1)}%; top: ${posY.toFixed(1)}%; transform: translate(-50%, -50%); z-index: 10;">
                 <div style="position: absolute; top: -15px; left: -15px; width: 30px; height: 30px; border-radius: 50%; border: 1px solid ${displayColor}; animation: starPulse 2s infinite;"></div>
                 <div style="position: absolute; top: -4px; left: -4px; width: 8px; height: 8px; border-radius: 50%; background: ${displayColor}; box-shadow: 0 0 10px ${displayColor};"></div>
                 <div style="position: absolute; top: -20px; left: 0; width: 1px; height: 40px; background: ${crosshair};"></div>
@@ -709,7 +787,14 @@ function generateHRDiagram(starClass, displayColor, isLight, mkCode = null) {
 
 window.CartographyUtils = {
     getSpectralClass: (letter) => SPECTRAL_CLASSES.find(c => c.class === String(letter || "").toUpperCase()) || null,
+    getAllSpectralClasses: () => SPECTRAL_CLASSES.slice(),
     getStarData: generateStarData,
+    isScoopSafeForPlayer: _isScoopSafeForPlayer,
+    isStarScanned: (x, y) => Boolean(
+        typeof discoveredLocations !== 'undefined' &&
+        discoveredLocations.has &&
+        discoveredLocations.has(`STAR_SCAN_${x}_${y}`)
+    ),
     getCatalogedStarCount: _getCatalogedStarCount,
     getScannedClasses: () => _getCartographyLedger().scannedClasses.slice(),
     getSurveyProgress: () => {
@@ -724,6 +809,7 @@ window.CartographyUtils = {
     clearCache: () => {
         _starDataCache.clear();
         _starDataCacheSeed = null;
+        _cachedTotalRarity = null;
     },
     registerSpectralClass: (def) => {
         if (!def || !def.class || !def.name) return false;
@@ -734,6 +820,7 @@ window.CartographyUtils = {
             peakNm: "550 nm",
             hzAU: "1.0 AU",
             mass: "1.0 M☉",
+            radius: "1.0 R☉",
             luminosity: "1.0 L☉",
             lifespan: "~10 Gyr",
             absorption: "Standard Continuum",
@@ -748,6 +835,7 @@ window.CartographyUtils = {
         if (idx !== -1) SPECTRAL_CLASSES[idx] = normalized;
         else SPECTRAL_CLASSES.push(normalized);
         _starDataCache.clear();
+        _cachedTotalRarity = null;
         return true;
     }
 };
