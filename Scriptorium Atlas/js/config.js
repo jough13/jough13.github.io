@@ -113,8 +113,8 @@ window.Atlas = window.Atlas || {};
     // ARTISTIC STYLES & PALETTES (Fantasy, Historical & Sci-Fi)
     // =========================================================================
     Atlas.STYLES = {
-        // --- Classic Fantasy & Historical ---
         vellum: {
+            mode: 'fantasy',
             label: 'Illuminated Vellum (Watercolor & Ink)',
             paperBase: '#efe3c8',
             paperGrain: 'rgba(130, 98, 56, 0.055)',
@@ -140,6 +140,7 @@ window.Atlas = window.Atlas || {};
             }
         },
         aged: {
+            mode: 'fantasy',
             label: 'Aged Copperplate Parchment',
             paperBase: '#e3cfa9',
             paperGrain: 'rgba(105, 72, 32, 0.08)',
@@ -165,6 +166,7 @@ window.Atlas = window.Atlas || {};
             }
         },
         monochrome: {
+            mode: 'fantasy',
             label: 'Pure Nib & Sepia Sketch',
             paperBase: '#f5efe2',
             paperGrain: 'rgba(40, 32, 24, 0.04)',
@@ -190,6 +192,7 @@ window.Atlas = window.Atlas || {};
             }
         },
         midnight: {
+            mode: 'fantasy',
             label: 'Astral Midnight Atlas',
             paperBase: '#1b2430',
             paperGrain: 'rgba(180, 205, 230, 0.04)',
@@ -215,6 +218,7 @@ window.Atlas = window.Atlas || {};
             }
         },
         jade: {
+            mode: 'fantasy',
             label: 'Imperial Silk & Jade Scroll',
             paperBase: '#f0e9d6',
             paperGrain: 'rgba(90, 82, 58, 0.05)',
@@ -240,6 +244,7 @@ window.Atlas = window.Atlas || {};
             }
         },
         obsidian: {
+            mode: 'fantasy',
             label: 'Volcanic & Obsidian Hellscape',
             paperBase: '#1c1415',
             paperGrain: 'rgba(255, 110, 60, 0.045)',
@@ -264,9 +269,8 @@ window.Atlas = window.Atlas || {};
                 snow: '#c4b5ae'
             }
         },
-
-        // --- Technical & Science Fiction ---
         blueprint: {
+            mode: 'fantasy',
             label: "Royal Surveyor's Cyanotype",
             paperBase: '#113152',
             paperGrain: 'rgba(180, 220, 255, 0.05)',
@@ -292,6 +296,7 @@ window.Atlas = window.Atlas || {};
             }
         },
         holotable: {
+            mode: 'scifi',
             label: 'Sci-Fi: Orbital Holotable',
             paperBase: '#06111a',
             paperGrain: 'rgba(0, 240, 255, 0.035)',
@@ -317,6 +322,7 @@ window.Atlas = window.Atlas || {};
             }
         },
         xenoworld: {
+            mode: 'scifi',
             label: 'Sci-Fi: Exoplanet Xenobiology',
             paperBase: '#140d21',
             paperGrain: 'rgba(195, 110, 255, 0.045)',
@@ -342,6 +348,7 @@ window.Atlas = window.Atlas || {};
             }
         },
         redplanet: {
+            mode: 'scifi',
             label: 'Sci-Fi: Terraformed Red Planet',
             paperBase: '#261410',
             paperGrain: 'rgba(235, 130, 80, 0.05)',
