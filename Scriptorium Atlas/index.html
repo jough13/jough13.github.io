@@ -1,0 +1,2463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Scriptorium Atlas — Procedural Hand-Inked World Forge</title>
+    
+    <!-- Cartographic Typography -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;800&family=Crimson+Pro:ital,wght@0,400;0,600;1,400&family=IM+Fell+English:ital@0;1&display=swap" rel="stylesheet">
+
+    <!-- Modern Geometry & Hand-Inked Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/d3-delaunay@6.0.6/dist/d3-delaunay.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/roughjs@4.6.6/bundled/rough.js"></script>
+
+    <style>
+        :root {
+            --bg-desk: #1e1814;
+            --bg-panel: #29211b;
+            --bg-card: #332922;
+            --border-brass: #7d6342;
+            --border-subtle: #47392e;
+            --parchment: #f2e8d5;
+            --parchment-dark: #dfd0b4;
+            --ink: #2b2118;
+            --gold: #d4a656;
+            --gold-bright: #ecc478;
+            --crimson: #9e382e;
+            --text-main: #ede1cd;
+            --text-muted: #b3a28c;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: 'Crimson Pro', Georgia, serif;
+            background-color: var(--bg-desk);
+            color: var(--text-main);
+            height: 100vh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            user-select: none;
+        }
+
+        /* Header Bar */
+        header {
+            height: 54px;
+            background: linear-gradient(180deg, #2b221c 0%, #1f1914 100%);
+            border-bottom: 2px solid var(--border-brass);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 18px;
+            box-shadow: 0 4px 14px rgba(0,0,0,0.5);
+            z-index: 20;
+        }
+
+        .brand {
+            display: flex;
+            align-items: baseline;
+            gap: 12px;
+        }
+
+        .brand h1 {
+            font-family: 'Cinzel', serif;
+            font-size: 1.25rem;
+            letter-spacing: 0.1em;
+            color: var(--gold-bright);
+            text-shadow: 0 2px 4px rgba(0,0,0,0.6);
+        }
+
+        .brand span {
+            font-family: 'IM Fell English', serif;
+            font-style: italic;
+            color: var(--text-muted);
+            font-size: 0.95rem;
+        }
+
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        button, select, input[type="text"] {
+            font-family: 'Crimson Pro', serif;
+            font-size: 0.92rem;
+            border-radius: 4px;
+            transition: all 0.15s ease;
+        }
+
+        .btn {
+            background: var(--bg-card);
+            color: var(--text-main);
+            border: 1px solid var(--border-brass);
+            padding: 6px 12px;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .btn:hover {
+            background: #42352b;
+            border-color: var(--gold);
+            color: #fff;
+        }
+
+        .btn.active {
+            background: var(--crimson);
+            border-color: var(--gold-bright);
+            color: #fff;
+        }
+
+        .btn-primary {
+            background: linear-gradient(180deg, #8b6939 0%, #634924 100%);
+            border: 1px solid var(--gold);
+            color: #fff8eb;
+            font-family: 'Cinzel', serif;
+            font-weight: 700;
+            letter-spacing: 0.05em;
+            padding: 7px 15px;
+        }
+
+        .btn-primary:hover {
+            background: linear-gradient(180deg, #9e7842 0%, #75562b 100%);
+            box-shadow: 0 0 10px rgba(212, 166, 86, 0.35);
+        }
+
+        /* Main Workspace */
+        .workspace {
+            flex: 1;
+            display: flex;
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* Sidebars */
+        aside {
+            width: 285px;
+            background: var(--bg-panel);
+            border-right: 1px solid var(--border-brass);
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+            z-index: 10;
+        }
+
+        aside.right-panel {
+            width: 340px;
+            border-right: none;
+            border-left: 1px solid var(--border-brass);
+        }
+
+        .panel-section {
+            padding: 14px 16px;
+            border-bottom: 1px solid var(--border-subtle);
+        }
+
+        .panel-title {
+            font-family: 'Cinzel', serif;
+            font-size: 0.85rem;
+            letter-spacing: 0.09em;
+            text-transform: uppercase;
+            color: var(--gold);
+            margin-bottom: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .control-row {
+            margin-bottom: 10px;
+        }
+
+        .control-row:last-child { margin-bottom: 0; }
+
+        .control-label {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.88rem;
+            color: var(--text-muted);
+            margin-bottom: 4px;
+        }
+
+        .control-label strong { color: var(--text-main); font-weight: 600; }
+
+        input[type="range"] {
+            width: 100%;
+            accent-color: var(--gold);
+            cursor: pointer;
+        }
+
+        select, input[type="text"], textarea {
+            width: 100%;
+            background: #1b1511;
+            color: var(--text-main);
+            border: 1px solid var(--border-subtle);
+            padding: 6px 9px;
+        }
+
+        select:focus, input[type="text"]:focus, textarea:focus {
+            outline: none;
+            border-color: var(--gold);
+        }
+
+        .seed-group {
+            display: flex;
+            gap: 6px;
+        }
+
+        .toggle-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 7px;
+        }
+
+        .toggle-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.86rem;
+            color: var(--text-main);
+            cursor: pointer;
+            background: var(--bg-card);
+            padding: 5px 8px;
+            border-radius: 4px;
+            border: 1px solid var(--border-subtle);
+        }
+
+        .toggle-item input { accent-color: var(--gold); cursor: pointer; }
+
+        /* Map Canvas Viewport */
+        .viewport {
+            flex: 1;
+            position: relative;
+            background: radial-gradient(circle at center, #261e18 0%, #130f0c 100%);
+            overflow: hidden;
+        }
+
+        #viewCanvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            cursor: grab;
+        }
+
+        #viewCanvas:active { cursor: grabbing; }
+        #viewCanvas.pin-mode { cursor: crosshair !important; }
+
+        .hud-pill {
+            position: absolute;
+            background: rgba(27, 21, 17, 0.88);
+            border: 1px solid var(--border-brass);
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 0.84rem;
+            color: var(--text-main);
+            pointer-events: none;
+            backdrop-filter: blur(4px);
+            box-shadow: 0 3px 10px rgba(0,0,0,0.45);
+        }
+
+        #hudCoords { bottom: 14px; left: 14px; }
+        #hudHint { top: 14px; left: 50%; transform: translateX(-50%); color: var(--gold-bright); }
+        #hudZoom { bottom: 14px; right: 14px; pointer-events: auto; display: flex; gap: 6px; align-items: center; }
+
+        .zoom-btn {
+            background: none;
+            border: none;
+            color: var(--gold-bright);
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 1rem;
+            padding: 0 4px;
+        }
+
+        #hoverTooltip {
+            position: absolute;
+            display: none;
+            background: rgba(242, 232, 213, 0.96);
+            color: var(--ink);
+            border: 1px solid #6b5335;
+            padding: 6px 10px;
+            border-radius: 4px;
+            font-size: 0.86rem;
+            pointer-events: none;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.45);
+            z-index: 30;
+            max-width: 240px;
+        }
+
+        #hoverTooltip .tt-title {
+            font-family: 'Cinzel', serif;
+            font-weight: 700;
+            font-size: 0.9rem;
+        }
+
+        #hoverTooltip .tt-sub {
+            font-style: italic;
+            font-size: 0.8rem;
+            color: #5a4834;
+        }
+
+        /* Lore Chronicle Styling */
+        .lore-card {
+            background: linear-gradient(180deg, #352b23 0%, #2a221c 100%);
+            border: 1px solid var(--border-brass);
+            border-radius: 6px;
+            padding: 14px;
+            margin-bottom: 12px;
+        }
+
+        .lore-header {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            border-bottom: 1px solid var(--border-subtle);
+            padding-bottom: 10px;
+            margin-bottom: 10px;
+        }
+
+        .heraldry-box {
+            width: 48px;
+            height: 56px;
+            flex-shrink: 0;
+        }
+
+        .lore-name-input {
+            font-family: 'Cinzel', serif !important;
+            font-size: 1.05rem !important;
+            font-weight: 700;
+            color: var(--gold-bright) !important;
+            background: rgba(0,0,0,0.22) !important;
+            border: 1px solid transparent !important;
+            padding: 3px 6px !important;
+        }
+
+        .lore-name-input:hover, .lore-name-input:focus {
+            border-color: var(--border-brass) !important;
+        }
+
+        .lore-subtitle {
+            font-style: italic;
+            color: var(--text-muted);
+            font-size: 0.88rem;
+            margin-top: 2px;
+        }
+
+        .lore-meta {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            font-size: 0.84rem;
+            margin-bottom: 10px;
+        }
+
+        .meta-tag {
+            background: rgba(0,0,0,0.22);
+            padding: 5px 8px;
+            border-radius: 4px;
+            border-left: 2px solid var(--gold);
+        }
+
+        .meta-tag span {
+            display: block;
+            font-size: 0.72rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--text-muted);
+        }
+
+        .lore-textarea {
+            min-height: 120px;
+            line-height: 1.48;
+            font-size: 0.92rem;
+            resize: vertical;
+            user-select: text;
+        }
+
+        .world-tabs {
+            display: flex;
+            gap: 4px;
+            margin-bottom: 10px;
+        }
+
+        .tab-btn {
+            flex: 1;
+            padding: 6px;
+            background: #1f1914;
+            border: 1px solid var(--border-subtle);
+            color: var(--text-muted);
+            cursor: pointer;
+            font-family: 'Cinzel', serif;
+            font-size: 0.75rem;
+        }
+
+        .tab-btn.active {
+            background: var(--bg-card);
+            border-color: var(--gold);
+            color: var(--gold-bright);
+        }
+
+        .list-item {
+            padding: 7px 9px;
+            background: rgba(0,0,0,0.2);
+            border: 1px solid var(--border-subtle);
+            border-radius: 4px;
+            margin-bottom: 6px;
+            cursor: pointer;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.88rem;
+        }
+
+        .list-item:hover {
+            border-color: var(--gold);
+            background: rgba(212, 166, 86, 0.08);
+        }
+
+        .swatch {
+            width: 11px;
+            height: 11px;
+            border-radius: 2px;
+            display: inline-block;
+            margin-right: 6px;
+            border: 1px solid rgba(255,255,255,0.4);
+        }
+
+        #loadingOverlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(18, 14, 11, 0.78);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            gap: 10px;
+            z-index: 50;
+            backdrop-filter: blur(3px);
+        }
+
+        .spinner-seal {
+            width: 48px;
+            height: 48px;
+            border: 3px solid var(--border-brass);
+            border-top-color: var(--gold-bright);
+            border-radius: 50%;
+            animation: spin 0.9s linear infinite;
+        }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        ::-webkit-scrollbar { width: 7px; }
+        ::-webkit-scrollbar-track { background: #1c1612; }
+        ::-webkit-scrollbar-thumb { background: #594734; border-radius: 4px; }
+    </style>
+</head>
+<body>
+
+<header>
+    <div class="brand">
+        <h1>Scriptorium Atlas</h1>
+        <span>Procedural Ink, Vellum &amp; Chronicle Forge</span>
+    </div>
+    <div class="header-actions">
+        <button class="btn" id="btnPinMode" title="Click map to place a custom lore marker">📍 Drop Quest Pin</button>
+        <button class="btn" id="btnResetView">🧭 Fit Atlas</button>
+        <button class="btn" id="btnSaveJson">📜 Save Chronicle (.json)</button>
+        <button class="btn" id="btnLoadJson">📂 Load</button>
+        <input type="file" id="fileLoadInput" accept=".json" style="display:none">
+        <button class="btn" id="btnExportPng">🖼 Export High-Res PNG</button>
+        <button class="btn btn-primary" id="btnForgeWorld">✦ Forge New World</button>
+    </div>
+</header>
+
+<div class="workspace">
+    <!-- Left Cartographer Controls -->
+    <aside>
+        <div class="panel-section">
+            <div class="panel-title">World Seed &amp; Geometry</div>
+            <div class="control-row">
+                <div class="control-label"><span>Seed Phrase</span></div>
+                <div class="seed-group">
+                    <input type="text" id="inputSeed" value="Aethelgard-77">
+                    <button class="btn" id="btnRandomSeed" title="Randomize Seed">🎲</button>
+                </div>
+            </div>
+            <div class="control-row">
+                <div class="control-label"><span>Landmass Archetype</span></div>
+                <select id="selectArchetype">
+                    <option value="continents">Twin Continents</option>
+                    <option value="pangaea">Shattered Pangaea</option>
+                    <option value="archipelago">Mythic Archipelago</option>
+                    <option value="inlandSea">Crescent &amp; Inland Sea</option>
+                </select>
+            </div>
+            <div class="control-row">
+                <div class="control-label"><span>Artistic Style</span></div>
+                <select id="selectStyle">
+                    <option value="vellum">Illuminated Vellum (Watercolor &amp; Ink)</option>
+                    <option value="aged">Aged Copperplate Parchment</option>
+                    <option value="monochrome">Pure Nib &amp; Sepia Sketch</option>
+                    <option value="midnight">Astral Midnight Atlas</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="panel-section">
+            <div class="panel-title">Geography &amp; Civilizations</div>
+            <div class="control-row">
+                <div class="control-label"><span>Sea Level</span><strong id="valSea">0.44</strong></div>
+                <input type="range" id="sliderSea" min="0.30" max="0.62" step="0.01" value="0.44">
+            </div>
+            <div class="control-row">
+                <div class="control-label"><span>Mountain Uplift</span><strong id="valMountains">0.72</strong></div>
+                <input type="range" id="sliderMountains" min="0.58" max="0.86" step="0.01" value="0.72">
+            </div>
+            <div class="control-row">
+                <div class="control-label"><span>Kingdoms &amp; Realms</span><strong id="valRealms">6</strong></div>
+                <input type="range" id="sliderRealms" min="2" max="11" step="1" value="6">
+            </div>
+            <div class="control-row">
+                <div class="control-label"><span>Coastline Complexity</span><strong id="valCells">2800</strong></div>
+                <input type="range" id="sliderCells" min="1400" max="4200" step="200" value="2800">
+            </div>
+        </div>
+
+        <div class="panel-section">
+            <div class="panel-title">Cartographic Layers</div>
+            <div class="toggle-grid">
+                <label class="toggle-item"><input type="checkbox" id="chkRealms" checked> Realm Wash</label>
+                <label class="toggle-item"><input type="checkbox" id="chkBorders" checked> Borders</label>
+                <label class="toggle-item"><input type="checkbox" id="chkRivers" checked> Rivers</label>
+                <label class="toggle-item"><input type="checkbox" id="chkRoads" checked> Trade Roads</label>
+                <label class="toggle-item"><input type="checkbox" id="chkRelief" checked> 2.5D Relief</label>
+                <label class="toggle-item"><input type="checkbox" id="chkRipples" checked> Sea Ripples</label>
+                <label class="toggle-item"><input type="checkbox" id="chkLabels" checked> Typography</label>
+                <label class="toggle-item"><input type="checkbox" id="chkRhumb" checked> Rhumb Lines</label>
+            </div>
+        </div>
+
+        <div class="panel-section">
+            <div class="panel-title">Cartographer's Legend</div>
+            <div style="font-size: 0.84rem; color: var(--text-muted); line-height: 1.55;">
+                <div>👑 <b>Crowned Spire</b> — Realm Capital</div>
+                <div>⚓ <b>Harbor Tower</b> — Port City</div>
+                <div>🏰 <b>Keep / Town</b> — Regional Hold</div>
+                <div>🗿 <b>Broken Arch</b> — Ancient Ruin</div>
+                <div>📍 <b>Crimson Seal</b> — Custom Pin</div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Center Map Viewport -->
+    <main class="viewport">
+        <canvas id="viewCanvas"></canvas>
+        <div id="hoverTooltip">
+            <div class="tt-title"></div>
+            <div class="tt-sub"></div>
+        </div>
+        <div class="hud-pill" id="hudHint">Click any Kingdom, City, or Ruin to read &amp; edit its chronicle · Scroll to Zoom · Drag to Pan</div>
+        <div class="hud-pill" id="hudCoords">Lat 0.0° · Lon 0.0°</div>
+        <div class="hud-pill" id="hudZoom">
+            <button class="zoom-btn" id="btnZoomOut">−</button>
+            <span id="zoomDisplay">100%</span>
+            <button class="zoom-btn" id="btnZoomIn">+</button>
+        </div>
+        <div id="loadingOverlay">
+            <div class="spinner-seal"></div>
+            <div style="font-family: 'Cinzel', serif; color: var(--gold-bright); letter-spacing: 0.08em;">Inking Continents &amp; Chronicling Realms…</div>
+        </div>
+    </main>
+
+    <!-- Right Lore & Chronicle Desk -->
+    <aside class="right-panel">
+        <div class="panel-section">
+            <div class="world-tabs">
+                <button class="tab-btn active" data-tab="inspector">Inspector</button>
+                <button class="tab-btn" data-tab="realms">Realms</button>
+                <button class="tab-btn" data-tab="places">Landmarks</button>
+                <button class="tab-btn" data-tab="world">World Myth</button>
+            </div>
+            <div id="loreContainer"></div>
+        </div>
+    </aside>
+</div>
+
+<script>
+(() => {
+    'use strict';
+
+    // =========================================================================
+    // 1. SEEDED PRNG & FAST 2D SIMPLEX NOISE
+    // =========================================================================
+    function hashString(str) {
+        let h = 2166136261 >>> 0;
+        for (let i = 0; i < str.length; i++) {
+            h ^= str.charCodeAt(i);
+            h = Math.imul(h, 16777619);
+        }
+        return h >>> 0;
+    }
+
+    function createPRNG(seedVal) {
+        let a = typeof seedVal === 'string' ? hashString(seedVal) : (seedVal >>> 0);
+        if (a === 0) a = 123456789;
+        return function() {
+            a |= 0; a = (a + 0x6D2B79F5) | 0;
+            let t = Math.imul(a ^ (a >>> 15), 1 | a);
+            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+    }
+
+    class Simplex2D {
+        constructor(rng) {
+            this.F2 = 0.5 * (Math.sqrt(3) - 1);
+            this.G2 = (3 - Math.sqrt(3)) / 6;
+            this.grad3 = [[1,1],[-1,1],[1,-1],[-1,-1],[1,0],[-1,0],[0,1],[0,-1]];
+            const p = new Uint8Array(256);
+            for (let i = 0; i < 256; i++) p[i] = i;
+            for (let i = 255; i > 0; i--) {
+                const j = Math.floor(rng() * (i + 1));
+                [p[i], p[j]] = [p[j], p[i]];
+            }
+            this.perm = new Uint8Array(512);
+            this.permMod8 = new Uint8Array(512);
+            for (let i = 0; i < 512; i++) {
+                this.perm[i] = p[i & 255];
+                this.permMod8[i] = this.perm[i] & 7;
+            }
+        }
+        noise(xin, yin) {
+            let n0 = 0, n1 = 0, n2 = 0;
+            const s = (xin + yin) * this.F2;
+            const i = Math.floor(xin + s), j = Math.floor(yin + s);
+            const t = (i + j) * this.G2;
+            const X0 = i - t, Y0 = j - t;
+            const x0 = xin - X0, y0 = yin - Y0;
+            const i1 = x0 > y0 ? 1 : 0, j1 = x0 > y0 ? 0 : 1;
+            const x1 = x0 - i1 + this.G2, y1 = y0 - j1 + this.G2;
+            const x2 = x0 - 1 + 2 * this.G2, y2 = y0 - 1 + 2 * this.G2;
+            const ii = i & 255, jj = j & 255;
+
+            let t0 = 0.5 - x0*x0 - y0*y0;
+            if (t0 >= 0) {
+                const g = this.grad3[this.permMod8[ii + this.perm[jj]]];
+                t0 *= t0; n0 = t0 * t0 * (g[0]*x0 + g[1]*y0);
+            }
+            let t1 = 0.5 - x1*x1 - y1*y1;
+            if (t1 >= 0) {
+                const g = this.grad3[this.permMod8[ii + i1 + this.perm[jj + j1]]];
+                t1 *= t1; n1 = t1 * t1 * (g[0]*x1 + g[1]*y1);
+            }
+            let t2 = 0.5 - x2*x2 - y2*y2;
+            if (t2 >= 0) {
+                const g = this.grad3[this.permMod8[ii + 1 + this.perm[jj + 1]]];
+                t2 *= t2; n2 = t2 * t2 * (g[0]*x2 + g[1]*y2);
+            }
+            return 70 * (n0 + n1 + n2); // approx [-1, 1]
+        }
+        fbm(x, y, octaves = 5, lacunarity = 2.0, gain = 0.5) {
+            let sum = 0, amp = 1, freq = 1, max = 0;
+            for (let i = 0; i < octaves; i++) {
+                sum += this.noise(x * freq, y * freq) * amp;
+                max += amp;
+                amp *= gain;
+                freq *= lacunarity;
+            }
+            return (sum / max) * 0.5 + 0.5; // [0, 1]
+        }
+        ridged(x, y, octaves = 4) {
+            let sum = 0, amp = 0.5, freq = 1, weight = 1, max = 0;
+            for (let i = 0; i < octaves; i++) {
+                let n = 1 - Math.abs(this.noise(x * freq, y * freq));
+                n = n * n * weight;
+                weight = Math.max(0, Math.min(1, n * 1.8));
+                sum += n * amp;
+                max += amp;
+                freq *= 2.1;
+                amp *= 0.5;
+            }
+            return sum / max;
+        }
+    }
+
+    // =========================================================================
+    // 2. ARTISTIC STYLES & PALETTES
+    // =========================================================================
+    const STYLES = {
+        vellum: {
+            paperBase: '#efe3c8',
+            paperGrain: 'rgba(130, 98, 56, 0.055)',
+            deepSea: '#7c9ba6',
+            midSea: '#9db7bf',
+            shallowSea: '#bdd0cf',
+            ink: '#2d2117',
+            coastInk: '#241911',
+            rippleInk: 'rgba(42, 58, 66, 0.34)',
+            riverColor: '#6d99ab',
+            roadColor: '#6b472b',
+            labelHalo: 'rgba(243, 232, 207, 0.82)',
+            biomes: {
+                beach: '#e6d3a7',
+                plains: '#c6cf9b',
+                forest: '#95ad78',
+                jungle: '#719660',
+                taiga: '#899e81',
+                desert: '#dfbe83',
+                hills: '#bcae84',
+                mountain: '#a39178',
+                snow: '#ede8dc'
+            }
+        },
+        aged: {
+            paperBase: '#e3cfa9',
+            paperGrain: 'rgba(105, 72, 32, 0.08)',
+            deepSea: '#a69676',
+            midSea: '#b8a888',
+            shallowSea: '#ccbc9c',
+            ink: '#2b1c10',
+            coastInk: '#1f1208',
+            rippleInk: 'rgba(43, 28, 16, 0.30)',
+            riverColor: '#78684e',
+            roadColor: '#59331a',
+            labelHalo: 'rgba(227, 207, 169, 0.84)',
+            biomes: {
+                beach: '#dcc498',
+                plains: '#cbb486',
+                forest: '#ad9669',
+                jungle: '#967f52',
+                taiga: '#a38f68',
+                desert: '#d7b77e',
+                hills: '#b89b6d',
+                mountain: '#9c7e54',
+                snow: '#e8dcc2'
+            }
+        },
+        monochrome: {
+            paperBase: '#f5efe2',
+            paperGrain: 'rgba(40, 32, 24, 0.04)',
+            deepSea: '#e4ddd0',
+            midSea: '#ebe4d8',
+            shallowSea: '#f0eadf',
+            ink: '#1a1612',
+            coastInk: '#120e0b',
+            rippleInk: 'rgba(26, 22, 18, 0.32)',
+            riverColor: '#3d362e',
+            roadColor: '#4f463c',
+            labelHalo: 'rgba(245, 239, 226, 0.90)',
+            biomes: {
+                beach: '#f5efe2',
+                plains: '#f2ebdd',
+                forest: '#eae2d2',
+                jungle: '#e5dccb',
+                taiga: '#eae2d2',
+                desert: '#f4ede0',
+                hills: '#e8dfd0',
+                mountain: '#ddd3c2',
+                snow: '#faf7f0'
+            }
+        },
+        midnight: {
+            paperBase: '#1b2430',
+            paperGrain: 'rgba(180, 205, 230, 0.04)',
+            deepSea: '#0f1621',
+            midSea: '#16202e',
+            shallowSea: '#1e2c3e',
+            ink: '#e5d4b3',
+            coastInk: '#f0dec0',
+            rippleInk: 'rgba(150, 190, 220, 0.25)',
+            riverColor: '#5b8fb9',
+            roadColor: '#c9a363',
+            labelHalo: 'rgba(22, 30, 42, 0.85)',
+            biomes: {
+                beach: '#3d454d',
+                plains: '#2b3b3d',
+                forest: '#223835',
+                jungle: '#1d3630',
+                taiga: '#24353a',
+                desert: '#473e35',
+                hills: '#363b42',
+                mountain: '#484d57',
+                snow: '#95a5b8'
+            }
+        }
+    };
+
+    const REALM_COLORS = [
+        '#b84a39', '#3d708f', '#5f8749', '#a67b2e', '#754e82',
+        '#388278', '#b56338', '#4d5b96', '#8f3f58', '#687a38', '#428799'
+    ];
+
+    // =========================================================================
+    // 3. PROCEDURAL LORE & TOPONYMY GENERATOR
+    // =========================================================================
+    const NameGen = {
+        syl1: ['Aethel','Val','Mor','Kor','Syl','Drak','Bel','Thal','Vor','Eryn','Cal','Oakh','Storm','Iron','Dun','Glim','Sol','Vyr','Kar','Nyr','Eld','Hal','Rav','Zan'],
+        syl2: ['a','e','i','o','u','en','ar','or','il','an','ur','is','on','ath','er'],
+        syl3: ['gard','dor','heim','vale','mar','crest','ia','os','reach','hold','moor','fell','haven','spire','thia','watch','mere','ford','wick','gate'],
+        oceanPre: ['Shattered','Gilded','Whispering','Sunken','Boreal','Crimson','Tempest','Azure','Weeping','Serpent'],
+        oceanPost: ['Sea','Main','Deeps','Reach','Expanse','Waters'],
+        rulerPre: ['High King','Archduchess','Lord Protector','Grand Magus','Warden','Sovereign','Matriarch','Dread Thane'],
+        rulerNames: ['Alaric','Seraphina','Vaelen','Isolde','Theron','Mirella','Caspian','Rowan','Kaelen','Lyra','Aldous','Freya','Balthazar','Vesper'],
+        epithets: ['the Unbroken','of the Silver Quill','the Tide-Binder','Ash-Born','the Vigilant','the Star-Reader','of Seven Crowns','Ironhand'],
+        mottos: [
+            'By Ink and Iron, We Endure',
+            'Even the Sea Must Break',
+            'Light Guarded in the Deep',
+            'Crown the Dawn, Remember the Ash',
+            'Where Rivers Meet, Destiny Turns',
+            'No Wall Higher Than Our Oath',
+            'Gold Flows Where Courage Sails',
+            'Stone Remembers What Kings Forget'
+        ],
+        makePlace(rng, coastal = false) {
+            const a = this.syl1[Math.floor(rng() * this.syl1.length)];
+            const b = rng() > 0.45 ? this.syl2[Math.floor(rng() * this.syl2.length)] : '';
+            const c = coastal && rng() > 0.5
+                ? ['haven','port','bay','quay','watch','wick'][Math.floor(rng() * 6)]
+                : this.syl3[Math.floor(rng() * this.syl3.length)];
+            return a + b + c;
+        },
+        makeRealm(rng) {
+            const forms = ['Kingdom of ', 'Grand Duchy of ', 'Republic of ', 'Principality of ', 'Dominion of ', 'Freeholds of '];
+            const root = this.makePlace(rng, false);
+            return {
+                shortName: root,
+                fullName: forms[Math.floor(rng() * forms.length)] + root
+            };
+        }
+    };
+
+    // =========================================================================
+    // 4. WORLD STATE & MASTER RENDER BUFFERS
+    // =========================================================================
+    const MAP_W = 2400;
+    const MAP_H = 1600;
+
+    const masterCanvas = document.createElement('canvas');
+    masterCanvas.width = MAP_W;
+    masterCanvas.height = MAP_H;
+    const mctx = masterCanvas.getContext('2d');
+
+    const viewCanvas = document.getElementById('viewCanvas');
+    const vctx = viewCanvas.getContext('2d');
+
+    let world = null;
+    let camera = { x: MAP_W / 2, y: MAP_H / 2, zoom: 0.5 };
+    let selectedEntity = null; // { kind: 'world'|'realm'|'landmark'|'pin', id }
+    let activeTab = 'inspector';
+    let pinMode = false;
+
+    // UI Elements
+    const el = {
+        seed: document.getElementById('inputSeed'),
+        archetype: document.getElementById('selectArchetype'),
+        style: document.getElementById('selectStyle'),
+        sea: document.getElementById('sliderSea'),
+        mountains: document.getElementById('sliderMountains'),
+        realms: document.getElementById('sliderRealms'),
+        cells: document.getElementById('sliderCells'),
+        valSea: document.getElementById('valSea'),
+        valMountains: document.getElementById('valMountains'),
+        valRealms: document.getElementById('valRealms'),
+        valCells: document.getElementById('valCells'),
+        chkRealms: document.getElementById('chkRealms'),
+        chkBorders: document.getElementById('chkBorders'),
+        chkRivers: document.getElementById('chkRivers'),
+        chkRoads: document.getElementById('chkRoads'),
+        chkRelief: document.getElementById('chkRelief'),
+        chkRipples: document.getElementById('chkRipples'),
+        chkLabels: document.getElementById('chkLabels'),
+        chkRhumb: document.getElementById('chkRhumb'),
+        loreContainer: document.getElementById('loreContainer'),
+        tooltip: document.getElementById('hoverTooltip'),
+        loading: document.getElementById('loadingOverlay'),
+        coords: document.getElementById('hudCoords'),
+        zoomDisplay: document.getElementById('zoomDisplay'),
+        btnPinMode: document.getElementById('btnPinMode')
+    };
+
+    // =========================================================================
+    // 5. WORLD GENERATION PIPELINE
+    // =========================================================================
+    function generateWorldData() {
+        const seed = el.seed.value.trim() || 'Aethelgard';
+        const rng = createPRNG(seed);
+        const elevNoise = new Simplex2D(rng);
+        const moistNoise = new Simplex2D(rng);
+        const detailNoise = new Simplex2D(rng);
+
+        const numCells = parseInt(el.cells.value, 10);
+        const seaLevel = parseFloat(el.sea.value);
+        const mountainLevel = parseFloat(el.mountains.value);
+        const targetRealms = parseInt(el.realms.value, 10);
+        const archetype = el.archetype.value;
+
+        // 5.1 Generate & Lloyd-Relax Voronoi Sites
+        const pts = [];
+        const pad = 28;
+        for (let i = 0; i < numCells; i++) {
+            pts.push([pad + rng() * (MAP_W - pad * 2), pad + rng() * (MAP_H - pad * 2)]);
+        }
+
+        let delaunay = d3.Delaunay.from(pts);
+        let voronoi = delaunay.voronoi([0, 0, MAP_W, MAP_H]);
+
+        for (let pass = 0; pass < 2; pass++) {
+            for (let i = 0; i < numCells; i++) {
+                const poly = voronoi.cellPolygon(i);
+                if (!poly) continue;
+                let cx = 0, cy = 0;
+                const len = poly.length - 1;
+                for (let k = 0; k < len; k++) {
+                    cx += poly[k][0];
+                    cy += poly[k][1];
+                }
+                pts[i][0] = Math.max(4, Math.min(MAP_W - 4, cx / len));
+                pts[i][1] = Math.max(4, Math.min(MAP_H - 4, cy / len));
+            }
+            delaunay = d3.Delaunay.from(pts);
+            voronoi = delaunay.voronoi([0, 0, MAP_W, MAP_H]);
+        }
+
+        // 5.2 Compute Cell Elevation, Moisture & Biomes
+        const cells = new Array(numCells);
+        const aspect = MAP_W / MAP_H;
+
+        for (let i = 0; i < numCells; i++) {
+            const x = pts[i][0], y = pts[i][1];
+            const nx = (x / MAP_W - 0.5) * 2 * aspect;
+            const ny = (y / MAP_H - 0.5) * 2;
+
+            // Domain warp for organic fjords & curved coastlines
+            const wx = (elevNoise.fbm(nx * 1.4 + 4.2, ny * 1.4 - 1.3, 3) - 0.5) * 0.65;
+            const wy = (elevNoise.fbm(nx * 1.4 - 2.7, ny * 1.4 + 5.1, 3) - 0.5) * 0.65;
+
+            const base = elevNoise.fbm((nx + wx) * 1.55, (ny + wy) * 1.55, 5);
+            const ridge = elevNoise.ridged((nx + wx * 0.6) * 2.3 + 9.1, (ny + wy * 0.6) * 2.3 - 3.4, 4);
+
+            // Archetype shaping mask
+            const distCenter = Math.hypot(nx / aspect, ny);
+            const edgeFade = Math.max(0, Math.min(1, (1.02 - Math.max(Math.abs(nx / aspect), Math.abs(ny))) * 4.5));
+            let mask = 0;
+
+            if (archetype === 'pangaea') {
+                mask = (1 - distCenter * 0.85) * 0.45;
+            } else if (archetype === 'continents') {
+                const dWest = Math.hypot((nx + 0.72), ny * 1.05);
+                const dEast = Math.hypot((nx - 0.72), ny * 1.05);
+                mask = Math.max(1 - dWest * 1.2, 1 - dEast * 1.2) * 0.42;
+            } else if (archetype === 'archipelago') {
+                mask = (1 - distCenter * 0.45) * 0.14;
+            } else if (archetype === 'inlandSea') {
+                const ring = Math.exp(-Math.pow((distCenter - 0.54) / 0.25, 2));
+                mask = ring * 0.44 - Math.exp(-Math.pow(distCenter / 0.28, 2)) * 0.35;
+            }
+
+            let elev = base * 0.68 + ridge * 0.32 + mask;
+            elev *= edgeFade; // clean ocean margins near ornate frame
+            elev = Math.max(0, Math.min(1, elev));
+
+            const moist = moistNoise.fbm(nx * 1.9 + 12.4, ny * 1.9 + 8.7, 4);
+            const temp = 1 - Math.abs(ny) * 0.85 - Math.max(0, elev - seaLevel) * 0.65;
+            const isLand = elev >= seaLevel;
+
+            let biome = 'deepSea';
+            if (!isLand) {
+                biome = elev > seaLevel - 0.055 ? 'shallowSea' : elev > seaLevel - 0.14 ? 'midSea' : 'deepSea';
+            } else {
+                if (elev >= mountainLevel + 0.12) biome = 'snow';
+                else if (elev >= mountainLevel) biome = 'mountain';
+                else if (elev >= mountainLevel - 0.07) biome = 'hills';
+                else if (elev <= seaLevel + 0.028 && moist < 0.56) biome = 'beach';
+                else if (temp < 0.26) biome = 'taiga';
+                else if (moist < 0.36 && temp > 0.45) biome = 'desert';
+                else if (moist > 0.64 && temp > 0.68) biome = 'jungle';
+                else if (moist > 0.52) biome = 'forest';
+                else biome = 'plains';
+            }
+
+            cells[i] = {
+                id: i,
+                x, y,
+                poly: voronoi.cellPolygon(i),
+                neighbors: Array.from(delaunay.neighbors(i)),
+                elev, moist, temp,
+                isLand,
+                isCoastal: false,
+                biome,
+                realmId: -1,
+                flux: 1,
+                downhill: -1
+            };
+        }
+
+        // Mark coastal cells
+        for (const c of cells) {
+            if (!c.isLand) continue;
+            for (const nId of c.neighbors) {
+                if (!cells[nId].isLand) {
+                    c.isCoastal = true;
+                    break;
+                }
+            }
+        }
+
+        // 5.3 Priority-Flood Depression Filling & Rivers
+        const filledElev = cells.map(c => c.elev);
+        const visited = new Uint8Array(numCells);
+        const pq = []; // simple binary min-heap
+
+        function pushPQ(idx, e) {
+            pq.push({ idx, e });
+            let i = pq.length - 1;
+            while (i > 0) {
+                const p = (i - 1) >> 1;
+                if (pq[p].e <= pq[i].e) break;
+                [pq[p], pq[i]] = [pq[i], pq[p]];
+                i = p;
+            }
+        }
+        function popPQ() {
+            const top = pq[0];
+            const last = pq.pop();
+            if (pq.length > 0) {
+                pq[0] = last;
+                let i = 0;
+                while (true) {
+                    let l = i * 2 + 1, r = i * 2 + 2, s = i;
+                    if (l < pq.length && pq[l].e < pq[s].e) s = l;
+                    if (r < pq.length && pq[r].e < pq[s].e) s = r;
+                    if (s === i) break;
+                    [pq[i], pq[s]] = [pq[s], pq[i]];
+                    i = s;
+                }
+            }
+            return top;
+        }
+
+        for (const c of cells) {
+            if (!c.isLand) {
+                visited[c.id] = 1;
+                pushPQ(c.id, filledElev[c.id]);
+            }
+        }
+
+        const order = [];
+        while (pq.length > 0) {
+            const cur = popPQ();
+            order.push(cur.idx);
+            for (const nId of cells[cur.idx].neighbors) {
+                if (visited[nId]) continue;
+                visited[nId] = 1;
+                if (filledElev[nId] <= cur.e) {
+                    filledElev[nId] = cur.e + 0.0005;
+                }
+                cells[nId].downhill = cur.idx;
+                pushPQ(nId, filledElev[nId]);
+            }
+        }
+
+        // Accumulate flux top-down
+        for (let k = order.length - 1; k >= 0; k--) {
+            const id = order[k];
+            const c = cells[id];
+            if (c.isLand && c.downhill !== -1) {
+                const rain = 0.6 + c.moist * 1.4;
+                cells[c.downhill].flux += c.flux * rain * 0.55 + 1;
+            }
+        }
+
+        // Build continuous river paths
+        const rivers = [];
+        const riverStarts = cells
+            .filter(c => c.isLand && c.elev > seaLevel + 0.08 && c.flux > 16)
+            .sort((a, b) => b.flux - a.flux);
+
+        const usedInRiver = new Set();
+        for (const start of riverStarts) {
+            if (usedInRiver.has(start.id)) continue;
+            const path = [];
+            let cur = start;
+            let guard = 0;
+            while (cur && guard++ < 150) {
+                path.push({ x: cur.x, y: cur.y, flux: cur.flux });
+                if (!cur.isLand) break;
+                usedInRiver.add(cur.id);
+                if (cur.downhill === -1) break;
+                cur = cells[cur.downhill];
+            }
+            if (path.length >= 4) rivers.push(path);
+            if (rivers.length >= 26) break;
+        }
+
+        // 5.4 Realms & Capitals (Dijkstra Expansion)
+        const landCells = cells.filter(c => c.isLand && c.elev < mountainLevel);
+        const capitals = [];
+        const candidates = landCells
+            .filter(c => c.elev > seaLevel + 0.015)
+            .sort((a, b) => (b.flux * 0.5 + (b.isCoastal ? 14 : 0) + b.moist * 10) - (a.flux * 0.5 + (a.isCoastal ? 14 : 0) + a.moist * 10));
+
+        for (const cand of candidates) {
+            if (capitals.length >= targetRealms) break;
+            const ok = capitals.every(cap => Math.hypot(cap.x - cand.x, cap.y - cand.y) > 290);
+            if (ok) capitals.push(cand);
+        }
+
+        const realms = capitals.map((cap, idx) => {
+            const info = NameGen.makeRealm(rng);
+            cap.realmId = idx;
+            return {
+                id: idx,
+                name: info.fullName,
+                shortName: info.shortName,
+                color: REALM_COLORS[idx % REALM_COLORS.length],
+                capitalCellId: cap.id,
+                cells: [cap.id],
+                motto: NameGen.mottos[Math.floor(rng() * NameGen.mottos.length)],
+                ruler: `${NameGen.rulerPre[Math.floor(rng() * NameGen.rulerPre.length)]} ${NameGen.rulerNames[Math.floor(rng() * NameGen.rulerNames.length)]} ${NameGen.epithets[Math.floor(rng() * NameGen.epithets.length)]}`,
+                exports: [],
+                lore: ''
+            };
+        });
+
+        // Weighted Territory Flood
+        const realmCost = new Float32Array(numCells).fill(Infinity);
+        const rPQ = [];
+        function pushR(idx, cost, rId) {
+            rPQ.push({ idx, cost, rId });
+            let i = rPQ.length - 1;
+            while (i > 0) {
+                const p = (i - 1) >> 1;
+                if (rPQ[p].cost <= rPQ[i].cost) break;
+                [rPQ[p], rPQ[i]] = [rPQ[i], rPQ[p]];
+                i = p;
+            }
+        }
+        function popR() {
+            const top = rPQ[0], last = rPQ.pop();
+            if (rPQ.length > 0) {
+                rPQ[0] = last;
+                let i = 0;
+                while (true) {
+                    let l = i*2+1, r = i*2+2, s = i;
+                    if (l < rPQ.length && rPQ[l].cost < rPQ[s].cost) s = l;
+                    if (r < rPQ.length && rPQ[r].cost < rPQ[s].cost) s = r;
+                    if (s === i) break;
+                    [rPQ[i], rPQ[s]] = [rPQ[s], rPQ[i]];
+                    i = s;
+                }
+            }
+            return top;
+        }
+
+        realms.forEach((r, idx) => {
+            realmCost[r.capitalCellId] = 0;
+            pushR(r.capitalCellId, 0, idx);
+        });
+
+        while (rPQ.length > 0) {
+            const cur = popR();
+            if (cur.cost > realmCost[cur.idx]) continue;
+            for (const nId of cells[cur.idx].neighbors) {
+                const nc = cells[nId];
+                let step = Math.hypot(nc.x - cells[cur.idx].x, nc.y - cells[cur.idx].y);
+                if (!nc.isLand) step *= 5.5;
+                else if (nc.biome === 'mountain' || nc.biome === 'snow') step *= 3.4;
+                else if (nc.biome === 'forest' || nc.biome === 'desert') step *= 1.4;
+
+                const newCost = cur.cost + step;
+                if (newCost < realmCost[nId] && newCost < 950) {
+                    realmCost[nId] = newCost;
+                    if (nc.isLand) nc.realmId = cur.rId;
+                    pushR(nId, newCost, cur.rId);
+                }
+            }
+        }
+
+        for (const c of cells) {
+            if (c.isLand && c.realmId !== -1) {
+                realms[c.realmId].cells.push(c.id);
+            }
+        }
+
+        // 5.5 Landmarks (Capitals, Ports, Towns, Ruins)
+        const landmarks = [];
+        realms.forEach(r => {
+            const cap = cells[r.capitalCellId];
+            landmarks.push({
+                id: `lm-${landmarks.length}`,
+                name: cap.isCoastal ? `${r.shortName} Harbor` : `${r.shortName} Citadels`,
+                type: 'capital',
+                realmId: r.id,
+                cellId: cap.id,
+                x: cap.x, y: cap.y,
+                lore: ''
+            });
+        });
+
+        // Add Port Cities, Towns & Ancient Ruins
+        const poiCandidates = cells
+            .filter(c => c.isLand && c.elev < mountainLevel + 0.04)
+            .sort(() => rng() - 0.5);
+
+        for (const c of poiCandidates) {
+            if (landmarks.length >= targetRealms * 4 + 8) break;
+            if (landmarks.some(l => Math.hypot(l.x - c.x, l.y - c.y) < 135)) continue;
+
+            let type = 'town';
+            if (c.isCoastal && rng() > 0.42) type = 'port';
+            else if (c.biome === 'mountain' || c.biome === 'desert' || c.realmId === -1 || rng() > 0.72) type = 'ruin';
+
+            landmarks.push({
+                id: `lm-${landmarks.length}`,
+                name: NameGen.makePlace(rng, type === 'port'),
+                type,
+                realmId: c.realmId,
+                cellId: c.id,
+                x: c.x, y: c.y,
+                lore: ''
+            });
+        }
+
+        // 5.6 Trade Roads (A* between nearby major landmarks)
+        const roads = [];
+        const connectedPairs = new Set();
+        const hubs = landmarks.filter(l => l.type !== 'ruin');
+
+        for (let i = 0; i < hubs.length; i++) {
+            const a = hubs[i];
+            const nearest = hubs
+                .filter((b, j) => i !== j && Math.hypot(a.x - b.x, a.y - b.y) < 480)
+                .sort((b1, b2) => Math.hypot(a.x - b1.x, a.y - b1.y) - Math.hypot(a.x - b2.x, a.y - b2.y))
+                .slice(0, 2);
+
+            for (const b of nearest) {
+                const pairKey = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+                if (connectedPairs.has(pairKey)) continue;
+                connectedPairs.add(pairKey);
+
+                const path = findAStarRoad(cells, a.cellId, b.cellId, mountainLevel);
+                if (path && path.length > 2) roads.push(path);
+            }
+        }
+
+        // 5.7 Extract Coastline & Border Edges
+        const edgeMap = new Map();
+        const qKey = (p) => `${Math.round(p[0] * 4)},${Math.round(p[1] * 4)}`;
+
+        for (const c of cells) {
+            if (!c.poly) continue;
+            for (let k = 0; k < c.poly.length - 1; k++) {
+                const p1 = c.poly[k], p2 = c.poly[k + 1];
+                const k1 = qKey(p1), k2 = qKey(p2);
+                const ek = k1 < k2 ? `${k1}|${k2}` : `${k2}|${k1}`;
+                let entry = edgeMap.get(ek);
+                if (!entry) {
+                    entry = { p1, p2, k1, k2, cells: [c.id] };
+                    edgeMap.set(ek, entry);
+                } else {
+                    entry.cells.push(c.id);
+                }
+            }
+        }
+
+        const coastSegments = [];
+        const borderSegments = [];
+        for (const e of edgeMap.values()) {
+            if (e.cells.length === 2) {
+                const a = cells[e.cells[0]], b = cells[e.cells[1]];
+                if (a.isLand !== b.isLand) {
+                    coastSegments.push(e);
+                } else if (a.isLand && b.isLand && a.realmId !== b.realmId) {
+                    borderSegments.push({ p1: e.p1, p2: e.p2, rA: a.realmId, rB: b.realmId });
+                }
+            }
+        }
+
+        // Stitch Coastlines into continuous polylines for crisp ink paths & ripples
+        const coastPolylines = stitchSegments(coastSegments);
+
+        // 5.8 Synthesize Rich Contextual Lore
+        const worldName = NameGen.makePlace(rng, false);
+        const oceans = [
+            {
+                name: `${NameGen.oceanPre[Math.floor(rng()*NameGen.oceanPre.length)]} ${NameGen.oceanPost[Math.floor(rng()*NameGen.oceanPost.length)]}`,
+                x: MAP_W * 0.16, y: MAP_H * 0.22
+            },
+            {
+                name: `${NameGen.oceanPre[Math.floor(rng()*NameGen.oceanPre.length)]} ${NameGen.oceanPost[Math.floor(rng()*NameGen.oceanPost.length)]}`,
+                x: MAP_W * 0.82, y: MAP_H * 0.78
+            }
+        ];
+
+        realms.forEach(r => {
+            const biomeCounts = {};
+            let coastalCount = 0;
+            r.cells.forEach(cid => {
+                const b = cells[cid].biome;
+                biomeCounts[b] = (biomeCounts[b] || 0) + 1;
+                if (cells[cid].isCoastal) coastalCount++;
+            });
+
+            const traits = [];
+            if ((biomeCounts.mountain || 0) > 14) { r.exports.push('Runed Iron & Slate'); traits.push('fortified mountain passes'); }
+            if ((biomeCounts.forest || 0) + (biomeCounts.taiga || 0) > 22) { r.exports.push('Heartwood Timber & Furs'); traits.push('ancient sylvan groves'); }
+            if ((biomeCounts.desert || 0) > 15) { r.exports.push('Sun-Glass & Myrrh'); traits.push('sun-bleached caravan dunes'); }
+            if (coastalCount > 12) { r.exports.push('Ambergris & Spices'); traits.push('busy deepwater harbors'); }
+            if (r.exports.length === 0) r.exports.push('Golden Grain & Wool');
+            if (traits.length === 0) traits.push('fertile river valleys');
+
+            const rival = realms.length > 1 ? realms[(r.id + 1) % realms.length].shortName : 'the Wilds';
+            r.lore = `${r.fullName} is renowned across ${worldName} for its ${traits.join(' and ')}. Ruled by ${r.ruler}, its banner flies above ${r.cells.length} leagues of sovereign territory.\n\nThough its guilds prosper trading ${r.exports.join(' and ')}, scouts along the border with ${rival} whisper of restless banners and forgotten oaths buried beneath old boundary stones.`;
+        });
+
+        landmarks.forEach(lm => {
+            const c = cells[lm.cellId];
+            const rName = lm.realmId !== -1 ? realms[lm.realmId].shortName : 'the Unclaimed Frontier';
+            const hooks = [
+                'A sealed brass astrolabe was dredged from the old well three nights ago.',
+                'Cartographers refuse to chart the cave mouth two leagues to the north.',
+                'Merchants pay triple silver for escort past the misty causeway.',
+                'Bells are heard tolling beneath the foundations whenever the tide turns.'
+            ];
+            const hook = hooks[Math.floor(rng() * hooks.length)];
+
+            if (lm.type === 'capital') {
+                lm.lore = `Seat of power for ${rName}, built upon ${c.biome} terrain beside ancient crossroads. Its vaulted archives hold treaties older than memory.\n\nLocal Rumor: ${hook}`;
+            } else if (lm.type === 'port') {
+                lm.lore = `A salt-stained maritime haven of ${rName}, where lantern-hung galleys unload exotic curiosities at midnight.\n\nLocal Rumor: ${hook}`;
+            } else if (lm.type === 'ruin') {
+                lm.lore = `Shattered monoliths of pre-cataclysm stone rising out of the ${c.biome}. Wayfarers swear the runes glow faintly before storms.\n\nLocal Rumor: ${hook}`;
+            } else {
+                lm.lore = `A timber-and-stone bastion watching over the ${c.biome} approaches of ${rName}.\n\nLocal Rumor: ${hook}`;
+            }
+        });
+
+        world = {
+            seed,
+            worldName,
+            worldLore: `Known to scholars as the Atlas of ${worldName}, this realm was shaped by ancient tectonic upheavals and divided among ${realms.length} rising powers.\n\nAge: The Fourth Era of Ink & Ember\nPrevailing Tension: Trade fleets vie for supremacy across the ${oceans[0].name} while old seals weaken in the highlands.`,
+            seaLevel,
+            mountainLevel,
+            cells,
+            rivers,
+            roads,
+            realms,
+            landmarks,
+            coastPolylines,
+            borderSegments,
+            oceans,
+            pins: []
+        };
+
+        selectedEntity = { kind: 'world' };
+    }
+
+    function findAStarRoad(cells, startId, goalId, mountainLevel) {
+        const open = [{ id: startId, f: 0 }];
+        const gScore = new Map([[startId, 0]]);
+        const cameFrom = new Map();
+        const closed = new Set();
+
+        while (open.length > 0) {
+            open.sort((a, b) => a.f - b.f);
+            const cur = open.shift().id;
+            if (cur === goalId) {
+                const path = [];
+                let p = cur;
+                while (p !== undefined) {
+                    path.unshift({ x: cells[p].x, y: cells[p].y });
+                    p = cameFrom.get(p);
+                }
+                return path;
+            }
+            closed.add(cur);
+            if (closed.size > 450) return null;
+
+            for (const nId of cells[cur].neighbors) {
+                if (closed.has(nId)) continue;
+                const nc = cells[nId];
+                if (!nc.isLand) continue;
+
+                let step = Math.hypot(nc.x - cells[cur].x, nc.y - cells[cur].y);
+                if (nc.elev >= mountainLevel) step *= 4.5;
+                else if (nc.biome === 'forest' || nc.biome === 'desert') step *= 1.35;
+
+                const tg = gScore.get(cur) + step;
+                if (tg < (gScore.get(nId) ?? Infinity)) {
+                    cameFrom.set(nId, cur);
+                    gScore.set(nId, tg);
+                    const h = Math.hypot(cells[goalId].x - nc.x, cells[goalId].y - nc.y);
+                    open.push({ id: nId, f: tg + h });
+                }
+            }
+        }
+        return null;
+    }
+
+    function stitchSegments(segments) {
+        const adj = new Map();
+        segments.forEach((s, idx) => {
+            if (!adj.has(s.k1)) adj.set(s.k1, []);
+            if (!adj.has(s.k2)) adj.set(s.k2, []);
+            adj.get(s.k1).push({ idx, otherKey: s.k2, pOther: s.p2, pSelf: s.p1 });
+            adj.get(s.k2).push({ idx, otherKey: s.k1, pOther: s.p1, pSelf: s.p2 });
+        });
+
+        const used = new Uint8Array(segments.length);
+        const polylines = [];
+
+        for (let i = 0; i < segments.length; i++) {
+            if (used[i]) continue;
+            used[i] = 1;
+            const seg = segments[i];
+            const pts = [seg.p1, seg.p2];
+
+            // Extend forward
+            let curKey = seg.k2;
+            while (true) {
+                const links = adj.get(curKey) || [];
+                const next = links.find(l => !used[l.idx]);
+                if (!next) break;
+                used[next.idx] = 1;
+                pts.push(next.pOther);
+                curKey = next.otherKey;
+            }
+            // Extend backward
+            curKey = seg.k1;
+            while (true) {
+                const links = adj.get(curKey) || [];
+                const prev = links.find(l => !used[l.idx]);
+                if (!prev) break;
+                used[prev.idx] = 1;
+                pts.unshift(prev.pOther);
+                curKey = prev.otherKey;
+            }
+            polylines.push(pts);
+        }
+        return polylines;
+    }
+
+    // =========================================================================
+    // 6. MASTER HAND-INKED & PAINTED ARTWORK RENDERER
+    // =========================================================================
+    function renderMasterArtwork() {
+        if (!world) return;
+        const style = STYLES[el.style.value];
+        const rng = createPRNG(world.seed + '-art');
+        const rc = rough.canvas(masterCanvas);
+
+        // 1. Paper Base & Fibrous Parchment Texture
+        mctx.fillStyle = style.paperBase;
+        mctx.fillRect(0, 0, MAP_W, MAP_H);
+
+        // Subtle organic tea-stain / watercolor paper clouds
+        for (let i = 0; i < 45; i++) {
+            const cx = rng() * MAP_W, cy = rng() * MAP_H, rad = 160 + rng() * 380;
+            const grad = mctx.createRadialGradient(cx, cy, 10, cx, cy, rad);
+            grad.addColorStop(0, style.paperGrain);
+            grad.addColorStop(1, 'rgba(0,0,0,0)');
+            mctx.fillStyle = grad;
+            mctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+        }
+
+        // 2. Ocean Depth Washes
+        for (const c of world.cells) {
+            if (c.isLand || !c.poly) continue;
+            mctx.beginPath();
+            c.poly.forEach((p, idx) => idx === 0 ? mctx.moveTo(p[0], p[1]) : mctx.lineTo(p[0], p[1]));
+            mctx.closePath();
+            mctx.fillStyle = style[c.biome];
+            mctx.fill();
+            // Micro-bleed stroke to remove subpixel seams between Voronoi cells
+            mctx.strokeStyle = style[c.biome];
+            mctx.lineWidth = 1.4;
+            mctx.stroke();
+        }
+
+        // 3. Copperplate Coastal Water Ripples (Offshore Concentric Ink Rings)
+        if (el.chkRipples.checked) {
+            const rippleCanvas = document.createElement('canvas');
+            rippleCanvas.width = MAP_W;
+            rippleCanvas.height = MAP_H;
+            const rctx = rippleCanvas.getContext('2d');
+
+            rctx.lineJoin = 'round';
+            rctx.lineCap = 'round';
+
+            const drawCoastPaths = (targetCtx) => {
+                targetCtx.beginPath();
+                for (const poly of world.coastPolylines) {
+                    for (let i = 0; i < poly.length; i++) {
+                        if (i === 0) targetCtx.moveTo(poly[i][0], poly[i][1]);
+                        else targetCtx.lineTo(poly[i][0], poly[i][1]);
+                    }
+                }
+            };
+
+            // Concentric engraved ripple bands (outer to inner via destination-out)
+            const rings = [
+                { outer: 34, inner: 31 },
+                { outer: 20, inner: 17.5 },
+                { outer: 9, inner: 6.5 }
+            ];
+            for (const ring of rings) {
+                rctx.globalCompositeOperation = 'source-over';
+                rctx.strokeStyle = style.rippleInk;
+                rctx.lineWidth = ring.outer;
+                drawCoastPaths(rctx);
+                rctx.stroke();
+
+                rctx.globalCompositeOperation = 'destination-out';
+                rctx.strokeStyle = '#000';
+                rctx.lineWidth = ring.inner;
+                drawCoastPaths(rctx);
+                rctx.stroke();
+            }
+            mctx.drawImage(rippleCanvas, 0, 0);
+        }
+
+        // 4. Optional Nautical Rhumb Lines
+        if (el.chkRhumb.checked) {
+            mctx.save();
+            mctx.strokeStyle = style.ink;
+            mctx.globalAlpha = 0.11;
+            mctx.lineWidth = 1;
+            const hubs = [[260, MAP_H - 220], [MAP_W - 260, 260]];
+            for (const [hx, hy] of hubs) {
+                for (let a = 0; a < 16; a++) {
+                    const ang = (a / 16) * Math.PI * 2;
+                    mctx.beginPath();
+                    mctx.moveTo(hx, hy);
+                    mctx.lineTo(hx + Math.cos(ang) * 2800, hy + Math.sin(ang) * 2800);
+                    mctx.stroke();
+                }
+            }
+            mctx.restore();
+        }
+
+        // 5. Land Biomes & Realm Watercolor Wash
+        for (const c of world.cells) {
+            if (!c.isLand || !c.poly) continue;
+            mctx.beginPath();
+            c.poly.forEach((p, idx) => idx === 0 ? mctx.moveTo(p[0], p[1]) : mctx.lineTo(p[0], p[1]));
+            mctx.closePath();
+            mctx.fillStyle = style.biomes[c.biome] || style.biomes.plains;
+            mctx.fill();
+            mctx.strokeStyle = style.biomes[c.biome] || style.biomes.plains;
+            mctx.lineWidth = 1.5;
+            mctx.stroke();
+
+            if (el.chkRealms.checked && c.realmId !== -1) {
+                mctx.save();
+                mctx.globalAlpha = el.style.value === 'monochrome' ? 0.10 : 0.22;
+                mctx.fillStyle = world.realms[c.realmId].color;
+                mctx.fill();
+                mctx.restore();
+            }
+        }
+
+        // 6. Rivers (Smoothed Valley Curves)
+        if (el.chkRivers.checked) {
+            mctx.save();
+            mctx.lineCap = 'round';
+            mctx.lineJoin = 'round';
+            for (const r of world.rivers) {
+                for (let i = 0; i < r.length - 1; i++) {
+                    const p0 = r[i], p1 = r[i + 1];
+                    const w = Math.min(7.5, 1.0 + Math.sqrt(p0.flux) * 0.22);
+                    const mx = (p0.x + p1.x) / 2 + (rng() - 0.5) * 6;
+                    const my = (p0.y + p1.y) / 2 + (rng() - 0.5) * 6;
+
+                    mctx.beginPath();
+                    mctx.moveTo(p0.x, p0.y);
+                    mctx.quadraticCurveTo(mx, my, p1.x, p1.y);
+                    mctx.strokeStyle = style.ink;
+                    mctx.lineWidth = w + 1.4;
+                    mctx.stroke();
+
+                    mctx.strokeStyle = style.riverColor;
+                    mctx.lineWidth = w;
+                    mctx.stroke();
+                }
+            }
+            mctx.restore();
+        }
+
+        // 7. Hand-Inked Coastlines (Subdivided Nib Jitter)
+        mctx.save();
+        mctx.strokeStyle = style.coastInk;
+        mctx.lineCap = 'round';
+        mctx.lineJoin = 'round';
+        for (const poly of world.coastPolylines) {
+            if (poly.length < 2) continue;
+            mctx.beginPath();
+            mctx.moveTo(poly[0][0], poly[0][1]);
+            for (let i = 0; i < poly.length - 1; i++) {
+                const a = poly[i], b = poly[i + 1];
+                const mx = (a[0] + b[0]) * 0.5 + (rng() - 0.5) * 4.5;
+                const my = (a[1] + b[1]) * 0.5 + (rng() - 0.5) * 4.5;
+                mctx.lineTo(mx, my);
+                mctx.lineTo(b[0], b[1]);
+            }
+            mctx.lineWidth = 2.4;
+            mctx.stroke();
+        }
+        mctx.restore();
+
+        // 8. Political Borders (Rough.js Dashed Ink)
+        if (el.chkBorders.checked) {
+            mctx.save();
+            mctx.strokeStyle = style.ink;
+            mctx.globalAlpha = 0.65;
+            mctx.lineWidth = 2.1;
+            mctx.setLineDash([7, 5]);
+            mctx.beginPath();
+            for (const b of world.borderSegments) {
+                mctx.moveTo(b.p1[0], b.p1[1]);
+                mctx.lineTo(b.p2[0], b.p2[1]);
+            }
+            mctx.stroke();
+            mctx.restore();
+        }
+
+        // 9. Trade Roads
+        if (el.chkRoads.checked) {
+            mctx.save();
+            mctx.strokeStyle = style.roadColor;
+            mctx.lineWidth = 2.2;
+            mctx.setLineDash([3, 6]);
+            mctx.lineCap = 'round';
+            for (const road of world.roads) {
+                mctx.beginPath();
+                road.forEach((p, idx) => idx === 0 ? mctx.moveTo(p.x, p.y) : mctx.lineTo(p.x, p.y));
+                mctx.stroke();
+            }
+            mctx.restore();
+        }
+
+        // 10. 2.5D Y-Sorted Hand-Inked Mountains, Hills & Forests
+        if (el.chkRelief.checked) {
+            const sortedLand = world.cells.filter(c => c.isLand).sort((a, b) => a.y - b.y);
+            for (const c of sortedLand) {
+                if (c.biome === 'mountain' || c.biome === 'snow') {
+                    drawInkMountain(mctx, c.x, c.y, c.biome === 'snow', style, rng);
+                } else if (c.biome === 'hills') {
+                    drawInkHill(mctx, c.x, c.y, style, rng);
+                } else if (c.biome === 'forest' || c.biome === 'jungle' || c.biome === 'taiga') {
+                    drawInkForest(mctx, c.x, c.y, c.biome, style, rng);
+                } else if (c.biome === 'desert' && rng() > 0.68) {
+                    drawInkDune(mctx, c.x, c.y, style, rng);
+                }
+            }
+        }
+
+        // 11. Settlements & Ruins (Ink Stamps)
+        for (const lm of world.landmarks) {
+            drawLandmarkStamp(mctx, lm, style);
+        }
+
+        // 12. Cartographic Typography (with Halo)
+        if (el.chkLabels.checked) {
+            drawAtlasTypography(mctx, style);
+        }
+
+        // 13. Ornate Map Frame, Compass Rose (Rough.js + Ink) & Title Cartouche
+        drawMapFrameAndCompass(mctx, rc, style);
+
+        // 14. Aged Vignette Burn
+        const vig = mctx.createRadialGradient(MAP_W/2, MAP_H/2, MAP_W*0.36, MAP_W/2, MAP_H/2, MAP_W*0.66);
+        vig.addColorStop(0, 'rgba(0,0,0,0)');
+        vig.addColorStop(1, 'rgba(28,18,10,0.34)');
+        mctx.fillStyle = vig;
+        mctx.fillRect(0, 0, MAP_W, MAP_H);
+    }
+
+    // --- Hand-Inked 2.5D Cartographic Stamps ---
+    function drawInkMountain(ctx, x, y, snow, style, rng) {
+        const w = 22 + rng() * 16;
+        const h = (snow ? 28 : 20) + rng() * 14;
+        const peakX = x + (rng() - 0.5) * 7;
+        const peakY = y - h;
+
+        ctx.save();
+        // Base fill
+        ctx.beginPath();
+        ctx.moveTo(x - w, y + 5);
+        ctx.lineTo(peakX, peakY);
+        ctx.lineTo(x + w, y + 5);
+        ctx.closePath();
+        ctx.fillStyle = snow ? style.biomes.snow : style.biomes.mountain;
+        ctx.fill();
+
+        // Shaded East Flank
+        ctx.beginPath();
+        ctx.moveTo(peakX, peakY);
+        ctx.lineTo(x + w, y + 5);
+        ctx.lineTo(x + (rng() - 0.3) * 5, y + 6);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(30, 20, 12, 0.24)';
+        ctx.fill();
+
+        // Hatching strokes on shaded side
+        ctx.strokeStyle = style.ink;
+        ctx.lineWidth = 1.0;
+        for (let i = 1; i <= 4; i++) {
+            const t = i / 5;
+            const sx = peakX + (x + w - peakX) * t;
+            const sy = peakY + (y + 5 - peakY) * t;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(sx - 6, sy + 4);
+            ctx.stroke();
+        }
+
+        // Ridge & Outline
+        ctx.lineWidth = 1.7;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x - w, y + 5);
+        ctx.lineTo(peakX, peakY);
+        ctx.lineTo(x + w, y + 5);
+        ctx.moveTo(peakX, peakY);
+        ctx.quadraticCurveTo(peakX + 3, y - h * 0.4, x + 2, y + 5);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    function drawInkHill(ctx, x, y, style, rng) {
+        const w = 15 + rng() * 9;
+        const h = 8 + rng() * 6;
+        ctx.save();
+        ctx.strokeStyle = style.ink;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(x - w, y + 3);
+        ctx.quadraticCurveTo(x, y - h, x + w, y + 3);
+        ctx.stroke();
+        // Right shadow ticks
+        ctx.lineWidth = 0.9;
+        for (let k = 0; k < 3; k++) {
+            const tx = x + 4 + k * 3.5;
+            ctx.beginPath();
+            ctx.moveTo(tx, y - 1);
+            ctx.lineTo(tx - 2, y + 3);
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    function drawInkForest(ctx, x, y, biome, style, rng) {
+        const count = 3 + Math.floor(rng() * 3);
+        ctx.save();
+        ctx.strokeStyle = style.ink;
+        ctx.lineWidth = 1.25;
+        for (let i = 0; i < count; i++) {
+            const tx = x + (rng() - 0.5) * 26;
+            const ty = y + (rng() - 0.5) * 16;
+            if (biome === 'taiga') {
+                ctx.fillStyle = style.biomes.taiga;
+                ctx.beginPath();
+                ctx.moveTo(tx, ty - 13);
+                ctx.lineTo(tx + 6, ty);
+                ctx.lineTo(tx - 6, ty);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+            } else {
+                const r = 6.5 + rng() * 3.5;
+                ctx.fillStyle = biome === 'jungle' ? style.biomes.jungle : style.biomes.forest;
+                ctx.beginPath();
+                ctx.arc(tx, ty - r * 0.6, r, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(tx, ty + 1);
+                ctx.lineTo(tx, ty + 5);
+                ctx.stroke();
+            }
+        }
+        ctx.restore();
+    }
+
+    function drawInkDune(ctx, x, y, style, rng) {
+        ctx.save();
+        ctx.strokeStyle = style.ink;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(x - 14, y);
+        ctx.quadraticCurveTo(x - 2, y - 6, x + 14, y + 1);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    function drawLandmarkStamp(ctx, lm, style) {
+        ctx.save();
+        ctx.translate(lm.x, lm.y);
+        ctx.strokeStyle = style.ink;
+        ctx.lineWidth = 1.8;
+
+        if (lm.type === 'capital') {
+            ctx.fillStyle = world.realms[lm.realmId]?.color || '#b84a39';
+            ctx.beginPath();
+            ctx.arc(0, 0, 12, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = '#f5e8cc';
+            ctx.beginPath();
+            ctx.rect(-5, -6, 10, 10);
+            ctx.fill();
+            ctx.stroke();
+
+            // Crown spire
+            ctx.beginPath();
+            ctx.moveTo(-6, -6); ctx.lineTo(-4, -12); ctx.lineTo(0, -8); ctx.lineTo(4, -12); ctx.lineTo(6, -6);
+            ctx.stroke();
+        } else if (lm.type === 'port') {
+            ctx.fillStyle = '#f5e8cc';
+            ctx.beginPath();
+            ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            // Anchor cross
+            ctx.beginPath();
+            ctx.moveTo(0, -4); ctx.lineTo(0, 4);
+            ctx.moveTo(-3, -1); ctx.lineTo(3, -1);
+            ctx.stroke();
+        } else if (lm.type === 'ruin') {
+            ctx.beginPath();
+            ctx.moveTo(-5, 4); ctx.lineTo(-5, -4); ctx.lineTo(-1, -4);
+            ctx.moveTo(5, 4); ctx.lineTo(5, -2);
+            ctx.moveTo(-8, 4); ctx.lineTo(8, 4);
+            ctx.stroke();
+        } else {
+            ctx.fillStyle = '#f5e8cc';
+            ctx.beginPath();
+            ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    function drawHaloText(ctx, text, x, y, font, fill, halo, align = 'center') {
+        ctx.save();
+        ctx.font = font;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = halo;
+        ctx.lineWidth = 5;
+        ctx.strokeText(text, x, y);
+        ctx.fillStyle = fill;
+        ctx.fillText(text, x, y);
+        ctx.restore();
+    }
+
+    function drawAtlasTypography(ctx, style) {
+        // Ocean Names
+        for (const oc of world.oceans) {
+            drawHaloText(ctx, oc.name, oc.x, oc.y, 'italic 28px "IM Fell English", serif', style.ink, style.labelHalo);
+        }
+
+        // Settlement Labels
+        for (const lm of world.landmarks) {
+            const isCap = lm.type === 'capital';
+            const font = isCap ? 'bold 17px "Cinzel", serif' : '15px "IM Fell English", serif';
+            drawHaloText(ctx, lm.name, lm.x, lm.y + (isCap ? 22 : 16), font, style.ink, style.labelHalo);
+        }
+
+        // Realm Names placed at realm centroids
+        for (const r of world.realms) {
+            if (r.cells.length < 10) continue;
+            let sx = 0, sy = 0;
+            r.cells.forEach(id => { sx += world.cells[id].x; sy += world.cells[id].y; });
+            const cx = sx / r.cells.length, cy = sy / r.cells.length - 28;
+            const spaced = r.shortName.toUpperCase().split('').join(' ');
+            drawHaloText(ctx, spaced, cx, cy, 'bold 21px "Cinzel", serif', style.ink, style.labelHalo);
+        }
+    }
+
+    function drawMapFrameAndCompass(ctx, rc, style) {
+        const m = 30;
+        ctx.save();
+        // Outer double brass/ink border with degree ticks
+        ctx.strokeStyle = style.ink;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(m, m, MAP_W - m * 2, MAP_H - m * 2);
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(m + 10, m + 10, MAP_W - (m + 10) * 2, MAP_H - (m + 10) * 2);
+
+        for (let x = m + 10; x < MAP_W - m - 10; x += 60) {
+            ctx.fillStyle = ((x / 60) % 2 === 0) ? style.ink : style.paperBase;
+            ctx.fillRect(x, m, Math.min(60, MAP_W - m - 10 - x), 10);
+            ctx.fillRect(x, MAP_H - m - 10, Math.min(60, MAP_W - m - 10 - x), 10);
+        }
+
+        // Hand-Inked Compass Rose (bottom-left)
+        const cx = 140, cy = MAP_H - 140;
+        rc.circle(cx, cy, 110, { stroke: style.ink, strokeWidth: 1.8, roughness: 1.4 });
+        rc.circle(cx, cy, 86, { stroke: style.ink, strokeWidth: 1.0, roughness: 1.2 });
+        for (let i = 0; i < 8; i++) {
+            const ang = (i * Math.PI) / 4;
+            const len = i % 2 === 0 ? 52 : 34;
+            const px = cx + Math.cos(ang) * len;
+            const py = cy + Math.sin(ang) * len;
+            const lx = cx + Math.cos(ang - 0.25) * 12;
+            const ly = cy + Math.sin(ang - 0.25) * 12;
+            const rx = cx + Math.cos(ang + 0.25) * 12;
+            const ry = cy + Math.sin(ang + 0.25) * 12;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy); ctx.lineTo(lx, ly); ctx.lineTo(px, py); ctx.closePath();
+            ctx.fillStyle = style.ink; ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(cx, cy); ctx.lineTo(rx, ry); ctx.lineTo(px, py); ctx.closePath();
+            ctx.fillStyle = style.paperBase; ctx.fill();
+            ctx.strokeStyle = style.ink; ctx.stroke();
+        }
+        drawHaloText(ctx, 'N', cx, cy - 66, 'bold 18px "Cinzel", serif', style.ink, style.labelHalo);
+
+        // Cartouche Title Banner (top-left)
+        const bx = 66, by = 60, bw = 390, bh = 86;
+        rc.rectangle(bx, by, bw, bh, {
+            fill: style.paperBase,
+            fillStyle: 'solid',
+            stroke: style.ink,
+            strokeWidth: 2.2,
+            roughness: 1.3
+        });
+        ctx.strokeStyle = style.ink;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx + 6, by + 6, bw - 12, bh - 12);
+        drawHaloText(ctx, `THE ATLAS OF ${world.worldName.toUpperCase()}`, bx + bw / 2, by + 35, 'bold 20px "Cinzel", serif', style.ink, 'transparent');
+        drawHaloText(ctx, `Chronicle Seed: ${world.seed}`, bx + bw / 2, by + 61, 'italic 15px "IM Fell English", serif', style.ink, 'transparent');
+        ctx.restore();
+    }
+
+    // =========================================================================
+    // 7. INTERACTIVE VIEWPORT (PAN, ZOOM, CUSTOM PINS, HOVER & SELECTION)
+    // =========================================================================
+    function resizeViewport() {
+        const rect = viewCanvas.parentElement.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        viewCanvas.width = rect.width * dpr;
+        viewCanvas.height = rect.height * dpr;
+        drawViewport();
+    }
+
+    function drawViewport() {
+        if (!world) return;
+        const dpr = window.devicePixelRatio || 1;
+        const vw = viewCanvas.width, vh = viewCanvas.height;
+        vctx.setTransform(1, 0, 0, 1, 0, 0);
+        vctx.clearRect(0, 0, vw, vh);
+
+        vctx.save();
+        vctx.translate(vw / 2, vh / 2);
+        vctx.scale(camera.zoom * dpr, camera.zoom * dpr);
+        vctx.translate(-camera.x, -camera.y);
+
+        // Drop shadow under parchment sheet
+        vctx.shadowColor = 'rgba(0,0,0,0.65)';
+        vctx.shadowBlur = 35;
+        vctx.drawImage(masterCanvas, 0, 0);
+        vctx.shadowBlur = 0;
+
+        // Draw Custom User Quest Pins
+        for (const pin of world.pins) {
+            const isSel = selectedEntity?.kind === 'pin' && selectedEntity.id === pin.id;
+            vctx.save();
+            vctx.translate(pin.x, pin.y);
+            if (isSel) {
+                vctx.beginPath();
+                vctx.arc(0, 0, 18 / camera.zoom, 0, Math.PI * 2);
+                vctx.strokeStyle = '#ecc478';
+                vctx.lineWidth = 3 / camera.zoom;
+                vctx.stroke();
+            }
+            vctx.fillStyle = '#9e382e';
+            vctx.strokeStyle = '#f5e8cc';
+            vctx.lineWidth = 2;
+            vctx.beginPath();
+            vctx.arc(0, -10, 8, 0, Math.PI * 2);
+            vctx.fill(); vctx.stroke();
+            vctx.beginPath();
+            vctx.moveTo(0, -2); vctx.lineTo(0, 4);
+            vctx.stroke();
+            vctx.restore();
+        }
+
+        // Selection Ring on Landmark
+        if (selectedEntity?.kind === 'landmark') {
+            const lm = world.landmarks.find(l => l.id === selectedEntity.id);
+            if (lm) {
+                vctx.beginPath();
+                vctx.arc(lm.x, lm.y, 18, 0, Math.PI * 2);
+                vctx.strokeStyle = '#ecc478';
+                vctx.lineWidth = 3;
+                vctx.stroke();
+            }
+        }
+
+        vctx.restore();
+        el.zoomDisplay.textContent = `${Math.round(camera.zoom * 100)}%`;
+    }
+
+    function screenToWorld(clientX, clientY) {
+        const rect = viewCanvas.getBoundingClientRect();
+        const sx = clientX - rect.left;
+        const sy = clientY - rect.top;
+        return {
+            x: (sx - rect.width / 2) / camera.zoom + camera.x,
+            y: (sy - rect.height / 2) / camera.zoom + camera.y
+        };
+    }
+
+    function fitAtlasToView() {
+        const rect = viewCanvas.parentElement.getBoundingClientRect();
+        camera.x = MAP_W / 2;
+        camera.y = MAP_H / 2;
+        camera.zoom = Math.min(rect.width / MAP_W, rect.height / MAP_H) * 0.94;
+        drawViewport();
+    }
+
+    // Mouse Controls
+    let dragging = false, moved = false, dragStart = { x: 0, y: 0 };
+
+    viewCanvas.addEventListener('mousedown', e => {
+        dragging = true;
+        moved = false;
+        dragStart = { x: e.clientX, y: e.clientY };
+    });
+
+    window.addEventListener('mousemove', e => {
+        if (dragging) {
+            const dx = e.clientX - dragStart.x;
+            const dy = e.clientY - dragStart.y;
+            if (Math.hypot(dx, dy) > 4) moved = true;
+            camera.x -= dx / camera.zoom;
+            camera.y -= dy / camera.zoom;
+            dragStart = { x: e.clientX, y: e.clientY };
+            drawViewport();
+        }
+        if (world && e.target === viewCanvas) {
+            const wp = screenToWorld(e.clientX, e.clientY);
+            if (wp.x >= 0 && wp.x <= MAP_W && wp.y >= 0 && wp.y <= MAP_H) {
+                const lat = (50 - (wp.y / MAP_H) * 100).toFixed(1);
+                const lon = ((wp.x / MAP_W) * 180 - 90).toFixed(1);
+                el.coords.textContent = `Lat ${lat}° · Lon ${lon}°`;
+                updateHoverTooltip(e.clientX, e.clientY, wp.x, wp.y);
+            } else {
+                el.tooltip.style.display = 'none';
+            }
+        } else {
+            el.tooltip.style.display = 'none';
+        }
+    });
+
+    window.addEventListener('mouseup', e => {
+        if (dragging && !moved && e.target === viewCanvas) {
+            const wp = screenToWorld(e.clientX, e.clientY);
+            handleMapClick(wp.x, wp.y);
+        }
+        dragging = false;
+    });
+
+    viewCanvas.addEventListener('wheel', e => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+        const before = screenToWorld(e.clientX, e.clientY);
+        camera.zoom = Math.max(0.22, Math.min(4.5, camera.zoom * factor));
+        const after = screenToWorld(e.clientX, e.clientY);
+        camera.x += before.x - after.x;
+        camera.y += before.y - after.y;
+        drawViewport();
+    }, { passive: false });
+
+    function findNearestCellIndex(wx, wy) {
+        let best = -1, bestD = Infinity;
+        for (let i = 0; i < world.cells.length; i++) {
+            const d = (world.cells[i].x - wx) ** 2 + (world.cells[i].y - wy) ** 2;
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best;
+    }
+
+    function updateHoverTooltip(cx, cy, wx, wy) {
+        const hitPin = world.pins.find(p => Math.hypot(p.x - wx, p.y - wy) < 20 / camera.zoom);
+        const hitLm = world.landmarks.find(l => Math.hypot(l.x - wx, l.y - wy) < 22 / camera.zoom);
+
+        const rect = viewCanvas.parentElement.getBoundingClientRect();
+        el.tooltip.style.left = `${cx - rect.left + 14}px`;
+        el.tooltip.style.top = `${cy - rect.top + 14}px`;
+
+        if (hitPin) {
+            el.tooltip.style.display = 'block';
+            el.tooltip.querySelector('.tt-title').textContent = hitPin.name;
+            el.tooltip.querySelector('.tt-sub').textContent = 'Custom Quest Marker';
+        } else if (hitLm) {
+            el.tooltip.style.display = 'block';
+            el.tooltip.querySelector('.tt-title').textContent = hitLm.name;
+            el.tooltip.querySelector('.tt-sub').textContent = `${hitLm.type.toUpperCase()} · Click to inspect`;
+        } else {
+            const cid = findNearestCellIndex(wx, wy);
+            const cell = world.cells[cid];
+            if (cell) {
+                el.tooltip.style.display = 'block';
+                const realm = cell.realmId !== -1 ? world.realms[cell.realmId].name : (cell.isLand ? 'Unclaimed Wilds' : 'Open Sea');
+                el.tooltip.querySelector('.tt-title').textContent = realm;
+                el.tooltip.querySelector('.tt-sub').textContent = `Biome: ${cell.biome}`;
+            }
+        }
+    }
+
+    function handleMapClick(wx, wy) {
+        if (wx < 0 || wx > MAP_W || wy < 0 || wy > MAP_H) return;
+
+        if (pinMode) {
+            const pin = {
+                id: `pin-${Date.now()}`,
+                name: 'Mysterious Waypoint',
+                x: wx, y: wy,
+                lore: 'Recorded by the Cartographer: Strange lights seen flickering above the ridge at dusk.'
+            };
+            world.pins.push(pin);
+            pinMode = false;
+            el.btnPinMode.classList.remove('active');
+            viewCanvas.classList.remove('pin-mode');
+            selectedEntity = { kind: 'pin', id: pin.id };
+            activeTab = 'inspector';
+            renderLorePanel();
+            drawViewport();
+            return;
+        }
+
+        const hitPin = world.pins.find(p => Math.hypot(p.x - wx, p.y - wy) < 22 / camera.zoom);
+        if (hitPin) {
+            selectedEntity = { kind: 'pin', id: hitPin.id };
+            activeTab = 'inspector';
+            renderLorePanel();
+            drawViewport();
+            return;
+        }
+
+        const hitLm = world.landmarks.find(l => Math.hypot(l.x - wx, l.y - wy) < 24 / camera.zoom);
+        if (hitLm) {
+            selectedEntity = { kind: 'landmark', id: hitLm.id };
+            activeTab = 'inspector';
+            renderLorePanel();
+            drawViewport();
+            return;
+        }
+
+        const cid = findNearestCellIndex(wx, wy);
+        const cell = world.cells[cid];
+        if (cell && cell.realmId !== -1) {
+            selectedEntity = { kind: 'realm', id: cell.realmId };
+        } else {
+            selectedEntity = { kind: 'world' };
+        }
+        activeTab = 'inspector';
+        renderLorePanel();
+        drawViewport();
+    }
+
+    // =========================================================================
+    // 8. LORE CHRONICLE PANEL & HERALDRY RENDERING
+    // =========================================================================
+    function heraldrySVG(color, seedStr) {
+        const h = hashString(seedStr);
+        const patterns = [
+            `<path d="M24,4 L24,48" stroke="#f2e8d5" stroke-width="5"/>`,
+            `<path d="M4,22 L44,22 M24,4 L24,48" stroke="#f2e8d5" stroke-width="5"/>`,
+            `<polygon points="24,11 33,24 24,37 15,24" fill="#ecc478"/>`,
+            `<path d="M6,6 L42,42 M42,6 L6,42" stroke="#ecc478" stroke-width="4"/>`
+        ];
+        const pat = patterns[h % patterns.length];
+        return `<svg class="heraldry-box" viewBox="0 0 48 54">
+            <path d="M4,4 L44,4 L44,28 C44,40 24,50 24,50 C24,50 4,40 4,28 Z" fill="${color}" stroke="#d4a656" stroke-width="2.5"/>
+            <g clip-path="url(#shieldClip)">${pat}</g>
+            <path d="M4,4 L44,4 L44,28 C44,40 24,50 24,50 C24,50 4,40 4,28 Z" fill="none" stroke="#d4a656" stroke-width="2"/>
+        </svg>`;
+    }
+
+    function renderLorePanel() {
+        if (!world) return;
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
+
+        if (activeTab === 'world') {
+            el.loreContainer.innerHTML = `
+                <div class="lore-card">
+                    <div class="lore-header">
+                        <div>
+                            <input class="lore-name-input" id="editWorldName" type="text" value="${escapeHtml(world.worldName)}">
+                            <div class="lore-subtitle">Chronicle of the Known World</div>
+                        </div>
+                    </div>
+                    <div class="lore-meta">
+                        <div class="meta-tag"><span>Realms</span>${world.realms.length} Sovereign Powers</div>
+                        <div class="meta-tag"><span>Landmarks</span>${world.landmarks.length} Charted Sites</div>
+                    </div>
+                    <label class="control-label"><span>Editable World Mythos</span></label>
+                    <textarea class="lore-textarea" id="editWorldLore">${escapeHtml(world.worldLore)}</textarea>
+                </div>`;
+            document.getElementById('editWorldName').addEventListener('change', e => {
+                world.worldName = e.target.value;
+                renderMasterArtwork(); drawViewport();
+            });
+            document.getElementById('editWorldLore').addEventListener('input', e => { world.worldLore = e.target.value; });
+            return;
+        }
+
+        if (activeTab === 'realms') {
+            el.loreContainer.innerHTML = world.realms.map(r => `
+                <div class="list-item" data-realm="${r.id}">
+                    <div><span class="swatch" style="background:${r.color}"></span><b>${escapeHtml(r.name)}</b></div>
+                    <span style="color:var(--text-muted);font-size:0.78rem">${r.cells.length} leagues</span>
+                </div>`).join('');
+            el.loreContainer.querySelectorAll('[data-realm]').forEach(node => {
+                node.addEventListener('click', () => {
+                    selectedEntity = { kind: 'realm', id: parseInt(node.dataset.realm, 10) };
+                    activeTab = 'inspector';
+                    renderLorePanel();
+                });
+            });
+            return;
+        }
+
+        if (activeTab === 'places') {
+            el.loreContainer.innerHTML = world.landmarks.map(l => `
+                <div class="list-item" data-lm="${l.id}">
+                    <div><b>${escapeHtml(l.name)}</b></div>
+                    <span style="color:var(--gold);font-size:0.76rem;text-transform:uppercase">${l.type}</span>
+                </div>`).join('');
+            el.loreContainer.querySelectorAll('[data-lm]').forEach(node => {
+                node.addEventListener('click', () => {
+                    const lm = world.landmarks.find(x => x.id === node.dataset.lm);
+                    if (lm) {
+                        camera.x = lm.x; camera.y = lm.y; camera.zoom = Math.max(camera.zoom, 1.15);
+                        selectedEntity = { kind: 'landmark', id: lm.id };
+                        activeTab = 'inspector';
+                        renderLorePanel();
+                        drawViewport();
+                    }
+                });
+            });
+            return;
+        }
+
+        // Inspector Tab
+        if (selectedEntity?.kind === 'realm') {
+            const r = world.realms[selectedEntity.id];
+            el.loreContainer.innerHTML = `
+                <div class="lore-card">
+                    <div class="lore-header">
+                        ${heraldrySVG(r.color, r.name)}
+                        <div style="flex:1">
+                            <input class="lore-name-input" id="editRealmName" type="text" value="${escapeHtml(r.name)}">
+                            <div class="lore-subtitle">"${escapeHtml(r.motto)}"</div>
+                        </div>
+                    </div>
+                    <div class="lore-meta">
+                        <div class="meta-tag"><span>Sovereign</span>${escapeHtml(r.ruler)}</div>
+                        <div class="meta-tag"><span>Chief Exports</span>${escapeHtml(r.exports.join(', '))}</div>
+                    </div>
+                    <label class="control-label"><span>Realm Chronicle (Editable)</span></label>
+                    <textarea class="lore-textarea" id="editRealmLore">${escapeHtml(r.lore)}</textarea>
+                </div>`;
+            document.getElementById('editRealmName').addEventListener('change', e => {
+                r.name = e.target.value;
+                r.shortName = e.target.value.split(' ').pop();
+                renderMasterArtwork(); drawViewport();
+            });
+            document.getElementById('editRealmLore').addEventListener('input', e => { r.lore = e.target.value; });
+        } else if (selectedEntity?.kind === 'landmark') {
+            const lm = world.landmarks.find(l => l.id === selectedEntity.id);
+            const realm = lm.realmId !== -1 ? world.realms[lm.realmId] : null;
+            el.loreContainer.innerHTML = `
+                <div class="lore-card">
+                    <div class="lore-header">
+                        <div style="flex:1">
+                            <input class="lore-name-input" id="editLmName" type="text" value="${escapeHtml(lm.name)}">
+                            <div class="lore-subtitle">${lm.type.toUpperCase()} · ${realm ? escapeHtml(realm.name) : 'Unclaimed Frontier'}</div>
+                        </div>
+                    </div>
+                    <label class="control-label"><span>Site History &amp; Rumors (Editable)</span></label>
+                    <textarea class="lore-textarea" id="editLmLore">${escapeHtml(lm.lore)}</textarea>
+                </div>`;
+            document.getElementById('editLmName').addEventListener('change', e => {
+                lm.name = e.target.value;
+                renderMasterArtwork(); drawViewport();
+            });
+            document.getElementById('editLmLore').addEventListener('input', e => { lm.lore = e.target.value; });
+        } else if (selectedEntity?.kind === 'pin') {
+            const pin = world.pins.find(p => p.id === selectedEntity.id);
+            el.loreContainer.innerHTML = `
+                <div class="lore-card">
+                    <div class="lore-header">
+                        <div style="flex:1">
+                            <input class="lore-name-input" id="editPinName" type="text" value="${escapeHtml(pin.name)}">
+                            <div class="lore-subtitle">Custom Cartographer's Pin</div>
+                        </div>
+                    </div>
+                    <textarea class="lore-textarea" id="editPinLore">${escapeHtml(pin.lore)}</textarea>
+                    <button class="btn" id="btnDelPin" style="margin-top:8px;width:100%;justify-content:center">🗑 Remove Pin</button>
+                </div>`;
+            document.getElementById('editPinName').addEventListener('input', e => { pin.name = e.target.value; });
+            document.getElementById('editPinLore').addEventListener('input', e => { pin.lore = e.target.value; });
+            document.getElementById('btnDelPin').addEventListener('click', () => {
+                world.pins = world.pins.filter(p => p.id !== pin.id);
+                selectedEntity = { kind: 'world' };
+                renderLorePanel(); drawViewport();
+            });
+        } else {
+            activeTab = 'world';
+            renderLorePanel();
+        }
+    }
+
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    // =========================================================================
+    // 9. ACTIONS, GENERATION TRIGGER & EXPORT / SAVE
+    // =========================================================================
+    function forgeNewWorld() {
+        el.loading.style.display = 'flex';
+        setTimeout(() => {
+            generateWorldData();
+            renderMasterArtwork();
+            fitAtlasToView();
+            renderLorePanel();
+            el.loading.style.display = 'none';
+        }, 30);
+    }
+
+    function refreshArtworkOnly() {
+        if (!world) return;
+        el.loading.style.display = 'flex';
+        setTimeout(() => {
+            renderMasterArtwork();
+            drawViewport();
+            el.loading.style.display = 'none';
+        }, 20);
+    }
+
+    // Event Bindings
+    document.getElementById('btnForgeWorld').addEventListener('click', forgeNewWorld);
+    document.getElementById('btnRandomSeed').addEventListener('click', () => {
+        const words = ['Valerion','Stormreach','SunkenCrown','AshenVale','Starfall','Myrwood','CinderCoast','Thornhelm'];
+        el.seed.value = `${words[Math.floor(Math.random()*words.length)]}-${Math.floor(10+Math.random()*89)}`;
+        forgeNewWorld();
+    });
+
+    document.getElementById('btnResetView').addEventListener('click', fitAtlasToView);
+    document.getElementById('btnZoomIn').addEventListener('click', () => { camera.zoom = Math.min(4.5, camera.zoom * 1.25); drawViewport(); });
+    document.getElementById('btnZoomOut').addEventListener('click', () => { camera.zoom = Math.max(0.22, camera.zoom / 1.25); drawViewport(); });
+
+    el.btnPinMode.addEventListener('click', () => {
+        pinMode = !pinMode;
+        el.btnPinMode.classList.toggle('active', pinMode);
+        viewCanvas.classList.toggle('pin-mode', pinMode);
+    });
+
+    document.getElementById('btnExportPng').addEventListener('click', () => {
+        const link = document.createElement('a');
+        link.download = `${world.worldName.toLowerCase()}-atlas.png`;
+        link.href = masterCanvas.toDataURL('image/png');
+        link.click();
+    });
+
+    document.getElementById('btnSaveJson').addEventListener('click', () => {
+        const payload = {
+            seed: world.seed,
+            archetype: el.archetype.value,
+            style: el.style.value,
+            seaLevel: world.seaLevel,
+            mountainLevel: world.mountainLevel,
+            numRealms: el.realms.value,
+            numCells: el.cells.value,
+            worldName: world.worldName,
+            worldLore: world.worldLore,
+            realms: world.realms.map(r => ({ id: r.id, name: r.name, shortName: r.shortName, lore: r.lore })),
+            landmarks: world.landmarks.map(l => ({ id: l.id, name: l.name, lore: l.lore })),
+            pins: world.pins
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const link = document.createElement('a');
+        link.download = `${world.worldName.toLowerCase()}-chronicle.json`;
+        link.href = URL.createObjectURL(blob);
+        link.click();
+    });
+
+    document.getElementById('btnLoadJson').addEventListener('click', () => document.getElementById('fileLoadInput').click());
+    document.getElementById('fileLoadInput').addEventListener('change', e => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = ev => {
+            const data = JSON.parse(ev.target.result);
+            el.seed.value = data.seed;
+            el.archetype.value = data.archetype;
+            el.style.value = data.style;
+            el.sea.value = data.seaLevel; el.valSea.textContent = data.seaLevel;
+            el.mountains.value = data.mountainLevel; el.valMountains.textContent = data.mountainLevel;
+            el.realms.value = data.numRealms; el.valRealms.textContent = data.numRealms;
+            el.cells.value = data.numCells; el.valCells.textContent = data.numCells;
+
+            generateWorldData();
+            world.worldName = data.worldName;
+            world.worldLore = data.worldLore;
+            data.realms.forEach(sr => { const r = world.realms[sr.id]; if (r) { r.name = sr.name; r.shortName = sr.shortName; r.lore = sr.lore; } });
+            data.landmarks.forEach(sl => { const l = world.landmarks.find(x => x.id === sl.id); if (l) { l.name = sl.name; l.lore = sl.lore; } });
+            world.pins = data.pins || [];
+
+            renderMasterArtwork();
+            fitAtlasToView();
+            renderLorePanel();
+        };
+        reader.readAsText(file);
+    });
+
+    // Live UI Listeners
+    [
+        [el.sea, el.valSea],
+        [el.mountains, el.valMountains],
+        [el.realms, el.valRealms],
+        [el.cells, el.valCells]
+    ].forEach(([slider, out]) => {
+        slider.addEventListener('input', () => { out.textContent = slider.value; });
+        slider.addEventListener('change', forgeNewWorld);
+    });
+
+    el.archetype.addEventListener('change', forgeNewWorld);
+    [el.style, el.chkRealms, el.chkBorders, el.chkRivers, el.chkRoads, el.chkRelief, el.chkRipples, el.chkLabels, el.chkRhumb]
+        .forEach(node => node.addEventListener('change', refreshArtworkOnly));
+
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            activeTab = btn.dataset.tab;
+            renderLorePanel();
+        });
+    });
+
+    window.addEventListener('resize', resizeViewport);
+
+    // Boot
+    resizeViewport();
+    forgeNewWorld();
+})();
+</script>
+</body>
+</html>
