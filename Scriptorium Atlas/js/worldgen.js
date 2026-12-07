@@ -94,6 +94,7 @@
         const rng = Atlas.createPRNG(seed);
         const elevNoise = new Atlas.Simplex2D(rng);
         const moistNoise = new Atlas.Simplex2D(rng);
+        const isSciFi = Atlas.STYLES[el.style.value]?.mode === 'scifi';
 
         const numCells = parseInt(el.cells.value, 10);
         const seaLevel = parseFloat(el.sea.value);
@@ -276,7 +277,7 @@
             if (rivers.length >= 26) break;
         }
 
-        // 4. Realms & Capitals
+        // 4. Realms / Planetary Factions & Capitals
         const landCells = cells.filter(c => c.isLand && c.elev < mountainLevel);
         const capitals = [];
         const candidates = landCells
@@ -289,7 +290,7 @@
         }
 
         const realms = capitals.map((cap, idx) => {
-            const info = NameGen.makeRealm(rng);
+            const info = NameGen.makeRealm(rng, isSciFi);
             cap.realmId = idx;
             return {
                 id: idx,
@@ -298,8 +299,8 @@
                 color: Atlas.REALM_COLORS[idx % Atlas.REALM_COLORS.length],
                 capitalCellId: cap.id,
                 cells: [cap.id],
-                motto: NameGen.makeMotto(rng),
-                ruler: NameGen.makeRuler(rng),
+                motto: NameGen.makeMotto(rng, isSciFi),
+                ruler: NameGen.makeRuler(rng, isSciFi),
                 exports: [],
                 lore: ''
             };
@@ -359,13 +360,15 @@
             if (c.isLand && c.realmId !== -1) realms[c.realmId].cells.push(c.id);
         }
 
-        // 5. Landmarks & Trade Roads
+        // 5. Landmarks & Trade / Mag-Rail Roads
         const landmarks = [];
         realms.forEach(r => {
             const cap = cells[r.capitalCellId];
             landmarks.push({
                 id: `lm-${landmarks.length}`,
-                name: cap.isCoastal ? `${r.shortName} Harbor` : `${r.shortName} Citadels`,
+                name: isSciFi
+                    ? `${r.shortName} ${cap.isCoastal ? 'Starport' : 'Prime'}`
+                    : (cap.isCoastal ? `${r.shortName} Harbor` : `${r.shortName} Citadels`),
                 type: 'capital', realmId: r.id, cellId: cap.id, x: cap.x, y: cap.y, lore: ''
             });
         });
@@ -384,7 +387,7 @@
 
             landmarks.push({
                 id: `lm-${landmarks.length}`,
-                name: NameGen.makePlace(rng, type === 'port'),
+                name: NameGen.makePlace(rng, type === 'port', isSciFi),
                 type, realmId: c.realmId, cellId: c.id, x: c.x, y: c.y, lore: ''
             });
         }
@@ -441,6 +444,7 @@
 
         Atlas.world = {
             seed,
+            mode: isSciFi ? 'scifi' : 'fantasy',
             worldName: '',
             worldLore: '',
             seaLevel,
