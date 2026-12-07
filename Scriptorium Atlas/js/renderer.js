@@ -7,6 +7,9 @@
     const mctx = masterCanvas.getContext('2d');
     Atlas.masterCanvas = masterCanvas;
 
+    // =========================================================================
+    // FANTASY HAND-INKED 2.5D STAMPS
+    // =========================================================================
     function drawInkMountain(ctx, x, y, snow, style, rng) {
         const w = 22 + rng() * 16;
         const h = (snow ? 28 : 20) + rng() * 14;
@@ -120,12 +123,241 @@
         ctx.restore();
     }
 
-    function drawLandmarkStamp(ctx, lm, style, world) {
+    // =========================================================================
+    // SCI-FI TACTICAL STAMPS (HEX-SECTORS, CRATERS, BIO-DOMES, RIDGES)
+    // =========================================================================
+    function drawHexSectorGrid(ctx, style) {
+        const { MAP_W, MAP_H } = Atlas;
+        const r = 135;
+        const dx = r * 1.5;
+        const dy = r * Math.sqrt(3);
+
+        ctx.save();
+        ctx.strokeStyle = style.ink;
+        ctx.fillStyle = style.ink;
+        ctx.font = '600 11px monospace';
+
+        let col = 0;
+        for (let x = 50; x < MAP_W - 40; x += dx, col++) {
+            let row = 0;
+            for (let y = 50 + (col % 2 ? dy / 2 : 0); y < MAP_H - 40; y += dy, row++) {
+                ctx.globalAlpha = 0.14;
+                ctx.lineWidth = 1.1;
+                ctx.beginPath();
+                for (let k = 0; k < 6; k++) {
+                    const ang = (k * Math.PI) / 3;
+                    const hx = x + r * Math.cos(ang);
+                    const hy = y + r * Math.sin(ang);
+                    if (k === 0) ctx.moveTo(hx, hy);
+                    else ctx.lineTo(hx, hy);
+                }
+                ctx.closePath();
+                ctx.stroke();
+
+                if ((col + row) % 2 === 0) {
+                    ctx.globalAlpha = 0.34;
+                    const code = `SEC-${String.fromCharCode(65 + (col % 26))}${row + 1}`;
+                    ctx.fillText(code, x - 24, y - r * 0.68);
+                }
+            }
+        }
+        ctx.restore();
+    }
+
+    function drawSciFiRidge(ctx, x, y, snow, style, rng) {
+        const w = 22 + rng() * 14;
+        const h = (snow ? 28 : 20) + rng() * 12;
+        ctx.save();
+        // Stepped radar wireframe chevron
+        ctx.fillStyle = snow ? style.biomes.snow : style.biomes.mountain;
+        ctx.globalAlpha = 0.72;
+        ctx.beginPath();
+        ctx.moveTo(x - w, y + 4);
+        ctx.lineTo(x, y - h);
+        ctx.lineTo(x + w, y + 4);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.globalAlpha = 0.9;
+        ctx.strokeStyle = style.ink;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Inner elevation telemetry chevron
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(x - w * 0.55, y + 2);
+        ctx.lineTo(x, y - h * 0.52);
+        ctx.lineTo(x + w * 0.55, y + 2);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    function drawSciFiCrater(ctx, x, y, style, rng) {
+        const rx = 12 + rng() * 12;
+        const ry = rx * 0.52;
+        ctx.save();
+        // Crater floor shadow
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Lit southern crater rim
+        ctx.strokeStyle = style.ink;
+        ctx.globalAlpha = 0.72;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx, ry, 0, 0.15, Math.PI - 0.15);
+        ctx.stroke();
+
+        // Faint northern rim
+        ctx.globalAlpha = 0.28;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx, ry, 0, Math.PI + 0.15, Math.PI * 2 - 0.15);
+        ctx.stroke();
+
+        if (rx > 18) {
+            ctx.globalAlpha = 0.6;
+            ctx.fillStyle = style.ink;
+            ctx.beginPath();
+            ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+
+    function drawSciFiBioDome(ctx, x, y, biome, style, rng) {
+        ctx.save();
+        if (rng() > 0.58) {
+            // Geodesic Bio-Dome
+            const r = 10 + rng() * 5;
+            ctx.fillStyle = biome === 'jungle' ? style.biomes.jungle : style.biomes.forest;
+            ctx.globalAlpha = 0.55;
+            ctx.beginPath();
+            ctx.arc(x, y, r, Math.PI, 0);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.globalAlpha = 0.9;
+            ctx.strokeStyle = style.coastInk;
+            ctx.lineWidth = 1.3;
+            ctx.stroke();
+
+            // Geodesic rib arcs
+            ctx.globalAlpha = 0.45;
+            ctx.lineWidth = 0.9;
+            ctx.beginPath();
+            ctx.ellipse(x, y, r * 0.45, r, 0, Math.PI, 0);
+            ctx.moveTo(x - r * 0.85, y - r * 0.5);
+            ctx.lineTo(x + r * 0.85, y - r * 0.5);
+            ctx.stroke();
+        } else {
+            // Alien flora / sensor spore nodes
+            ctx.strokeStyle = style.coastInk;
+            ctx.fillStyle = style.coastInk;
+            for (let i = 0; i < 3; i++) {
+                const px = x + (rng() - 0.5) * 18;
+                const py = y + (rng() - 0.5) * 12;
+                ctx.globalAlpha = 0.45;
+                ctx.beginPath();
+                ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.globalAlpha = 0.85;
+                ctx.beginPath();
+                ctx.arc(px, py, 1.3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        ctx.restore();
+    }
+
+    function drawSciFiBasin(ctx, x, y, style, rng) {
+        ctx.save();
+        ctx.strokeStyle = style.ink;
+        ctx.globalAlpha = 0.32;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(x, y, 16, 7, (rng() - 0.5) * 0.4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    // =========================================================================
+    // LANDMARK STAMPS (FANTASY + SCI-FI)
+    // =========================================================================
+    function drawLandmarkStamp(ctx, lm, style, world, isSciFi) {
         ctx.save();
         ctx.translate(lm.x, lm.y);
+
+        if (isSciFi) {
+            const factionColor = world.realms[lm.realmId]?.color || style.coastInk;
+            ctx.strokeStyle = style.ink;
+            ctx.lineWidth = 1.6;
+
+            if (lm.type === 'capital') {
+                // Command Nexus: targeting ring + hex core
+                ctx.beginPath();
+                ctx.arc(0, 0, 15, 0, Math.PI * 2);
+                ctx.setLineDash([5, 3]);
+                ctx.stroke();
+                ctx.setLineDash([]);
+
+                ctx.fillStyle = factionColor;
+                ctx.beginPath();
+                for (let k = 0; k < 6; k++) {
+                    const a = (k * Math.PI) / 3;
+                    if (k === 0) ctx.moveTo(Math.cos(a) * 9, Math.sin(a) * 9);
+                    else ctx.lineTo(Math.cos(a) * 9, Math.sin(a) * 9);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+
+                ctx.fillStyle = style.coastInk;
+                ctx.beginPath();
+                ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (lm.type === 'port') {
+                // Starport Landing Pad
+                ctx.fillStyle = style.paperBase;
+                ctx.beginPath();
+                ctx.arc(0, 0, 9, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(-13, 0); ctx.lineTo(-6, 0);
+                ctx.moveTo(6, 0); ctx.lineTo(13, 0);
+                ctx.moveTo(0, -13); ctx.lineTo(0, -6);
+                ctx.moveTo(0, 6); ctx.lineTo(0, 13);
+                ctx.stroke();
+            } else if (lm.type === 'ruin') {
+                // Xeno-Monolith Warning Triangle
+                ctx.strokeStyle = style.coastInk;
+                ctx.beginPath();
+                ctx.moveTo(0, -9); ctx.lineTo(8, 6); ctx.lineTo(-8, 6); ctx.closePath();
+                ctx.stroke();
+                ctx.fillStyle = style.coastInk;
+                ctx.beginPath();
+                ctx.arc(0, 1, 2, 0, Math.PI * 2);
+                ctx.fill();
+            } else {
+                // Colony Outpost Diamond
+                ctx.fillStyle = style.paperBase;
+                ctx.beginPath();
+                ctx.moveTo(0, -7); ctx.lineTo(7, 0); ctx.lineTo(0, 7); ctx.lineTo(-7, 0); ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+            }
+            ctx.restore();
+            return;
+        }
+
+        // Fantasy Stamps
         ctx.strokeStyle = style.ink;
         ctx.lineWidth = 1.8;
-
         if (lm.type === 'capital') {
             ctx.fillStyle = world.realms[lm.realmId]?.color || '#b84a39';
             ctx.beginPath();
@@ -182,14 +414,17 @@
         ctx.restore();
     }
 
-    function drawAtlasTypography(ctx, style, world) {
+    function drawAtlasTypography(ctx, style, world, isSciFi) {
         for (const oc of world.oceans) {
-            drawHaloText(ctx, oc.name, oc.x, oc.y, 'italic 28px "IM Fell English", serif', style.ink, style.labelHalo);
+            const font = isSciFi ? '600 22px monospace' : 'italic 28px "IM Fell English", serif';
+            drawHaloText(ctx, isSciFi ? oc.name.toUpperCase() : oc.name, oc.x, oc.y, font, style.ink, style.labelHalo);
         }
         for (const lm of world.landmarks) {
             const isCap = lm.type === 'capital';
-            const font = isCap ? 'bold 17px "Cinzel", serif' : '15px "IM Fell English", serif';
-            drawHaloText(ctx, lm.name, lm.x, lm.y + (isCap ? 22 : 16), font, style.ink, style.labelHalo);
+            const font = isSciFi
+                ? (isCap ? 'bold 15px monospace' : '13px monospace')
+                : (isCap ? 'bold 17px "Cinzel", serif' : '15px "IM Fell English", serif');
+            drawHaloText(ctx, isSciFi ? lm.name.toUpperCase() : lm.name, lm.x, lm.y + (isCap ? 24 : 17), font, style.ink, style.labelHalo);
         }
         for (const r of world.realms) {
             if (r.cells.length < 10) continue;
@@ -197,11 +432,102 @@
             r.cells.forEach(id => { sx += world.cells[id].x; sy += world.cells[id].y; });
             const cx = sx / r.cells.length, cy = sy / r.cells.length - 28;
             const spaced = r.shortName.toUpperCase().split('').join(' ');
-            drawHaloText(ctx, spaced, cx, cy, 'bold 21px "Cinzel", serif', style.ink, style.labelHalo);
+            const font = isSciFi ? 'bold 19px monospace' : 'bold 21px "Cinzel", serif';
+            drawHaloText(ctx, spaced, cx, cy, font, style.ink, style.labelHalo);
         }
     }
 
-    function drawMapFrameAndCompass(ctx, rc, style, world) {
+    function drawSciFiFrameAndHUD(ctx, style, world) {
+        const { MAP_W, MAP_H } = Atlas;
+        const m = 30;
+        ctx.save();
+
+        // Outer tactical frame
+        ctx.strokeStyle = style.ink;
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(m, m, MAP_W - m * 2, MAP_H - m * 2);
+
+        // Thick corner brackets
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 4;
+        const b = 44;
+        const corners = [
+            [m, m + b, m, m, m + b, m],
+            [MAP_W - m - b, m, MAP_W - m, m, MAP_W - m, m + b],
+            [m, MAP_H - m - b, m, MAP_H - m, m + b, MAP_H - m],
+            [MAP_W - m - b, MAP_H - m, MAP_W - m, MAP_H - m, MAP_W - m, MAP_H - m - b]
+        ];
+        for (const [x1, y1, x2, y2, x3, y3] of corners) {
+            ctx.beginPath();
+            ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3);
+            ctx.stroke();
+        }
+
+        // Degree ruler ticks along top/bottom
+        ctx.lineWidth = 1.2;
+        ctx.font = '11px monospace';
+        ctx.fillStyle = style.ink;
+        for (let x = m + 80; x < MAP_W - m - 60; x += 120) {
+            ctx.beginPath();
+            ctx.moveTo(x, m); ctx.lineTo(x, m + 10);
+            ctx.moveTo(x, MAP_H - m); ctx.lineTo(x, MAP_H - m - 10);
+            ctx.stroke();
+            ctx.fillText(`${Math.round(((x - m) / (MAP_W - m * 2)) * 360)}°`, x - 12, m + 22);
+        }
+
+        // Orbital Azimuth Radar Compass (bottom-left)
+        const cx = 140, cy = MAP_H - 140;
+        ctx.strokeStyle = style.ink;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(cx, cy, 56, 0, Math.PI * 2); ctx.stroke();
+        ctx.globalAlpha = 0.45;
+        ctx.beginPath(); ctx.arc(cx, cy, 38, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx - 64, cy); ctx.lineTo(cx + 64, cy);
+        ctx.moveTo(cx, cy - 64); ctx.lineTo(cx, cy + 64);
+        ctx.stroke();
+
+        // Radar sweep wedge
+        ctx.globalAlpha = 0.16;
+        ctx.fillStyle = style.coastInk;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, 56, -Math.PI * 0.65, -Math.PI * 0.35);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.globalAlpha = 1;
+        drawHaloText(ctx, '000° N', cx, cy - 70, 'bold 13px monospace', style.ink, style.labelHalo);
+
+        // Chamfered Survey Telemetry Banner (top-left)
+        const bx = 66, by = 60, bw = 430, bh = 84, cut = 14;
+        ctx.fillStyle = style.paperBase;
+        ctx.globalAlpha = 0.92;
+        ctx.beginPath();
+        ctx.moveTo(bx + cut, by);
+        ctx.lineTo(bx + bw, by);
+        ctx.lineTo(bx + bw, by + bh - cut);
+        ctx.lineTo(bx + bw - cut, by + bh);
+        ctx.lineTo(bx, by + bh);
+        ctx.lineTo(bx, by + cut);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = style.ink;
+        ctx.stroke();
+
+        drawHaloText(ctx, `PLANETARY SURVEY // ${world.worldName.toUpperCase()}`, bx + bw / 2, by + 30, 'bold 17px monospace', style.ink, 'transparent');
+        drawHaloText(ctx, `SEED: ${world.seed}  |  ORBITAL TELEMETRY`, bx + bw / 2, by + 57, '13px monospace', style.coastInk, 'transparent');
+        ctx.restore();
+    }
+
+    function drawMapFrameAndCompass(ctx, rc, style, world, isSciFi) {
+        if (isSciFi) {
+            drawSciFiFrameAndHUD(ctx, style, world);
+            return;
+        }
         const { MAP_W, MAP_H } = Atlas;
         const m = 30;
         ctx.save();
@@ -250,7 +576,7 @@
     }
 
     // =========================================================================
-    // MASTER HAND-INKED ARTWORK RENDERER
+    // MASTER ARTWORK RENDERER
     // =========================================================================
     Atlas.renderMasterArtwork = function () {
         const world = Atlas.world;
@@ -258,10 +584,11 @@
 
         const { MAP_W, MAP_H, el } = Atlas;
         const style = Atlas.STYLES[el.style.value];
+        const isSciFi = style.mode === 'scifi';
         const rng = Atlas.createPRNG(world.seed + '-art');
         const rc = rough.canvas(masterCanvas);
 
-        // 1. Paper Base & Texture
+        // 1. Paper / Command Deck Base
         mctx.fillStyle = style.paperBase;
         mctx.fillRect(0, 0, MAP_W, MAP_H);
 
@@ -287,7 +614,7 @@
             mctx.stroke();
         }
 
-        // 3. Coastal Water Ripples
+        // 3. Coastal Water Ripples / Bathymetric Scan Rings
         if (el.chkRipples.checked) {
             const rippleCanvas = document.createElement('canvas');
             rippleCanvas.width = MAP_W;
@@ -323,26 +650,30 @@
             mctx.drawImage(rippleCanvas, 0, 0);
         }
 
-        // 4. Nautical Rhumb Lines
+        // 4. Nautical Rhumb Lines OR Sci-Fi Hex-Sector Grid
         if (el.chkRhumb.checked) {
-            mctx.save();
-            mctx.strokeStyle = style.ink;
-            mctx.globalAlpha = 0.11;
-            mctx.lineWidth = 1;
-            const hubs = [[260, MAP_H - 220], [MAP_W - 260, 260]];
-            for (const [hx, hy] of hubs) {
-                for (let a = 0; a < 16; a++) {
-                    const ang = (a / 16) * Math.PI * 2;
-                    mctx.beginPath();
-                    mctx.moveTo(hx, hy);
-                    mctx.lineTo(hx + Math.cos(ang) * 2800, hy + Math.sin(ang) * 2800);
-                    mctx.stroke();
+            if (isSciFi) {
+                drawHexSectorGrid(mctx, style);
+            } else {
+                mctx.save();
+                mctx.strokeStyle = style.ink;
+                mctx.globalAlpha = 0.11;
+                mctx.lineWidth = 1;
+                const hubs = [[260, MAP_H - 220], [MAP_W - 260, 260]];
+                for (const [hx, hy] of hubs) {
+                    for (let a = 0; a < 16; a++) {
+                        const ang = (a / 16) * Math.PI * 2;
+                        mctx.beginPath();
+                        mctx.moveTo(hx, hy);
+                        mctx.lineTo(hx + Math.cos(ang) * 2800, hy + Math.sin(ang) * 2800);
+                        mctx.stroke();
+                    }
                 }
+                mctx.restore();
             }
-            mctx.restore();
         }
 
-        // 5. Land Biomes & Realm Tint
+        // 5. Land Biomes & Faction / Realm Tint
         for (const c of world.cells) {
             if (!c.isLand || !c.poly) continue;
             mctx.beginPath();
@@ -363,7 +694,7 @@
             }
         }
 
-        // 6. Rivers
+        // 6. Rivers / Hydro-Conduits
         if (el.chkRivers.checked) {
             mctx.save();
             mctx.lineCap = 'round';
@@ -372,13 +703,13 @@
                 for (let i = 0; i < r.length - 1; i++) {
                     const p0 = r[i], p1 = r[i + 1];
                     const w = Math.min(7.5, 1.0 + Math.sqrt(p0.flux) * 0.22);
-                    const mx = (p0.x + p1.x) / 2 + (rng() - 0.5) * 6;
-                    const my = (p0.y + p1.y) / 2 + (rng() - 0.5) * 6;
+                    const mx = (p0.x + p1.x) / 2 + (isSciFi ? 0 : (rng() - 0.5) * 6);
+                    const my = (p0.y + p1.y) / 2 + (isSciFi ? 0 : (rng() - 0.5) * 6);
 
                     mctx.beginPath();
                     mctx.moveTo(p0.x, p0.y);
                     mctx.quadraticCurveTo(mx, my, p1.x, p1.y);
-                    mctx.strokeStyle = style.ink;
+                    mctx.strokeStyle = isSciFi ? style.paperBase : style.ink;
                     mctx.lineWidth = w + 1.4;
                     mctx.stroke();
 
@@ -390,7 +721,7 @@
             mctx.restore();
         }
 
-        // 7. Hand-Inked Coastlines
+        // 7. Coastlines
         mctx.save();
         mctx.strokeStyle = style.coastInk;
         mctx.lineCap = 'round';
@@ -401,23 +732,24 @@
             mctx.moveTo(poly[0][0], poly[0][1]);
             for (let i = 0; i < poly.length - 1; i++) {
                 const a = poly[i], b = poly[i + 1];
-                const mx = (a[0] + b[0]) * 0.5 + (rng() - 0.5) * 4.5;
-                const my = (a[1] + b[1]) * 0.5 + (rng() - 0.5) * 4.5;
+                const jitter = isSciFi ? 0 : 4.5;
+                const mx = (a[0] + b[0]) * 0.5 + (rng() - 0.5) * jitter;
+                const my = (a[1] + b[1]) * 0.5 + (rng() - 0.5) * jitter;
                 mctx.lineTo(mx, my);
                 mctx.lineTo(b[0], b[1]);
             }
-            mctx.lineWidth = 2.4;
+            mctx.lineWidth = isSciFi ? 2.2 : 2.4;
             mctx.stroke();
         }
         mctx.restore();
 
-        // 8. Borders
+        // 8. Faction / Political Borders
         if (el.chkBorders.checked) {
             mctx.save();
-            mctx.strokeStyle = style.ink;
+            mctx.strokeStyle = isSciFi ? style.coastInk : style.ink;
             mctx.globalAlpha = 0.65;
             mctx.lineWidth = 2.1;
-            mctx.setLineDash([7, 5]);
+            mctx.setLineDash(isSciFi ? [10, 4] : [7, 5]);
             mctx.beginPath();
             for (const b of world.borderSegments) {
                 mctx.moveTo(b.p1[0], b.p1[1]);
@@ -427,12 +759,12 @@
             mctx.restore();
         }
 
-        // 9. Trade Roads
+        // 9. Trade Roads / Mag-Rail Transit Vectors
         if (el.chkRoads.checked) {
             mctx.save();
             mctx.strokeStyle = style.roadColor;
-            mctx.lineWidth = 2.2;
-            mctx.setLineDash([3, 6]);
+            mctx.lineWidth = isSciFi ? 2.4 : 2.2;
+            mctx.setLineDash(isSciFi ? [12, 5] : [3, 6]);
             mctx.lineCap = 'round';
             for (const road of world.roads) {
                 mctx.beginPath();
@@ -442,26 +774,33 @@
             mctx.restore();
         }
 
-        // 10. 2.5D Hand-Inked Relief
+        // 10. 2.5D Relief (Fantasy Ink OR Sci-Fi Craters, Bio-Domes & Ridges)
         if (el.chkRelief.checked) {
             const sortedLand = world.cells.filter(c => c.isLand).sort((a, b) => a.y - b.y);
             for (const c of sortedLand) {
-                if (c.biome === 'mountain' || c.biome === 'snow') drawInkMountain(mctx, c.x, c.y, c.biome === 'snow', style, rng);
-                else if (c.biome === 'hills') drawInkHill(mctx, c.x, c.y, style, rng);
-                else if (c.biome === 'forest' || c.biome === 'jungle' || c.biome === 'taiga') drawInkForest(mctx, c.x, c.y, c.biome, style, rng);
-                else if (c.biome === 'desert' && rng() > 0.68) drawInkDune(mctx, c.x, c.y, style, rng);
+                if (isSciFi) {
+                    if (c.biome === 'mountain' || c.biome === 'snow') drawSciFiRidge(mctx, c.x, c.y, c.biome === 'snow', style, rng);
+                    else if (c.biome === 'hills') drawSciFiCrater(mctx, c.x, c.y, style, rng);
+                    else if (c.biome === 'forest' || c.biome === 'jungle' || c.biome === 'taiga') drawSciFiBioDome(mctx, c.x, c.y, c.biome, style, rng);
+                    else if (c.biome === 'desert' && rng() > 0.68) drawSciFiBasin(mctx, c.x, c.y, style, rng);
+                } else {
+                    if (c.biome === 'mountain' || c.biome === 'snow') drawInkMountain(mctx, c.x, c.y, c.biome === 'snow', style, rng);
+                    else if (c.biome === 'hills') drawInkHill(mctx, c.x, c.y, style, rng);
+                    else if (c.biome === 'forest' || c.biome === 'jungle' || c.biome === 'taiga') drawInkForest(mctx, c.x, c.y, c.biome, style, rng);
+                    else if (c.biome === 'desert' && rng() > 0.68) drawInkDune(mctx, c.x, c.y, style, rng);
+                }
             }
         }
 
         // 11. Landmarks, Labels & Frame
-        for (const lm of world.landmarks) drawLandmarkStamp(mctx, lm, style, world);
-        if (el.chkLabels.checked) drawAtlasTypography(mctx, style, world);
-        drawMapFrameAndCompass(mctx, rc, style, world);
+        for (const lm of world.landmarks) drawLandmarkStamp(mctx, lm, style, world, isSciFi);
+        if (el.chkLabels.checked) drawAtlasTypography(mctx, style, world, isSciFi);
+        drawMapFrameAndCompass(mctx, rc, style, world, isSciFi);
 
-        // 12. Vignette Burn
+        // 12. Vignette
         const vig = mctx.createRadialGradient(MAP_W/2, MAP_H/2, MAP_W*0.36, MAP_W/2, MAP_H/2, MAP_W*0.66);
         vig.addColorStop(0, 'rgba(0,0,0,0)');
-        vig.addColorStop(1, 'rgba(28,18,10,0.34)');
+        vig.addColorStop(1, isSciFi ? 'rgba(0, 6, 12, 0.45)' : 'rgba(28,18,10,0.34)');
         mctx.fillStyle = vig;
         mctx.fillRect(0, 0, MAP_W, MAP_H);
     };
