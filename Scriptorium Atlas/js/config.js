@@ -22,7 +22,13 @@ window.Atlas = window.Atlas || {};
         { key: 'treasure', glyph: '💎', label: 'Relic / Vault' },
         { key: 'camp',     glyph: '⛺', label: 'Camp / Shelter' },
         { key: 'portal',   glyph: '🌀', label: 'Anomaly / Gate' },
-        { key: 'note',     glyph: '📜', label: 'Chronicle Note' }
+        { key: 'note',     glyph: '📜', label: 'Chronicle Note' },
+        { key: 'keep',     glyph: '🏰', label: 'Fortress / Keep' },
+        { key: 'anchor',   glyph: '⚓', label: 'Harbor / Dock' },
+        { key: 'dragon',   glyph: '🐉', label: 'Beast Lair' },
+        { key: 'skull',    glyph: '💀', label: 'Hazard / Ruin' },
+        { key: 'arcane',   glyph: '🔮', label: 'Arcane / Sensor' },
+        { key: 'crown',    glyph: '👑', label: 'Royal / Capital' }
     ];
 
     // =========================================================================
@@ -44,7 +50,9 @@ window.Atlas = window.Atlas || {};
         }
         pop() {
             const a = this.a;
-            const top = a[0], last = a.pop();
+            if (a.length === 0) return undefined;
+            const top = a[0];
+            const last = a.pop();
             if (a.length > 0) {
                 a[0] = last;
                 let i = 0;
@@ -62,19 +70,22 @@ window.Atlas = window.Atlas || {};
     };
 
     // =========================================================================
-    // SEEDED PRNG & 2D SIMPLEX NOISE
+    // SEEDED PRNG & FAST 2D SIMPLEX NOISE
     // =========================================================================
     Atlas.hashString = function (str) {
+        const s = String(str ?? '');
         let h = 2166136261 >>> 0;
-        for (let i = 0; i < str.length; i++) {
-            h ^= str.charCodeAt(i);
+        for (let i = 0; i < s.length; i++) {
+            h ^= s.charCodeAt(i);
             h = Math.imul(h, 16777619);
         }
         return h >>> 0;
     };
 
     Atlas.createPRNG = function (seedVal) {
-        let a = typeof seedVal === 'string' ? Atlas.hashString(seedVal) : (seedVal >>> 0);
+        let a = typeof seedVal === 'number'
+            ? (Math.floor(seedVal) >>> 0)
+            : Atlas.hashString(seedVal);
         if (a === 0) a = 123456789;
         return function () {
             a |= 0; a = (a + 0x6D2B79F5) | 0;
@@ -84,50 +95,53 @@ window.Atlas = window.Atlas || {};
         };
     };
 
+    const SQRT3 = Math.sqrt(3);
+    const SIMPLEX_F2 = 0.5 * (SQRT3 - 1);
+    const SIMPLEX_G2 = (3 - SQRT3) / 6;
+    const SIMPLEX_GRAD3 = new Int8Array([1,1, -1,1, 1,-1, -1,-1, 1,0, -1,0, 0,1, 0,-1]);
+
     Atlas.Simplex2D = class Simplex2D {
         constructor(rng) {
-            this.F2 = 0.5 * (Math.sqrt(3) - 1);
-            this.G2 = (3 - Math.sqrt(3)) / 6;
-            this.grad3 = [[1,1],[-1,1],[1,-1],[-1,-1],[1,0],[-1,0],[0,1],[0,-1]];
+            const rand = typeof rng === 'function' ? rng : Atlas.createPRNG(rng);
             const p = new Uint8Array(256);
             for (let i = 0; i < 256; i++) p[i] = i;
             for (let i = 255; i > 0; i--) {
-                const j = Math.floor(rng() * (i + 1));
-                [p[i], p[j]] = [p[j], p[i]];
+                const j = Math.floor(rand() * (i + 1));
+                const tmp = p[i]; p[i] = p[j]; p[j] = tmp;
             }
             this.perm = new Uint8Array(512);
             this.permMod8 = new Uint8Array(512);
             for (let i = 0; i < 512; i++) {
                 this.perm[i] = p[i & 255];
-                this.permMod8[i] = this.perm[i] & 7;
+                this.permMod8[i] = (this.perm[i] & 7) << 1; // pre-multiplied by 2 for flat GRAD3 lookup
             }
         }
         noise(xin, yin) {
             let n0 = 0, n1 = 0, n2 = 0;
-            const s = (xin + yin) * this.F2;
+            const s = (xin + yin) * SIMPLEX_F2;
             const i = Math.floor(xin + s), j = Math.floor(yin + s);
-            const t = (i + j) * this.G2;
-            const X0 = i - t, Y0 = j - t;
-            const x0 = xin - X0, y0 = yin - Y0;
+            const t = (i + j) * SIMPLEX_G2;
+            const x0 = xin - (i - t), y0 = yin - (j - t);
             const i1 = x0 > y0 ? 1 : 0, j1 = x0 > y0 ? 0 : 1;
-            const x1 = x0 - i1 + this.G2, y1 = y0 - j1 + this.G2;
-            const x2 = x0 - 1 + 2 * this.G2, y2 = y0 - 1 + 2 * this.G2;
+            const x1 = x0 - i1 + SIMPLEX_G2, y1 = y0 - j1 + SIMPLEX_G2;
+            const x2 = x0 - 1 + 2 * SIMPLEX_G2, y2 = y0 - 1 + 2 * SIMPLEX_G2;
             const ii = i & 255, jj = j & 255;
+            const perm = this.perm, mod8 = this.permMod8;
 
-            let t0 = 0.5 - x0*x0 - y0*y0;
+            let t0 = 0.5 - x0 * x0 - y0 * y0;
             if (t0 >= 0) {
-                const g = this.grad3[this.permMod8[ii + this.perm[jj]]];
-                t0 *= t0; n0 = t0 * t0 * (g[0]*x0 + g[1]*y0);
+                const g = mod8[ii + perm[jj]];
+                t0 *= t0; n0 = t0 * t0 * (SIMPLEX_GRAD3[g] * x0 + SIMPLEX_GRAD3[g + 1] * y0);
             }
-            let t1 = 0.5 - x1*x1 - y1*y1;
+            let t1 = 0.5 - x1 * x1 - y1 * y1;
             if (t1 >= 0) {
-                const g = this.grad3[this.permMod8[ii + i1 + this.perm[jj + j1]]];
-                t1 *= t1; n1 = t1 * t1 * (g[0]*x1 + g[1]*y1);
+                const g = mod8[ii + i1 + perm[jj + j1]];
+                t1 *= t1; n1 = t1 * t1 * (SIMPLEX_GRAD3[g] * x1 + SIMPLEX_GRAD3[g + 1] * y1);
             }
-            let t2 = 0.5 - x2*x2 - y2*y2;
+            let t2 = 0.5 - x2 * x2 - y2 * y2;
             if (t2 >= 0) {
-                const g = this.grad3[this.permMod8[ii + 1 + this.perm[jj + 1]]];
-                t2 *= t2; n2 = t2 * t2 * (g[0]*x2 + g[1]*y2);
+                const g = mod8[ii + 1 + perm[jj + 1]];
+                t2 *= t2; n2 = t2 * t2 * (SIMPLEX_GRAD3[g] * x2 + SIMPLEX_GRAD3[g + 1] * y2);
             }
             return 70 * (n0 + n1 + n2);
         }
@@ -160,6 +174,7 @@ window.Atlas = window.Atlas || {};
     // ARTISTIC STYLES & EXPANDABILITY REGISTRY
     // =========================================================================
     Atlas.STYLES = {
+        // --- Fantasy & Historical ---
         vellum: {
             mode: 'fantasy', group: 'Fantasy & Historical',
             label: 'Illuminated Vellum (Watercolor & Ink)',
@@ -182,6 +197,42 @@ window.Atlas = window.Atlas || {};
             biomes: {
                 beach: '#dcc498', plains: '#cbb486', forest: '#ad9669', jungle: '#967f52',
                 taiga: '#a38f68', desert: '#d7b77e', hills: '#b89b6d', mountain: '#9c7e54', snow: '#e8dcc2'
+            }
+        },
+        imperial: {
+            mode: 'fantasy', group: 'Fantasy & Historical',
+            label: 'Imperial Crimson & Gold Folio',
+            paperBase: '#f4ead2', paperGrain: 'rgba(155, 110, 45, 0.055)',
+            deepSea: '#55738c', midSea: '#7492ab', shallowSea: '#9db6c9',
+            ink: '#291714', coastInk: '#1c0c0a', rippleInk: 'rgba(45, 58, 78, 0.34)',
+            riverColor: '#6b94b0', roadColor: '#9e2a23', labelHalo: 'rgba(244, 234, 210, 0.86)',
+            biomes: {
+                beach: '#ead8ad', plains: '#d5d1a3', forest: '#8da670', jungle: '#678757',
+                taiga: '#849682', desert: '#e3be7d', hills: '#c7ae7c', mountain: '#9e846b', snow: '#f7f2e6'
+            }
+        },
+        frostfell: {
+            mode: 'fantasy', group: 'Fantasy & Historical',
+            label: 'Boreal Ice & Frostfell Chart',
+            paperBase: '#e6eef2', paperGrain: 'rgba(70, 100, 125, 0.05)',
+            deepSea: '#5d7c91', midSea: '#7e9fb3', shallowSea: '#a6c4d4',
+            ink: '#1a2733', coastInk: '#101b24', rippleInk: 'rgba(26, 48, 66, 0.32)',
+            riverColor: '#5d8fa8', roadColor: '#694e3f', labelHalo: 'rgba(230, 238, 242, 0.88)',
+            biomes: {
+                beach: '#cfd9de', plains: '#c8d6cc', forest: '#849e93', jungle: '#6c8a82',
+                taiga: '#738e88', desert: '#d4cfc4', hills: '#adb9c2', mountain: '#8996a3', snow: '#f7fafc'
+            }
+        },
+        marsh: {
+            mode: 'fantasy', group: 'Fantasy & Historical',
+            label: 'Misty Mire & Bogwood Scroll',
+            paperBase: '#e2dec8', paperGrain: 'rgba(65, 72, 42, 0.075)',
+            deepSea: '#6d7a6e', midSea: '#879486', shallowSea: '#a7b3a1',
+            ink: '#24261c', coastInk: '#181a11', rippleInk: 'rgba(36, 42, 28, 0.32)',
+            riverColor: '#6c826d', roadColor: '#5e3d24', labelHalo: 'rgba(226, 222, 200, 0.86)',
+            biomes: {
+                beach: '#d1caa8', plains: '#b3ba91', forest: '#7e9168', jungle: '#5f7852',
+                taiga: '#74856a', desert: '#c9b885', hills: '#9e9c78', mountain: '#7c7863', snow: '#e3e0d3'
             }
         },
         monochrome: {
@@ -232,6 +283,8 @@ window.Atlas = window.Atlas || {};
                 taiga: '#2f2d2c', desert: '#4a3028', hills: '#423634', mountain: '#544644', snow: '#c4b5ae'
             }
         },
+
+        // --- Technical & Science Fiction ---
         blueprint: {
             mode: 'fantasy', group: 'Technical & Science Fiction',
             label: "Royal Surveyor's Cyanotype",
@@ -256,6 +309,18 @@ window.Atlas = window.Atlas || {};
                 taiga: '#133340', desert: '#1b3847', hills: '#163f52', mountain: '#1e5066', snow: '#62b6cc'
             }
         },
+        amberterm: {
+            mode: 'scifi', group: 'Technical & Science Fiction',
+            label: 'Sci-Fi: Retro Amber CRT Terminal',
+            paperBase: '#0e0904', paperGrain: 'rgba(255, 170, 40, 0.04)',
+            deepSea: '#0b0703', midSea: '#170f06', shallowSea: '#261808',
+            ink: '#ffb33b', coastInk: '#ffd480', rippleInk: 'rgba(255, 179, 59, 0.30)',
+            riverColor: '#e88b23', roadColor: '#ffe09e', labelHalo: 'rgba(14, 9, 4, 0.90)',
+            biomes: {
+                beach: '#3b260d', plains: '#2e1e0b', forest: '#261909', jungle: '#33200a',
+                taiga: '#2b1b0a', desert: '#472d0f', hills: '#3f280e', mountain: '#543714', snow: '#b87c2c'
+            }
+        },
         xenoworld: {
             mode: 'scifi', group: 'Technical & Science Fiction',
             label: 'Sci-Fi: Exoplanet Xenobiology',
@@ -266,6 +331,18 @@ window.Atlas = window.Atlas || {};
             biomes: {
                 beach: '#3b4f6e', plains: '#2f3d59', forest: '#235e5a', jungle: '#1e7562',
                 taiga: '#363b69', desert: '#6e3b5c', hills: '#4f3566', mountain: '#67467d', snow: '#bfa6e8'
+            }
+        },
+        synthwave: {
+            mode: 'scifi', group: 'Technical & Science Fiction',
+            label: 'Sci-Fi: Outrun Neon Grid',
+            paperBase: '#11071f', paperGrain: 'rgba(255, 64, 210, 0.045)',
+            deepSea: '#0b0417', midSea: '#170a2e', shallowSea: '#27124a',
+            ink: '#48f2ff', coastInk: '#ff52d9', rippleInk: 'rgba(255, 82, 217, 0.30)',
+            riverColor: '#3de0ff', roadColor: '#ffe14d', labelHalo: 'rgba(17, 7, 31, 0.90)',
+            biomes: {
+                beach: '#3a1d5c', plains: '#2a1547', forest: '#1e2854', jungle: '#1b355c',
+                taiga: '#2c1e54', desert: '#4a1b54', hills: '#3f1e63', mountain: '#56297a', snow: '#b57dff'
             }
         },
         redplanet: {
@@ -279,16 +356,36 @@ window.Atlas = window.Atlas || {};
                 beach: '#874934', plains: '#9c4e33', forest: '#6b5c3e', jungle: '#4f6346',
                 taiga: '#6e5246', desert: '#b85c38', hills: '#7d3f2d', mountain: '#5e3229', snow: '#ebe3dc'
             }
+        },
+        cryomoon: {
+            mode: 'scifi', group: 'Technical & Science Fiction',
+            label: 'Sci-Fi: Cryo-Moon Subsurface Scan',
+            paperBase: '#09141f', paperGrain: 'rgba(175, 235, 255, 0.04)',
+            deepSea: '#060e17', midSea: '#0c1c2b', shallowSea: '#163147',
+            ink: '#cceeff', coastInk: '#ffffff', rippleInk: 'rgba(180, 235, 255, 0.30)',
+            riverColor: '#66d9ff', roadColor: '#ff9e66', labelHalo: 'rgba(9, 20, 31, 0.88)',
+            biomes: {
+                beach: '#24455e', plains: '#1c364d', forest: '#19404f', jungle: '#174d59',
+                taiga: '#223e57', desert: '#2b4761', hills: '#2a4a69', mountain: '#396285', snow: '#9fd8f5'
+            }
         }
     };
 
     Atlas.registerStyle = function (key, styleDef) {
-        Atlas.STYLES[key] = styleDef;
+        if (!key || !styleDef) return;
+        const base = Atlas.STYLES.vellum;
+        Atlas.STYLES[key] = {
+            ...base,
+            ...styleDef,
+            biomes: { ...base.biomes, ...(styleDef.biomes || {}) }
+        };
         if (typeof Atlas.populateStyleSelect === 'function') Atlas.populateStyleSelect();
     };
 
     Atlas.REALM_COLORS = [
-        '#b84a39', '#3d708f', '#5f8749', '#a67b2e', '#754e82',
-        '#388278', '#b56338', '#4d5b96', '#8f3f58', '#687a38', '#428799'
+        '#b84a39', '#3d708f', '#5f8749', '#a67b2e',
+        '#754e82', '#388278', '#b56338', '#4d5b96',
+        '#8f3f58', '#687a38', '#428799', '#9c5a75',
+        '#4c8c64', '#c27b38', '#5c528f', '#2f786c'
     ];
 })(window.Atlas);
