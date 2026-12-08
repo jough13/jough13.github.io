@@ -100,6 +100,21 @@
             'Is hunting the person who forged their family seal.'
         ],
 
+        hooksFantasy: [
+            'A courier arrives half-frozen with a wax-sealed map whose ink changes under moonlight.',
+            'Toll-collectors vanish overnight along the border road, leaving only silver bells behind.',
+            'An ancient subterranean cistern is uncovered beneath the market square, echoing with dry wind.',
+            'Mercenary banners gather outside town under a crest no living herald recognizes.',
+            'A river barge drifts into harbor crewed by silent clockwork mariners.'
+        ],
+        hooksSciFi: [
+            'An unencrypted distress beacon pulses on a dead frequency from beneath the local crater.',
+            'A cargo shuttle lands unannounced with zero transponder ID and frost-sealed cryo pods.',
+            'Atmospheric scrubbers detect an artificial isotope spike two clicks north of the perimeter.',
+            'A syndicate broker offers triple credits to retrieve a black-box core before orbital security arrives.',
+            'Subsurface seismic sensors map a hollow geometric shaft descending three kilometers straight down.'
+        ],
+
         makePlace(rng, coastal = false, isSciFi = false) {
             if (isSciFi) {
                 const root = this.sciRoots[Math.floor(rng() * this.sciRoots.length)];
@@ -147,13 +162,36 @@
             const lastPool = isSciFi ? this.sciSurnames : this.surnames;
             const last = lastPool[Math.floor(rng() * lastPool.length)];
             return `${first} ${last}`;
+        },
+        makeHook(rng, isSciFi = false) {
+            const pool = isSciFi ? this.hooksSciFi : this.hooksFantasy;
+            return pool[Math.floor(rng() * pool.length)];
         }
     };
 
     Atlas.NameGen = NameGen;
 
     let codexSubFilter = 'all';
-    let searchFilter = '';
+    let placesSearch = '';
+    let codexSearch = '';
+
+    function extractShortName(fullName) {
+        const cleaned = String(fullName || '').trim();
+        if (!cleaned) return 'Realm';
+        const prefixes = [
+            'Kingdom of ', 'Grand Duchy of ', 'Republic of ', 'Principality of ',
+            'Dominion of ', 'Freeholds of ', 'Orbital Directorate of ', 'Free Colonies of ',
+            'Technocratic Combine of ', 'Helios Syndicate of ', 'Sovereign Hegemony of ',
+            'Frontier Accord of ', 'Empire of ', 'Duchy of ', 'The '
+        ];
+        for (const p of prefixes) {
+            if (cleaned.toLowerCase().startsWith(p.toLowerCase())) {
+                const rest = cleaned.slice(p.length).trim();
+                if (rest) return rest;
+            }
+        }
+        return cleaned;
+    }
 
     function createProceduralNPC(world, rng, forcedLandmark = null) {
         const isSciFi = world.mode === 'scifi';
@@ -196,7 +234,6 @@
             { name: NameGen.makeOcean(rng, isSciFi), x: Atlas.MAP_W * 0.82, y: Atlas.MAP_H * 0.78 }
         ];
 
-        // Cosmology & Paradigm
         const mythPool = isSciFi ? NameGen.creationMythsSciFi : NameGen.creationMythsFantasy;
         const techPool = isSciFi ? NameGen.magicOrTechSciFi : NameGen.magicOrTechFantasy;
         world.cosmology = {
@@ -205,7 +242,6 @@
             calendar: isSciFi ? '412-Day Orbital Cycle (36hr Rotation)' : '12 Lunar Months · 4 Seasonal Tides'
         };
 
-        // Faiths
         const faithTemplates = [...(isSciFi ? NameGen.faithSciFi : NameGen.faithFantasy)].sort(() => rng() - 0.5);
         const faithCount = Math.min(faithTemplates.length, Math.max(3, Math.min(5, realms.length)));
         world.faiths = faithTemplates.slice(0, faithCount).map((tpl, idx) => {
@@ -218,7 +254,6 @@
             };
         });
 
-        // Guilds
         const guildTemplates = [...(isSciFi ? NameGen.guildSciFi : NameGen.guildFantasy)].sort(() => rng() - 0.5);
         const hubs = landmarks.filter(l => l.type !== 'ruin');
         world.guilds = guildTemplates.slice(0, 4).map((tpl, idx) => {
@@ -231,7 +266,7 @@
             };
         });
 
-        // Realms
+        const stances = ['Trade Pact', 'Border Rivalry', 'Fragile Truce', 'Cold War'];
         realms.forEach((r, idx) => {
             const biomeCounts = {};
             let coastalCount = 0;
@@ -245,6 +280,13 @@
             r.faithId = faith ? faith.id : null;
             r.government = (isSciFi ? NameGen.govSciFi : NameGen.govFantasy)[Math.floor(rng() * 6)];
 
+            // Diplomatic ties with other realms
+            r.relations = [];
+            if (realms.length > 1) {
+                const other = realms[(idx + 1) % realms.length];
+                r.relations.push({ realmId: other.id, stance: stances[Math.floor(rng() * stances.length)] });
+            }
+
             const traits = [];
             if (isSciFi) {
                 if ((biomeCounts.mountain || 0) > 14) { r.exports.push('Titanium & Helium-3'); traits.push('high-yield tectonic mines'); }
@@ -253,8 +295,9 @@
                 if (coastalCount > 12) { r.exports.push('Deuterium & Hydro-Fuels'); traits.push('orbital launch bays'); }
                 if (r.exports.length === 0) r.exports.push('Hydroponic Grain & Synthetics');
                 if (traits.length === 0) traits.push('terraformed sectors');
-                const rival = realms.length > 1 ? realms[(r.id + 1) % realms.length].shortName : 'the Uncharted Zone';
-                r.lore = `${r.fullName} (${r.government}) administers ${r.cells.length} grid-sectors across ${world.worldName}, anchored by ${traits.join(' and ')}. Commanded by ${r.ruler}.\n\nPredominant Creed: ${faith ? faith.name : 'Secular Charter'}. Mag-rail convoys ship ${r.exports.join(' and ')}, though encrypted comms warn of skirmishes with ${rival}.`;
+                const rel = r.relations[0];
+                const relText = rel ? `${realms[rel.realmId].shortName} (${rel.stance})` : 'the Uncharted Zone';
+                r.lore = `${r.fullName} (${r.government}) administers ${r.cells.length} grid-sectors across ${world.worldName}, anchored by ${traits.join(' and ')}. Commanded by ${r.ruler}.\n\nPredominant Creed: ${faith ? faith.name : 'Secular Charter'}. Mag-rail convoys ship ${r.exports.join(' and ')}. Diplomatic posture toward ${relText}.`;
             } else {
                 if ((biomeCounts.mountain || 0) > 14) { r.exports.push('Runed Iron & Slate'); traits.push('fortified mountain passes'); }
                 if ((biomeCounts.forest || 0) + (biomeCounts.taiga || 0) > 22) { r.exports.push('Heartwood Timber & Furs'); traits.push('ancient sylvan groves'); }
@@ -262,29 +305,17 @@
                 if (coastalCount > 12) { r.exports.push('Ambergris & Spices'); traits.push('deepwater harbors'); }
                 if (r.exports.length === 0) r.exports.push('Golden Grain & Wool');
                 if (traits.length === 0) traits.push('fertile river valleys');
-                const rival = realms.length > 1 ? realms[(r.id + 1) % realms.length].shortName : 'the Wilds';
-                r.lore = `${r.fullName} is a ${r.government} renowned across ${world.worldName} for its ${traits.join(' and ')}. Ruled by ${r.ruler}, its banner flies above ${r.cells.length} leagues.\n\nDominant Faith: ${faith ? faith.name : 'Old Ways'}. Guilds prosper trading ${r.exports.join(' and ')}, while scouts along the border with ${rival} whisper of restless banners.`;
+                const rel = r.relations[0];
+                const relText = rel ? `${realms[rel.realmId].shortName} (${rel.stance})` : 'the Wilds';
+                r.lore = `${r.fullName} is a ${r.government} renowned across ${world.worldName} for its ${traits.join(' and ')}. Ruled by ${r.ruler}, its banner flies above ${r.cells.length} leagues.\n\nDominant Faith: ${faith ? faith.name : 'Old Ways'}. Guilds prosper trading ${r.exports.join(' and ')}. Current diplomacy: ${relText}.`;
             }
         });
-
-        // Landmarks + Taverns + Population
-        const hooks = isSciFi ? [
-            'An unencrypted distress burst repeated every 14 minutes from Sector-09 before going dead.',
-            'Atmospheric scrubbers on the eastern ridge went offline during last night’s ion storm.',
-            'Smugglers are paying double credits for off-ledger shuttle clearances.',
-            'Sub-surface radar mapped a geometric void three kilometers beneath the central pylon.'
-        ] : [
-            'A sealed brass astrolabe was dredged from the old well three nights ago.',
-            'Cartographers refuse to chart the cave mouth two leagues to the north.',
-            'Merchants pay triple silver for escort past the misty causeway.',
-            'Bells are heard tolling beneath the foundations whenever the tide turns.'
-        ];
 
         landmarks.forEach(lm => {
             const c = cells[lm.cellId];
             const rName = lm.realmId !== -1 ? realms[lm.realmId].shortName : (isSciFi ? 'the Unclaimed Sector' : 'the Unclaimed Frontier');
-            const hook1 = hooks[Math.floor(rng() * hooks.length)];
-            const hook2 = hooks[Math.floor(rng() * hooks.length)];
+            const hook1 = NameGen.makeHook(rng, isSciFi);
+            const hook2 = NameGen.makeHook(rng, isSciFi);
             const tavernPool = isSciFi ? NameGen.tavernsSciFi : NameGen.tavernsFantasy;
             lm.tavern = lm.type === 'ruin' ? (isSciFi ? 'Abandoned Relay Camp' : 'Broken Pillar Camp') : tavernPool[Math.floor(rng() * tavernPool.length)];
             lm.population = lm.type === 'capital' ? `${Math.floor(28 + rng() * 65)},000`
@@ -305,7 +336,6 @@
             }
         });
 
-        // Ships & Monsters Lore
         (world.ships || []).forEach(s => {
             const captain = NameGen.makePersonName(rng, isSciFi);
             const rName = s.realmId !== -1 ? realms[s.realmId].shortName : 'Free Seas';
@@ -319,14 +349,12 @@
             m.lore = `${m.name} (${m.caption}) haunts the deep currents here. Sailors drop copper tokens overboard for safe passage.\n\nWeakness / Countermeasure: ${isSciFi ? 'Sub-harmonic depth charges disrupt its sensory fins.' : 'Blinding pitch-fire and iron harpoons at dawn.'}`;
         });
 
-        // NPCs
         world.npcs = [];
         const npcCount = Math.min(12, Math.max(6, landmarks.length));
         for (let i = 0; i < npcCount; i++) {
             world.npcs.push(createProceduralNPC(world, rng, landmarks[i % landmarks.length]));
         }
 
-        // Timeline
         const r0 = realms[0]?.shortName || world.worldName;
         const r1 = realms[1]?.shortName || r0;
         const lmCap = landmarks.find(l => l.type === 'capital') || landmarks[0];
@@ -336,7 +364,7 @@
         const n0 = world.npcs[0]?.name || 'an unnamed traveler';
 
         if (isSciFi) {
-            world.worldLore = `Orbital Survey Designation: ${world.worldName}. ${world.cosmology.myth}\n\nTech Paradigm: ${world.cosmology.paradigm}\nCycle: ${world.cosmology.calendar}\n\nOrbital Alert: Sensor buoys above ${world.oceans[0].name} report unauthorized freighter transponders.`;
+            world.worldLore = `Orbital Survey Designation: ${world.worldName}. Following the First Exodus, ${realms.length} colonial syndicates staked claims across its terraformed basins.\n\nOrbital Alert: Sensor buoys above ${world.oceans[0].name} report unauthorized freighter transponders.`;
             world.timeline = [
                 { id: 'tl-0', year: 'CY 000 · LANDFALL', title: `Colony Dropships Touch ${world.worldName}`, desc: `First atmospheric scrubbers ignite above ${lmCap ? lmCap.name : 'Sector Zero'}.` },
                 { id: 'tl-1', year: 'CY 064 · THE CHARTER', title: `Rise of ${r0} & ${r1}`, desc: `Regional governors ratify territorial sector boundaries after the Salt-Basin Accord.` },
@@ -346,7 +374,7 @@
                 { id: 'tl-5', year: 'CY 412 · PRESENT', title: `Shadows Over ${lmCap ? lmCap.name : world.worldName}`, desc: `Whispers spread that ${n0} recovered encrypted coordinates to a buried pre-Exodus vault.` }
             ];
         } else {
-            world.worldLore = `Atlas of ${world.worldName}: ${world.cosmology.myth}\n\nArcane & Craft: ${world.cosmology.paradigm}\nCalendar: ${world.cosmology.calendar}\n\nPrevailing Tension: Fleets vie for supremacy across the ${world.oceans[0].name} while ancient seals weaken.`;
+            world.worldLore = `Atlas of ${world.worldName}: Shaped by ancient tectonic upheavals and divided among ${realms.length} rising powers.\n\nPrevailing Tension: Fleets vie for supremacy across the ${world.oceans[0].name} while ancient seals weaken in the highlands.`;
             world.timeline = [
                 { id: 'tl-0', year: '1E 001 · MYTHIC DAWN', title: `The Sundering of ${world.worldName}`, desc: `Ancient peaks rose from the ${world.oceans[0].name}, leaving monoliths at ${lmRuin ? lmRuin.name : 'the high passes'}.` },
                 { id: 'tl-1', year: '2E 118 · FOUNDING', title: `Crowning of ${r0}`, desc: `Stone walls were raised at ${lmCap ? lmCap.name : 'the river fork'} to guard the first trade crossings.` },
@@ -359,10 +387,67 @@
     };
 
     // =========================================================================
+    // MARKDOWN WIKI EXPORTER (FOR OBSIDIAN / NOTION / CAMPAIGN BINDERS)
+    // =========================================================================
+    function exportWorldMarkdown(world) {
+        const lines = [];
+        lines.push(`# Atlas of ${world.worldName}`);
+        lines.push(`**Seed:** \`${world.seed}\` | **Mode:** ${world.mode.toUpperCase()}\n`);
+        lines.push(`## World Overview\n${world.worldLore}\n`);
+        if (world.cosmology) {
+            lines.push(`- **Creation / Origins:** ${world.cosmology.myth}`);
+            lines.push(`- **Arcane / Tech Paradigm:** ${world.cosmology.paradigm}`);
+            lines.push(`- **Calendar:** ${world.cosmology.calendar}\n`);
+        }
+
+        lines.push(`## Realms & Factions`);
+        world.realms.forEach(r => {
+            lines.push(`### ${r.name}\n- **Ruler:** ${r.ruler}\n- **Government:** ${r.government || '—'}\n- **Motto:** *"${r.motto}"*\n- **Exports:** ${r.exports.join(', ')}\n\n${r.lore}\n`);
+        });
+
+        lines.push(`## Landmarks & Sites`);
+        world.landmarks.forEach(l => {
+            lines.push(`### ${l.name} (${l.type.toUpperCase()})\n- **Population:** ${l.population || '—'} | **Hub:** ${l.tavern || '—'}\n\n${l.lore}\n`);
+        });
+
+        if ((world.faiths || []).length) {
+            lines.push(`## Religions & Creeds`);
+            world.faiths.forEach(f => lines.push(`### ${f.symbol} ${f.name}\n*${f.domain}*\n\n${f.lore}\n`));
+        }
+        if ((world.guilds || []).length) {
+            lines.push(`## Guilds & Syndicates`);
+            world.guilds.forEach(g => lines.push(`### ${g.symbol} ${g.name} (${g.influence})\n*${g.type}*\n\n${g.lore}\n`));
+        }
+        if ((world.npcs || []).length) {
+            lines.push(`## Notable NPCs`);
+            world.npcs.forEach(n => lines.push(`### ${n.name} — ${n.role}\n- **Origin:** ${n.origin} | **Affiliation:** ${n.affiliation}\n\n${n.lore}\n`));
+        }
+        if ((world.ships || []).length || (world.seaMonsters || []).length) {
+            lines.push(`## Maritime Logs & Bestiary`);
+            (world.ships || []).forEach(s => lines.push(`### ${s.name}\n- **Captain:** ${s.captain} | **Cargo:** ${s.cargo}\n\n${s.lore}\n`));
+            (world.seaMonsters || []).forEach(m => lines.push(`### ${m.name}\n*${m.caption}*\n\n${m.lore}\n`));
+        }
+        if ((world.pins || []).length) {
+            lines.push(`## Custom Cartographer Pins`);
+            world.pins.forEach(p => lines.push(`### ${p.icon || '📍'} ${p.name}\n${p.lore}\n`));
+        }
+        if ((world.timeline || []).length) {
+            lines.push(`## Historical Timeline`);
+            world.timeline.forEach(ev => lines.push(`- **${ev.year} — ${ev.title}:** ${ev.desc}`));
+        }
+
+        const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+        const link = document.createElement('a');
+        link.download = `${world.worldName.toLowerCase()}-wiki.md`;
+        link.href = URL.createObjectURL(blob);
+        link.click();
+    }
+
+    // =========================================================================
     // HERALDRY & INTERACTIVE INSPECTOR UI
     // =========================================================================
     function escapeHtml(s) {
-        return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+        return String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
     }
 
     function heraldrySVG(color, seedStr, isSciFi) {
@@ -404,7 +489,9 @@
     function bindEntityChips(container) {
         container.querySelectorAll('[data-open-kind]').forEach(btn => {
             btn.addEventListener('click', () => {
-                Atlas.selectedEntity = { kind: btn.dataset.openKind, id: btn.dataset.openId };
+                const rawId = btn.dataset.openId;
+                const id = btn.dataset.openKind === 'realm' ? parseInt(rawId, 10) : rawId;
+                Atlas.selectedEntity = { kind: btn.dataset.openKind, id };
                 Atlas.activeTab = 'inspector';
                 Atlas.renderLorePanel();
             });
@@ -417,6 +504,19 @@
         });
     }
 
+    function attachHookButton(btnId, targetTextareaId, entity, isSciFi) {
+        const btn = document.getElementById(btnId);
+        const ta = document.getElementById(targetTextareaId);
+        if (!btn || !ta) return;
+        btn.addEventListener('click', () => {
+            const rng = Atlas.createPRNG(`${Atlas.world.seed}-hook-${Date.now()}`);
+            const hook = NameGen.makeHook(rng, isSciFi);
+            entity.lore = (entity.lore ? entity.lore.trimEnd() + '\n\n' : '') + `• New Hook: ${hook}`;
+            ta.value = entity.lore;
+            ta.scrollTop = ta.scrollHeight;
+        });
+    }
+
     Atlas.renderLorePanel = function () {
         const world = Atlas.world;
         const container = Atlas.el.loreContainer;
@@ -425,8 +525,9 @@
         const isSciFi = world.mode === 'scifi';
         document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === Atlas.activeTab));
 
-        // 1. WORLD TAB
+        // 1. WORLD TAB (With Editable Cosmology & Markdown Wiki Export)
         if (Atlas.activeTab === 'world') {
+            const cos = world.cosmology || (world.cosmology = { myth: '', paradigm: '', calendar: '' });
             container.innerHTML = `
                 <div class="lore-card">
                     <div class="lore-header">
@@ -439,15 +540,32 @@
                         <div class="meta-tag"><span>${isSciFi ? 'Factions' : 'Realms'}</span>${world.realms.length} Powers · ${(world.plates || []).length} Plates</div>
                         <div class="meta-tag"><span>World Scale</span>${world.landmarks.length} Sites · ${(world.npcs || []).length} NPCs</div>
                     </div>
-                    <label class="control-label"><span>${isSciFi ? 'Planetary Survey & Cosmology' : 'World Mythos & Cosmology'}</span></label>
-                    <textarea class="lore-textarea" style="min-height:170px" id="editWorldLore">${escapeHtml(world.worldLore)}</textarea>
+                    <label class="control-label"><span>${isSciFi ? 'Planetary Survey' : 'World Overview'}</span></label>
+                    <textarea class="lore-textarea" id="editWorldLore">${escapeHtml(world.worldLore)}</textarea>
+
+                    <label class="control-label" style="margin-top:8px"><span>${isSciFi ? 'Origins / Terraforming' : 'Creation Myth'}</span></label>
+                    <textarea class="lore-textarea" style="min-height:66px" id="editWorldMyth">${escapeHtml(cos.myth)}</textarea>
+
+                    <div class="control-row" style="margin-top:8px">
+                        <div class="control-label"><span>${isSciFi ? 'Tech Paradigm' : 'Magic & Craft'}</span></div>
+                        <input type="text" id="editWorldParadigm" value="${escapeHtml(cos.paradigm)}">
+                    </div>
+                    <div class="control-row">
+                        <div class="control-label"><span>Calendar &amp; Cycles</span></div>
+                        <input type="text" id="editWorldCal" value="${escapeHtml(cos.calendar)}">
+                    </div>
+                    <button class="btn" id="btnExportMd" style="margin-top:10px;width:100%;justify-content:center">📝 Export Full Lore Wiki (.md)</button>
                 </div>`;
             document.getElementById('editWorldName').addEventListener('change', e => {
-                world.worldName = e.target.value;
+                world.worldName = e.target.value.trim() || world.worldName;
                 Atlas.renderMasterArtwork();
                 Atlas.drawViewport();
             });
             document.getElementById('editWorldLore').addEventListener('input', e => { world.worldLore = e.target.value; });
+            document.getElementById('editWorldMyth').addEventListener('input', e => { cos.myth = e.target.value; });
+            document.getElementById('editWorldParadigm').addEventListener('input', e => { cos.paradigm = e.target.value; });
+            document.getElementById('editWorldCal').addEventListener('input', e => { cos.calendar = e.target.value; });
+            document.getElementById('btnExportMd').addEventListener('click', () => exportWorldMarkdown(world));
             return;
         }
 
@@ -468,75 +586,109 @@
             return;
         }
 
-        // 3. LANDMARKS TAB (with live Search)
+        // 3. LANDMARKS TAB (Focus-Safe Live Search)
         if (Atlas.activeTab === 'places') {
-            const q = searchFilter.toLowerCase();
-            const filtered = world.landmarks.filter(l => l.name.toLowerCase().includes(q) || l.type.toLowerCase().includes(q));
             container.innerHTML = `
-                <input class="search-box" id="searchPlaces" type="text" placeholder="Filter landmarks…" value="${escapeHtml(searchFilter)}">
-                ${filtered.map(l => `
+                <input class="search-box" id="searchPlaces" type="text" placeholder="Filter landmarks…" value="${escapeHtml(placesSearch)}">
+                <div id="placesResults"></div>`;
+            const box = document.getElementById('searchPlaces');
+            const resultsDiv = document.getElementById('placesResults');
+
+            const paintPlaces = () => {
+                const q = placesSearch.toLowerCase();
+                const filtered = world.landmarks.filter(l => l.name.toLowerCase().includes(q) || l.type.toLowerCase().includes(q));
+                resultsDiv.innerHTML = filtered.length ? filtered.map(l => `
                     <div class="list-item" data-lm="${l.id}">
                         <div><b>${escapeHtml(l.name)}</b></div>
                         <span style="color:var(--gold);font-size:0.74rem;text-transform:uppercase">${landmarkTypeLabel(l.type, isSciFi)}</span>
-                    </div>`).join('')}`;
-            const box = document.getElementById('searchPlaces');
-            box.addEventListener('input', e => { searchFilter = e.target.value; Atlas.renderLorePanel(); });
-            if (searchFilter) { box.focus(); box.setSelectionRange(searchFilter.length, searchFilter.length); }
+                    </div>`).join('') : '<div style="color:var(--text-muted);font-size:0.86rem;padding:6px">No matching landmarks.</div>';
 
-            container.querySelectorAll('[data-lm]').forEach(node => {
-                node.addEventListener('click', () => {
-                    const lm = world.landmarks.find(x => x.id === node.dataset.lm);
-                    if (lm) {
-                        Atlas.selectedEntity = { kind: 'landmark', id: lm.id };
-                        Atlas.activeTab = 'inspector';
-                        panToPoint(lm.x, lm.y, 1.8);
-                        Atlas.renderLorePanel();
-                    }
+                resultsDiv.querySelectorAll('[data-lm]').forEach(node => {
+                    node.addEventListener('click', () => {
+                        const lm = world.landmarks.find(x => x.id === node.dataset.lm);
+                        if (lm) {
+                            Atlas.selectedEntity = { kind: 'landmark', id: lm.id };
+                            Atlas.activeTab = 'inspector';
+                            panToPoint(lm.x, lm.y, 1.8);
+                            Atlas.renderLorePanel();
+                        }
+                    });
                 });
-            });
+            };
+
+            box.addEventListener('input', e => { placesSearch = e.target.value; paintPlaces(); });
+            paintPlaces();
             return;
         }
 
-        // 4. CODEX TAB (Faiths, Guilds, NPCs + Search)
+        // 4. CODEX TAB (Focus-Safe Search + Create Faith/Guild/NPC + Export)
         if (Atlas.activeTab === 'codex') {
-            const q = searchFilter.toLowerCase();
-            const faiths = (world.faiths || []).filter(f => f.name.toLowerCase().includes(q));
-            const guilds = (world.guilds || []).filter(g => g.name.toLowerCase().includes(q));
-            const npcs = (world.npcs || []).filter(n => n.name.toLowerCase().includes(q) || n.role.toLowerCase().includes(q));
-
-            let html = `
-                <input class="search-box" id="searchCodex" type="text" placeholder="Search faiths, guilds, NPCs…" value="${escapeHtml(searchFilter)}">
+            container.innerHTML = `
+                <input class="search-box" id="searchCodex" type="text" placeholder="Search faiths, guilds, NPCs…" value="${escapeHtml(codexSearch)}">
                 <div class="codex-filter">
                     <button class="tab-btn ${codexSubFilter==='all'?'active':''}" data-cf="all">All</button>
                     <button class="tab-btn ${codexSubFilter==='faiths'?'active':''}" data-cf="faiths">${isSciFi?'Creeds':'Faiths'}</button>
                     <button class="tab-btn ${codexSubFilter==='guilds'?'active':''}" data-cf="guilds">${isSciFi?'Syndicates':'Guilds'}</button>
                     <button class="tab-btn ${codexSubFilter==='npcs'?'active':''}" data-cf="npcs">NPCs</button>
-                </div>`;
+                </div>
+                <div id="codexResults"></div>`;
 
-            if (codexSubFilter === 'all' || codexSubFilter === 'faiths') {
-                html += `<div class="sub-heading"><span>${isSciFi ? 'Creeds & Ideologies' : 'Religions & Cults'}</span></div>`;
-                html += faiths.map(f => `<div class="list-item" data-open-kind="faith" data-open-id="${f.id}"><div>${f.symbol} <b>${escapeHtml(f.name)}</b></div></div>`).join('');
-            }
-            if (codexSubFilter === 'all' || codexSubFilter === 'guilds') {
-                html += `<div class="sub-heading"><span>${isSciFi ? 'Syndicates & Unions' : 'Guilds & Orders'}</span></div>`;
-                html += guilds.map(g => `<div class="list-item" data-open-kind="guild" data-open-id="${g.id}"><div>${g.symbol} <b>${escapeHtml(g.name)}</b></div><span style="color:var(--text-muted);font-size:0.75rem">${escapeHtml(g.influence)}</span></div>`).join('');
-            }
-            if (codexSubFilter === 'all' || codexSubFilter === 'npcs') {
-                html += `<div class="sub-heading"><span>Notable NPCs</span><button class="btn btn-sm" id="btnAddRandomNpc">＋ Roll NPC</button></div>`;
-                html += npcs.map(n => `<div class="list-item" data-open-kind="npc" data-open-id="${n.id}"><div><b>${escapeHtml(n.name)}</b><div style="font-size:0.76rem;color:var(--text-muted)">${escapeHtml(n.role)}</div></div></div>`).join('');
-            }
-
-            container.innerHTML = html;
             const sbox = document.getElementById('searchCodex');
-            sbox.addEventListener('input', e => { searchFilter = e.target.value; Atlas.renderLorePanel(); });
-            if (searchFilter) { sbox.focus(); sbox.setSelectionRange(searchFilter.length, searchFilter.length); }
+            const resultsDiv = document.getElementById('codexResults');
 
-            container.querySelectorAll('[data-cf]').forEach(btn => {
-                btn.addEventListener('click', () => { codexSubFilter = btn.dataset.cf; Atlas.renderLorePanel(); });
-            });
-            const rollBtn = document.getElementById('btnAddRandomNpc');
-            if (rollBtn) {
-                rollBtn.addEventListener('click', () => {
+            const paintCodex = () => {
+                const q = codexSearch.toLowerCase();
+                const faiths = (world.faiths || []).filter(f => f.name.toLowerCase().includes(q) || f.domain.toLowerCase().includes(q));
+                const guilds = (world.guilds || []).filter(g => g.name.toLowerCase().includes(q) || g.type.toLowerCase().includes(q));
+                const npcs = (world.npcs || []).filter(n => n.name.toLowerCase().includes(q) || n.role.toLowerCase().includes(q));
+
+                let html = '';
+                if (codexSubFilter === 'all' || codexSubFilter === 'faiths') {
+                    html += `<div class="sub-heading"><span>${isSciFi ? 'Creeds & Ideologies' : 'Religions & Cults'}</span><button class="btn btn-sm" id="btnAddFaith">＋ Add</button></div>`;
+                    html += faiths.map(f => `<div class="list-item" data-open-kind="faith" data-open-id="${f.id}"><div>${f.symbol} <b>${escapeHtml(f.name)}</b></div></div>`).join('');
+                }
+                if (codexSubFilter === 'all' || codexSubFilter === 'guilds') {
+                    html += `<div class="sub-heading"><span>${isSciFi ? 'Syndicates & Unions' : 'Guilds & Orders'}</span><button class="btn btn-sm" id="btnAddGuild">＋ Add</button></div>`;
+                    html += guilds.map(g => `<div class="list-item" data-open-kind="guild" data-open-id="${g.id}"><div>${g.symbol} <b>${escapeHtml(g.name)}</b></div><span style="color:var(--text-muted);font-size:0.75rem">${escapeHtml(g.influence)}</span></div>`).join('');
+                }
+                if (codexSubFilter === 'all' || codexSubFilter === 'npcs') {
+                    html += `<div class="sub-heading"><span>Notable NPCs</span><button class="btn btn-sm" id="btnAddRandomNpc">＋ Roll NPC</button></div>`;
+                    html += npcs.map(n => `<div class="list-item" data-open-kind="npc" data-open-id="${n.id}"><div><b>${escapeHtml(n.name)}</b><div style="font-size:0.76rem;color:var(--text-muted)">${escapeHtml(n.role)}</div></div></div>`).join('');
+                }
+                html += `<button class="btn" id="btnCodexExportMd" style="margin-top:10px;width:100%;justify-content:center">📝 Export Wiki (.md)</button>`;
+                resultsDiv.innerHTML = html;
+
+                const btnFaith = document.getElementById('btnAddFaith');
+                if (btnFaith) btnFaith.addEventListener('click', () => {
+                    const f = {
+                        id: `faith-${Date.now()}`, name: isSciFi ? 'New Orbital Creed' : 'New Sacred Order',
+                        symbol: isSciFi ? '⚛️' : '🕯️', domain: 'Custom Tenets & Mysteries',
+                        holySiteId: world.landmarks[0]?.id || null, patronRealmId: -1,
+                        lore: 'Describe the core beliefs, rituals, and hidden schisms of this order.'
+                    };
+                    world.faiths.unshift(f);
+                    Atlas.selectedEntity = { kind: 'faith', id: f.id };
+                    Atlas.activeTab = 'inspector';
+                    Atlas.renderLorePanel();
+                });
+
+                const btnGuild = document.getElementById('btnAddGuild');
+                if (btnGuild) btnGuild.addEventListener('click', () => {
+                    const g = {
+                        id: `guild-${Date.now()}`, name: isSciFi ? 'New Frontier Syndicate' : 'New Chartered Guild',
+                        type: isSciFi ? 'Commerce & Recon' : 'Trade & Espionage',
+                        symbol: isSciFi ? '🛰️' : '🧭', influence: 'Rising',
+                        hqId: world.landmarks[0]?.id || null, realmId: -1,
+                        lore: 'Detail this organization’s public charter, leadership, and secret goals.'
+                    };
+                    world.guilds.unshift(g);
+                    Atlas.selectedEntity = { kind: 'guild', id: g.id };
+                    Atlas.activeTab = 'inspector';
+                    Atlas.renderLorePanel();
+                });
+
+                const rollBtn = document.getElementById('btnAddRandomNpc');
+                if (rollBtn) rollBtn.addEventListener('click', () => {
                     const rng = Atlas.createPRNG(`${world.seed}-npc-${Date.now()}`);
                     const npc = createProceduralNPC(world, rng);
                     world.npcs.unshift(npc);
@@ -544,12 +696,24 @@
                     Atlas.activeTab = 'inspector';
                     Atlas.renderLorePanel();
                 });
-            }
-            bindEntityChips(container);
+
+                document.getElementById('btnCodexExportMd').addEventListener('click', () => exportWorldMarkdown(world));
+                bindEntityChips(resultsDiv);
+            };
+
+            sbox.addEventListener('input', e => { codexSearch = e.target.value; paintCodex(); });
+            container.querySelectorAll('[data-cf]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    codexSubFilter = btn.dataset.cf;
+                    container.querySelectorAll('[data-cf]').forEach(b => b.classList.toggle('active', b.dataset.cf === codexSubFilter));
+                    paintCodex();
+                });
+            });
+            paintCodex();
             return;
         }
 
-        // 5. TIMELINE TAB
+        // 5. TIMELINE TAB (Editable + Delete Event)
         if (Atlas.activeTab === 'timeline') {
             const events = world.timeline || [];
             container.innerHTML = `
@@ -560,7 +724,10 @@
                 <div class="timeline-list">
                     ${events.map(ev => `
                         <div class="timeline-item" data-tl="${ev.id}">
-                            <div class="timeline-year" contenteditable="true" data-tl-year="${ev.id}">${escapeHtml(ev.year)}</div>
+                            <div style="display:flex;justify-content:space-between;align-items:center">
+                                <div class="timeline-year" contenteditable="true" data-tl-year="${ev.id}">${escapeHtml(ev.year)}</div>
+                                <button class="btn btn-sm" data-tl-del="${ev.id}" title="Delete event">✕</button>
+                            </div>
                             <input class="timeline-title-input" type="text" value="${escapeHtml(ev.title)}" data-tl-title="${ev.id}">
                             <textarea class="timeline-desc" data-tl-desc="${ev.id}">${escapeHtml(ev.desc)}</textarea>
                         </div>`).join('')}
@@ -573,6 +740,12 @@
                     desc: 'Record discoveries, battles, or treaties forged by your party here.'
                 });
                 Atlas.renderLorePanel();
+            });
+            container.querySelectorAll('[data-tl-del]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    world.timeline = world.timeline.filter(x => x.id !== btn.dataset.tlDel);
+                    Atlas.renderLorePanel();
+                });
             });
             container.querySelectorAll('[data-tl-year]').forEach(el => {
                 el.addEventListener('input', () => { const ev = world.timeline.find(x => x.id === el.dataset.tlYear); if (ev) ev.year = el.textContent; });
@@ -590,9 +763,11 @@
         const sel = Atlas.selectedEntity;
         if (sel?.kind === 'realm') {
             const r = world.realms[sel.id];
+            if (!r) { Atlas.selectedEntity = { kind: 'world' }; Atlas.renderLorePanel(); return; }
             const faith = (world.faiths || []).find(f => f.id === r.faithId);
             const realmGuilds = (world.guilds || []).filter(g => g.realmId === r.id);
             const realmNpcs = (world.npcs || []).filter(n => n.realmId === r.id);
+            const relations = r.relations || [];
 
             container.innerHTML = `
                 <div class="lore-card">
@@ -607,8 +782,16 @@
                         <div class="meta-tag"><span>${isSciFi ? 'Commander' : 'Sovereign'}</span>${escapeHtml(r.ruler)}</div>
                         <div class="meta-tag"><span>Chief Exports</span>${escapeHtml(r.exports.join(', '))}</div>
                     </div>
-                    <label class="control-label"><span>${isSciFi ? 'Faction Dossier (Editable)' : 'Realm Chronicle (Editable)'}</span></label>
+                    <div class="sub-heading" style="margin-top:4px">
+                        <span>${isSciFi ? 'Faction Dossier' : 'Realm Chronicle'}</span>
+                        <button class="btn btn-sm" id="btnRollRealmHook">🎲 Roll Hook</button>
+                    </div>
                     <textarea class="lore-textarea" id="editRealmLore">${escapeHtml(r.lore)}</textarea>
+                    ${relations.length ? `<div class="sub-heading"><span>Diplomacy</span></div>
+                        <div class="chip-row">${relations.map(rel => {
+                            const other = world.realms[rel.realmId];
+                            return other ? `<button class="lore-chip" data-open-kind="realm" data-open-id="${other.id}">🤝 ${escapeHtml(other.shortName)}: ${escapeHtml(rel.stance)}</button>` : '';
+                        }).join('')}</div>` : ''}
                     ${faith ? `<div class="sub-heading"><span>State ${isSciFi?'Creed':'Faith'}</span></div>
                         <div class="chip-row"><button class="lore-chip" data-open-kind="faith" data-open-id="${faith.id}">${faith.symbol} ${escapeHtml(faith.name)}</button></div>` : ''}
                     ${realmGuilds.length ? `<div class="sub-heading"><span>Local ${isSciFi?'Syndicates':'Guilds'}</span></div>
@@ -617,16 +800,18 @@
                     <div class="chip-row">${realmNpcs.length ? realmNpcs.map(n => `<button class="lore-chip" data-open-kind="npc" data-open-id="${n.id}">👤 ${escapeHtml(n.name)}</button>`).join('') : '<span style="font-size:0.82rem;color:var(--text-muted)">No recorded figures yet.</span>'}</div>
                 </div>`;
             document.getElementById('editRealmName').addEventListener('change', e => {
-                r.name = e.target.value;
-                r.shortName = e.target.value.split(' ').pop();
+                r.name = e.target.value.trim() || r.name;
+                r.shortName = extractShortName(r.name);
                 Atlas.renderMasterArtwork();
                 Atlas.drawViewport();
             });
             document.getElementById('editRealmLore').addEventListener('input', e => { r.lore = e.target.value; });
+            attachHookButton('btnRollRealmHook', 'editRealmLore', r, isSciFi);
             bindEntityChips(container);
 
         } else if (sel?.kind === 'landmark') {
             const lm = world.landmarks.find(l => l.id === sel.id);
+            if (!lm) { Atlas.selectedEntity = { kind: 'world' }; Atlas.renderLorePanel(); return; }
             const realm = lm.realmId !== -1 ? world.realms[lm.realmId] : null;
             const localNpcs = (world.npcs || []).filter(n => n.landmarkId === lm.id);
             const localGuilds = (world.guilds || []).filter(g => g.hqId === lm.id);
@@ -644,7 +829,10 @@
                         <div class="meta-tag"><span>Population</span>${escapeHtml(lm.population || 'Unknown')}</div>
                         <div class="meta-tag"><span>${isSciFi ? 'Local Hub' : 'Tavern / Inn'}</span>${escapeHtml(lm.tavern || 'None')}</div>
                     </div>
-                    <label class="control-label"><span>${isSciFi ? 'Telemetry & Intel (Editable)' : 'Site History & Rumors (Editable)'}</span></label>
+                    <div class="sub-heading" style="margin-top:4px">
+                        <span>${isSciFi ? 'Telemetry & Intel' : 'History & Rumors'}</span>
+                        <button class="btn btn-sm" id="btnRollLmHook">🎲 Roll Hook</button>
+                    </div>
                     <textarea class="lore-textarea" id="editLmLore">${escapeHtml(lm.lore)}</textarea>
                     ${localFaiths.length || localGuilds.length ? `
                         <div class="sub-heading"><span>Orders &amp; Shrines Present</span></div>
@@ -661,11 +849,12 @@
                     </div>
                 </div>`;
             document.getElementById('editLmName').addEventListener('change', e => {
-                lm.name = e.target.value;
+                lm.name = e.target.value.trim() || lm.name;
                 Atlas.renderMasterArtwork();
                 Atlas.drawViewport();
             });
             document.getElementById('editLmLore').addEventListener('input', e => { lm.lore = e.target.value; });
+            attachHookButton('btnRollLmHook', 'editLmLore', lm, isSciFi);
             document.getElementById('btnRollLocalNpc').addEventListener('click', () => {
                 const rng = Atlas.createPRNG(`${world.seed}-${lm.id}-${Date.now()}`);
                 world.npcs.unshift(createProceduralNPC(world, rng, lm));
@@ -690,11 +879,15 @@
                         <div class="meta-tag"><span>Captain</span>${escapeHtml(s.captain || 'Unknown')}</div>
                         <div class="meta-tag"><span>Cargo</span>${escapeHtml(s.cargo || 'Mixed Freight')}</div>
                     </div>
-                    <label class="control-label"><span>Voyage Log (Editable)</span></label>
+                    <div class="sub-heading" style="margin-top:4px">
+                        <span>Voyage Log</span>
+                        <button class="btn btn-sm" id="btnRollShipHook">🎲 Roll Encounter</button>
+                    </div>
                     <textarea class="lore-textarea" id="editShipLore">${escapeHtml(s.lore || '')}</textarea>
                 </div>`;
             document.getElementById('editShipName').addEventListener('input', e => { s.name = e.target.value; });
             document.getElementById('editShipLore').addEventListener('input', e => { s.lore = e.target.value; });
+            attachHookButton('btnRollShipHook', 'editShipLore', s, isSciFi);
 
         } else if (sel?.kind === 'beast') {
             const m = (world.seaMonsters || []).find(x => x.id === sel.id);
@@ -708,11 +901,15 @@
                             <div class="lore-subtitle">${escapeHtml(m.caption)}</div>
                         </div>
                     </div>
-                    <label class="control-label"><span>Sightings &amp; Bestiary Lore (Editable)</span></label>
+                    <div class="sub-heading" style="margin-top:4px">
+                        <span>Sightings &amp; Bestiary</span>
+                        <button class="btn btn-sm" id="btnRollBeastHook">🎲 Roll Sighting</button>
+                    </div>
                     <textarea class="lore-textarea" id="editBeastLore">${escapeHtml(m.lore || '')}</textarea>
                 </div>`;
             document.getElementById('editBeastName').addEventListener('input', e => { m.name = e.target.value; });
             document.getElementById('editBeastLore').addEventListener('input', e => { m.lore = e.target.value; });
+            attachHookButton('btnRollBeastHook', 'editBeastLore', m, isSciFi);
 
         } else if (sel?.kind === 'faith') {
             const f = (world.faiths || []).find(x => x.id === sel.id);
@@ -730,9 +927,14 @@
                     ${holySite ? `<div class="chip-row"><button class="lore-chip" data-focus-lm="${holySite.id}">📍 Locate Seat: ${escapeHtml(holySite.name)}</button></div>` : ''}
                     <label class="control-label"><span>Doctrine &amp; Lore (Editable)</span></label>
                     <textarea class="lore-textarea" id="editFaithLore">${escapeHtml(f.lore)}</textarea>
+                    <button class="btn" id="btnDelFaith" style="margin-top:8px;width:100%;justify-content:center">🗑 Remove ${isSciFi?'Creed':'Faith'}</button>
                 </div>`;
             document.getElementById('editFaithName').addEventListener('input', e => { f.name = e.target.value; });
             document.getElementById('editFaithLore').addEventListener('input', e => { f.lore = e.target.value; });
+            document.getElementById('btnDelFaith').addEventListener('click', () => {
+                world.faiths = world.faiths.filter(x => x.id !== f.id);
+                Atlas.activeTab = 'codex'; Atlas.renderLorePanel();
+            });
             bindEntityChips(container);
 
         } else if (sel?.kind === 'guild') {
@@ -751,9 +953,14 @@
                     ${hq ? `<div class="chip-row"><button class="lore-chip" data-focus-lm="${hq.id}">📍 Locate HQ: ${escapeHtml(hq.name)}</button></div>` : ''}
                     <label class="control-label"><span>Charter &amp; Secrets (Editable)</span></label>
                     <textarea class="lore-textarea" id="editGuildLore">${escapeHtml(g.lore)}</textarea>
+                    <button class="btn" id="btnDelGuild" style="margin-top:8px;width:100%;justify-content:center">🗑 Remove ${isSciFi?'Syndicate':'Guild'}</button>
                 </div>`;
             document.getElementById('editGuildName').addEventListener('input', e => { g.name = e.target.value; });
             document.getElementById('editGuildLore').addEventListener('input', e => { g.lore = e.target.value; });
+            document.getElementById('btnDelGuild').addEventListener('click', () => {
+                world.guilds = world.guilds.filter(x => x.id !== g.id);
+                Atlas.activeTab = 'codex'; Atlas.renderLorePanel();
+            });
             bindEntityChips(container);
 
         } else if (sel?.kind === 'npc') {
@@ -775,9 +982,14 @@
                     ${lm ? `<div class="chip-row"><button class="lore-chip" data-focus-lm="${lm.id}">📍 Pan to ${escapeHtml(lm.name)}</button></div>` : ''}
                     <label class="control-label"><span>Biography, Traits &amp; Hook (Editable)</span></label>
                     <textarea class="lore-textarea" id="editNpcLore">${escapeHtml(n.lore)}</textarea>
+                    <button class="btn" id="btnDelNpc" style="margin-top:8px;width:100%;justify-content:center">🗑 Remove NPC</button>
                 </div>`;
             document.getElementById('editNpcName').addEventListener('input', e => { n.name = e.target.value; });
             document.getElementById('editNpcLore').addEventListener('input', e => { n.lore = e.target.value; });
+            document.getElementById('btnDelNpc').addEventListener('click', () => {
+                world.npcs = world.npcs.filter(x => x.id !== n.id);
+                Atlas.activeTab = 'codex'; Atlas.renderLorePanel();
+            });
             bindEntityChips(container);
 
         } else if (sel?.kind === 'pin') {
@@ -792,8 +1004,8 @@
                             <div class="lore-subtitle">${isSciFi ? 'Custom Tactical Waypoint' : "Custom Cartographer's Pin"}</div>
                         </div>
                     </div>
-                    <div class="pin-icon-picker">
-                        ${Atlas.PIN_ICONS.map(ic => `<button class="pin-icon-btn ${(pin.icon||'📍')===ic.glyph?'active':''}" data-picon="${ic.glyph}" title="${ic.label}">${ic.glyph}</button>`).join('')}
+                    <div class="pin-icon-picker" style="flex-wrap:wrap">
+                        ${Atlas.PIN_ICONS.map(ic => `<button class="pin-icon-btn ${(pin.icon||'📍')===ic.glyph?'active':''}" style="min-width:34px" data-picon="${ic.glyph}" title="${ic.label}">${ic.glyph}</button>`).join('')}
                     </div>
                     <textarea class="lore-textarea" id="editPinLore">${escapeHtml(pin.lore)}</textarea>
                     <button class="btn" id="btnDelPin" style="margin-top:8px;width:100%;justify-content:center">🗑 Remove Pin</button>
