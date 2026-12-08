@@ -23,7 +23,9 @@
         chkSeaRoutes: document.getElementById('chkSeaRoutes'),
         chkPlates: document.getElementById('chkPlates'),
         chkRelief: document.getElementById('chkRelief'),
+        chkStipple: document.getElementById('chkStipple'),
         chkRipples: document.getElementById('chkRipples'),
+        chkCreatures: document.getElementById('chkCreatures'),
         chkLabels: document.getElementById('chkLabels'),
         chkRhumb: document.getElementById('chkRhumb'),
         loreContainer: document.getElementById('loreContainer'),
@@ -136,6 +138,9 @@
         const world = Atlas.world;
         const hitPin = world.pins.find(p => Math.hypot(p.x - wx, p.y - wy) < 20 / Atlas.camera.zoom);
         const hitLm = world.landmarks.find(l => Math.hypot(l.x - wx, l.y - wy) < 22 / Atlas.camera.zoom);
+        const showCreatures = !el.chkCreatures || el.chkCreatures.checked;
+        const hitBeast = showCreatures && (world.seaMonsters || []).find(m => Math.hypot(m.x - wx, m.y - wy) < 42 / Atlas.camera.zoom);
+        const hitShip = showCreatures && (world.ships || []).find(s => Math.hypot(s.x - wx, s.y - wy) < 28 / Atlas.camera.zoom);
 
         const rect = viewCanvas.parentElement.getBoundingClientRect();
         el.tooltip.style.left = `${cx - rect.left + 14}px`;
@@ -149,6 +154,17 @@
             el.tooltip.style.display = 'block';
             el.tooltip.querySelector('.tt-title').textContent = hitLm.name;
             el.tooltip.querySelector('.tt-sub').textContent = `${hitLm.type.toUpperCase()} · Click to inspect`;
+        } else if (hitBeast) {
+            el.tooltip.style.display = 'block';
+            el.tooltip.querySelector('.tt-title').textContent = hitBeast.name;
+            el.tooltip.querySelector('.tt-sub').textContent = hitBeast.caption;
+        } else if (hitShip) {
+            el.tooltip.style.display = 'block';
+            const rName = (hitShip.realmId !== -1 && world.realms[hitShip.realmId])
+                ? world.realms[hitShip.realmId].shortName
+                : 'Free Seas';
+            el.tooltip.querySelector('.tt-title').textContent = hitShip.name;
+            el.tooltip.querySelector('.tt-sub').textContent = `Vessel of ${rName}`;
         } else {
             const cell = world.cells[findNearestCellIndex(wx, wy)];
             if (cell) {
@@ -390,7 +406,7 @@
     });
 
     el.archetype.addEventListener('change', forgeNewWorld);
-    [el.style, el.chkRealms, el.chkBorders, el.chkRivers, el.chkRoads, el.chkSeaRoutes, el.chkPlates, el.chkRelief, el.chkRipples, el.chkLabels, el.chkRhumb]
+    [el.style, el.chkRealms, el.chkBorders, el.chkRivers, el.chkRoads, el.chkSeaRoutes, el.chkPlates, el.chkRelief, el.chkStipple, el.chkRipples, el.chkCreatures, el.chkLabels, el.chkRhumb]
         .forEach(node => node && node.addEventListener('change', refreshArtworkOnly));
 
     document.querySelectorAll('.tab-btn').forEach(btn => {
