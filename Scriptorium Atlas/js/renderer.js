@@ -7,13 +7,23 @@
     masterCanvas.width = Math.round(Atlas.MAP_W * RS);
     masterCanvas.height = Math.round(Atlas.MAP_H * RS);
     const mctx = masterCanvas.getContext('2d');
+    const rc = rough.canvas(masterCanvas);
     Atlas.masterCanvas = masterCanvas;
 
-    // Reusable scratch canvas for coastal ripples (avoids GC spikes)
-    const rippleCanvas = document.createElement('canvas');
-    rippleCanvas.width = masterCanvas.width;
-    rippleCanvas.height = masterCanvas.height;
-    const rctx = rippleCanvas.getContext('2d');
+    // Persistent scratch & layer-cache canvases (prevents GC spikes & speeds up toggles)
+    function makeBuffer() {
+        const c = document.createElement('canvas');
+        c.width = masterCanvas.width;
+        c.height = masterCanvas.height;
+        return [c, c.getContext('2d')];
+    }
+
+    const [rippleCanvas, rctx] = makeBuffer();
+    const [oceanCache, octx] = makeBuffer();
+    const [landCache, lctx] = makeBuffer();
+    let cachedWorldRef = null;
+    let cachedOceanKey = '';
+    let cachedLandKey = '';
 
     // =========================================================================
     // STIPPLED SHADING
@@ -360,6 +370,23 @@
         ctx.restore();
     }
 
+    function drawInkMarsh(ctx, x, y, style, rng) {
+        ctx.save();
+        ctx.strokeStyle = style.ink;
+        ctx.globalAlpha = 0.42;
+        ctx.lineWidth = 1.0;
+        for (let i = 0; i < 2; i++) {
+            const mx = x + (rng() - 0.5) * 18, my = y + (rng() - 0.5) * 10;
+            ctx.beginPath();
+            ctx.moveTo(mx - 6, my + 2); ctx.lineTo(mx + 6, my + 2);
+            ctx.moveTo(mx - 3, my + 2); ctx.lineTo(mx - 5, my - 5);
+            ctx.moveTo(mx, my + 2); ctx.lineTo(mx, my - 7);
+            ctx.moveTo(mx + 3, my + 2); ctx.lineTo(mx + 5, my - 4);
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
     function drawInkDune(ctx, x, y, style, rng) {
         ctx.save();
         ctx.strokeStyle = style.ink;
@@ -455,6 +482,9 @@
         ctx.restore();
     }
 
+    // =========================================================================
+    // FAULT LINES, SEA ROUTES, ROADS, LANDMARKS & COLLISION-FREE TYPOGRAPHY
+    // =========================================================================
     function drawTectonicFaults(ctx, world, style, isSciFi) {
         ctx.save();
         for (let i = 0; i < world.plateSegments.length; i++) {
@@ -525,6 +555,20 @@
         ctx.restore();
     }
 
+    function drawSmoothRoad(ctx, pts) {
+        if (pts.length < 2) return;
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length - 1; i++) {
+            const mx = (pts[i].x + pts[i + 1].x) * 0.5;
+            const my = (pts[i].y + pts[i + 1].y) * 0.5;
+            ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+        }
+        const last = pts[pts.length - 1];
+        ctx.lineTo(last.x, last.y);
+        ctx.stroke();
+    }
+
     function drawLandmarkStamp(ctx, lm, style, world, isSciFi) {
         ctx.save();
         ctx.translate(lm.x, lm.y);
@@ -592,22 +636,40 @@
     }
 
     function drawAtlasTypography(ctx, style, world, isSciFi) {
-        for (const oc of world.oceans) {
-            const font = isSciFi ? '600 22px monospace' : 'italic 28px "IM Fell English", serif';
-            drawHaloText(ctx, isSciFi ? oc.name.toUpperCase() : oc.name, oc.x, oc.y, font, style.ink, style.labelHalo);
+        const placed = [
+            { x1: 50, y1: 45, x2: 520, y2: 165 },
+            { x1: 60, y1: Atlas.MAP_H - 230, x2: 240, y2: Atlas.MAP_H - 50 },
+            { x1: Atlas.MAP_W - 320, y1: Atlas.MAP_H - 110, x2: Atlas.MAP_W - 40, y2: Atlas.MAP_H - 40 }
+        ];
+        const overlaps = b => placed.some(p => !(b.x2 < p.x1 || b.x1 > p.x2 || b.y2 < p.y1 || b.y1 > p.y2));
+
+        function tryPlaceLabel(text, candidates, font, fontHeight, fill, skipIfCollides = false) {
+            ctx.save();
+            ctx.font = font;
+            const w = ctx.measureText(text).width + 8;
+            ctx.restore();
+
+            let chosen = null;
+            for (const c of candidates) {
+                let x1 = c.x - w / 2, x2 = c.x + w / 2;
+                if (c.align === 'left') { x1 = c.x; x2 = c.x + w; }
+                else if (c.align === 'right') { x1 = c.x - w; x2 = c.x; }
+                const box = { x1, y1: c.y - fontHeight / 2, x2, y2: c.y + fontHeight / 2 };
+                if (!overlaps(box)) { chosen = { ...c, box }; break; }
+            }
+            if (!chosen) {
+                if (skipIfCollides) return;
+                const fb = candidates[0];
+                chosen = {
+                    ...fb,
+                    box: { x1: fb.x - w / 2, y1: fb.y - fontHeight / 2, x2: fb.x + w / 2, y2: fb.y + fontHeight / 2 }
+                };
+            }
+            placed.push(chosen.box);
+            drawHaloText(ctx, text, chosen.x, chosen.y, font, fill, style.labelHalo, chosen.align || 'center');
         }
-        for (const lk of world.lakes || []) {
-            if (lk.cells.length < 3) continue;
-            const font = isSciFi ? 'italic 12px monospace' : 'italic 14px "IM Fell English", serif';
-            drawHaloText(ctx, lk.name, lk.x, lk.y, font, style.ink, style.labelHalo);
-        }
-        for (const lm of world.landmarks) {
-            const isCap = lm.type === 'capital';
-            const font = isSciFi
-                ? (isCap ? 'bold 15px monospace' : '13px monospace')
-                : (isCap ? 'bold 17px "Cinzel", serif' : '15px "IM Fell English", serif');
-            drawHaloText(ctx, isSciFi ? lm.name.toUpperCase() : lm.name, lm.x, lm.y + (isCap ? 24 : 17), font, style.ink, style.labelHalo);
-        }
+
+        // Priority 1: Realm / Faction Names
         for (const r of world.realms) {
             if (r.cells.length < 10) continue;
             let sx = 0, sy = 0;
@@ -615,17 +677,55 @@
             const cx = sx / r.cells.length, cy = sy / r.cells.length - 28;
             const spaced = r.shortName.toUpperCase().split('').join(' ');
             const font = isSciFi ? 'bold 19px monospace' : 'bold 21px "Cinzel", serif';
-            drawHaloText(ctx, spaced, cx, cy, font, style.ink, style.labelHalo);
+            tryPlaceLabel(spaced, [{ x: cx, y: cy }, { x: cx, y: cy + 36 }, { x: cx, y: cy - 30 }], font, 24, style.ink, false);
+        }
+
+        // Priority 2: Landmarks (Capitals -> Ports/Towns -> Ruins)
+        const lmOrder = { capital: 0, port: 1, town: 2, ruin: 3 };
+        const sortedLms = [...world.landmarks].sort((a, b) => (lmOrder[a.type] ?? 4) - (lmOrder[b.type] ?? 4));
+        for (const lm of sortedLms) {
+            const isCap = lm.type === 'capital';
+            const font = isSciFi
+                ? (isCap ? 'bold 15px monospace' : '13px monospace')
+                : (isCap ? 'bold 17px "Cinzel", serif' : '15px "IM Fell English", serif');
+            const txt = isSciFi ? lm.name.toUpperCase() : lm.name;
+            const dy = isCap ? 24 : 17;
+            tryPlaceLabel(txt, [
+                { x: lm.x, y: lm.y + dy, align: 'center' },
+                { x: lm.x, y: lm.y - dy, align: 'center' },
+                { x: lm.x + 16, y: lm.y, align: 'left' },
+                { x: lm.x - 16, y: lm.y, align: 'right' }
+            ], font, isCap ? 19 : 16, style.ink, lm.type === 'ruin');
+        }
+
+        // Priority 3: Oceans & Lakes
+        for (const oc of world.oceans) {
+            const font = isSciFi ? '600 22px monospace' : 'italic 28px "IM Fell English", serif';
+            tryPlaceLabel(isSciFi ? oc.name.toUpperCase() : oc.name, [{ x: oc.x, y: oc.y }], font, 28, style.ink, false);
+        }
+        for (const lk of world.lakes || []) {
+            if (lk.cells.length < 3) continue;
+            const font = isSciFi ? 'italic 12px monospace' : 'italic 14px "IM Fell English", serif';
+            tryPlaceLabel(lk.name, [{ x: lk.x, y: lk.y }, { x: lk.x, y: lk.y + 14 }], font, 15, style.ink, true);
         }
     }
 
     function drawScaleBar(ctx, style, isSciFi) {
         const { MAP_W, MAP_H } = Atlas;
-        const sx = MAP_W - 290, sy = MAP_H - 72, barW = 200; // 200 world px = 200 leagues / 1000 km
+        const sx = MAP_W - 290, sy = MAP_H - 72, barW = 200;
         ctx.save();
         ctx.fillStyle = style.paperBase;
-        ctx.globalAlpha = 0.85;
-        ctx.fillRect(sx - 14, sy - 22, barW + 28, 38);
+        ctx.globalAlpha = 0.88;
+        if (isSciFi) {
+            ctx.beginPath();
+            ctx.moveTo(sx - 6, sy - 22); ctx.lineTo(sx + barW + 14, sy - 22);
+            ctx.lineTo(sx + barW + 14, sy + 12); ctx.lineTo(sx + barW + 4, sy + 18);
+            ctx.lineTo(sx - 14, sy + 18); ctx.lineTo(sx - 14, sy - 14); ctx.closePath();
+            ctx.fill();
+            ctx.globalAlpha = 0.7; ctx.strokeStyle = style.ink; ctx.lineWidth = 1.2; ctx.stroke();
+        } else {
+            ctx.fillRect(sx - 14, sy - 22, barW + 28, 38);
+        }
         ctx.globalAlpha = 1;
         ctx.strokeStyle = style.ink;
         ctx.lineWidth = 1.4;
@@ -690,7 +790,7 @@
         drawScaleBar(ctx, style, true);
     }
 
-    function drawMapFrameAndCompass(ctx, rc, style, world, isSciFi) {
+    function drawMapFrameAndCompass(ctx, style, world, isSciFi) {
         if (isSciFi) { drawSciFiFrameAndHUD(ctx, style, world); return; }
         const { MAP_W, MAP_H } = Atlas;
         const m = 30;
@@ -705,6 +805,11 @@
             ctx.fillRect(x, m, Math.min(60, MAP_W - m - 10 - x), 10);
             ctx.fillRect(x, MAP_H - m - 10, Math.min(60, MAP_W - m - 10 - x), 10);
         }
+
+        [[m, m], [MAP_W - m - 10, m], [m, MAP_H - m - 10], [MAP_W - m - 10, MAP_H - m - 10]].forEach(([fx, fy]) => {
+            ctx.fillStyle = style.ink;
+            ctx.fillRect(fx, fy, 10, 10);
+        });
 
         const cx = 140, cy = MAP_H - 140;
         rc.circle(cx, cy, 110, { stroke: style.ink, strokeWidth: 1.8, roughness: 1.4 });
@@ -735,52 +840,44 @@
     }
 
     // =========================================================================
-    // MASTER ARTWORK RENDERER (HI-RES SCALED)
+    // LAYER CACHES (OCEAN BASE & LAND BASE)
     // =========================================================================
-    Atlas.renderMasterArtwork = function () {
-        const world = Atlas.world;
-        if (!world) return;
+    function buildOceanCache(world, style, isSciFi, showRipples, showStipple) {
+        const { MAP_W, MAP_H } = Atlas;
+        const rng = Atlas.createPRNG(world.seed + '-ocean');
 
-        const { MAP_W, MAP_H, el } = Atlas;
-        const style = Atlas.STYLES[el.style.value];
-        const isSciFi = style.mode === 'scifi';
-        const rng = Atlas.createPRNG(world.seed + '-art');
+        octx.setTransform(1, 0, 0, 1, 0, 0);
+        octx.clearRect(0, 0, oceanCache.width, oceanCache.height);
+        octx.setTransform(RS, 0, 0, RS, 0, 0);
 
-        mctx.setTransform(RS, 0, 0, RS, 0, 0);
-        const rc = rough.canvas(masterCanvas);
-
-        // 1. Paper / Deck Base
-        mctx.fillStyle = style.paperBase;
-        mctx.fillRect(0, 0, MAP_W, MAP_H);
+        octx.fillStyle = style.paperBase;
+        octx.fillRect(0, 0, MAP_W, MAP_H);
 
         for (let i = 0; i < 45; i++) {
             const cx = rng() * MAP_W, cy = rng() * MAP_H, rad = 160 + rng() * 380;
-            const grad = mctx.createRadialGradient(cx, cy, 10, cx, cy, rad);
+            const grad = octx.createRadialGradient(cx, cy, 10, cx, cy, rad);
             grad.addColorStop(0, style.paperGrain);
             grad.addColorStop(1, 'rgba(0,0,0,0)');
-            mctx.fillStyle = grad;
-            mctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+            octx.fillStyle = grad;
+            octx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
         }
 
-        // 2. Ocean & Lake Washes
         for (const c of world.cells) {
             if (c.isLand || !c.poly) continue;
-            mctx.beginPath();
-            c.poly.forEach((p, idx) => idx === 0 ? mctx.moveTo(p[0], p[1]) : mctx.lineTo(p[0], p[1]));
-            mctx.closePath();
+            octx.beginPath();
+            c.poly.forEach((p, idx) => idx === 0 ? octx.moveTo(p[0], p[1]) : octx.lineTo(p[0], p[1]));
+            octx.closePath();
             const waterColor = c.isLake ? (style.riverColor || style.shallowSea) : style[c.biome];
-            mctx.fillStyle = waterColor;
-            mctx.fill();
-            mctx.strokeStyle = waterColor;
-            mctx.lineWidth = 1.4;
-            mctx.stroke();
+            octx.fillStyle = waterColor;
+            octx.fill();
+            octx.strokeStyle = waterColor;
+            octx.lineWidth = 1.4;
+            octx.stroke();
         }
 
-        // 3. Coastal Stippling
-        if (!el.chkStipple || el.chkStipple.checked) drawCoastalStippling(mctx, world, style, isSciFi, rng);
+        if (showStipple) drawCoastalStippling(octx, world, style, isSciFi, rng);
 
-        // 4. Coastal Water Ripples (Reusing persistent scratch buffer)
-        if (el.chkRipples.checked) {
+        if (showRipples) {
             rctx.setTransform(1, 0, 0, 1, 0, 0);
             rctx.clearRect(0, 0, rippleCanvas.width, rippleCanvas.height);
             rctx.setTransform(RS, 0, 0, RS, 0, 0);
@@ -807,10 +904,117 @@
                 rctx.strokeStyle = '#000'; rctx.lineWidth = ring.inner;
                 drawCoastPaths(rctx); rctx.stroke();
             }
-            mctx.drawImage(rippleCanvas, 0, 0, MAP_W, MAP_H);
+            octx.drawImage(rippleCanvas, 0, 0, MAP_W, MAP_H);
         }
 
-        // 5. Rhumb Lines / Hex Grid
+        // Soft Coastal Drop-Shadow beneath continents
+        octx.save();
+        octx.strokeStyle = style.coastInk;
+        octx.globalAlpha = isSciFi ? 0.22 : 0.14;
+        octx.lineWidth = 7;
+        octx.lineJoin = 'round';
+        octx.lineCap = 'round';
+        octx.beginPath();
+        for (const poly of world.coastPolylines) {
+            for (let i = 0; i < poly.length; i++) {
+                if (i === 0) octx.moveTo(poly[i][0], poly[i][1]);
+                else octx.lineTo(poly[i][0], poly[i][1]);
+            }
+        }
+        octx.stroke();
+        octx.restore();
+    }
+
+    function buildLandCache(world, style, isSciFi, showRealms, showStipple, showRelief) {
+        const rng = Atlas.createPRNG(world.seed + '-land');
+        const styleKey = Atlas.el.style.value;
+
+        lctx.setTransform(1, 0, 0, 1, 0, 0);
+        lctx.clearRect(0, 0, landCache.width, landCache.height);
+        lctx.setTransform(RS, 0, 0, RS, 0, 0);
+
+        for (const c of world.cells) {
+            if (!c.isLand || !c.poly) continue;
+            lctx.beginPath();
+            c.poly.forEach((p, idx) => idx === 0 ? lctx.moveTo(p[0], p[1]) : lctx.lineTo(p[0], p[1]));
+            lctx.closePath();
+            lctx.fillStyle = style.biomes[c.biome] || style.biomes.plains;
+            lctx.fill();
+            lctx.strokeStyle = style.biomes[c.biome] || style.biomes.plains;
+            lctx.lineWidth = 1.5;
+            lctx.stroke();
+
+            if (showRealms && c.realmId !== -1) {
+                lctx.save();
+                lctx.globalAlpha = styleKey === 'monochrome' ? 0.10 : 0.22;
+                lctx.fillStyle = world.realms[c.realmId].color;
+                lctx.fill();
+                lctx.restore();
+            }
+        }
+
+        if (showStipple) drawTerrainStippling(lctx, world, style, isSciFi, rng);
+
+        if (showRelief) {
+            const sortedLand = world.cells.filter(c => c.isLand).sort((a, b) => a.y - b.y);
+            for (const c of sortedLand) {
+                if (isSciFi) {
+                    if (c.biome === 'mountain' || c.biome === 'snow') drawSciFiRidge(lctx, c.x, c.y, c.biome === 'snow', style, rng);
+                    else if (c.biome === 'hills') drawSciFiCrater(lctx, c.x, c.y, style, rng);
+                    else if (c.biome === 'forest' || c.biome === 'jungle' || c.biome === 'taiga') drawSciFiBioDome(lctx, c.x, c.y, c.biome, style, rng);
+                    else if (c.biome === 'desert' && rng() > 0.68) drawSciFiBasin(lctx, c.x, c.y, style, rng);
+                } else {
+                    if (c.biome === 'mountain' || c.biome === 'snow') drawInkMountain(lctx, c.x, c.y, c.biome === 'snow', style, rng);
+                    else if (c.biome === 'hills') drawInkHill(lctx, c.x, c.y, style, rng);
+                    else if (c.biome === 'forest' || c.biome === 'jungle' || c.biome === 'taiga') drawInkForest(lctx, c.x, c.y, c.biome, style, rng);
+                    else if (c.biome === 'desert' && rng() > 0.68) drawInkDune(lctx, c.x, c.y, style, rng);
+                    else if (c.biome === 'plains' && c.moist > 0.65 && c.elev < world.seaLevel + 0.055) drawInkMarsh(lctx, c.x, c.y, style, rng);
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // MASTER ARTWORK COMPOSITOR
+    // =========================================================================
+    Atlas.renderMasterArtwork = function () {
+        const world = Atlas.world;
+        if (!world) return;
+
+        if (world !== cachedWorldRef) {
+            cachedWorldRef = world;
+            cachedOceanKey = '';
+            cachedLandKey = '';
+        }
+
+        const { MAP_W, MAP_H, el } = Atlas;
+        const styleKey = el.style.value;
+        const style = Atlas.STYLES[styleKey];
+        const isSciFi = style.mode === 'scifi';
+        const showStipple = !el.chkStipple || el.chkStipple.checked;
+        const showRipples = el.chkRipples.checked;
+        const showRealms = el.chkRealms.checked;
+        const showRelief = el.chkRelief.checked;
+
+        const oceanKey = `${styleKey}|${showRipples}|${showStipple}`;
+        if (oceanKey !== cachedOceanKey) {
+            buildOceanCache(world, style, isSciFi, showRipples, showStipple);
+            cachedOceanKey = oceanKey;
+        }
+
+        const landKey = `${styleKey}|${showRealms}|${showStipple}|${showRelief}`;
+        if (landKey !== cachedLandKey) {
+            buildLandCache(world, style, isSciFi, showRealms, showStipple, showRelief);
+            cachedLandKey = landKey;
+        }
+
+        const rng = Atlas.createPRNG(world.seed + '-overlay');
+        mctx.setTransform(RS, 0, 0, RS, 0, 0);
+
+        // 1. Blit Cached Ocean Base
+        mctx.drawImage(oceanCache, 0, 0, MAP_W, MAP_H);
+
+        // 2. Rhumb Lines / Hex Grid & Sea Routes & Ships / Beasts
         if (el.chkRhumb.checked) {
             if (isSciFi) {
                 drawHexSectorGrid(mctx, style);
@@ -829,38 +1033,16 @@
             }
         }
 
-        // 6. Sea Routes, Ships & Sea Monsters
         if (el.chkSeaRoutes && el.chkSeaRoutes.checked && world.seaRoutes) drawSeaTradeRoutes(mctx, world, style, isSciFi);
         if (!el.chkCreatures || el.chkCreatures.checked) {
             for (const monster of world.seaMonsters || []) drawSeaMonster(mctx, monster, style, isSciFi);
             for (const ship of world.ships || []) drawTallShip(mctx, ship, world, style, isSciFi);
         }
 
-        // 7. Land Biomes & Realm Tint
-        for (const c of world.cells) {
-            if (!c.isLand || !c.poly) continue;
-            mctx.beginPath();
-            c.poly.forEach((p, idx) => idx === 0 ? mctx.moveTo(p[0], p[1]) : mctx.lineTo(p[0], p[1]));
-            mctx.closePath();
-            mctx.fillStyle = style.biomes[c.biome] || style.biomes.plains;
-            mctx.fill();
-            mctx.strokeStyle = style.biomes[c.biome] || style.biomes.plains;
-            mctx.lineWidth = 1.5;
-            mctx.stroke();
+        // 3. Blit Cached Land + Biomes + Stipple + 2.5D Relief
+        mctx.drawImage(landCache, 0, 0, MAP_W, MAP_H);
 
-            if (el.chkRealms.checked && c.realmId !== -1) {
-                mctx.save();
-                mctx.globalAlpha = el.style.value === 'monochrome' ? 0.10 : 0.22;
-                mctx.fillStyle = world.realms[c.realmId].color;
-                mctx.fill();
-                mctx.restore();
-            }
-        }
-
-        // 8. Terrain Stippling
-        if (!el.chkStipple || el.chkStipple.checked) drawTerrainStippling(mctx, world, style, isSciFi, rng);
-
-        // 9. Rivers
+        // 4. Rivers
         if (el.chkRivers.checked) {
             mctx.save();
             mctx.lineCap = 'round'; mctx.lineJoin = 'round';
@@ -878,7 +1060,7 @@
             mctx.restore();
         }
 
-        // 10. Coastlines & Lake Shorelines
+        // 5. Coastlines & Lake Shorelines
         mctx.save();
         mctx.strokeStyle = style.coastInk; mctx.lineCap = 'round'; mctx.lineJoin = 'round';
         for (const poly of world.coastPolylines) {
@@ -896,7 +1078,7 @@
         }
         mctx.restore();
 
-        // 11. Borders & Fault Lines
+        // 6. Borders, Fault Lines & Smooth Trade Roads
         if (el.chkBorders.checked) {
             mctx.save();
             mctx.strokeStyle = isSciFi ? style.coastInk : style.ink;
@@ -910,44 +1092,20 @@
 
         if (el.chkPlates && el.chkPlates.checked && world.plateSegments) drawTectonicFaults(mctx, world, style, isSciFi);
 
-        // 12. Trade Roads
         if (el.chkRoads.checked) {
             mctx.save();
             mctx.strokeStyle = style.roadColor; mctx.lineWidth = isSciFi ? 2.4 : 2.2;
             mctx.setLineDash(isSciFi ? [12, 5] : [3, 6]); mctx.lineCap = 'round';
-            for (const road of world.roads) {
-                mctx.beginPath();
-                road.forEach((p, idx) => idx === 0 ? mctx.moveTo(p.x, p.y) : mctx.lineTo(p.x, p.y));
-                mctx.stroke();
-            }
+            for (const road of world.roads) drawSmoothRoad(mctx, road);
             mctx.restore();
         }
 
-        // 13. 2.5D Relief
-        if (el.chkRelief.checked) {
-            const sortedLand = world.cells.filter(c => c.isLand).sort((a, b) => a.y - b.y);
-            for (const c of sortedLand) {
-                if (isSciFi) {
-                    if (c.biome === 'mountain' || c.biome === 'snow') drawSciFiRidge(mctx, c.x, c.y, c.biome === 'snow', style, rng);
-                    else if (c.biome === 'hills') drawSciFiCrater(mctx, c.x, c.y, style, rng);
-                    else if (c.biome === 'forest' || c.biome === 'jungle' || c.biome === 'taiga') drawSciFiBioDome(mctx, c.x, c.y, c.biome, style, rng);
-                    else if (c.biome === 'desert' && rng() > 0.68) drawSciFiBasin(mctx, c.x, c.y, style, rng);
-                } else {
-                    if (c.biome === 'mountain' || c.biome === 'snow') drawInkMountain(mctx, c.x, c.y, c.biome === 'snow', style, rng);
-                    else if (c.biome === 'hills') drawInkHill(mctx, c.x, c.y, style, rng);
-                    else if (c.biome === 'forest' || c.biome === 'jungle' || c.biome === 'taiga') drawInkForest(mctx, c.x, c.y, c.biome, style, rng);
-                    else if (c.biome === 'desert' && rng() > 0.68) drawInkDune(mctx, c.x, c.y, style, rng);
-                }
-            }
-        }
-
-        // 14. Landmarks, Labels & Frame (Reset transform briefly for Rough.js raw pixel coordinates? No—Rough.js uses mctx's current transform!)
+        // 7. Landmarks, Collision-Free Labels, Frame & Vignette
         for (const lm of world.landmarks) drawLandmarkStamp(mctx, lm, style, world, isSciFi);
         if (el.chkLabels.checked) drawAtlasTypography(mctx, style, world, isSciFi);
-        drawMapFrameAndCompass(mctx, rc, style, world, isSciFi);
+        drawMapFrameAndCompass(mctx, style, world, isSciFi);
 
-        // 15. Vignette
-        const vig = mctx.createRadialGradient(MAP_W/2, MAP_H/2, MAP_W*0.36, MAP_W/2, MAP_H/2, MAP_W*0.66);
+        const vig = mctx.createRadialGradient(MAP_W / 2, MAP_H / 2, MAP_W * 0.36, MAP_W / 2, MAP_H / 2, MAP_W * 0.66);
         vig.addColorStop(0, 'rgba(0,0,0,0)');
         vig.addColorStop(1, isSciFi ? 'rgba(0, 6, 12, 0.45)' : 'rgba(28,18,10,0.34)');
         mctx.fillStyle = vig;
