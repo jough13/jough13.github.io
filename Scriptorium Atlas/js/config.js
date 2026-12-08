@@ -5,14 +5,61 @@ window.Atlas = window.Atlas || {};
 
     Atlas.MAP_W = 2400;
     Atlas.MAP_H = 1600;
+    Atlas.RENDER_SCALE = 1.5; // 3600x2400 crisp master buffer for deep 1200% zoom
 
     // Shared runtime state
     Atlas.world = null;
     Atlas.camera = { x: Atlas.MAP_W / 2, y: Atlas.MAP_H / 2, zoom: 0.5 };
     Atlas.selectedEntity = null;
     Atlas.activeTab = 'inspector';
-    Atlas.pinMode = false;
+    Atlas.toolMode = 'select'; // 'select' | 'pin' | 'measure'
+    Atlas.measurePoints = [];
     Atlas.el = {};
+
+    Atlas.PIN_ICONS = [
+        { key: 'pin',      glyph: '📍', label: 'Waypoint' },
+        { key: 'danger',   glyph: '⚔️', label: 'Danger / Battle' },
+        { key: 'treasure', glyph: '💎', label: 'Relic / Vault' },
+        { key: 'camp',     glyph: '⛺', label: 'Camp / Shelter' },
+        { key: 'portal',   glyph: '🌀', label: 'Anomaly / Gate' },
+        { key: 'note',     glyph: '📜', label: 'Chronicle Note' }
+    ];
+
+    // =========================================================================
+    // REUSABLE FAST MIN-HEAP (PRIORITY QUEUE FOR FLOODS & A*)
+    // =========================================================================
+    Atlas.MinHeap = class MinHeap {
+        constructor() { this.a = []; }
+        get size() { return this.a.length; }
+        push(item) {
+            const a = this.a;
+            a.push(item);
+            let i = a.length - 1;
+            while (i > 0) {
+                const p = (i - 1) >> 1;
+                if (a[p].p <= a[i].p) break;
+                [a[p], a[i]] = [a[i], a[p]];
+                i = p;
+            }
+        }
+        pop() {
+            const a = this.a;
+            const top = a[0], last = a.pop();
+            if (a.length > 0) {
+                a[0] = last;
+                let i = 0;
+                while (true) {
+                    let l = i * 2 + 1, r = i * 2 + 2, s = i;
+                    if (l < a.length && a[l].p < a[s].p) s = l;
+                    if (r < a.length && a[r].p < a[s].p) s = r;
+                    if (s === i) break;
+                    [a[i], a[s]] = [a[s], a[i]];
+                    i = s;
+                }
+            }
+            return top;
+        }
+    };
 
     // =========================================================================
     // SEEDED PRNG & 2D SIMPLEX NOISE
@@ -110,269 +157,134 @@ window.Atlas = window.Atlas || {};
     };
 
     // =========================================================================
-    // ARTISTIC STYLES & PALETTES (Fantasy, Historical & Sci-Fi)
+    // ARTISTIC STYLES & EXPANDABILITY REGISTRY
     // =========================================================================
     Atlas.STYLES = {
         vellum: {
-            mode: 'fantasy',
+            mode: 'fantasy', group: 'Fantasy & Historical',
             label: 'Illuminated Vellum (Watercolor & Ink)',
-            paperBase: '#efe3c8',
-            paperGrain: 'rgba(130, 98, 56, 0.055)',
-            deepSea: '#7c9ba6',
-            midSea: '#9db7bf',
-            shallowSea: '#bdd0cf',
-            ink: '#2d2117',
-            coastInk: '#241911',
-            rippleInk: 'rgba(42, 58, 66, 0.34)',
-            riverColor: '#6d99ab',
-            roadColor: '#6b472b',
-            labelHalo: 'rgba(243, 232, 207, 0.82)',
+            paperBase: '#efe3c8', paperGrain: 'rgba(130, 98, 56, 0.055)',
+            deepSea: '#7c9ba6', midSea: '#9db7bf', shallowSea: '#bdd0cf',
+            ink: '#2d2117', coastInk: '#241911', rippleInk: 'rgba(42, 58, 66, 0.34)',
+            riverColor: '#6d99ab', roadColor: '#6b472b', labelHalo: 'rgba(243, 232, 207, 0.82)',
             biomes: {
-                beach: '#e6d3a7',
-                plains: '#c6cf9b',
-                forest: '#95ad78',
-                jungle: '#719660',
-                taiga: '#899e81',
-                desert: '#dfbe83',
-                hills: '#bcae84',
-                mountain: '#a39178',
-                snow: '#ede8dc'
+                beach: '#e6d3a7', plains: '#c6cf9b', forest: '#95ad78', jungle: '#719660',
+                taiga: '#899e81', desert: '#dfbe83', hills: '#bcae84', mountain: '#a39178', snow: '#ede8dc'
             }
         },
         aged: {
-            mode: 'fantasy',
+            mode: 'fantasy', group: 'Fantasy & Historical',
             label: 'Aged Copperplate Parchment',
-            paperBase: '#e3cfa9',
-            paperGrain: 'rgba(105, 72, 32, 0.08)',
-            deepSea: '#a69676',
-            midSea: '#b8a888',
-            shallowSea: '#ccbc9c',
-            ink: '#2b1c10',
-            coastInk: '#1f1208',
-            rippleInk: 'rgba(43, 28, 16, 0.30)',
-            riverColor: '#78684e',
-            roadColor: '#59331a',
-            labelHalo: 'rgba(227, 207, 169, 0.84)',
+            paperBase: '#e3cfa9', paperGrain: 'rgba(105, 72, 32, 0.08)',
+            deepSea: '#a69676', midSea: '#b8a888', shallowSea: '#ccbc9c',
+            ink: '#2b1c10', coastInk: '#1f1208', rippleInk: 'rgba(43, 28, 16, 0.30)',
+            riverColor: '#78684e', roadColor: '#59331a', labelHalo: 'rgba(227, 207, 169, 0.84)',
             biomes: {
-                beach: '#dcc498',
-                plains: '#cbb486',
-                forest: '#ad9669',
-                jungle: '#967f52',
-                taiga: '#a38f68',
-                desert: '#d7b77e',
-                hills: '#b89b6d',
-                mountain: '#9c7e54',
-                snow: '#e8dcc2'
+                beach: '#dcc498', plains: '#cbb486', forest: '#ad9669', jungle: '#967f52',
+                taiga: '#a38f68', desert: '#d7b77e', hills: '#b89b6d', mountain: '#9c7e54', snow: '#e8dcc2'
             }
         },
         monochrome: {
-            mode: 'fantasy',
+            mode: 'fantasy', group: 'Fantasy & Historical',
             label: 'Pure Nib & Sepia Sketch',
-            paperBase: '#f5efe2',
-            paperGrain: 'rgba(40, 32, 24, 0.04)',
-            deepSea: '#e4ddd0',
-            midSea: '#ebe4d8',
-            shallowSea: '#f0eadf',
-            ink: '#1a1612',
-            coastInk: '#120e0b',
-            rippleInk: 'rgba(26, 22, 18, 0.32)',
-            riverColor: '#3d362e',
-            roadColor: '#4f463c',
-            labelHalo: 'rgba(245, 239, 226, 0.90)',
+            paperBase: '#f5efe2', paperGrain: 'rgba(40, 32, 24, 0.04)',
+            deepSea: '#e4ddd0', midSea: '#ebe4d8', shallowSea: '#f0eadf',
+            ink: '#1a1612', coastInk: '#120e0b', rippleInk: 'rgba(26, 22, 18, 0.32)',
+            riverColor: '#3d362e', roadColor: '#4f463c', labelHalo: 'rgba(245, 239, 226, 0.90)',
             biomes: {
-                beach: '#f5efe2',
-                plains: '#f2ebdd',
-                forest: '#eae2d2',
-                jungle: '#e5dccb',
-                taiga: '#eae2d2',
-                desert: '#f4ede0',
-                hills: '#e8dfd0',
-                mountain: '#ddd3c2',
-                snow: '#faf7f0'
+                beach: '#f5efe2', plains: '#f2ebdd', forest: '#eae2d2', jungle: '#e5dccb',
+                taiga: '#eae2d2', desert: '#f4ede0', hills: '#e8dfd0', mountain: '#ddd3c2', snow: '#faf7f0'
             }
         },
         midnight: {
-            mode: 'fantasy',
+            mode: 'fantasy', group: 'Fantasy & Historical',
             label: 'Astral Midnight Atlas',
-            paperBase: '#1b2430',
-            paperGrain: 'rgba(180, 205, 230, 0.04)',
-            deepSea: '#0f1621',
-            midSea: '#16202e',
-            shallowSea: '#1e2c3e',
-            ink: '#e5d4b3',
-            coastInk: '#f0dec0',
-            rippleInk: 'rgba(150, 190, 220, 0.25)',
-            riverColor: '#5b8fb9',
-            roadColor: '#c9a363',
-            labelHalo: 'rgba(22, 30, 42, 0.85)',
+            paperBase: '#1b2430', paperGrain: 'rgba(180, 205, 230, 0.04)',
+            deepSea: '#0f1621', midSea: '#16202e', shallowSea: '#1e2c3e',
+            ink: '#e5d4b3', coastInk: '#f0dec0', rippleInk: 'rgba(150, 190, 220, 0.25)',
+            riverColor: '#5b8fb9', roadColor: '#c9a363', labelHalo: 'rgba(22, 30, 42, 0.85)',
             biomes: {
-                beach: '#3d454d',
-                plains: '#2b3b3d',
-                forest: '#223835',
-                jungle: '#1d3630',
-                taiga: '#24353a',
-                desert: '#473e35',
-                hills: '#363b42',
-                mountain: '#484d57',
-                snow: '#95a5b8'
+                beach: '#3d454d', plains: '#2b3b3d', forest: '#223835', jungle: '#1d3630',
+                taiga: '#24353a', desert: '#473e35', hills: '#363b42', mountain: '#484d57', snow: '#95a5b8'
             }
         },
         jade: {
-            mode: 'fantasy',
+            mode: 'fantasy', group: 'Fantasy & Historical',
             label: 'Imperial Silk & Jade Scroll',
-            paperBase: '#f0e9d6',
-            paperGrain: 'rgba(90, 82, 58, 0.05)',
-            deepSea: '#8aa69e',
-            midSea: '#a4bdb5',
-            shallowSea: '#c2d4cd',
-            ink: '#1e2421',
-            coastInk: '#141a17',
-            rippleInk: 'rgba(30, 46, 40, 0.30)',
-            riverColor: '#5c8c85',
-            roadColor: '#a6382b',
-            labelHalo: 'rgba(240, 233, 214, 0.86)',
+            paperBase: '#f0e9d6', paperGrain: 'rgba(90, 82, 58, 0.05)',
+            deepSea: '#8aa69e', midSea: '#a4bdb5', shallowSea: '#c2d4cd',
+            ink: '#1e2421', coastInk: '#141a17', rippleInk: 'rgba(30, 46, 40, 0.30)',
+            riverColor: '#5c8c85', roadColor: '#a6382b', labelHalo: 'rgba(240, 233, 214, 0.86)',
             biomes: {
-                beach: '#dfd4b8',
-                plains: '#c9d1b6',
-                forest: '#8ea889',
-                jungle: '#6d8f72',
-                taiga: '#849987',
-                desert: '#d9c598',
-                hills: '#b3b89a',
-                mountain: '#8a8f82',
-                snow: '#f2efe4'
+                beach: '#dfd4b8', plains: '#c9d1b6', forest: '#8ea889', jungle: '#6d8f72',
+                taiga: '#849987', desert: '#d9c598', hills: '#b3b89a', mountain: '#8a8f82', snow: '#f2efe4'
             }
         },
         obsidian: {
-            mode: 'fantasy',
+            mode: 'fantasy', group: 'Fantasy & Historical',
             label: 'Volcanic & Obsidian Hellscape',
-            paperBase: '#1c1415',
-            paperGrain: 'rgba(255, 110, 60, 0.045)',
-            deepSea: '#140d0e',
-            midSea: '#241212',
-            shallowSea: '#471a14',
-            ink: '#e8d6c3',
-            coastInk: '#ff8a47',
-            rippleInk: 'rgba(255, 102, 51, 0.28)',
-            riverColor: '#d94e28',
-            roadColor: '#c99c6b',
-            labelHalo: 'rgba(24, 15, 15, 0.88)',
+            paperBase: '#1c1415', paperGrain: 'rgba(255, 110, 60, 0.045)',
+            deepSea: '#140d0e', midSea: '#241212', shallowSea: '#471a14',
+            ink: '#e8d6c3', coastInk: '#ff8a47', rippleInk: 'rgba(255, 102, 51, 0.28)',
+            riverColor: '#d94e28', roadColor: '#c99c6b', labelHalo: 'rgba(24, 15, 15, 0.88)',
             biomes: {
-                beach: '#3b2824',
-                plains: '#332b29',
-                forest: '#2b2926',
-                jungle: '#382421',
-                taiga: '#2f2d2c',
-                desert: '#4a3028',
-                hills: '#423634',
-                mountain: '#544644',
-                snow: '#c4b5ae'
+                beach: '#3b2824', plains: '#332b29', forest: '#2b2926', jungle: '#382421',
+                taiga: '#2f2d2c', desert: '#4a3028', hills: '#423634', mountain: '#544644', snow: '#c4b5ae'
             }
         },
         blueprint: {
-            mode: 'fantasy',
+            mode: 'fantasy', group: 'Technical & Science Fiction',
             label: "Royal Surveyor's Cyanotype",
-            paperBase: '#113152',
-            paperGrain: 'rgba(180, 220, 255, 0.05)',
-            deepSea: '#0c243d',
-            midSea: '#113052',
-            shallowSea: '#18426e',
-            ink: '#e4f1ff',
-            coastInk: '#ffffff',
-            rippleInk: 'rgba(170, 218, 255, 0.35)',
-            riverColor: '#7cc6ff',
-            roadColor: '#ffd27d',
-            labelHalo: 'rgba(15, 42, 71, 0.88)',
+            paperBase: '#113152', paperGrain: 'rgba(180, 220, 255, 0.05)',
+            deepSea: '#0c243d', midSea: '#113052', shallowSea: '#18426e',
+            ink: '#e4f1ff', coastInk: '#ffffff', rippleInk: 'rgba(170, 218, 255, 0.35)',
+            riverColor: '#7cc6ff', roadColor: '#ffd27d', labelHalo: 'rgba(15, 42, 71, 0.88)',
             biomes: {
-                beach: '#2a5a8a',
-                plains: '#1f4d7a',
-                forest: '#1a4269',
-                jungle: '#16395c',
-                taiga: '#204870',
-                desert: '#285682',
-                hills: '#265380',
-                mountain: '#326394',
-                snow: '#8cc4f5'
+                beach: '#2a5a8a', plains: '#1f4d7a', forest: '#1a4269', jungle: '#16395c',
+                taiga: '#204870', desert: '#285682', hills: '#265380', mountain: '#326394', snow: '#8cc4f5'
             }
         },
         holotable: {
-            mode: 'scifi',
+            mode: 'scifi', group: 'Technical & Science Fiction',
             label: 'Sci-Fi: Orbital Holotable',
-            paperBase: '#06111a',
-            paperGrain: 'rgba(0, 240, 255, 0.035)',
-            deepSea: '#050e17',
-            midSea: '#081926',
-            shallowSea: '#0d293d',
-            ink: '#6ef3ff',
-            coastInk: '#a6f9ff',
-            rippleInk: 'rgba(94, 242, 255, 0.32)',
-            riverColor: '#28c7d9',
-            roadColor: '#ffaa3b',
-            labelHalo: 'rgba(5, 14, 23, 0.90)',
+            paperBase: '#06111a', paperGrain: 'rgba(0, 240, 255, 0.035)',
+            deepSea: '#050e17', midSea: '#081926', shallowSea: '#0d293d',
+            ink: '#6ef3ff', coastInk: '#a6f9ff', rippleInk: 'rgba(94, 242, 255, 0.32)',
+            riverColor: '#28c7d9', roadColor: '#ffaa3b', labelHalo: 'rgba(5, 14, 23, 0.90)',
             biomes: {
-                beach: '#143b4d',
-                plains: '#102e3d',
-                forest: '#0e383b',
-                jungle: '#0d4240',
-                taiga: '#133340',
-                desert: '#1b3847',
-                hills: '#163f52',
-                mountain: '#1e5066',
-                snow: '#62b6cc'
+                beach: '#143b4d', plains: '#102e3d', forest: '#0e383b', jungle: '#0d4240',
+                taiga: '#133340', desert: '#1b3847', hills: '#163f52', mountain: '#1e5066', snow: '#62b6cc'
             }
         },
         xenoworld: {
-            mode: 'scifi',
+            mode: 'scifi', group: 'Technical & Science Fiction',
             label: 'Sci-Fi: Exoplanet Xenobiology',
-            paperBase: '#140d21',
-            paperGrain: 'rgba(195, 110, 255, 0.045)',
-            deepSea: '#120b24',
-            midSea: '#1f143d',
-            shallowSea: '#2e2159',
-            ink: '#e7dcff',
-            coastInk: '#66ffd9',
-            rippleInk: 'rgba(102, 255, 217, 0.28)',
-            riverColor: '#45e6c3',
-            roadColor: '#ffb85c',
-            labelHalo: 'rgba(20, 13, 33, 0.88)',
+            paperBase: '#140d21', paperGrain: 'rgba(195, 110, 255, 0.045)',
+            deepSea: '#120b24', midSea: '#1f143d', shallowSea: '#2e2159',
+            ink: '#e7dcff', coastInk: '#66ffd9', rippleInk: 'rgba(102, 255, 217, 0.28)',
+            riverColor: '#45e6c3', roadColor: '#ffb85c', labelHalo: 'rgba(20, 13, 33, 0.88)',
             biomes: {
-                beach: '#3b4f6e',
-                plains: '#2f3d59',
-                forest: '#235e5a',
-                jungle: '#1e7562',
-                taiga: '#363b69',
-                desert: '#6e3b5c',
-                hills: '#4f3566',
-                mountain: '#67467d',
-                snow: '#bfa6e8'
+                beach: '#3b4f6e', plains: '#2f3d59', forest: '#235e5a', jungle: '#1e7562',
+                taiga: '#363b69', desert: '#6e3b5c', hills: '#4f3566', mountain: '#67467d', snow: '#bfa6e8'
             }
         },
         redplanet: {
-            mode: 'scifi',
+            mode: 'scifi', group: 'Technical & Science Fiction',
             label: 'Sci-Fi: Terraformed Red Planet',
-            paperBase: '#261410',
-            paperGrain: 'rgba(235, 130, 80, 0.05)',
-            deepSea: '#182229',
-            midSea: '#23323b',
-            shallowSea: '#324a54',
-            ink: '#f2ded0',
-            coastInk: '#f7cbb2',
-            rippleInk: 'rgba(242, 200, 170, 0.26)',
-            riverColor: '#4ea3b8',
-            roadColor: '#ffab5e',
-            labelHalo: 'rgba(38, 20, 16, 0.88)',
+            paperBase: '#261410', paperGrain: 'rgba(235, 130, 80, 0.05)',
+            deepSea: '#182229', midSea: '#23323b', shallowSea: '#324a54',
+            ink: '#f2ded0', coastInk: '#f7cbb2', rippleInk: 'rgba(242, 200, 170, 0.26)',
+            riverColor: '#4ea3b8', roadColor: '#ffab5e', labelHalo: 'rgba(38, 20, 16, 0.88)',
             biomes: {
-                beach: '#874934',
-                plains: '#9c4e33',
-                forest: '#6b5c3e',
-                jungle: '#4f6346',
-                taiga: '#6e5246',
-                desert: '#b85c38',
-                hills: '#7d3f2d',
-                mountain: '#5e3229',
-                snow: '#ebe3dc'
+                beach: '#874934', plains: '#9c4e33', forest: '#6b5c3e', jungle: '#4f6346',
+                taiga: '#6e5246', desert: '#b85c38', hills: '#7d3f2d', mountain: '#5e3229', snow: '#ebe3dc'
             }
         }
+    };
+
+    Atlas.registerStyle = function (key, styleDef) {
+        Atlas.STYLES[key] = styleDef;
+        if (typeof Atlas.populateStyleSelect === 'function') Atlas.populateStyleSelect();
     };
 
     Atlas.REALM_COLORS = [
