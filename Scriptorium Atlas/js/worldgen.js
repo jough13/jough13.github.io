@@ -2,14 +2,15 @@
     'use strict';
 
     function findAStarRoad(cells, startId, goalId, mountainLevel) {
-        const open = [{ id: startId, f: 0 }];
+        const open = new Atlas.MinHeap();
+        open.push({ id: startId, p: 0 });
         const gScore = new Map([[startId, 0]]);
         const cameFrom = new Map();
         const closed = new Set();
 
-        while (open.length > 0) {
-            open.sort((a, b) => a.f - b.f);
-            const cur = open.shift().id;
+        while (open.size > 0) {
+            const cur = open.pop().id;
+            if (closed.has(cur)) continue;
             if (cur === goalId) {
                 const path = [];
                 let p = cur;
@@ -20,7 +21,7 @@
                 return path;
             }
             closed.add(cur);
-            if (closed.size > 480) return null;
+            if (closed.size > 520) return null;
 
             for (const nId of cells[cur].neighbors) {
                 if (closed.has(nId)) continue;
@@ -36,7 +37,7 @@
                     cameFrom.set(nId, cur);
                     gScore.set(nId, tg);
                     const h = Math.hypot(cells[goalId].x - nc.x, cells[goalId].y - nc.y);
-                    open.push({ id: nId, f: tg + h });
+                    open.push({ id: nId, p: tg + h });
                 }
             }
         }
@@ -44,14 +45,15 @@
     }
 
     function findSeaRoute(cells, startId, goalId) {
-        const open = [{ id: startId, f: 0 }];
+        const open = new Atlas.MinHeap();
+        open.push({ id: startId, p: 0 });
         const gScore = new Map([[startId, 0]]);
         const cameFrom = new Map();
         const closed = new Set();
 
-        while (open.length > 0) {
-            open.sort((a, b) => a.f - b.f);
-            const cur = open.shift().id;
+        while (open.size > 0) {
+            const cur = open.pop().id;
+            if (closed.has(cur)) continue;
             if (cur === goalId) {
                 const raw = [];
                 let p = cur;
@@ -72,7 +74,7 @@
                 return raw;
             }
             closed.add(cur);
-            if (closed.size > 950) return null;
+            if (closed.size > 1100) return null;
 
             for (const nId of cells[cur].neighbors) {
                 if (closed.has(nId)) continue;
@@ -89,7 +91,7 @@
                     cameFrom.set(nId, cur);
                     gScore.set(nId, tg);
                     const h = Math.hypot(cells[goalId].x - nc.x, cells[goalId].y - nc.y);
-                    open.push({ id: nId, f: tg + h });
+                    open.push({ id: nId, p: tg + h });
                 }
             }
         }
@@ -172,10 +174,7 @@
                 if (!poly) continue;
                 let cx = 0, cy = 0;
                 const len = poly.length - 1;
-                for (let k = 0; k < len; k++) {
-                    cx += poly[k][0];
-                    cy += poly[k][1];
-                }
+                for (let k = 0; k < len; k++) { cx += poly[k][0]; cy += poly[k][1]; }
                 pts[i][0] = Math.max(4, Math.min(MAP_W - 4, cx / len));
                 pts[i][1] = Math.max(4, Math.min(MAP_H - 4, cy / len));
             }
@@ -183,7 +182,7 @@
             voronoi = delaunay.voronoi([0, 0, MAP_W, MAP_H]);
         }
 
-        // 2. Tectonic Plates & Drift Vectors
+        // 2. Tectonic Plates
         const numPlates = 8 + Math.floor(rng() * 3);
         const plates = [];
         for (let p = 0; p < numPlates; p++) {
@@ -235,10 +234,7 @@
                 const dx = nc.x - c.x, dy = nc.y - c.y;
                 const len = Math.hypot(dx, dy) || 1;
                 const relV = ((pA.vx - pB.vx) * (dx / len) + (pA.vy - pB.vy) * (dy / len));
-                if (Math.abs(relV) > maxAbs) {
-                    maxAbs = Math.abs(relV);
-                    signed = relV;
-                }
+                if (Math.abs(relV) > maxAbs) { maxAbs = Math.abs(relV); signed = relV; }
             }
             stress[c.id] = signed;
         }
@@ -270,15 +266,13 @@
             const edgeFade = Math.max(0, Math.min(1, (1.02 - Math.max(Math.abs(nx / aspect), Math.abs(ny))) * 4.5));
             let mask = 0;
 
-            if (archetype === 'pangaea') {
-                mask = (1 - distCenter * 0.85) * 0.42;
-            } else if (archetype === 'continents') {
+            if (archetype === 'pangaea') mask = (1 - distCenter * 0.85) * 0.42;
+            else if (archetype === 'continents') {
                 const dWest = Math.hypot((nx + 0.72), ny * 1.05);
                 const dEast = Math.hypot((nx - 0.72), ny * 1.05);
                 mask = Math.max(1 - dWest * 1.2, 1 - dEast * 1.2) * 0.40;
-            } else if (archetype === 'archipelago') {
-                mask = (1 - distCenter * 0.45) * 0.14;
-            } else if (archetype === 'inlandSea') {
+            } else if (archetype === 'archipelago') mask = (1 - distCenter * 0.45) * 0.14;
+            else if (archetype === 'inlandSea') {
                 const ring = Math.exp(-Math.pow((distCenter - 0.54) / 0.25, 2));
                 mask = ring * 0.42 - Math.exp(-Math.pow(distCenter / 0.28, 2)) * 0.35;
             }
@@ -286,8 +280,7 @@
             const plateBias = plates[c.plateId].continental ? 0.045 : -0.035;
             const tec = stress[i] > 0 ? stress[i] * 0.22 : stress[i] * 0.14;
 
-            let elev = (base * 0.62 + ridge * 0.28 + mask + plateBias + tec) * edgeFade;
-            c.elev = Math.max(0, Math.min(1, elev));
+            c.elev = Math.max(0, Math.min(1, (base * 0.62 + ridge * 0.28 + mask + plateBias + tec) * edgeFade));
             c.moist = moistNoise.fbm(nx * 1.9 + 12.4, ny * 1.9 + 8.7, 4);
             c.temp = 1 - Math.abs(ny) * 0.85 - Math.max(0, c.elev - seaLevel) * 0.65;
 
@@ -309,52 +302,25 @@
             }
         }
 
-        // 4. Priority-Flood Hydrology
+        // 4. Priority-Flood Hydrology (Fast MinHeap)
         const filledElev = cells.map(c => c.elev);
         const visited = new Uint8Array(numCells);
-        const pq = [];
-
-        function pushPQ(idx, e) {
-            pq.push({ idx, e });
-            let i = pq.length - 1;
-            while (i > 0) {
-                const p = (i - 1) >> 1;
-                if (pq[p].e <= pq[i].e) break;
-                [pq[p], pq[i]] = [pq[i], pq[p]];
-                i = p;
-            }
-        }
-        function popPQ() {
-            const top = pq[0], last = pq.pop();
-            if (pq.length > 0) {
-                pq[0] = last;
-                let i = 0;
-                while (true) {
-                    let l = i * 2 + 1, r = i * 2 + 2, s = i;
-                    if (l < pq.length && pq[l].e < pq[s].e) s = l;
-                    if (r < pq.length && pq[r].e < pq[s].e) s = r;
-                    if (s === i) break;
-                    [pq[i], pq[s]] = [pq[s], pq[i]];
-                    i = s;
-                }
-            }
-            return top;
-        }
+        const pq = new Atlas.MinHeap();
 
         for (const c of cells) {
-            if (c.isOcean) { visited[c.id] = 1; pushPQ(c.id, filledElev[c.id]); }
+            if (c.isOcean) { visited[c.id] = 1; pq.push({ id: c.id, p: filledElev[c.id] }); }
         }
 
         const order = [];
-        while (pq.length > 0) {
-            const cur = popPQ();
-            order.push(cur.idx);
-            for (const nId of cells[cur.idx].neighbors) {
+        while (pq.size > 0) {
+            const cur = pq.pop();
+            order.push(cur.id);
+            for (const nId of cells[cur.id].neighbors) {
                 if (visited[nId]) continue;
                 visited[nId] = 1;
-                if (filledElev[nId] <= cur.e) filledElev[nId] = cur.e + 0.0005;
-                cells[nId].downhill = cur.idx;
-                pushPQ(nId, filledElev[nId]);
+                if (filledElev[nId] <= cur.p) filledElev[nId] = cur.p + 0.0005;
+                cells[nId].downhill = cur.id;
+                pq.push({ id: nId, p: filledElev[nId] });
             }
         }
 
@@ -395,59 +361,42 @@
                 if (nc.elev > seedCell.elev + 0.06) continue;
 
                 cluster.push(nc);
-                for (const nn of nc.neighbors) {
-                    if (!seen.has(nn)) frontier.push(nn);
-                }
+                for (const nn of nc.neighbors) { if (!seen.has(nn)) frontier.push(nn); }
             }
 
             const lakeId = lakes.length;
             let sx = 0, sy = 0;
             cluster.forEach(lc => {
-                lc.isLand = false;
-                lc.isOcean = false;
-                lc.isLake = true;
-                lc.lakeId = lakeId;
-                lc.biome = 'lake';
+                lc.isLand = false; lc.isOcean = false; lc.isLake = true;
+                lc.lakeId = lakeId; lc.biome = 'lake';
                 sx += lc.x; sy += lc.y;
             });
 
-            const prefix = isSciFi ? 'Hydro-Basin ' : 'Lake ';
             lakes.push({
                 id: lakeId,
-                name: prefix + NameGen.makePlace(rng, false, isSciFi),
-                x: sx / cluster.length,
-                y: sy / cluster.length,
+                name: (isSciFi ? 'Hydro-Basin ' : 'Lake ') + NameGen.makePlace(rng, false, isSciFi),
+                x: sx / cluster.length, y: sy / cluster.length,
                 cells: cluster.map(lc => lc.id)
             });
         }
 
         for (const c of cells) {
             if (!c.isLand) continue;
-            for (const nId of c.neighbors) {
-                if (cells[nId].isOcean) { c.isCoastal = true; break; }
-            }
+            for (const nId of c.neighbors) { if (cells[nId].isOcean) { c.isCoastal = true; break; } }
         }
 
         // 6. Rivers
         const rivers = [];
-        const riverStarts = cells
-            .filter(c => c.isLand && c.elev > seaLevel + 0.07 && c.flux > 15)
-            .sort((a, b) => b.flux - a.flux);
-
+        const riverStarts = cells.filter(c => c.isLand && c.elev > seaLevel + 0.07 && c.flux > 15).sort((a, b) => b.flux - a.flux);
         const usedInRiver = new Set();
+
         for (const start of riverStarts) {
             if (usedInRiver.has(start.id)) continue;
-            let cur = start, guard = 0;
-            let currentSeg = [];
-
+            let cur = start, guard = 0, currentSeg = [];
             while (cur && guard++ < 160) {
-                if (cur.isOcean) {
-                    currentSeg.push({ x: cur.x, y: cur.y, flux: cur.flux });
-                    break;
-                }
+                if (cur.isOcean) { currentSeg.push({ x: cur.x, y: cur.y, flux: cur.flux }); break; }
                 if (cur.downhill === -1) break;
                 const next = cells[cur.downhill];
-
                 if (cur.isLake && next.isLake) {
                     if (currentSeg.length >= 3) rivers.push(currentSeg);
                     currentSeg = [];
@@ -455,7 +404,6 @@
                     if (currentSeg.length === 0) currentSeg.push({ x: cur.x, y: cur.y, flux: cur.flux });
                     currentSeg.push({ x: next.x, y: next.y, flux: next.flux });
                 }
-
                 if (cur.isLand) usedInRiver.add(cur.id);
                 cur = next;
             }
@@ -463,7 +411,7 @@
             if (rivers.length >= 30) break;
         }
 
-        // 7. Realms & Capitals
+        // 7. Realms & Capitals (Fast MinHeap)
         const landCells = cells.filter(c => c.isLand && c.elev < mountainLevel);
         const capitals = [];
         const candidates = landCells
@@ -479,73 +427,40 @@
             const info = NameGen.makeRealm(rng, isSciFi);
             cap.realmId = idx;
             return {
-                id: idx,
-                name: info.fullName,
-                shortName: info.shortName,
+                id: idx, name: info.fullName, shortName: info.shortName,
                 color: Atlas.REALM_COLORS[idx % Atlas.REALM_COLORS.length],
-                capitalCellId: cap.id,
-                cells: [cap.id],
+                capitalCellId: cap.id, cells: [cap.id],
                 motto: NameGen.makeMotto(rng, isSciFi),
                 ruler: NameGen.makeRuler(rng, isSciFi),
-                exports: [],
-                lore: ''
+                exports: [], lore: ''
             };
         });
 
         const realmCost = new Float32Array(numCells).fill(Infinity);
-        const rPQ = [];
-        function pushR(idx, cost, rId) {
-            rPQ.push({ idx, cost, rId });
-            let i = rPQ.length - 1;
-            while (i > 0) {
-                const p = (i - 1) >> 1;
-                if (rPQ[p].cost <= rPQ[i].cost) break;
-                [rPQ[p], rPQ[i]] = [rPQ[i], rPQ[p]];
-                i = p;
-            }
-        }
-        function popR() {
-            const top = rPQ[0], last = rPQ.pop();
-            if (rPQ.length > 0) {
-                rPQ[0] = last;
-                let i = 0;
-                while (true) {
-                    let l = i * 2 + 1, r = i * 2 + 2, s = i;
-                    if (l < rPQ.length && rPQ[l].cost < rPQ[s].cost) s = l;
-                    if (r < rPQ.length && rPQ[r].cost < rPQ[s].cost) s = r;
-                    if (s === i) break;
-                    [rPQ[i], rPQ[s]] = [rPQ[s], rPQ[i]];
-                    i = s;
-                }
-            }
-            return top;
-        }
+        const rPQ = new Atlas.MinHeap();
+        realms.forEach((r, idx) => { realmCost[r.capitalCellId] = 0; rPQ.push({ id: r.capitalCellId, p: 0, rId: idx }); });
 
-        realms.forEach((r, idx) => { realmCost[r.capitalCellId] = 0; pushR(r.capitalCellId, 0, idx); });
-
-        while (rPQ.length > 0) {
-            const cur = popR();
-            if (cur.cost > realmCost[cur.idx]) continue;
-            for (const nId of cells[cur.idx].neighbors) {
+        while (rPQ.size > 0) {
+            const cur = rPQ.pop();
+            if (cur.p > realmCost[cur.id]) continue;
+            for (const nId of cells[cur.id].neighbors) {
                 const nc = cells[nId];
-                let step = Math.hypot(nc.x - cells[cur.idx].x, nc.y - cells[cur.idx].y);
+                let step = Math.hypot(nc.x - cells[cur.id].x, nc.y - cells[cur.id].y);
                 if (nc.isOcean) step *= 5.5;
                 else if (nc.isLake) step *= 2.8;
                 else if (nc.biome === 'mountain' || nc.biome === 'snow') step *= 3.4;
                 else if (nc.biome === 'forest' || nc.biome === 'desert') step *= 1.4;
 
-                const newCost = cur.cost + step;
+                const newCost = cur.p + step;
                 if (newCost < realmCost[nId] && newCost < 950) {
                     realmCost[nId] = newCost;
                     if (nc.isLand) nc.realmId = cur.rId;
-                    pushR(nId, newCost, cur.rId);
+                    rPQ.push({ id: nId, p: newCost, rId: cur.rId });
                 }
             }
         }
 
-        for (const c of cells) {
-            if (c.isLand && c.realmId !== -1) realms[c.realmId].cells.push(c.id);
-        }
+        for (const c of cells) { if (c.isLand && c.realmId !== -1) realms[c.realmId].cells.push(c.id); }
 
         // 8. Landmarks, Land Roads & Sea Routes
         const landmarks = [];
@@ -553,17 +468,12 @@
             const cap = cells[r.capitalCellId];
             landmarks.push({
                 id: `lm-${landmarks.length}`,
-                name: isSciFi
-                    ? `${r.shortName} ${cap.isCoastal ? 'Starport' : 'Prime'}`
-                    : (cap.isCoastal ? `${r.shortName} Harbor` : `${r.shortName} Citadels`),
+                name: isSciFi ? `${r.shortName} ${cap.isCoastal ? 'Starport' : 'Prime'}` : (cap.isCoastal ? `${r.shortName} Harbor` : `${r.shortName} Citadels`),
                 type: 'capital', realmId: r.id, cellId: cap.id, x: cap.x, y: cap.y, lore: ''
             });
         });
 
-        const poiCandidates = cells
-            .filter(c => c.isLand && c.elev < mountainLevel + 0.04)
-            .sort(() => rng() - 0.5);
-
+        const poiCandidates = cells.filter(c => c.isLand && c.elev < mountainLevel + 0.04).sort(() => rng() - 0.5);
         for (const c of poiCandidates) {
             if (landmarks.length >= targetRealms * 4 + 8) break;
             if (landmarks.some(l => Math.hypot(l.x - c.x, l.y - c.y) < 135)) continue;
@@ -619,12 +529,12 @@
             }
         }
 
-        // 9. Sea Monsters & Roaming Tall Ships in Deep Open Waters
+        // 9. Sea Monsters & Roaming Ships
         const clearOfHudAndLand = c => {
             if (!c.isOcean || c.biome === 'shallowSea') return false;
             if (c.x < 120 || c.x > MAP_W - 120 || c.y < 120 || c.y > MAP_H - 120) return false;
-            if (c.x < 560 && c.y < 200) return false; // Title Cartouche zone
-            if (c.x < 280 && c.y > MAP_H - 280) return false; // Compass Rose zone
+            if (c.x < 560 && c.y < 200) return false;
+            if (c.x < 280 && c.y > MAP_H - 280) return false;
             return !c.neighbors.some(n => cells[n].isLand);
         };
 
@@ -640,9 +550,7 @@
             if (seaMonsters.some(m => Math.hypot(m.x - c.x, m.y - c.y) < 420)) continue;
             const kind = monsterKinds[seaMonsters.length % monsterKinds.length];
             seaMonsters.push({
-                id: `beast-${seaMonsters.length}`,
-                x: c.x, y: c.y,
-                kind,
+                id: `beast-${seaMonsters.length}`, x: c.x, y: c.y, kind,
                 name: monsterNames[seaMonsters.length % monsterNames.length],
                 caption: isSciFi ? 'SONAR HAZARD // CLASS-IV' : 'Hic Sunt Dracones'
             });
@@ -659,9 +567,7 @@
             if (ships.some(s => Math.hypot(s.x - c.x, s.y - c.y) < 340)) continue;
             const homeRealm = realms.length ? realms[Math.floor(rng() * realms.length)] : null;
             ships.push({
-                id: `ship-${ships.length}`,
-                x: c.x, y: c.y,
-                dir: rng() > 0.5 ? 1 : -1,
+                id: `ship-${ships.length}`, x: c.x, y: c.y, dir: rng() > 0.5 ? 1 : -1,
                 name: shipNames[ships.length % shipNames.length],
                 realmId: homeRealm ? homeRealm.id : -1
             });
@@ -678,33 +584,24 @@
                 const k1 = qKey(p1), k2 = qKey(p2);
                 const ek = k1 < k2 ? `${k1}|${k2}` : `${k2}|${k1}`;
                 let entry = edgeMap.get(ek);
-                if (!entry) {
-                    entry = { p1, p2, k1, k2, cells: [c.id] };
-                    edgeMap.set(ek, entry);
-                } else {
-                    entry.cells.push(c.id);
-                }
+                if (!entry) { entry = { p1, p2, k1, k2, cells: [c.id] }; edgeMap.set(ek, entry); }
+                else entry.cells.push(c.id);
             }
         }
 
-        const coastSegments = [];
-        const borderSegments = [];
-        const plateSegments = [];
-
+        const coastSegments = [], borderSegments = [], plateSegments = [];
         for (const e of edgeMap.values()) {
             if (e.cells.length === 2) {
                 const a = cells[e.cells[0]], b = cells[e.cells[1]];
                 if (a.isLand !== b.isLand) coastSegments.push(e);
                 else if (a.isLand && b.isLand && a.realmId !== b.realmId) borderSegments.push({ p1: e.p1, p2: e.p2 });
-
                 if (a.plateId !== b.plateId) {
                     const pA = plates[a.plateId], pB = plates[b.plateId];
                     const dx = b.x - a.x, dy = b.y - a.y;
                     const len = Math.hypot(dx, dy) || 1;
                     const relV = (pA.vx - pB.vx) * (dx / len) + (pA.vy - pB.vy) * (dy / len);
                     plateSegments.push({
-                        p1: e.p1, p2: e.p2,
-                        nx: dx / len, ny: dy / len,
+                        p1: e.p1, p2: e.p2, nx: dx / len, ny: dy / len,
                         kind: relV > 0.14 ? 'convergent' : relV < -0.14 ? 'divergent' : 'transform'
                     });
                 }
@@ -716,23 +613,12 @@
             mode: isSciFi ? 'scifi' : 'fantasy',
             worldName: '',
             worldLore: '',
-            seaLevel,
-            mountainLevel,
-            cells,
-            plates,
-            lakes,
-            rivers,
-            roads,
-            seaRoutes,
-            seaMonsters,
-            ships,
-            realms,
-            landmarks,
+            delaunay, // Cached for O(1) hover & click lookups
+            seaLevel, mountainLevel,
+            cells, plates, lakes, rivers, roads, seaRoutes, seaMonsters, ships, realms, landmarks,
             coastPolylines: stitchSegments(coastSegments),
-            borderSegments,
-            plateSegments,
-            oceans: [],
-            pins: []
+            borderSegments, plateSegments,
+            oceans: [], pins: []
         };
 
         Atlas.synthesizeWorldLore(Atlas.world, rng);
