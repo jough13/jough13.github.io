@@ -635,6 +635,10 @@
     el.btnPinMode.addEventListener('click', () => setToolMode('pin'));
     el.btnMeasureMode.addEventListener('click', () => setToolMode('measure'));
 
+    document.getElementById('btnStarChart')?.addEventListener('click', () => {
+        Atlas.openStarChart?.();
+    });
+
     // City Studio Header Hook
     document.getElementById('btnCityForge')?.addEventListener('click', () => {
         const sel = Atlas.selectedEntity;
@@ -782,6 +786,10 @@
     window.addEventListener('keydown', e => {
         if (Atlas.isCityOpen) {
             if (e.key === 'Escape') document.getElementById('btnCityClose')?.click();
+            return;
+        }
+        if (Atlas.isStarChartOpen) {
+            if (e.key === 'Escape') document.getElementById('btnStarClose')?.click();
             return;
         }
         const tag = document.activeElement?.tagName;
