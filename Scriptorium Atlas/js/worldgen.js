@@ -59,7 +59,6 @@
                     raw.unshift({ x: cells[p].x, y: cells[p].y });
                     p = cameFrom.get(p);
                 }
-                // Gentle smoothing pass for graceful maritime curves
                 if (raw.length >= 4) {
                     for (let pass = 0; pass < 2; pass++) {
                         for (let i = 1; i < raw.length - 1; i++) {
@@ -81,7 +80,6 @@
                 if (!nc.isOcean && nId !== goalId) continue;
 
                 let step = Math.hypot(nc.x - cells[cur].x, nc.y - cells[cur].y);
-                // Prefer coastal shipping lanes over deep open ocean
                 if (nc.biome === 'shallowSea') step *= 0.88;
                 else if (nc.biome === 'midSea') step *= 1.12;
                 else if (nc.biome === 'deepSea') step *= 1.48;
@@ -141,7 +139,7 @@
     }
 
     // =========================================================================
-    // WORLD GENERATION PIPELINE (TECTONICS, LAKES, RIVERS, REALMS, SEA LANES)
+    // WORLD GENERATION PIPELINE
     // =========================================================================
     Atlas.generateWorldData = function () {
         const { MAP_W, MAP_H, el, NameGen } = Atlas;
@@ -201,7 +199,6 @@
             });
         }
 
-        // Initialize cells & assign tectonic plate with noise-warped boundaries
         const cells = new Array(numCells);
         for (let i = 0; i < numCells; i++) {
             const x = pts[i][0], y = pts[i][1];
@@ -227,7 +224,6 @@
             };
         }
 
-        // Compute Tectonic Boundary Stress & Diffuse Inward
         let stress = new Float32Array(numCells);
         for (const c of cells) {
             const pA = plates[c.plateId];
@@ -238,7 +234,6 @@
                 const pB = plates[nc.plateId];
                 const dx = nc.x - c.x, dy = nc.y - c.y;
                 const len = Math.hypot(dx, dy) || 1;
-                // Positive = plates pushing together (convergent), Negative = pulling apart (divergent)
                 const relV = ((pA.vx - pB.vx) * (dx / len) + (pA.vy - pB.vy) * (dy / len));
                 if (Math.abs(relV) > maxAbs) {
                     maxAbs = Math.abs(relV);
@@ -251,18 +246,14 @@
         for (let pass = 0; pass < 3; pass++) {
             const nextStress = new Float32Array(numCells);
             for (const c of cells) {
-                let sum = stress[c.id] * 2.2;
-                let cnt = 2.2;
-                for (const nId of c.neighbors) {
-                    sum += stress[nId];
-                    cnt++;
-                }
+                let sum = stress[c.id] * 2.2, cnt = 2.2;
+                for (const nId of c.neighbors) { sum += stress[nId]; cnt++; }
                 nextStress[c.id] = sum / cnt;
             }
             stress = nextStress;
         }
 
-        // 3. Elevation, Moisture & Biomes (with Tectonic Uplift & Rift Valleys)
+        // 3. Elevation, Moisture & Biomes
         const aspect = MAP_W / MAP_H;
         for (let i = 0; i < numCells; i++) {
             const c = cells[i];
@@ -318,7 +309,7 @@
             }
         }
 
-        // 4. Priority-Flood Hydrology (Depressions -> Lakes + River Flux)
+        // 4. Priority-Flood Hydrology
         const filledElev = cells.map(c => c.elev);
         const visited = new Uint8Array(numCells);
         const pq = [];
@@ -374,7 +365,7 @@
             }
         }
 
-        // 5. Carve True Inland Lakes from Natural Basins & River Confluences
+        // 5. Inland Lakes
         const lakeSeedPool = cells.filter(c => {
             if (!c.isLand || c.elev >= mountainLevel + 0.03) return false;
             if (c.neighbors.some(n => cells[n].isOcean)) return false;
@@ -388,7 +379,6 @@
             if (seedCell.isLake) continue;
             if (lakes.some(lk => Math.hypot(lk.x - seedCell.x, lk.y - seedCell.y) < 220)) continue;
 
-            // Flood a small organic lake cluster (2 to 9 cells)
             const targetSize = 2 + Math.floor(rng() * 7);
             const cluster = [seedCell];
             const seen = new Set([seedCell.id]);
@@ -431,7 +421,6 @@
             });
         }
 
-        // Mark ocean-facing coastal land cells (strictly ocean, not lake shores!)
         for (const c of cells) {
             if (!c.isLand) continue;
             for (const nId of c.neighbors) {
@@ -439,7 +428,7 @@
             }
         }
 
-        // 6. Build Rivers (Cleanly entering & exiting lakes without crossing lake interiors)
+        // 6. Rivers
         const rivers = [];
         const riverStarts = cells
             .filter(c => c.isLand && c.elev > seaLevel + 0.07 && c.flux > 15)
@@ -474,7 +463,7 @@
             if (rivers.length >= 30) break;
         }
 
-        // 7. Realms / Planetary Factions & Capitals
+        // 7. Realms & Capitals
         const landCells = cells.filter(c => c.isLand && c.elev < mountainLevel);
         const capitals = [];
         const candidates = landCells
@@ -558,7 +547,7 @@
             if (c.isLand && c.realmId !== -1) realms[c.realmId].cells.push(c.id);
         }
 
-        // 8. Landmarks, Land Trade Roads & Sea Trade Routes
+        // 8. Landmarks, Land Roads & Sea Routes
         const landmarks = [];
         realms.forEach(r => {
             const cap = cells[r.capitalCellId];
@@ -610,7 +599,6 @@
             }
         }
 
-        // Sea Trade Routes connecting ocean-facing ports & coastal capitals
         const seaRoutes = [];
         const seaPairs = new Set();
         const seaPorts = landmarks.filter(l => l.type === 'port' || (l.type === 'capital' && cells[l.cellId].isCoastal));
@@ -631,7 +619,55 @@
             }
         }
 
-        // 9. Coastlines (Ocean + Lake Shores), Borders & Tectonic Fault Lines
+        // 9. Sea Monsters & Roaming Tall Ships in Deep Open Waters
+        const clearOfHudAndLand = c => {
+            if (!c.isOcean || c.biome === 'shallowSea') return false;
+            if (c.x < 120 || c.x > MAP_W - 120 || c.y < 120 || c.y > MAP_H - 120) return false;
+            if (c.x < 560 && c.y < 200) return false; // Title Cartouche zone
+            if (c.x < 280 && c.y > MAP_H - 280) return false; // Compass Rose zone
+            return !c.neighbors.some(n => cells[n].isLand);
+        };
+
+        const openWaterPool = cells.filter(clearOfHudAndLand).sort(() => rng() - 0.5);
+        const seaMonsters = [];
+        const monsterKinds = ['serpent', 'kraken', 'whale'];
+        const monsterNames = isSciFi
+            ? ['Abyssal Anomaly IV', 'Tachyon Leviathan', 'The Pale Dreadnought', 'Sector-Zero Kraken']
+            : ['The Pale Spine-Serpent', 'Old Maw of the Trench', 'Crimson Kraken', 'The Silver Leviathan'];
+
+        for (const c of openWaterPool) {
+            if (seaMonsters.length >= 3) break;
+            if (seaMonsters.some(m => Math.hypot(m.x - c.x, m.y - c.y) < 420)) continue;
+            const kind = monsterKinds[seaMonsters.length % monsterKinds.length];
+            seaMonsters.push({
+                id: `beast-${seaMonsters.length}`,
+                x: c.x, y: c.y,
+                kind,
+                name: monsterNames[seaMonsters.length % monsterNames.length],
+                caption: isSciFi ? 'SONAR HAZARD // CLASS-IV' : 'Hic Sunt Dracones'
+            });
+        }
+
+        const ships = [];
+        const shipNames = isSciFi
+            ? ['CSS Horizon', 'UCS Star-Runner', 'SS Vespera', 'MV Helios Dawn']
+            : ['HMS Dawnbreaker', 'The Gilded Gull', 'Wavecrest', 'Sea-Valkyrie'];
+
+        for (const c of openWaterPool) {
+            if (ships.length >= 4) break;
+            if (seaMonsters.some(m => Math.hypot(m.x - c.x, m.y - c.y) < 220)) continue;
+            if (ships.some(s => Math.hypot(s.x - c.x, s.y - c.y) < 340)) continue;
+            const homeRealm = realms.length ? realms[Math.floor(rng() * realms.length)] : null;
+            ships.push({
+                id: `ship-${ships.length}`,
+                x: c.x, y: c.y,
+                dir: rng() > 0.5 ? 1 : -1,
+                name: shipNames[ships.length % shipNames.length],
+                realmId: homeRealm ? homeRealm.id : -1
+            });
+        }
+
+        // 10. Coastlines, Borders & Tectonic Fault Lines
         const edgeMap = new Map();
         const qKey = p => `${Math.round(p[0] * 4)},${Math.round(p[1] * 4)}`;
 
@@ -688,6 +724,8 @@
             rivers,
             roads,
             seaRoutes,
+            seaMonsters,
+            ships,
             realms,
             landmarks,
             coastPolylines: stitchSegments(coastSegments),
