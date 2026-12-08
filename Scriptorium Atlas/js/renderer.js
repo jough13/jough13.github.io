@@ -8,6 +8,352 @@
     Atlas.masterCanvas = masterCanvas;
 
     // =========================================================================
+    // COPPERPLATE STIPPLED SHADING (COASTS, DESERTS & MOUNTAIN SKIRTS)
+    // =========================================================================
+    function drawCoastalStippling(ctx, world, style, isSciFi, rng) {
+        ctx.save();
+        ctx.fillStyle = isSciFi ? style.coastInk : style.ink;
+
+        for (const c of world.cells) {
+            if (c.isLand) continue;
+            const nearShore = c.biome === 'shallowSea' || c.isLake || c.neighbors.some(n => world.cells[n].isLand);
+            if (!nearShore) continue;
+
+            const count = c.biome === 'shallowSea' || c.isLake ? 16 : 8;
+            for (let i = 0; i < count; i++) {
+                const ang = rng() * Math.PI * 2;
+                const dist = 4 + rng() * 24;
+                const px = c.x + Math.cos(ang) * dist;
+                const py = c.y + Math.sin(ang) * dist;
+                const sz = rng() > 0.65 ? 1.5 : 1.05;
+                ctx.globalAlpha = 0.14 + rng() * 0.22;
+                ctx.fillRect(px, py, sz, sz);
+            }
+        }
+        ctx.restore();
+    }
+
+    function drawTerrainStippling(ctx, world, style, isSciFi, rng) {
+        ctx.save();
+        ctx.fillStyle = style.ink;
+
+        for (const c of world.cells) {
+            if (!c.isLand) continue;
+
+            if (c.biome === 'desert' || c.biome === 'beach') {
+                const count = c.biome === 'desert' ? 14 : 9;
+                for (let i = 0; i < count; i++) {
+                    const px = c.x + (rng() - 0.5) * 34;
+                    const py = c.y + (rng() - 0.5) * 26;
+                    ctx.globalAlpha = 0.20 + rng() * 0.22;
+                    ctx.fillRect(px, py, 1.2, 1.2);
+                }
+            } else if (c.biome === 'mountain' || c.biome === 'snow' || c.biome === 'hills') {
+                // Stippled shadow skirt along the south-east slope
+                const count = c.biome === 'hills' ? 10 : 18;
+                for (let i = 0; i < count; i++) {
+                    const px = c.x + 2 + rng() * 24;
+                    const py = c.y - 4 + rng() * 18;
+                    const sz = rng() > 0.6 ? 1.5 : 1.0;
+                    ctx.globalAlpha = isSciFi ? (0.16 + rng() * 0.20) : (0.24 + rng() * 0.28);
+                    ctx.fillRect(px, py, sz, sz);
+                }
+            }
+        }
+        ctx.restore();
+    }
+
+    // =========================================================================
+    // SEA SERPENTS, KRAKENS, WHALES & TALL SAILING SHIPS
+    // =========================================================================
+    function drawWaveLines(ctx, x, y, width, style) {
+        ctx.save();
+        ctx.strokeStyle = style.ink;
+        ctx.lineWidth = 1.1;
+        ctx.globalAlpha = 0.55;
+        for (let i = -1; i <= 1; i++) {
+            const wy = y + i * 4;
+            const w = width * (1 - Math.abs(i) * 0.25);
+            ctx.beginPath();
+            ctx.moveTo(x - w, wy);
+            ctx.quadraticCurveTo(x, wy + 2, x + w, wy);
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    function drawSeaMonster(ctx, monster, style, isSciFi) {
+        const { x, y, kind, caption } = monster;
+        ctx.save();
+        ctx.translate(x, y);
+
+        if (isSciFi) {
+            // Sci-Fi Sonar Anomaly / Void-Leviathan
+            ctx.strokeStyle = style.coastInk;
+            ctx.globalAlpha = 0.72;
+            ctx.lineWidth = 1.3;
+            [18, 30, 42].forEach((r, idx) => {
+                ctx.beginPath();
+                ctx.setLineDash(idx === 1 ? [6, 4] : []);
+                ctx.arc(0, 0, r, 0, Math.PI * 2);
+                ctx.stroke();
+            });
+            ctx.setLineDash([]);
+            ctx.fillStyle = style.coastInk;
+            ctx.beginPath();
+            ctx.moveTo(-24, 4); ctx.quadraticCurveTo(-8, -14, 10, 0);
+            ctx.quadraticCurveTo(22, 10, 30, -4);
+            ctx.quadraticCurveTo(14, 16, -4, 4);
+            ctx.closePath();
+            ctx.fill();
+            drawHaloText(ctx, caption, 0, 54, 'bold 11px monospace', style.coastInk, style.labelHalo);
+            ctx.restore();
+            return;
+        }
+
+        ctx.strokeStyle = style.ink;
+        ctx.fillStyle = style.paperBase;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+
+        if (kind === 'serpent') {
+            // Coiled Sea Serpent with Dragon Head & Dorsal Spines
+            // Tail Fluke
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(-40, 8);
+            ctx.quadraticCurveTo(-54, -2, -58, -10);
+            ctx.lineTo(-47, -5);
+            ctx.lineTo(-50, -16);
+            ctx.quadraticCurveTo(-42, -4, -33, 8);
+            ctx.closePath();
+            ctx.fill(); ctx.stroke();
+
+            // Three Undulating Arched Coils
+            [-22, -1, 19].forEach((cx, idx) => {
+                const h = idx === 1 ? 18 : 14;
+                ctx.beginPath();
+                ctx.moveTo(cx - 11, 8);
+                ctx.quadraticCurveTo(cx, -h, cx + 11, 8);
+                ctx.closePath();
+                ctx.fill(); ctx.stroke();
+
+                // Dorsal Spines
+                ctx.beginPath();
+                ctx.moveTo(cx - 3, -h * 0.45); ctx.lineTo(cx - 1, -h * 0.85); ctx.lineTo(cx + 2, -h * 0.45);
+                ctx.stroke();
+
+                // Belly hatch ticks
+                ctx.lineWidth = 0.9;
+                ctx.beginPath();
+                ctx.moveTo(cx - 3, 2); ctx.lineTo(cx - 1, 7);
+                ctx.moveTo(cx + 2, 1); ctx.lineTo(cx + 4, 7);
+                ctx.stroke();
+                ctx.lineWidth = 1.6;
+            });
+
+            // Neck & Fierce Dragon-Serpent Head
+            ctx.beginPath();
+            ctx.moveTo(32, 8);
+            ctx.quadraticCurveTo(35, -18, 45, -20);
+            ctx.lineTo(57, -17); // upper snout
+            ctx.lineTo(49, -12); // open jaw
+            ctx.lineTo(56, -9);  // lower jaw
+            ctx.quadraticCurveTo(43, -6, 40, 8);
+            ctx.closePath();
+            ctx.fill(); ctx.stroke();
+
+            // Horns & Forked Tongue
+            ctx.beginPath();
+            ctx.moveTo(43, -19); ctx.lineTo(38, -28);
+            ctx.moveTo(45, -19); ctx.lineTo(43, -27);
+            ctx.moveTo(54, -13); ctx.lineTo(63, -13);
+            ctx.lineTo(66, -15); ctx.moveTo(63, -13); ctx.lineTo(66, -11);
+            ctx.stroke();
+
+            ctx.fillStyle = style.ink;
+            ctx.beginPath(); ctx.arc(47, -16, 1.4, 0, Math.PI * 2); ctx.fill();
+
+            drawWaveLines(ctx, 2, 10, 48, style);
+
+        } else if (kind === 'kraken') {
+            // Abyssal Kraken Mantle & Curling Tentacles
+            const arms = [-34, -22, -10, 10, 22, 34];
+            ctx.lineWidth = 1.5;
+            arms.forEach((ax, idx) => {
+                const dir = ax < 0 ? -1 : 1;
+                const peak = -12 - (idx % 2) * 8;
+                ctx.beginPath();
+                ctx.moveTo(dir * 6, 8);
+                ctx.quadraticCurveTo(ax, peak, ax + dir * 7, 2);
+                ctx.quadraticCurveTo(ax + dir * 2, 8, dir * 10, 10);
+                ctx.fill(); ctx.stroke();
+            });
+
+            // Bulbous Head Mantle
+            ctx.beginPath();
+            ctx.moveTo(-11, 9);
+            ctx.quadraticCurveTo(-14, -22, 0, -26);
+            ctx.quadraticCurveTo(14, -22, 11, 9);
+            ctx.closePath();
+            ctx.fill(); ctx.stroke();
+
+            ctx.fillStyle = style.ink;
+            ctx.beginPath(); ctx.arc(-4, -2, 1.8, 0, Math.PI * 2); ctx.arc(4, -2, 1.8, 0, Math.PI * 2); ctx.fill();
+            drawWaveLines(ctx, 0, 11, 42, style);
+
+        } else {
+            // Great Spouting Leviathan Whale
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(-36, 7);
+            ctx.quadraticCurveTo(-12, -16, 26, -6);
+            ctx.quadraticCurveTo(38, -2, 38, 7);
+            ctx.closePath();
+            ctx.fill(); ctx.stroke();
+
+            // Fluke Tail
+            ctx.beginPath();
+            ctx.moveTo(-34, 6);
+            ctx.lineTo(-48, -6); ctx.lineTo(-42, 3); ctx.lineTo(-50, 9);
+            ctx.closePath();
+            ctx.fill(); ctx.stroke();
+
+            // Twin Water Spout Plume
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(16, -9); ctx.quadraticCurveTo(14, -24, 6, -27);
+            ctx.moveTo(18, -9); ctx.quadraticCurveTo(22, -24, 30, -26);
+            ctx.stroke();
+
+            drawWaveLines(ctx, 0, 9, 44, style);
+        }
+
+        drawHaloText(ctx, caption, 0, 24, 'italic 13px "IM Fell English", serif', style.ink, style.labelHalo);
+        ctx.restore();
+    }
+
+    function drawTallShip(ctx, ship, world, style, isSciFi) {
+        ctx.save();
+        ctx.translate(ship.x, ship.y);
+        ctx.scale(ship.dir, 1);
+
+        if (isSciFi) {
+            // Sleek Orbital Cruiser / Heavy Freighter
+            ctx.strokeStyle = style.ink;
+            ctx.fillStyle = style.paperBase;
+            ctx.lineWidth = 1.5;
+
+            // Twin Ion Wake Trails
+            ctx.globalAlpha = 0.55;
+            ctx.beginPath();
+            ctx.moveTo(-18, -4); ctx.lineTo(-44, -4);
+            ctx.moveTo(-18, 4); ctx.lineTo(-44, 4);
+            ctx.stroke();
+
+            ctx.globalAlpha = 1;
+            ctx.beginPath();
+            ctx.moveTo(22, 0);
+            ctx.lineTo(4, -8);
+            ctx.lineTo(-18, -6);
+            ctx.lineTo(-14, 0);
+            ctx.lineTo(-18, 6);
+            ctx.lineTo(4, 8);
+            ctx.closePath();
+            ctx.fill(); ctx.stroke();
+
+            ctx.fillStyle = world.realms[ship.realmId]?.color || style.coastInk;
+            ctx.fillRect(-4, -3, 10, 6);
+            ctx.restore();
+            return;
+        }
+
+        // Hand-Inked Three-Masted Galleon
+        ctx.strokeStyle = style.ink;
+        ctx.fillStyle = style.paperBase;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+
+        // Wake Ripples Behind Stern
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(-22, 9); ctx.lineTo(-42, 9);
+        ctx.moveTo(-25, 13); ctx.lineTo(-38, 13);
+        ctx.stroke();
+        ctx.restore();
+
+        // Hull & Bowsprit
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-20, 0);  // stern castle top
+        ctx.lineTo(-13, 2);
+        ctx.lineTo(14, 2);
+        ctx.lineTo(22, -3);  // prow
+        ctx.lineTo(17, 9);
+        ctx.lineTo(-17, 9);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+
+        // Bowsprit & Rigging
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(20, -2); ctx.lineTo(32, -8);
+        ctx.lineTo(10, -24); // forestay
+        ctx.stroke();
+
+        // Three Masts + Billowing Square Sails
+        const masts = [
+            { x: -11, h: 20, w: 7 },  // Mizzen
+            { x: 0,   h: 28, w: 10 }, // Mainmast
+            { x: 11,  h: 23, w: 8 }   // Foremast
+        ];
+
+        masts.forEach((m, idx) => {
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(m.x, 2);
+            ctx.lineTo(m.x, -m.h);
+            ctx.stroke();
+
+            // Lower Sail
+            ctx.fillStyle = style.paperBase;
+            ctx.beginPath();
+            ctx.moveTo(m.x - m.w, -m.h * 0.55);
+            ctx.quadraticCurveTo(m.x + m.w * 0.5, -m.h * 0.35, m.x - m.w, -4);
+            ctx.lineTo(m.x + m.w, -4);
+            ctx.quadraticCurveTo(m.x + m.w * 1.4, -m.h * 0.35, m.x + m.w, -m.h * 0.55);
+            ctx.closePath();
+            ctx.fill(); ctx.stroke();
+
+            // Topsail on main & fore masts
+            if (idx > 0) {
+                const tw = m.w * 0.72;
+                ctx.beginPath();
+                ctx.moveTo(m.x - tw, -m.h * 0.9);
+                ctx.quadraticCurveTo(m.x + tw * 0.4, -m.h * 0.75, m.x - tw, -m.h * 0.58);
+                ctx.lineTo(m.x + tw, -m.h * 0.58);
+                ctx.quadraticCurveTo(m.x + tw * 1.3, -m.h * 0.75, m.x + tw, -m.h * 0.9);
+                ctx.closePath();
+                ctx.fill(); ctx.stroke();
+            }
+        });
+
+        // Home-Realm Masthead Pennant
+        ctx.fillStyle = world.realms[ship.realmId]?.color || '#9e382e';
+        ctx.beginPath();
+        ctx.moveTo(0, -28);
+        ctx.lineTo(-10, -25);
+        ctx.lineTo(0, -22);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+
+        drawWaveLines(ctx, 2, 11, 26, style);
+        ctx.restore();
+    }
+
+    // =========================================================================
     // FANTASY HAND-INKED 2.5D STAMPS
     // =========================================================================
     function drawInkMountain(ctx, x, y, snow, style, rng) {
@@ -278,7 +624,7 @@
     }
 
     // =========================================================================
-    // TECTONIC FAULT LINES & MARITIME SHIP GLYPHS
+    // TECTONIC FAULT LINES & MARITIME SEA LANES
     // =========================================================================
     function drawTectonicFaults(ctx, world, style, isSciFi) {
         ctx.save();
@@ -295,7 +641,6 @@
                 ctx.setLineDash([]);
                 ctx.stroke();
 
-                // Subduction triangles on every 2nd segment
                 if (i % 2 === 0) {
                     const mx = (seg.p1[0] + seg.p2[0]) * 0.5;
                     const my = (seg.p1[1] + seg.p2[1]) * 0.5;
@@ -332,31 +677,31 @@
             ctx.rotate(angle);
             ctx.fillStyle = style.coastInk;
             ctx.beginPath();
-            ctx.moveTo(8, 0);
+            ctx.moveTo(9, 0);
             ctx.lineTo(-5, -5);
             ctx.lineTo(-2, 0);
             ctx.lineTo(-5, 5);
             ctx.closePath();
             ctx.fill();
         } else {
-            // Tiny hand-inked sailing brigantine (upright)
             ctx.strokeStyle = style.ink;
             ctx.fillStyle = style.paperBase;
             ctx.lineWidth = 1.3;
-            // Hull
             ctx.beginPath();
-            ctx.moveTo(-8, 2); ctx.lineTo(8, 2); ctx.lineTo(5, 6); ctx.lineTo(-5, 6); ctx.closePath();
+            ctx.moveTo(-10, 2); ctx.lineTo(10, 2); ctx.lineTo(6, 7); ctx.lineTo(-7, 7); ctx.closePath();
             ctx.fill(); ctx.stroke();
-            // Mast & billowing square sail
+            // Bowsprit & twin masts
             ctx.beginPath();
-            ctx.moveTo(0, 2); ctx.lineTo(0, -10);
+            ctx.moveTo(10, 2); ctx.lineTo(15, -1);
+            ctx.moveTo(-2, 2); ctx.lineTo(-2, -11);
+            ctx.moveTo(4, 2); ctx.lineTo(4, -9);
             ctx.stroke();
+            // Twin sails
             ctx.beginPath();
-            ctx.moveTo(-4, -8);
-            ctx.quadraticCurveTo(3, -5, -4, -1);
-            ctx.lineTo(4, -1);
-            ctx.quadraticCurveTo(7, -5, 4, -8);
-            ctx.closePath();
+            ctx.moveTo(-6, -9); ctx.quadraticCurveTo(0, -6, -6, -1); ctx.lineTo(1, -1); ctx.quadraticCurveTo(4, -6, 1, -9); ctx.closePath();
+            ctx.fill(); ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(2, -7); ctx.quadraticCurveTo(6, -5, 2, -1); ctx.lineTo(7, -1); ctx.quadraticCurveTo(9, -5, 7, -7); ctx.closePath();
             ctx.fill(); ctx.stroke();
         }
         ctx.restore();
@@ -378,7 +723,7 @@
                 const mid = Math.floor(route.length / 2);
                 const p0 = route[mid - 1], p1 = route[mid];
                 const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
-                ctx.globalAlpha = 0.88;
+                ctx.globalAlpha = 0.90;
                 ctx.setLineDash([]);
                 drawSeaVesselGlyph(ctx, p1.x, p1.y, ang, style, isSciFi);
             }
@@ -387,7 +732,7 @@
     }
 
     // =========================================================================
-    // LANDMARK STAMPS & TYPOGRAPHY
+    // LANDMARK STAMPS, TYPOGRAPHY & FRAME
     // =========================================================================
     function drawLandmarkStamp(ctx, lm, style, world, isSciFi) {
         ctx.save();
@@ -710,7 +1055,12 @@
             mctx.stroke();
         }
 
-        // 3. Coastal & Lake Water Ripples
+        // 3. Coastal & Shoal Stippling
+        if (!el.chkStipple || el.chkStipple.checked) {
+            drawCoastalStippling(mctx, world, style, isSciFi, rng);
+        }
+
+        // 4. Coastal & Lake Water Ripples
         if (el.chkRipples.checked) {
             const rippleCanvas = document.createElement('canvas');
             rippleCanvas.width = MAP_W;
@@ -746,7 +1096,7 @@
             mctx.drawImage(rippleCanvas, 0, 0);
         }
 
-        // 4. Rhumb Lines OR Hex-Sector Grid
+        // 5. Rhumb Lines OR Hex-Sector Grid
         if (el.chkRhumb.checked) {
             if (isSciFi) {
                 drawHexSectorGrid(mctx, style);
@@ -769,12 +1119,16 @@
             }
         }
 
-        // 5. Sea Trade Routes (over water, beneath coastlines)
+        // 6. Sea Trade Routes, Roaming Tall Ships & Sea Serpents
         if (el.chkSeaRoutes && el.chkSeaRoutes.checked && world.seaRoutes) {
             drawSeaTradeRoutes(mctx, world, style, isSciFi);
         }
+        if (!el.chkCreatures || el.chkCreatures.checked) {
+            for (const monster of world.seaMonsters || []) drawSeaMonster(mctx, monster, style, isSciFi);
+            for (const ship of world.ships || []) drawTallShip(mctx, ship, world, style, isSciFi);
+        }
 
-        // 6. Land Biomes & Realm Tint
+        // 7. Land Biomes & Realm Tint
         for (const c of world.cells) {
             if (!c.isLand || !c.poly) continue;
             mctx.beginPath();
@@ -795,7 +1149,12 @@
             }
         }
 
-        // 7. Rivers (Inflow & Outflow)
+        // 8. Terrain Stippled Shading (Beaches, Dunes & Mountain Skirts)
+        if (!el.chkStipple || el.chkStipple.checked) {
+            drawTerrainStippling(mctx, world, style, isSciFi, rng);
+        }
+
+        // 9. Rivers
         if (el.chkRivers.checked) {
             mctx.save();
             mctx.lineCap = 'round';
@@ -822,7 +1181,7 @@
             mctx.restore();
         }
 
-        // 8. Coastlines & Lake Shorelines
+        // 10. Coastlines & Lake Shorelines
         mctx.save();
         mctx.strokeStyle = style.coastInk;
         mctx.lineCap = 'round';
@@ -844,7 +1203,7 @@
         }
         mctx.restore();
 
-        // 9. Borders
+        // 11. Borders & Fault Lines
         if (el.chkBorders.checked) {
             mctx.save();
             mctx.strokeStyle = isSciFi ? style.coastInk : style.ink;
@@ -860,12 +1219,11 @@
             mctx.restore();
         }
 
-        // 10. Tectonic Fault Lines
         if (el.chkPlates && el.chkPlates.checked && world.plateSegments) {
             drawTectonicFaults(mctx, world, style, isSciFi);
         }
 
-        // 11. Land Trade Roads
+        // 12. Land Trade Roads
         if (el.chkRoads.checked) {
             mctx.save();
             mctx.strokeStyle = style.roadColor;
@@ -880,7 +1238,7 @@
             mctx.restore();
         }
 
-        // 12. 2.5D Relief
+        // 13. 2.5D Relief
         if (el.chkRelief.checked) {
             const sortedLand = world.cells.filter(c => c.isLand).sort((a, b) => a.y - b.y);
             for (const c of sortedLand) {
@@ -898,12 +1256,12 @@
             }
         }
 
-        // 13. Landmarks, Labels & Frame
+        // 14. Landmarks, Labels & Frame
         for (const lm of world.landmarks) drawLandmarkStamp(mctx, lm, style, world, isSciFi);
         if (el.chkLabels.checked) drawAtlasTypography(mctx, style, world, isSciFi);
         drawMapFrameAndCompass(mctx, rc, style, world, isSciFi);
 
-        // 14. Vignette
+        // 15. Vignette
         const vig = mctx.createRadialGradient(MAP_W/2, MAP_H/2, MAP_W*0.36, MAP_W/2, MAP_H/2, MAP_W*0.66);
         vig.addColorStop(0, 'rgba(0,0,0,0)');
         vig.addColorStop(1, isSciFi ? 'rgba(0, 6, 12, 0.45)' : 'rgba(28,18,10,0.34)');
