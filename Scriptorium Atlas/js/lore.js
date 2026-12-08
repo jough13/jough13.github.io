@@ -540,6 +540,7 @@
                         <div class="meta-tag"><span>${isSciFi ? 'Factions' : 'Realms'}</span>${world.realms.length} Powers · ${(world.plates || []).length} Plates</div>
                         <div class="meta-tag"><span>World Scale</span>${world.landmarks.length} Sites · ${(world.npcs || []).length} NPCs</div>
                     </div>
+                    
                     <label class="control-label"><span>${isSciFi ? 'Planetary Survey' : 'World Overview'}</span></label>
                     <textarea class="lore-textarea" id="editWorldLore">${escapeHtml(world.worldLore)}</textarea>
 
@@ -829,6 +830,7 @@
                         <div class="meta-tag"><span>Population</span>${escapeHtml(lm.population || 'Unknown')}</div>
                         <div class="meta-tag"><span>${isSciFi ? 'Local Hub' : 'Tavern / Inn'}</span>${escapeHtml(lm.tavern || 'None')}</div>
                     </div>
+                    <button class="btn" id="btnOpenLmCity" style="margin-bottom:10px;width:100%;justify-content:center">${isSciFi ? '🚀 Open Colony / Starport Layout' : '🏰 Open City / Settlement Map'}</button>
                     <div class="sub-heading" style="margin-top:4px">
                         <span>${isSciFi ? 'Telemetry & Intel' : 'History & Rumors'}</span>
                         <button class="btn btn-sm" id="btnRollLmHook">🎲 Roll Hook</button>
@@ -855,6 +857,9 @@
             });
             document.getElementById('editLmLore').addEventListener('input', e => { lm.lore = e.target.value; });
             attachHookButton('btnRollLmHook', 'editLmLore', lm, isSciFi);
+            document.getElementById('btnOpenLmCity').addEventListener('click', () => {
+                if (typeof Atlas.openCityStudio === 'function') Atlas.openCityStudio(lm);
+            });
             document.getElementById('btnRollLocalNpc').addEventListener('click', () => {
                 const rng = Atlas.createPRNG(`${world.seed}-${lm.id}-${Date.now()}`);
                 world.npcs.unshift(createProceduralNPC(world, rng, lm));
