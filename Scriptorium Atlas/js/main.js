@@ -245,7 +245,6 @@
                 vctx.stroke();
                 vctx.setLineDash([]);
 
-                // Midpoint Floating Pill Label
                 const distPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
                 if (distPx > 8) {
                     const mx = (p1.x + p2.x) * 0.5, my = (p1.y + p2.y) * 0.5;
@@ -636,6 +635,13 @@
     el.btnPinMode.addEventListener('click', () => setToolMode('pin'));
     el.btnMeasureMode.addEventListener('click', () => setToolMode('measure'));
 
+    // City Studio Header Hook
+    document.getElementById('btnCityForge')?.addEventListener('click', () => {
+        const sel = Atlas.selectedEntity;
+        const lm = (sel?.kind === 'landmark') ? Atlas.world?.landmarks.find(l => l.id === sel.id) : null;
+        Atlas.openCityStudio?.(lm);
+    });
+
     // Export Hi-Res PNG (including custom pins!)
     document.getElementById('btnExportPng').addEventListener('click', () => {
         const exp = document.createElement('canvas');
@@ -774,6 +780,10 @@
 
     // Keyboard shortcuts (panning, zooming & tools; ignored when typing)
     window.addEventListener('keydown', e => {
+        if (Atlas.isCityOpen) {
+            if (e.key === 'Escape') document.getElementById('btnCityClose')?.click();
+            return;
+        }
         const tag = document.activeElement?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
 
