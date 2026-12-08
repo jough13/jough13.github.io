@@ -556,6 +556,7 @@
                         <input type="text" id="editWorldCal" value="${escapeHtml(cos.calendar)}">
                     </div>
                     <button class="btn" id="btnExportMd" style="margin-top:10px;width:100%;justify-content:center">📝 Export Full Lore Wiki (.md)</button>
+                    <button class="btn" id="btnOpenWorldStars" style="margin-top:8px;width:100%;justify-content:center">✨ Open Celestial Star Chart &amp; Orrery</button>
                 </div>`;
             document.getElementById('editWorldName').addEventListener('change', e => {
                 world.worldName = e.target.value.trim() || world.worldName;
@@ -567,6 +568,9 @@
             document.getElementById('editWorldParadigm').addEventListener('input', e => { cos.paradigm = e.target.value; });
             document.getElementById('editWorldCal').addEventListener('input', e => { cos.calendar = e.target.value; });
             document.getElementById('btnExportMd').addEventListener('click', () => exportWorldMarkdown(world));
+            document.getElementById('btnOpenWorldStars').addEventListener('click', () => {
+                if (typeof Atlas.openStarChart === 'function') Atlas.openStarChart();
+            });
             return;
         }
 
