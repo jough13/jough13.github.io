@@ -20,6 +20,8 @@
         chkBorders: document.getElementById('chkBorders'),
         chkRivers: document.getElementById('chkRivers'),
         chkRoads: document.getElementById('chkRoads'),
+        chkSeaRoutes: document.getElementById('chkSeaRoutes'),
+        chkPlates: document.getElementById('chkPlates'),
         chkRelief: document.getElementById('chkRelief'),
         chkRipples: document.getElementById('chkRipples'),
         chkLabels: document.getElementById('chkLabels'),
@@ -151,9 +153,15 @@
             const cell = world.cells[findNearestCellIndex(wx, wy)];
             if (cell) {
                 el.tooltip.style.display = 'block';
-                const realm = cell.realmId !== -1 ? world.realms[cell.realmId].name : (cell.isLand ? 'Unclaimed Wilds' : 'Open Sea');
-                el.tooltip.querySelector('.tt-title').textContent = realm;
-                el.tooltip.querySelector('.tt-sub').textContent = `Biome: ${cell.biome}`;
+                let title = 'Open Sea';
+                if (cell.isLake && world.lakes?.[cell.lakeId]) {
+                    title = world.lakes[cell.lakeId].name;
+                } else if (cell.isLand) {
+                    title = cell.realmId !== -1 ? world.realms[cell.realmId].name : 'Unclaimed Wilds';
+                }
+                const plateTag = cell.plateId !== undefined ? ` · Plate #${cell.plateId + 1}` : '';
+                el.tooltip.querySelector('.tt-title').textContent = title;
+                el.tooltip.querySelector('.tt-sub').textContent = `Biome: ${cell.biome}${plateTag}`;
             }
         }
     }
@@ -382,8 +390,8 @@
     });
 
     el.archetype.addEventListener('change', forgeNewWorld);
-    [el.style, el.chkRealms, el.chkBorders, el.chkRivers, el.chkRoads, el.chkRelief, el.chkRipples, el.chkLabels, el.chkRhumb]
-        .forEach(node => node.addEventListener('change', refreshArtworkOnly));
+    [el.style, el.chkRealms, el.chkBorders, el.chkRivers, el.chkRoads, el.chkSeaRoutes, el.chkPlates, el.chkRelief, el.chkRipples, el.chkLabels, el.chkRhumb]
+        .forEach(node => node && node.addEventListener('change', refreshArtworkOnly));
 
     document.querySelectorAll('.tab-btn').forEach(btn => {
         btn.addEventListener('click', () => {
