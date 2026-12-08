@@ -48,6 +48,7 @@
     let cachedRealmWorld = null;
     let cachedRealmId = -1;
     let cachedRealmOutline = [];
+    let lastForgedSeed = '';
 
     // =========================================================================
     // STYLE SELECT & TOOL MODES
@@ -583,9 +584,18 @@
         } catch (_) {}
     }
 
+    function rollRandomSeed() {
+        const isSciFi = Atlas.STYLES[el.style.value]?.mode === 'scifi';
+        const words = isSciFi
+            ? ['Kepler','Helios','Vespera','Cygnus','Tarsis','Hyperion','Nyx','Aegis']
+            : ['Valerion','Stormreach','SunkenCrown','AshenVale','Starfall','Myrwood','CinderCoast','Thornhelm'];
+        el.seed.value = `${words[Math.floor(Math.random() * words.length)]}-${Math.floor(10 + Math.random() * 89)}`;
+    }
+
     function forgeNewWorld() {
         el.loading.style.display = 'flex';
         setTimeout(() => {
+            lastForgedSeed = el.seed.value.trim() || 'Aethelgard';
             Atlas.generateWorldData();
             Atlas.renderMasterArtwork();
             fitAtlasToView();
@@ -606,17 +616,18 @@
         }, 20);
     }
 
-    document.getElementById('btnForgeWorld').addEventListener('click', forgeNewWorld);
+    document.getElementById('btnForgeWorld').addEventListener('click', () => {
+        if ((el.seed.value.trim() || 'Aethelgard') === lastForgedSeed) {
+            rollRandomSeed();
+        }
+        forgeNewWorld();
+    });
     el.seed.addEventListener('keydown', e => {
         if (e.key === 'Enter') { e.preventDefault(); forgeNewWorld(); }
     });
 
     document.getElementById('btnRandomSeed').addEventListener('click', () => {
-        const isSciFi = Atlas.STYLES[el.style.value]?.mode === 'scifi';
-        const words = isSciFi
-            ? ['Kepler','Helios','Vespera','Cygnus','Tarsis','Hyperion','Nyx','Aegis']
-            : ['Valerion','Stormreach','SunkenCrown','AshenVale','Starfall','Myrwood','CinderCoast','Thornhelm'];
-        el.seed.value = `${words[Math.floor(Math.random()*words.length)]}-${Math.floor(10+Math.random()*89)}`;
+        rollRandomSeed();
         forgeNewWorld();
     });
 
@@ -717,6 +728,7 @@
 
                 Atlas.generateWorldData();
                 const w = Atlas.world;
+                lastForgedSeed = w.seed;
                 w.worldName = data.worldName || w.worldName;
                 w.worldLore = data.worldLore || w.worldLore;
                 if (data.cosmology) w.cosmology = data.cosmology;
