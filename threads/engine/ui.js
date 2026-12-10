@@ -69,6 +69,11 @@
       this.renderExpansionModal();
     }
 
+    _scrollToTop() {
+      global.scrollTo(0, 0);
+      requestAnimationFrame(() => global.scrollTo(0, 0));
+    }
+
     _bindDOM() {
       document.getElementById("btn-random-name").addEventListener("click", () => {
         this.el.inputName.value = this.engine.generateRandomName();
@@ -110,6 +115,7 @@
         this.el.screenCreator.hidden = false;
         this.refreshCreatorOptions();
         this.syncSaveButtons();
+        this._scrollToTop();
       });
 
       const bindDesc = (sel, descEl, regType, updateTheme = false) => {
@@ -226,6 +232,7 @@
         this.el.btnSaveLife.hidden = false;
         this.syncSaveButtons();
         this.renderAllGameUI();
+        this._scrollToTop();
       };
 
       this.bus.on("character:created", enterGameView);
