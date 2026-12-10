@@ -2,7 +2,7 @@
 <html lang="en" data-realm="goldwall">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Threads</title>
   <link rel="stylesheet" href="css/main.css" />
   <link rel="stylesheet" href="css/realms.css" />
@@ -28,12 +28,12 @@
         Save
       </button>
       <button class="btn btn-ghost" id="btn-load-life" hidden title="Resume saved life">
-        Resume Saved
+        Resume
       </button>
       <button class="btn btn-ghost" id="btn-open-expansions" title="Manage Expansions & Inspect GameBus">
-        ❖ Expansions <span class="badge" id="exp-count-badge">0</span>
+        ❖ <span class="btn-label">Expansions</span> <span class="badge" id="exp-count-badge">0</span>
       </button>
-      <button class="btn btn-ghost" id="btn-new-life" hidden>↺ New Life</button>
+      <button class="btn btn-ghost" id="btn-new-life" hidden>↺ <span class="btn-label">New</span></button>
     </div>
   </header>
 
@@ -96,7 +96,7 @@
   </main>
 
   <!-- SCREEN 2: MAIN LIFE THREAD SIMULATOR -->
-  <main id="screen-game" class="game-layout" hidden>
+  <main id="screen-game" class="game-layout" data-mobile-view="thread" hidden>
     <!-- LEFT: LIFE CHRONICLE & ACTIVE CHOICE -->
     <section class="thread-column">
       <div class="thread-feed" id="thread-feed"></div>
@@ -147,6 +147,22 @@
       </div>
     </aside>
   </main>
+
+  <!-- MOBILE BOTTOM NAVIGATION BAR (ONLY SHOWN ON SMALL SCREENS IN-GAME) -->
+  <nav id="mobile-nav" class="mobile-nav" hidden aria-label="Switch between Chronicle and Character Sheet">
+    <button type="button" class="mobile-nav-btn active" data-mobile-target="thread">
+      <span class="mnav-icon">📜</span>
+      <span>Chronicle</span>
+    </button>
+    <div class="mobile-nav-vitals" aria-label="Quick vitals">
+      <span class="mnav-hp" id="mnav-hp">♥ 100</span>
+      <span class="mnav-coin" id="mnav-coin">◈ 25</span>
+    </div>
+    <button type="button" class="mobile-nav-btn" data-mobile-target="sheet">
+      <span class="mnav-icon">👤</span>
+      <span>Character</span>
+    </button>
+  </nav>
 
   <!-- EXPANSION MANAGER & GAMEBUS INSPECTOR MODAL -->
   <div id="modal-expansions" class="modal-backdrop" hidden>
