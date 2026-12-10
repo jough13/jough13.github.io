@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Threads</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="css/main.css" />
+  <link rel="stylesheet" href="css/realms.css" />
 </head>
 <body>
   <!-- TOP NAVIGATION BAR -->
@@ -23,8 +24,14 @@
     </div>
 
     <div class="topbar-actions">
+      <button class="btn btn-ghost" id="btn-save-life" hidden title="Save current life to browser">
+        Save
+      </button>
+      <button class="btn btn-ghost" id="btn-load-life" hidden title="Resume saved life">
+        Resume Saved
+      </button>
       <button class="btn btn-ghost" id="btn-open-expansions" title="Manage Expansions & Inspect GameBus">
-        ❖ Expansions <span class="badge" id="exp-count-badge">2</span>
+        ❖ Expansions <span class="badge" id="exp-count-badge">0</span>
       </button>
       <button class="btn btn-ghost" id="btn-new-life" hidden>↺ New Life</button>
     </div>
@@ -93,22 +100,22 @@
     <!-- LEFT: LIFE CHRONICLE & ACTIVE CHOICE -->
     <section class="thread-column">
       <div class="thread-feed" id="thread-feed"></div>
-
-      <div class="stage-panel" id="stage-panel">
-        <!-- Populated dynamically with Active Storylet + Choices OR Step Forward button -->
-      </div>
+      <div class="stage-panel" id="stage-panel"></div>
     </section>
 
-    <!-- RIGHT: CHARACTER SHEET, TONAL AXES, BONDS, ECHOES -->
+    <!-- RIGHT: CHARACTER SHEET, TONAL AXES, BONDS, ECHOES & EXPANSION WIDGETS -->
     <aside class="sidebar">
       <div class="panel char-summary">
         <div class="char-title-row">
           <h2 id="sb-name">Maren</h2>
           <span class="age-pill" id="sb-age">Age 11</span>
         </div>
-        <p class="char-meta" id="sb-meta">Lowlander · Bailiff's Kid · Iron</p>
-        <p class="char-omen" id="sb-omen">Mark: Born in a Siege</p>
+        <p class="char-meta" id="sb-meta"></p>
+        <p class="char-omen" id="sb-omen"></p>
       </div>
+
+      <!-- EXPANSION-INJECTED SIDEBAR PANELS MOUNT HERE VIA GAMEBUS -->
+      <div id="sb-injected-panels" class="injected-panels-slot"></div>
 
       <div class="panel">
         <h3>Body & Standing</h3>
@@ -159,12 +166,10 @@
       </div>
 
       <div class="modal-body">
-        <!-- TAB 1: INSTALLED PACKS -->
         <div id="tab-packs" class="tab-pane active">
           <div id="expansion-list" class="expansion-list"></div>
         </div>
 
-        <!-- TAB 2: IMPORT JSON PACK -->
         <div id="tab-import" class="tab-pane">
           <p class="muted" style="margin-bottom: 0.75rem;">
             Paste a JSON expansion pack below to hot-load new homelands, storylets, or choice injections directly into the live engine.
@@ -177,7 +182,6 @@
           <p id="import-status" class="import-status"></p>
         </div>
 
-        <!-- TAB 3: LIVE GAMEBUS LOG -->
         <div id="tab-bus" class="tab-pane">
           <div class="bus-toolbar">
             <span class="muted">Recent Events & Filter Injections (newest first)</span>
@@ -189,9 +193,22 @@
     </div>
   </div>
 
-  <!-- CORE ENGINE -->
-  <script src="script.js"></script>
-  <!-- Drop external expansion scripts below: -->
-  <!-- <script src="expansions/my-pack.js"></script> -->
+  <!-- 1. CORE ENGINE (ZERO LORE) -->
+  <script src="engine/bus.js"></script>
+  <script src="engine/expansions.js"></script>
+  <script src="engine/engine.js"></script>
+  <script src="engine/ui.js"></script>
+
+  <!-- 2. BASE WORLD LORE -->
+  <script src="content/world.js"></script>
+  <script src="content/storylets-early.js"></script>
+  <script src="content/storylets-life.js"></script>
+  <script src="content/core-pack.js"></script>
+
+  <!-- 3. OPTIONAL EXPANSIONS (DROP NEW PACKS RIGHT HERE) -->
+  <script src="expansions/redwater-ague.js"></script>
+
+  <!-- 4. BOOTSTRAPPER (RUNS LAST) -->
+  <script src="engine/boot.js"></script>
 </body>
 </html>
