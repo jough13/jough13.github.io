@@ -1,6 +1,6 @@
 /* ============================================================================
    THREADS — ENGINE / UI CONTROLLER
-   Zero lore. Purely reactive to GameBus events + supports Sidebar UI Injection.
+   Zero lore. Purely reactive to GameBus events + Sidebar Injection + Mobile Nav.
    ============================================================================ */
 
 (function (global) {
@@ -25,6 +25,11 @@
         btnNewLife: document.getElementById("btn-new-life"),
         expCountBadge: document.getElementById("exp-count-badge"),
         toastContainer: document.getElementById("memory-toast-container"),
+
+        // Mobile Bottom Nav
+        mobileNav: document.getElementById("mobile-nav"),
+        mnavHp: document.getElementById("mnav-hp"),
+        mnavCoin: document.getElementById("mnav-coin"),
 
         // Creator
         inputName: document.getElementById("input-name"),
@@ -74,6 +79,25 @@
       requestAnimationFrame(() => global.scrollTo(0, 0));
     }
 
+    setMobileView(view) {
+      const target = view === "sheet" ? "sheet" : "thread";
+      this.el.screenGame.setAttribute("data-mobile-view", target);
+
+      if (this.el.mobileNav) {
+        this.el.mobileNav.querySelectorAll(".mobile-nav-btn").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.mobileTarget === target);
+        });
+      }
+
+      this._scrollToTop();
+
+      if (target === "thread") {
+        requestAnimationFrame(() => {
+          this.el.threadFeed.scrollTop = this.el.threadFeed.scrollHeight;
+        });
+      }
+    }
+
     _bindDOM() {
       document.getElementById("btn-random-name").addEventListener("click", () => {
         this.el.inputName.value = this.engine.generateRandomName();
@@ -112,11 +136,21 @@
         this.el.topbarStatus.hidden = true;
         this.el.btnNewLife.hidden = true;
         this.el.btnSaveLife.hidden = true;
+        if (this.el.mobileNav) this.el.mobileNav.hidden = true;
         this.el.screenCreator.hidden = false;
         this.refreshCreatorOptions();
         this.syncSaveButtons();
         this._scrollToTop();
       });
+
+      // Mobile Bottom Bar View Switcher
+      if (this.el.mobileNav) {
+        this.el.mobileNav.querySelectorAll(".mobile-nav-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            this.setMobileView(btn.dataset.mobileTarget);
+          });
+        });
+      }
 
       const bindDesc = (sel, descEl, regType, updateTheme = false) => {
         sel.addEventListener("change", () => {
@@ -230,9 +264,10 @@
         this.el.topbarStatus.hidden = false;
         this.el.btnNewLife.hidden = false;
         this.el.btnSaveLife.hidden = false;
+        if (this.el.mobileNav) this.el.mobileNav.hidden = false;
         this.syncSaveButtons();
         this.renderAllGameUI();
-        this._scrollToTop();
+        this.setMobileView("thread");
       };
 
       this.bus.on("character:created", enterGameView);
@@ -346,6 +381,10 @@
       // Topbar
       this.el.hdrRealm.textContent = realm?.name || s.realmId;
       this.el.hdrDate.textContent = `Year ${s.calendar.year} · Month ${s.calendar.month} · Day ${s.calendar.day}`;
+
+      // Mobile Quick Vitals
+      if (this.el.mnavHp) this.el.mnavHp.textContent = `♥ ${s.stats.health}`;
+      if (this.el.mnavCoin) this.el.mnavCoin.textContent = `◈ ${s.stats.wealth}`;
 
       // Sidebar Identity
       this.el.sbName.textContent = s.name;
@@ -468,7 +507,9 @@
         )
         .join("");
 
-      this.el.threadFeed.scrollTop = this.el.threadFeed.scrollHeight;
+      requestAnimationFrame(() => {
+        this.el.threadFeed.scrollTop = this.el.threadFeed.scrollHeight;
+      });
       this.renderStagePanel();
     }
 
