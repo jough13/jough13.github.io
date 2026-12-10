@@ -1,0 +1,52 @@
+/* =========================================================
+   THREADS — HOMELAND ATMOSPHERE THEMES
+   Swapped automatically via <html data-realm="...">
+   ========================================================= */
+
+/* The Goldwall Reach — High Fantasy (white stone, gilded banners) */
+[data-realm="goldwall"] {
+  --accent: #dfb64d;
+  --accent-soft: rgba(223, 182, 77, 0.14);
+  --border-accent: rgba(223, 182, 77, 0.38);
+  --realm-glow: rgba(223, 182, 77, 0.09);
+}
+
+/* The Peatmarches — Grimdark Frontier (bog iron, lantern rust) */
+[data-realm="peatmarch"] {
+  --accent: #c96242;
+  --accent-soft: rgba(201, 98, 66, 0.15);
+  --border-accent: rgba(201, 98, 66, 0.38);
+  --realm-glow: rgba(201, 98, 66, 0.1);
+}
+
+/* Brinewatch — Arcane-Industrial Port (oxidized copper, sea fog) */
+[data-realm="brinewatch"] {
+  --accent: #4ea7b8;
+  --accent-soft: rgba(78, 167, 184, 0.14);
+  --border-accent: rgba(78, 167, 184, 0.38);
+  --realm-glow: rgba(78, 167, 184, 0.09);
+}
+
+/* The Old Briars — Mythic Wilds (cold pine, deep moss) */
+[data-realm="oldbriars"] {
+  --accent: #5ab07e;
+  --accent-soft: rgba(90, 176, 126, 0.14);
+  --border-accent: rgba(90, 176, 126, 0.38);
+  --realm-glow: rgba(90, 176, 126, 0.09);
+}
+
+/* Coldbarrow — Bleak Gothic (barrow chalk, twilight slate) */
+[data-realm="coldbarrow"] {
+  --accent: #9b84d6;
+  --accent-soft: rgba(155, 132, 214, 0.15);
+  --border-accent: rgba(155, 132, 214, 0.38);
+  --realm-glow: rgba(155, 132, 214, 0.1);
+}
+
+/* Redwater Basin — Sample Expansion (quarantine lamp-sulfur) */
+[data-realm="redwater"] {
+  --accent: #a8bf43;
+  --accent-soft: rgba(168, 191, 67, 0.14);
+  --border-accent: rgba(168, 191, 67, 0.38);
+  --realm-glow: rgba(168, 191, 67, 0.09);
+}
