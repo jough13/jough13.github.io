@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en" data-realm="goldwall">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Threads</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- TOP NAVIGATION BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-sigil">☩</span>
+      <div>
+        <h1>Threads</h1>
+        <p class="subtitle">No Choice Dies Quietly</p>
+      </div>
+    </div>
+
+    <div class="topbar-status" id="topbar-status" hidden>
+      <span class="pill pill-realm" id="hdr-realm">The Goldwall Reach</span>
+      <span class="pill pill-date" id="hdr-date">Year 814 · Month 3</span>
+    </div>
+
+    <div class="topbar-actions">
+      <button class="btn btn-ghost" id="btn-open-expansions" title="Manage Expansions & Inspect GameBus">
+        ❖ Expansions <span class="badge" id="exp-count-badge">2</span>
+      </button>
+      <button class="btn btn-ghost" id="btn-new-life" hidden>↺ New Life</button>
+    </div>
+  </header>
+
+  <!-- WALKING DEAD STYLE MEMORY TOASTS -->
+  <div id="memory-toast-container" class="memory-toast-container" aria-live="polite"></div>
+
+  <!-- SCREEN 1: CHARACTER CREATOR -->
+  <main id="screen-creator" class="creator-screen">
+    <section class="creator-card">
+      <div class="creator-header">
+        <h2>Begin a Thread</h2>
+        <p>Pick your origins across the borderlands, or let the dice decide. People remember what you do when it costs you something.</p>
+      </div>
+
+      <div class="creator-grid">
+        <div class="field full-width">
+          <label for="input-name">Name</label>
+          <div class="input-row">
+            <input type="text" id="input-name" placeholder="Give them a name..." maxlength="32" />
+            <button type="button" class="btn btn-secondary" id="btn-random-name">🎲 Name</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="select-realm">Homeland <span class="hint">(Starting Tone)</span></label>
+          <select id="select-realm"></select>
+          <p class="field-desc" id="desc-realm"></p>
+        </div>
+
+        <div class="field">
+          <label for="select-lineage">Folk <span class="hint">(Lifespan & Blood)</span></label>
+          <select id="select-lineage"></select>
+          <p class="field-desc" id="desc-lineage"></p>
+        </div>
+
+        <div class="field">
+          <label for="select-upbringing">Station</label>
+          <select id="select-upbringing"></select>
+          <p class="field-desc" id="desc-upbringing"></p>
+        </div>
+
+        <div class="field">
+          <label for="select-spark">Knack</label>
+          <select id="select-spark"></select>
+          <p class="field-desc" id="desc-spark"></p>
+        </div>
+
+        <div class="field full-width">
+          <label for="select-omen">Mark of Birth</label>
+          <select id="select-omen"></select>
+          <p class="field-desc" id="desc-omen"></p>
+        </div>
+      </div>
+
+      <div class="creator-actions">
+        <button type="button" class="btn btn-secondary" id="btn-randomize-all">🎲 Roll Everything</button>
+        <button type="button" class="btn btn-primary" id="btn-start-life">Start the Thread →</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- SCREEN 2: MAIN LIFE THREAD SIMULATOR -->
+  <main id="screen-game" class="game-layout" hidden>
+    <!-- LEFT: LIFE CHRONICLE & ACTIVE CHOICE -->
+    <section class="thread-column">
+      <div class="thread-feed" id="thread-feed"></div>
+
+      <div class="stage-panel" id="stage-panel">
+        <!-- Populated dynamically with Active Storylet + Choices OR Step Forward button -->
+      </div>
+    </section>
+
+    <!-- RIGHT: CHARACTER SHEET, TONAL AXES, BONDS, ECHOES -->
+    <aside class="sidebar">
+      <div class="panel char-summary">
+        <div class="char-title-row">
+          <h2 id="sb-name">Maren</h2>
+          <span class="age-pill" id="sb-age">Age 11</span>
+        </div>
+        <p class="char-meta" id="sb-meta">Lowlander · Bailiff's Kid · Iron</p>
+        <p class="char-omen" id="sb-omen">Mark: Born in a Siege</p>
+      </div>
+
+      <div class="panel">
+        <h3>Body & Standing</h3>
+        <div class="stat-bar-group" id="sb-vitals"></div>
+      </div>
+
+      <div class="panel">
+        <h3>Capabilities</h3>
+        <div class="attr-grid" id="sb-attributes"></div>
+      </div>
+
+      <div class="panel">
+        <h3>Temperament</h3>
+        <div class="axis-group" id="sb-axes"></div>
+      </div>
+
+      <div class="panel">
+        <h3>People <span class="hint">(Living & Gone)</span></h3>
+        <div class="bonds-list" id="sb-bonds">
+          <p class="muted">No one owes you anything yet.</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>What Followed You</h3>
+        <div class="echoes-list" id="sb-echoes">
+          <p class="muted">Clean hands—for now.</p>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- EXPANSION MANAGER & GAMEBUS INSPECTOR MODAL -->
+  <div id="modal-expansions" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h2>Expansion Manager & GameBus</h2>
+          <p class="muted">Toggle content packs live, inspect bus injections, or hot-load JSON packs.</p>
+        </div>
+        <button class="btn btn-ghost" id="btn-close-expansions">✕</button>
+      </div>
+
+      <div class="modal-tabs">
+        <button class="tab-btn active" data-tab="tab-packs">Installed Packs</button>
+        <button class="tab-btn" data-tab="tab-import">Import JSON Pack</button>
+        <button class="tab-btn" data-tab="tab-bus">Live GameBus Log</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- TAB 1: INSTALLED PACKS -->
+        <div id="tab-packs" class="tab-pane active">
+          <div id="expansion-list" class="expansion-list"></div>
+        </div>
+
+        <!-- TAB 2: IMPORT JSON PACK -->
+        <div id="tab-import" class="tab-pane">
+          <p class="muted" style="margin-bottom: 0.75rem;">
+            Paste a JSON expansion pack below to hot-load new homelands, storylets, or choice injections directly into the live engine.
+          </p>
+          <textarea id="import-json-input" class="code-input" rows="12" spellcheck="false"></textarea>
+          <div class="import-actions">
+            <button class="btn btn-secondary" id="btn-load-sample-json">Load Example Template</button>
+            <button class="btn btn-primary" id="btn-import-json">Register & Enable Pack</button>
+          </div>
+          <p id="import-status" class="import-status"></p>
+        </div>
+
+        <!-- TAB 3: LIVE GAMEBUS LOG -->
+        <div id="tab-bus" class="tab-pane">
+          <div class="bus-toolbar">
+            <span class="muted">Recent Events & Filter Injections (newest first)</span>
+            <button class="btn btn-ghost btn-sm" id="btn-clear-bus">Clear</button>
+          </div>
+          <div id="bus-log-list" class="bus-log-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CORE ENGINE -->
+  <script src="script.js"></script>
+  <!-- Drop external expansion scripts below: -->
+  <!-- <script src="expansions/my-pack.js"></script> -->
+</body>
+</html>
