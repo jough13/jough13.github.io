@@ -33,6 +33,87 @@ class SoundSynth {
     osc.stop(now + 0.15);
   }
 
+  playTrick(pitch = 1.0) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(420 * pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(880 * pitch, now + 0.09);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.12);
+  }
+
+  playGrindSnap() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(980, now + 0.07);
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  playBank() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, i) => {
+      const t = now + i * 0.055;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.13, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.17);
+    });
+  }
+
+  playFraudJackpot() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const notes = [587.33, 880, 1174.66, 1760];
+    notes.forEach((freq, i) => {
+      const t = now + i * 0.06;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.09, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.23);
+    });
+  }
+
+  playBail() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(75, now + 0.26);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.29);
+  }
+
   playBounce() {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
@@ -88,7 +169,7 @@ class SoundSynth {
 }
 
 /* =========================================================================
- * CLASS 1: HUD
+ * CLASS 1: HUD (Telemetry + Curved Balance Gauge + Tony Hawk Combo Ticker)
  * ========================================================================= */
 class HUD {
   constructor() {
@@ -102,9 +183,30 @@ class HUD {
     this.chatterPop = document.getElementById('chatter-pop');
     this.reticle = document.getElementById('reticle');
     this.startOverlay = document.getElementById('start-overlay');
+    this.totalScoreEl = document.getElementById('total-score');
+
+    // Phase 2: Balance Gauge & Combo Ticker elements
+    this.balanceWrap = document.getElementById('balance-wrap');
+    this.balanceNeedle = document.getElementById('balance-needle');
+    this.comboTicker = document.getElementById('combo-ticker');
+    this.comboBaseEl = document.getElementById('combo-base');
+    this.comboMultEl = document.getElementById('combo-mult');
+    this.comboTotalEl = document.getElementById('combo-total');
+    this.comboChainEl = document.getElementById('combo-chain');
+    this.linkBarWrap = document.getElementById('link-bar-wrap');
+    this.linkBar = document.getElementById('link-bar');
+    this.comboFlash = document.getElementById('combo-flash');
+    this.dramaBanner = document.getElementById('drama-banner');
+    this.dramaTitle = document.getElementById('drama-title');
+    this.dramaSub = document.getElementById('drama-sub');
 
     this.displaySpeed = 0;
+    this.displayTotalScore = 0;
     this.chatterTimer = 0;
+    this.flashTimer = 0;
+    this.dramaTimer = 0;
+    this.pulseTimer = 0;
+
     this.chatterPhrases = [
       'CHKK-CHKK!!',
       'SKREEE!!',
@@ -121,6 +223,8 @@ class HUD {
       GLIDE:    { label: 'FLYING GLIDE',   color: '#a8ff78' },
       CLIMB:    { label: 'TREE CLIMB',     color: '#f7b267' },
       WALLRUN:  { label: 'WALL-RUN',       color: '#ff6b4a' },
+      GRIND:    { label: 'RAIL GRIND',     color: '#fff35c' },
+      MANUAL:   { label: 'NOSE-MANUAL',    color: '#c77dff' },
       RAGDOLL:  { label: 'RAGDOLL CHAOS',  color: '#ff4d8d' }
     };
   }
@@ -137,23 +241,48 @@ class HUD {
     this.chatterTimer = 0.65;
   }
 
-  update(dt, state, speedMph, wallRunRatio) {
+  pulseCombo() {
+    this.comboTicker.classList.add('pulse');
+    this.pulseTimer = 0.14;
+  }
+
+  showBankFlash(points) {
+    this.comboFlash.className = 'bank';
+    this.comboFlash.textContent = `BANKED +${points.toLocaleString()}!`;
+    this.flashTimer = 1.15;
+  }
+
+  showBailFlash(reason = 'BAIL!') {
+    this.comboFlash.className = 'bail';
+    this.comboFlash.textContent = reason;
+    this.flashTimer = 1.05;
+  }
+
+  showInsuranceFraud(bonus, quip) {
+    this.dramaTitle.textContent = 'INSURANCE FRAUD!';
+    this.dramaSub.textContent = `+${bonus.toLocaleString()} PTS — "${quip}"`;
+    this.dramaBanner.classList.add('active');
+    this.dramaTimer = 2.2;
+  }
+
+  update(dt, state, speedMph, wallRunRatio, balanceInfo, trickState) {
     // Smooth speed readout
     this.displaySpeed += (speedMph - this.displaySpeed) * Math.min(1, dt * 14);
-    const rounded = Math.round(this.displaySpeed);
-    this.speedValue.textContent = String(rounded);
+    this.speedValue.textContent = String(Math.round(this.displaySpeed));
+    this.speedBarFill.style.width = `${Math.min(100, (this.displaySpeed / 48) * 100).toFixed(1)}%`;
 
-    const barPct = Math.min(100, (this.displaySpeed / 48) * 100);
-    this.speedBarFill.style.width = `${barPct.toFixed(1)}%`;
+    // Smooth total score roll-up
+    this.displayTotalScore += (trickState.totalScore - this.displayTotalScore) * Math.min(1, dt * 10);
+    this.totalScoreEl.textContent = Math.round(this.displayTotalScore).toLocaleString();
 
-    // State styling
+    // Movement state badge
     const style = this.stateStyles[state] || this.stateStyles.IDLE;
     this.stateText.textContent = style.label;
     this.stateBadge.style.borderColor = style.color;
     this.stateDot.style.background = style.color;
     this.stateDot.style.boxShadow = `0 0 12px ${style.color}`;
 
-    // Wallrun timer bar
+    // Wall-run meter
     if (state === 'WALLRUN') {
       this.wallrunWrap.classList.add('visible');
       this.wallrunBar.style.transform = `scaleX(${Math.max(0, Math.min(1, wallRunRatio))})`;
@@ -161,32 +290,521 @@ class HUD {
       this.wallrunWrap.classList.remove('visible');
     }
 
-    // Chatter pop fade
+    // Curved Tony Hawk Balance Gauge (quadratic Bezier evaluation along M 22 60 Q 110 8 198 60)
+    if (balanceInfo.active) {
+      this.balanceWrap.classList.add('visible');
+      const u = THREE.MathUtils.clamp((balanceInfo.value + 1) * 0.5, 0, 1);
+      const inv = 1 - u;
+      const x = inv * inv * 22 + 2 * inv * u * 110 + u * u * 198;
+      const y = inv * inv * 60 + 2 * inv * u * 8 + u * u * 60;
+      // Tangent angle of curve for realistic needle tilt
+      const dx = 2 * inv * (110 - 22) + 2 * u * (198 - 110);
+      const dy = 2 * inv * (8 - 60) + 2 * u * (60 - 8);
+      const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      this.balanceNeedle.setAttribute('transform', `translate(${x.toFixed(1)}, ${y.toFixed(1)}) rotate(${deg.toFixed(1)})`);
+    } else {
+      this.balanceWrap.classList.remove('visible');
+    }
+
+    // Tony Hawk Combo Ticker
+    if (trickState.active) {
+      this.comboTicker.classList.add('visible');
+      const baseInt = Math.floor(trickState.basePoints);
+      const pending = baseInt * trickState.multiplier;
+      this.comboBaseEl.textContent = baseInt.toLocaleString();
+      this.comboMultEl.textContent = String(trickState.multiplier);
+      this.comboTotalEl.textContent = `= ${pending.toLocaleString()} PTS`;
+
+      // Show last 5 tricks cleanly chained with " + "
+      const tailChain = trickState.chain.slice(-5);
+      const prefix = trickState.chain.length > 5 ? '... + ' : '';
+      this.comboChainEl.textContent = prefix + tailChain.join(' + ');
+
+      if (trickState.graceRatio > 0 && trickState.graceRatio < 1) {
+        this.linkBarWrap.classList.add('visible');
+        this.linkBar.style.transform = `scaleX(${trickState.graceRatio.toFixed(3)})`;
+      } else {
+        this.linkBarWrap.classList.remove('visible');
+      }
+    } else {
+      this.comboTicker.classList.remove('visible');
+      this.linkBarWrap.classList.remove('visible');
+    }
+
+    // Timers
+    if (this.pulseTimer > 0) {
+      this.pulseTimer -= dt;
+      if (this.pulseTimer <= 0) this.comboTicker.classList.remove('pulse');
+    }
     if (this.chatterTimer > 0) {
       this.chatterTimer -= dt;
-      if (this.chatterTimer <= 0) {
-        this.chatterPop.classList.remove('active');
+      if (this.chatterTimer <= 0) this.chatterPop.classList.remove('active');
+    }
+    if (this.flashTimer > 0) {
+      this.flashTimer -= dt;
+      if (this.flashTimer <= 0) this.comboFlash.className = '';
+    }
+    if (this.dramaTimer > 0) {
+      this.dramaTimer -= dt;
+      if (this.dramaTimer <= 0) this.dramaBanner.classList.remove('active');
+    }
+  }
+}
+
+/* =========================================================================
+ * CLASS 2: TRICKENGINE (Airborne Tricks, Combos, Scurry Link & Drama Bail)
+ * ========================================================================= */
+class TrickEngine {
+  constructor(sound, hud) {
+    this.sound = sound;
+    this.hud = hud;
+
+    this.totalScore = 0;
+    this.active = false;
+    this.basePoints = 0;
+    this.multiplier = 0;
+    this.chain = [];
+    this.lastTrickName = '';
+
+    // 1.5s Scurry Link grace window on landing
+    this.graceWindow = 1.5;
+    this.graceTimer = 0;
+
+    // Active airborne trick animation state
+    this.activeTrick = null; // { name, type, elapsed, duration }
+    this.trickCooldown = 0;
+
+    // Drama Bail ("INSURANCE FRAUD") tracking
+    this.dramaEligible = false;
+    this.dramaPendingPoints = 0;
+    this.dramaTimer = 0;
+    this.fraudQuips = [
+      'MY SPINE!!',
+      'CALL MY LAWYER!!',
+      'SLIP & FALL EXPERT!!',
+      'THAT TREE JUMPED OUT!!',
+      'WORKERS COMP SECURED!!'
+    ];
+  }
+
+  addTrick(name, points, allowRepeatMultiplier = false) {
+    if (!this.active) {
+      this.active = true;
+      this.basePoints = 0;
+      this.multiplier = 0;
+      this.chain = [];
+      this.lastTrickName = '';
+    }
+
+    this.graceTimer = this.graceWindow;
+    this.basePoints += points;
+
+    if (allowRepeatMultiplier || name !== this.lastTrickName) {
+      this.multiplier += 1;
+      this.chain.push(name);
+      this.lastTrickName = name;
+      this.hud.pulseCombo();
+    }
+  }
+
+  addContinuousPoints(pts) {
+    if (!this.active) return;
+    this.basePoints += pts;
+    this.graceTimer = this.graceWindow;
+  }
+
+  triggerAirTrick(type) {
+    if (this.trickCooldown > 0) return false;
+
+    const defs = {
+      TAILWHIP:   { name: 'TAIL-WHIP 360',   points: 350, duration: 0.42, pitch: 1.15 },
+      ACORNTUCK:  { name: 'ACORN TUCK GRAB', points: 300, duration: 0.40, pitch: 0.95 },
+      FRONTFLIP:  { name: 'FRONTFLIP',       points: 450, duration: 0.46, pitch: 1.05 },
+      BARRELROLL: { name: 'BARREL ROLL',     points: 400, duration: 0.42, pitch: 1.25 }
+    };
+
+    const def = defs[type];
+    if (!def) return false;
+
+    this.activeTrick = {
+      type,
+      name: def.name,
+      elapsed: 0,
+      duration: def.duration
+    };
+    this.trickCooldown = 0.28;
+    this.addTrick(def.name, def.points, true);
+    this.sound.playTrick(def.pitch);
+    return true;
+  }
+
+  onIntentionalRagdoll() {
+    if (this.active && this.basePoints > 0) {
+      // Stash lost combo for a potential Insurance Fraud payout!
+      this.dramaPendingPoints = Math.floor(this.basePoints) * Math.max(1, this.multiplier);
+      this.dramaEligible = true;
+      this.dramaTimer = 4.0;
+      this._clearCombo();
+    }
+  }
+
+  onRagdollImpact(targetType) {
+    // Slamming a tree or fence after intentional mid-combo Ragdoll -> INSURANCE FRAUD!
+    if (this.dramaEligible && (targetType === 'tree' || targetType === 'fence')) {
+      const bonus = Math.round(this.dramaPendingPoints * 1.25) + 500;
+      this.totalScore += bonus;
+      this.dramaEligible = false;
+      this.dramaPendingPoints = 0;
+      const quip = this.fraudQuips[Math.floor(Math.random() * this.fraudQuips.length)];
+      this.hud.showInsuranceFraud(bonus, quip);
+      this.sound.playFraudJackpot();
+      return true;
+    }
+    return false;
+  }
+
+  bailCombo(reason = 'BAIL!') {
+    if (this.active) {
+      this._clearCombo();
+      this.hud.showBailFlash(reason);
+      this.sound.playBail();
+    }
+    this.dramaEligible = false;
+    this.activeTrick = null;
+  }
+
+  bankCombo() {
+    if (!this.active) return;
+    const payout = Math.floor(this.basePoints) * Math.max(1, this.multiplier);
+    if (payout > 0) {
+      this.totalScore += payout;
+      this.hud.showBankFlash(payout);
+      this.sound.playBank();
+    }
+    this._clearCombo();
+  }
+
+  _clearCombo() {
+    this.active = false;
+    this.basePoints = 0;
+    this.multiplier = 0;
+    this.chain = [];
+    this.lastTrickName = '';
+    this.graceTimer = 0;
+  }
+
+  update(dt, state, grounded) {
+    this.trickCooldown = Math.max(0, this.trickCooldown - dt);
+
+    // Advance airborne trick spin animation
+    if (this.activeTrick) {
+      this.activeTrick.elapsed += dt;
+      if (this.activeTrick.elapsed >= this.activeTrick.duration || grounded) {
+        this.activeTrick = null;
+      }
+    }
+
+    // Drama bail window countdown
+    if (this.dramaEligible) {
+      this.dramaTimer -= dt;
+      if (this.dramaTimer <= 0 || state !== 'RAGDOLL') {
+        if (this.dramaEligible && state !== 'RAGDOLL') {
+          this.hud.showBailFlash('COMBO DROPPED!');
+        }
+        this.dramaEligible = false;
+        this.dramaPendingPoints = 0;
+      }
+    }
+
+    if (!this.active) return;
+
+    // Keep combo alive indefinitely during active stunts & Nose-Manuals
+    const isStuntState =
+      !grounded ||
+      state === 'GRIND' ||
+      state === 'WALLRUN' ||
+      state === 'CLIMB' ||
+      state === 'MANUAL';
+
+    if (isStuntState) {
+      this.graceTimer = this.graceWindow;
+    } else if (state !== 'RAGDOLL') {
+      // 1.5s Scurry Link grace window on ground
+      this.graceTimer -= dt;
+      if (this.graceTimer <= 0) {
+        this.bankCombo();
+      }
+    }
+  }
+
+  getHudState() {
+    return {
+      totalScore: this.totalScore,
+      active: this.active,
+      basePoints: this.basePoints,
+      multiplier: Math.max(1, this.multiplier),
+      chain: this.chain,
+      graceRatio: this.active ? THREE.MathUtils.clamp(this.graceTimer / this.graceWindow, 0, 1) : 0
+    };
+  }
+}
+
+/* =========================================================================
+ * CLASS 3: SPLINENETWORK (CatmullRom Curves, TubeGeometry, Runner's Vision)
+ * ========================================================================= */
+class SplineNetwork {
+  constructor(scene, world) {
+    this.scene = scene;
+    this.world = world;
+    this.splines = []; // { id, name, type, curve, length, radius, samples, mesh, material, center }
+    this.poles = [];   // Utility pole trunk colliders
+
+    this._buildOakBranches();
+    this._buildPowerlines();
+    this._buildFenceRails();
+  }
+
+  _addSpline(name, type, controlPoints, radius, color, tubularSegments = 48) {
+    const curve = new THREE.CatmullRomCurve3(controlPoints, false, 'catmullrom', 0.45);
+    const length = curve.getLength();
+
+    const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, 7, false);
+    const mat = new THREE.MeshStandardMaterial({
+      color,
+      roughness: type === 'powerline' ? 0.5 : 0.88,
+      metalness: type === 'powerline' ? 0.25 : 0.02,
+      flatShading: true,
+      emissive: new THREE.Color(0xff5a00),
+      emissiveIntensity: 0
+    });
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+
+    // Pre-sample curve for fast magnetic snap queries
+    const sampleCount = Math.max(40, Math.round(length * 2.5));
+    const samples = [];
+    const center = new THREE.Vector3();
+    for (let i = 0; i <= sampleCount; i++) {
+      const t = i / sampleCount;
+      const pos = curve.getPointAt(t);
+      const tan = curve.getTangentAt(t).normalize();
+      samples.push({ t, pos, tan });
+      center.add(pos);
+    }
+    center.divideScalar(samples.length);
+
+    this.splines.push({
+      id: this.splines.length,
+      name,
+      type,
+      curve,
+      length,
+      radius,
+      samples,
+      mesh,
+      material: mat,
+      center
+    });
+  }
+
+  _buildOakBranches() {
+    // Thick overhanging oak branches connecting the 5 tall trees into a canopy highway!
+    const t = this.world.trees;
+    const links = [
+      [0, 1, 0.80, -1.6],
+      [1, 2, 0.78, -1.5],
+      [2, 4, 0.76, -1.4],
+      [4, 3, 0.78, -1.7],
+      [3, 0, 0.82, -1.5],
+      [0, 2, 0.74, -2.4] // Swooping central plaza cross-branch!
+    ];
+
+    for (const [idxA, idxB, heightFrac, droop] of links) {
+      const a = t[idxA];
+      const b = t[idxB];
+      const yA = a.height * heightFrac;
+      const yB = b.height * heightFrac;
+
+      const p0 = new THREE.Vector3(a.x, yA, a.z);
+      const p3 = new THREE.Vector3(b.x, yB, b.z);
+      const dir = p3.clone().sub(p0);
+      const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+
+      const p1 = p0.clone().lerp(p3, 0.33).addScaledVector(perp, 1.4);
+      p1.y += droop * 0.75;
+
+      const p2 = p0.clone().lerp(p3, 0.67).addScaledVector(perp, -1.1);
+      p2.y += droop;
+
+      this._addSpline('OAK BRANCH GRIND', 'branch', [p0, p1, p2, p3], 0.32, 0x70462a, 54);
+    }
+  }
+
+  _buildPowerlines() {
+    // Wooden utility poles placed near ramps, fences, and umbrellas for mid-air powerline grinds
+    const poleCoords = [
+      { x: -15, z: -4,  h: 9.8 },
+      { x:  12, z: -10, h: 10.4 },
+      { x:  16, z:  13, h: 9.6 },
+      { x: -12, z:  14, h: 10.2 }
+    ];
+
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x6b4b32, roughness: 0.92, flatShading: true });
+    const insMat = new THREE.MeshStandardMaterial({ color: 0x9be7ff, roughness: 0.35, flatShading: true });
+
+    const anchors = [];
+
+    for (const p of poleCoords) {
+      const group = new THREE.Group();
+      group.position.set(p.x, 0, p.z);
+
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, p.h, 7), poleMat);
+      post.position.y = p.h * 0.5;
+      post.castShadow = true;
+      post.receiveShadow = true;
+      group.add(post);
+
+      const crossarm = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.18, 0.2), poleMat);
+      crossarm.position.y = p.h - 0.5;
+      crossarm.castShadow = true;
+      group.add(crossarm);
+
+      for (const ix of [-0.85, 0.85]) {
+        const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.22, 6), insMat);
+        ins.position.set(ix, p.h - 0.3, 0);
+        group.add(ins);
+      }
+
+      this.scene.add(group);
+      this.poles.push({ x: p.x, z: p.z, radius: 0.26, height: p.h });
+      anchors.push(new THREE.Vector3(p.x, p.h - 0.32, p.z));
+    }
+
+    // String sagging powerlines in a loop + diagonal across the center!
+    const wirePairs = [
+      [0, 1, 2.3],
+      [1, 2, 2.5],
+      [2, 3, 2.4],
+      [3, 0, 2.2],
+      [0, 2, 3.0]
+    ];
+
+    for (const [iA, iB, sag] of wirePairs) {
+      const a = anchors[iA];
+      const b = anchors[iB];
+      const mid1 = a.clone().lerp(b, 0.33);
+      mid1.y -= sag * 0.85;
+      const mid2 = a.clone().lerp(b, 0.67);
+      mid2.y -= sag * 0.85;
+      const center = a.clone().lerp(b, 0.5);
+      center.y -= sag;
+
+      this._addSpline('POWERLINE GRIND', 'powerline', [a, mid1, center, mid2, b], 0.085, 0x262c34, 48);
+    }
+  }
+
+  _buildFenceRails() {
+    // Grindable splines matched directly to the top rail of every wooden wall-run fence
+    for (const f of this.world.fences) {
+      const topY = f.height + 0.18;
+      const start = new THREE.Vector3(
+        f.x - f.tangentPosZ.x * (f.halfZ - 0.15),
+        topY,
+        f.z - f.tangentPosZ.z * (f.halfZ - 0.15)
+      );
+      const mid = new THREE.Vector3(f.x, topY, f.z);
+      const end = new THREE.Vector3(
+        f.x + f.tangentPosZ.x * (f.halfZ - 0.15),
+        topY,
+        f.z + f.tangentPosZ.z * (f.halfZ - 0.15)
+      );
+
+      this._addSpline('FENCE RAIL GRIND', 'rail', [start, mid, end], 0.13, 0xa86b34, 24);
+    }
+  }
+
+  findNearestPoint(pos, maxDist = 2.0, excludeId = -1) {
+    let best = null;
+    let bestDistSq = maxDist * maxDist;
+
+    for (const spline of this.splines) {
+      if (spline.id === excludeId) continue;
+      for (const s of spline.samples) {
+        const dSq = pos.distanceToSquared(s.pos);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          best = {
+            spline,
+            t: s.t,
+            point: s.pos,
+            tangent: s.tan,
+            dist: Math.sqrt(dSq)
+          };
+        }
+      }
+    }
+    return best;
+  }
+
+  updateRunnersVision(dt, squirrelPos, speed, activeState) {
+    // Mirror's Edge Runner's Vision: bright orange emissive glow on parkour interactables at high speed!
+    const highSpeedFactor = THREE.MathUtils.clamp((speed - 10.0) / 7.5, 0, 1);
+    const stuntBoost = (activeState === 'GRIND' || activeState === 'WALLRUN' || activeState === 'GLIDE') ? 0.85 : 0;
+    const visionStrength = Math.max(highSpeedFactor, stuntBoost);
+    const range = 27.0;
+    const smooth = Math.min(1, dt * 8.0);
+
+    // 1. Glow grindable splines
+    for (const s of this.splines) {
+      let minDist = Infinity;
+      for (let i = 0; i < s.samples.length; i += 4) {
+        const d = squirrelPos.distanceTo(s.samples[i].pos);
+        if (d < minDist) minDist = d;
+      }
+      const proximity = THREE.MathUtils.clamp(1 - minDist / range, 0, 1);
+      const targetGlow = visionStrength * proximity * 1.15;
+      s.material.emissiveIntensity += (targetGlow - s.material.emissiveIntensity) * smooth;
+    }
+
+    // 2. Glow vaultable / wall-run fences
+    for (const f of this.world.fences) {
+      const d = Math.hypot(squirrelPos.x - f.x, squirrelPos.z - f.z);
+      const proximity = THREE.MathUtils.clamp(1 - (d - f.halfZ) / range, 0, 1);
+      const targetGlow = visionStrength * proximity * 1.05;
+      if (f.visionMat) {
+        f.visionMat.emissiveIntensity += (targetGlow - f.visionMat.emissiveIntensity) * smooth;
+      }
+    }
+
+    // 3. Glow bouncy patio umbrellas
+    for (const u of this.world.umbrellas) {
+      const d = Math.hypot(squirrelPos.x - u.x, squirrelPos.z - u.z);
+      const proximity = THREE.MathUtils.clamp(1 - d / range, 0, 1);
+      const targetGlow = visionStrength * proximity * 0.95;
+      for (const m of u.visionMats) {
+        m.emissiveIntensity += (targetGlow - m.emissiveIntensity) * smooth;
       }
     }
   }
 }
 
 /* =========================================================================
- * CLASS 2: TESTWORLD (Sunlit Parkour Yard + Procedural Colliders & VFX)
+ * CLASS 4: TESTWORLD (Sunlit Parkour Yard + Procedural Colliders & VFX)
  * ========================================================================= */
 class TestWorld {
   constructor(scene) {
     this.scene = scene;
     this.parkRadius = 56;
 
-    // Geometric collider registries
-    this.trees = [];      // { x, z, radius, height, canopyY, canopyRadius }
-    this.fences = [];     // { id, x, z, halfX, halfY, height, halfZ, yaw, cos, sin, normalPosX, tangentPosZ }
-    this.ramps = [];      // { x, z, width, length, height, yaw, cos, sin, slopeAngle, slopeLen }
-    this.umbrellas = [];  // { x, z, poleRadius, canopyY, canopyRadius, bounceVel, canopyGroup, squish, squishVel }
-    this.boxes = [];      // { x, y, z, hx, hy, hz } simple park benches/boulders
+    this.trees = [];
+    this.fences = [];
+    this.ramps = [];
+    this.umbrellas = [];
+    this.boxes = [];
 
-    // Procedural particles & shockwaves
     this.particles = [];
     this.shockwaves = [];
     this.particleGeo = new THREE.DodecahedronGeometry(0.13, 0);
@@ -199,39 +817,33 @@ class TestWorld {
     this._buildParkProps();
   }
 
-  _mat(color, roughness = 0.85, metalness = 0.02) {
-    return new THREE.MeshStandardMaterial({
-      color,
-      roughness,
-      metalness,
-      flatShading: true
-    });
+  _mat(color, roughness = 0.85, metalness = 0.02, emissiveColor = null) {
+    const opts = { color, roughness, metalness, flatShading: true };
+    if (emissiveColor !== null) {
+      opts.emissive = new THREE.Color(emissiveColor);
+      opts.emissiveIntensity = 0;
+    }
+    return new THREE.MeshStandardMaterial(opts);
   }
 
   _buildEnvironment() {
-    // Bright sunlit sky color + exponential atmospheric fog
     this.scene.background = new THREE.Color(0x78ceff);
-    this.scene.fog = new THREE.FogExp2(0x9bdcff, 0.0052);
+    this.scene.fog = new THREE.FogExp2(0x9bdcff, 0.005);
 
-    // Sunlit park grass clearing
     const groundGeo = new THREE.CircleGeometry(this.parkRadius + 14, 48);
     groundGeo.rotateX(-Math.PI / 2);
-    const groundMat = this._mat(0x63c74d, 0.92);
-    const ground = new THREE.Mesh(groundGeo, groundMat);
+    const ground = new THREE.Mesh(groundGeo, this._mat(0x63c74d, 0.92));
     ground.receiveShadow = true;
     this.scene.add(ground);
 
-    // Inner sunny lawn patches & dirt parkour paths for spatial speed reference
     const patchMat1 = this._mat(0x74d658, 0.94);
     const patchMat2 = this._mat(0xdcb97a, 0.95);
 
-    // Central plaza dirt circle
     const plaza = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 8.8, 0.05, 16), patchMat2);
     plaza.position.y = 0.01;
     plaza.receiveShadow = true;
     this.scene.add(plaza);
 
-    // Decorative stepping ring path
     const ringPath = new THREE.Mesh(new THREE.RingGeometry(21, 24.5, 32), patchMat2);
     ringPath.rotation.x = -Math.PI / 2;
     ringPath.position.y = 0.02;
@@ -247,7 +859,6 @@ class TestWorld {
       this.scene.add(p);
     }
 
-    // Low stylized park stone curb + perimeter bushes
     const curbSegments = 36;
     const curbMat = this._mat(0xc8c3b8, 0.9);
     const bushMatA = this._mat(0x3a9d3f, 0.9);
@@ -274,7 +885,6 @@ class TestWorld {
       this.scene.add(bush);
     }
 
-    // Fluffy low-poly clouds drifting overhead
     this.clouds = [];
     const cloudMat = this._mat(0xffffff, 1.0);
     for (let i = 0; i < 10; i++) {
@@ -297,7 +907,6 @@ class TestWorld {
   }
 
   _buildTrees() {
-    // 5 tall climbable trees arranged for canopy-to-canopy gliding lines
     const treeConfigs = [
       { x: -12, z: -14, radius: 1.05, height: 15.5, canopyRadius: 5.2, leafColor: 0x3eb84c },
       { x:  14, z: -16, radius: 1.15, height: 18.0, canopyRadius: 5.8, leafColor: 0x4fd153 },
@@ -313,7 +922,6 @@ class TestWorld {
       const group = new THREE.Group();
       group.position.set(cfg.x, 0, cfg.z);
 
-      // Main vertical climbable trunk
       const trunk = new THREE.Mesh(
         new THREE.CylinderGeometry(cfg.radius * 0.88, cfg.radius * 1.12, cfg.height, 9),
         barkMat
@@ -323,7 +931,6 @@ class TestWorld {
       trunk.receiveShadow = true;
       group.add(trunk);
 
-      // Decorative flared roots at base
       for (let r = 0; r < 5; r++) {
         const ang = (r / 5) * Math.PI * 2;
         const root = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.6, 5), rootMat);
@@ -334,7 +941,6 @@ class TestWorld {
         group.add(root);
       }
 
-      // Multi-tiered stylized flat-shaded canopy
       const leafMatA = this._mat(cfg.leafColor, 0.86);
       const leafMatB = this._mat(new THREE.Color(cfg.leafColor).offsetHSL(0.02, 0.04, 0.08), 0.86);
 
@@ -367,7 +973,6 @@ class TestWorld {
   }
 
   _buildWallRunFences() {
-    // Wooden wall-run fences positioned to chain runs, jumps, and tree climbs
     const fenceConfigs = [
       { x:  0,   z: -9,  length: 15, height: 3.6, thickness: 0.45, yaw: 0.08 },
       { x:  13,  z:  0,  length: 14, height: 3.6, thickness: 0.45, yaw: Math.PI * 0.46 },
@@ -378,7 +983,6 @@ class TestWorld {
 
     const plankMat = this._mat(0xc98a4b, 0.88);
     const postMat = this._mat(0x8c592c, 0.92);
-    const stripeMat = this._mat(0xff6b35, 0.75);
 
     for (const cfg of fenceConfigs) {
       const group = new THREE.Group();
@@ -394,15 +998,15 @@ class TestWorld {
       mainBody.receiveShadow = true;
       group.add(mainBody);
 
-      // Mirror's Edge-inspired bright orange flow stripe along both faces
+      // Dedicated Runner's Vision emissive stripe per fence
+      const visionMat = this._mat(0xff6b35, 0.7, 0.02, 0xff5a00);
       const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(cfg.thickness + 0.04, 0.38, cfg.length - 0.4),
-        stripeMat
+        new THREE.BoxGeometry(cfg.thickness + 0.05, 0.42, cfg.length - 0.3),
+        visionMat
       );
       stripe.position.y = cfg.height * 0.62;
       group.add(stripe);
 
-      // Vertical posts & top rail
       const postCount = Math.max(3, Math.round(cfg.length / 2.8) + 1);
       for (let i = 0; i < postCount; i++) {
         const zOff = -cfg.length * 0.5 + (i / (postCount - 1)) * cfg.length;
@@ -440,13 +1044,13 @@ class TestWorld {
         cos,
         sin,
         normalPosX: new THREE.Vector3(cos, 0, -sin),
-        tangentPosZ: new THREE.Vector3(sin, 0, cos)
+        tangentPosZ: new THREE.Vector3(sin, 0, cos),
+        visionMat
       });
     }
   }
 
   _buildRamps() {
-    // Sloped parkour ramps pointing toward fences, trees, and umbrellas
     const rampConfigs = [
       { x:  0,   z:  5,   width: 4.2, length: 6.5, height: 2.3, yaw: Math.PI },
       { x:  6.5, z: -17,  width: 4.0, length: 6.5, height: 2.5, yaw: 0.45 },
@@ -468,10 +1072,7 @@ class TestWorld {
       shape.lineTo(cfg.length * 0.5, cfg.height);
       shape.closePath();
 
-      const extrudeGeo = new THREE.ExtrudeGeometry(shape, {
-        depth: cfg.width,
-        bevelEnabled: false
-      });
+      const extrudeGeo = new THREE.ExtrudeGeometry(shape, { depth: cfg.width, bevelEnabled: false });
       extrudeGeo.translate(0, 0, -cfg.width * 0.5);
       extrudeGeo.rotateY(-Math.PI / 2);
 
@@ -505,7 +1106,6 @@ class TestWorld {
   }
 
   _buildUmbrellas() {
-    // 2 vibrant bouncy patio umbrellas that launch the squirrel sky-high
     const umbrellaConfigs = [
       { x: -6.5, z: -2.5, canopyY: 3.1, canopyRadius: 2.8, colorA: 0xff4f5e, colorB: 0xfff8e7, bounceVel: 24.5 },
       { x:  7.8, z:  9.5, canopyY: 3.1, canopyRadius: 2.8, colorA: 0x00c2ba, colorB: 0xffe066, bounceVel: 25.5 }
@@ -533,8 +1133,8 @@ class TestWorld {
       canopyGroup.position.y = cfg.canopyY;
 
       const segments = 10;
-      const matA = this._mat(cfg.colorA, 0.6);
-      const matB = this._mat(cfg.colorB, 0.6);
+      const matA = this._mat(cfg.colorA, 0.6, 0.02, 0xff5a00);
+      const matB = this._mat(cfg.colorB, 0.6, 0.02, 0xff5a00);
       const sliceAngle = (Math.PI * 2) / segments;
 
       for (let i = 0; i < segments; i++) {
@@ -569,6 +1169,7 @@ class TestWorld {
         canopyRadius: cfg.canopyRadius,
         bounceVel: cfg.bounceVel,
         canopyGroup,
+        visionMats: [matA, matB],
         squish: 0,
         squishVel: 0
       });
@@ -576,7 +1177,6 @@ class TestWorld {
   }
 
   _buildParkProps() {
-    // Low-poly boulders and park benches
     const rockMat = this._mat(0x8e969e, 0.92);
     const benchWood = this._mat(0xb8763e, 0.85);
     const benchIron = this._mat(0x3a424a, 0.6, 0.4);
@@ -662,13 +1262,8 @@ class TestWorld {
   }
 
   spawnShockwave(pos) {
-    // Stylized cartoon expanding double shockwave ring
     const ringGeo = new THREE.TorusGeometry(0.55, 0.09, 6, 20);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xfff35c,
-      transparent: true,
-      opacity: 0.95
-    });
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xfff35c, transparent: true, opacity: 0.95 });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.position.copy(pos);
     ring.position.y += 0.4;
@@ -676,11 +1271,7 @@ class TestWorld {
     this.scene.add(ring);
 
     const ring2Geo = new THREE.TorusGeometry(0.45, 0.06, 6, 16);
-    const ring2Mat = new THREE.MeshBasicMaterial({
-      color: 0xff6b35,
-      transparent: true,
-      opacity: 0.9
-    });
+    const ring2Mat = new THREE.MeshBasicMaterial({ color: 0xff6b35, transparent: true, opacity: 0.9 });
     const ring2 = new THREE.Mesh(ring2Geo, ring2Mat);
     ring2.position.copy(ring.position);
     ring2.rotation.x = Math.PI / 2;
@@ -705,17 +1296,13 @@ class TestWorld {
   }
 
   update(dt) {
-    // Drift clouds gently
     for (const c of this.clouds) {
       c.mesh.position.x += c.speed * dt;
       if (c.mesh.position.x > 65) c.mesh.position.x = -65;
     }
 
-    // Spring-animate bouncy umbrellas
     for (const u of this.umbrellas) {
-      const springK = 140;
-      const damping = 9.5;
-      const acc = -springK * u.squish - damping * u.squishVel;
+      const acc = -140 * u.squish - 9.5 * u.squishVel;
       u.squishVel += acc * dt;
       u.squish += u.squishVel * dt;
       const sy = Math.max(0.55, 1 + u.squish * 0.5);
@@ -723,7 +1310,6 @@ class TestWorld {
       u.canopyGroup.scale.set(sxz, sy, sxz);
     }
 
-    // Update particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
@@ -736,11 +1322,9 @@ class TestWorld {
       p.mesh.position.addScaledVector(p.vel, dt);
       p.mesh.rotation.x += 5 * dt;
       p.mesh.rotation.y += 4 * dt;
-      const t = p.life / p.maxLife;
-      p.mesh.scale.setScalar(Math.max(0.01, t));
+      p.mesh.scale.setScalar(Math.max(0.01, p.life / p.maxLife));
     }
 
-    // Update cartoon shockwaves
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
       const s = this.shockwaves[i];
       s.age += dt;
@@ -761,36 +1345,37 @@ class TestWorld {
 }
 
 /* =========================================================================
- * CLASS 3: SQUIRRELCONTROLLER (Procedural Squirrel + Parkour Kinematics)
+ * CLASS 5: SQUIRRELCONTROLLER (Parkour + Grinding + Manual + Tricks)
  * ========================================================================= */
 class SquirrelController {
-  constructor(scene, world, sound, hud) {
+  constructor(scene, world, splineNetwork, trickEngine, sound, hud) {
     this.scene = scene;
     this.world = world;
+    this.splines = splineNetwork;
+    this.tricks = trickEngine;
     this.sound = sound;
     this.hud = hud;
 
-    // Kinematic state
     this.position = new THREE.Vector3(0, 0.5, 13);
     this.velocity = new THREE.Vector3(0, 0, 0);
     this.facingYaw = Math.PI;
     this.visualYaw = Math.PI;
-    this.state = 'IDLE'; // IDLE | SCURRY | SPRINT | AIRBORNE | GLIDE | CLIMB | WALLRUN | RAGDOLL
+    this.state = 'IDLE';
 
     this.grounded = false;
-    this.coyoteTimer = 0;       // 120ms coyote time
-    this.jumpBufferTimer = 0;   // 140ms jump buffer
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
     this.jumpHeld = false;
     this.canGlide = false;
     this.turnRate = 0;
     this.dustTimer = 0;
 
-    // Climbing state
+    // Tree climbing
     this.climbTree = null;
     this.climbAngle = 0;
     this.climbCooldown = 0;
 
-    // Wall-running state
+    // Wall-running
     this.wallFence = null;
     this.wallSide = 1;
     this.wallDir = 1;
@@ -799,17 +1384,27 @@ class SquirrelController {
     this.wallCooldown = 0;
     this.lastWallId = -1;
 
-    // Chaos states
+    // Phase 2: Spline Grinding & Balance Meter
+    this.activeSpline = null;
+    this.splineT = 0;
+    this.splineDir = 1;
+    this.grindSpeed = 14;
+    this.grindCooldown = 0;
+    this.lastSplineId = -1;
+    this.balance = 0;           // -1 to +1
+    this.balanceVel = 0;
+    this.balanceDriftPhase = 0;
+    this.sparkTimer = 0;
+
+    // Ragdoll & Scream
     this.ragdollQuat = new THREE.Quaternion();
     this.ragdollAngVel = new THREE.Vector3();
     this.ragdollBonkCooldown = 0;
     this.screamTimer = 0;
     this.screamCooldown = 0;
 
-    // Camera roll target feedback
     this.targetCameraRoll = 0;
 
-    // Input tracking
     this.keys = {
       forward: false,
       backward: false,
@@ -819,13 +1414,15 @@ class SquirrelController {
       jump: false
     };
 
-    // Procedural squirrel rig & tail chain
+    // Procedural squirrel rig
     this.tailSegments = [];
     this.tailPhase = 0;
     this.gaitPhase = 0;
     this.root = new THREE.Group();
     this.bodyPivot = new THREE.Group();
+    this.trickPivot = new THREE.Group(); // Dedicated pivot for crisp flips, rolls, tail-whips!
     this.root.add(this.bodyPivot);
+    this.bodyPivot.add(this.trickPivot);
     this._buildProceduralSquirrel();
     this.scene.add(this.root);
 
@@ -850,10 +1447,9 @@ class SquirrelController {
     const eyeShine = this._mat(0xffffff, 0.1);
     const wingMat = this._mat(0xe8945a, 0.8);
 
-    // Torso
     this.torsoGroup = new THREE.Group();
     this.torsoGroup.position.set(0, 0.36, 0);
-    this.bodyPivot.add(this.torsoGroup);
+    this.trickPivot.add(this.torsoGroup);
 
     const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 1), furMain);
     torso.scale.set(0.88, 0.82, 1.48);
@@ -866,7 +1462,6 @@ class SquirrelController {
     belly.scale.set(0.75, 0.65, 1.32);
     this.torsoGroup.add(belly);
 
-    // Flying Squirrel Glide Membranes (patagium flaps)
     this.glideFlapL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.035, 0.56), wingMat);
     this.glideFlapL.position.set(-0.24, -0.02, 0.0);
     this.glideFlapL.scale.set(0.01, 1, 0.8);
@@ -879,7 +1474,6 @@ class SquirrelController {
     this.glideFlapR.castShadow = true;
     this.torsoGroup.add(this.glideFlapR);
 
-    // Head
     this.headGroup = new THREE.Group();
     this.headGroup.position.set(0, 0.16, 0.38);
     this.torsoGroup.add(this.headGroup);
@@ -914,7 +1508,6 @@ class SquirrelController {
       this.headGroup.add(gleam);
     }
 
-    // Tufted ears
     this.ears = [];
     for (const s of [-1, 1]) {
       const earPivot = new THREE.Group();
@@ -934,7 +1527,6 @@ class SquirrelController {
       this.ears.push(earPivot);
     }
 
-    // Articulated limbs
     const makeLeg = (isBack, side) => {
       const pivot = new THREE.Group();
       pivot.position.set(side * (isBack ? 0.2 : 0.17), -0.08, isBack ? -0.24 : 0.22);
@@ -964,7 +1556,7 @@ class SquirrelController {
     this.legBL = makeLeg(true, -1);
     this.legBR = makeLeg(true, 1);
 
-    // Large Fluffy Multi-Segment Dynamic Tail (6 chained segments)
+    // 6-segment dynamic fluffy tail
     const segSpecs = [
       { r: 0.16, len: 0.20, mat: furDark  },
       { r: 0.22, len: 0.23, mat: furMain  },
@@ -1019,11 +1611,25 @@ class SquirrelController {
       this.jumpHeld = true;
     }
 
+    // Active Magnetic Grind Snap ('F')
+    if (code === 'KeyF' && this.state !== 'GRIND' && this.state !== 'RAGDOLL') {
+      this._trySnapToSpline(2.5, true);
+    }
+
+    // Airborne Tricks: Q (Tail-Whip 360) & C (Acorn Tuck Grab)
+    if (code === 'KeyQ' && (this.state === 'AIRBORNE' || this.state === 'GLIDE')) {
+      this.tricks.triggerAirTrick('TAILWHIP');
+    }
+    if (code === 'KeyC' && (this.state === 'AIRBORNE' || this.state === 'GLIDE')) {
+      this.tricks.triggerAirTrick('ACORNTUCK');
+    }
+
+    // Goat Simulator Ragdoll / Insurance Fraud Drama Bail ('R')
     if (code === 'KeyR') {
       if (this.state === 'RAGDOLL') {
         this.exitRagdoll(true);
       } else {
-        this.enterRagdoll();
+        this.enterRagdoll(true);
       }
     }
 
@@ -1044,6 +1650,15 @@ class SquirrelController {
     }
   }
 
+  onMouseTrick(button) {
+    if (this.state !== 'AIRBORNE' && this.state !== 'GLIDE') return;
+    if (button === 0) {
+      this.tricks.triggerAirTrick('FRONTFLIP');
+    } else if (button === 2) {
+      this.tricks.triggerAirTrick('BARRELROLL');
+    }
+  }
+
   triggerScream() {
     if (this.screamCooldown > 0) return;
     this.screamTimer = 0.45;
@@ -1059,17 +1674,25 @@ class SquirrelController {
       0.4,
       0.95
     );
-    if (this.grounded && this.state !== 'RAGDOLL') {
+    if (this.tricks.active) {
+      this.tricks.addTrick('CHAOS CHATTER', 150, false);
+    }
+    if (this.grounded && this.state !== 'RAGDOLL' && this.state !== 'MANUAL') {
       this.velocity.y = Math.max(this.velocity.y, 4.2);
       this.grounded = false;
     }
   }
 
-  enterRagdoll() {
+  enterRagdoll(isIntentional = false) {
+    if (isIntentional) {
+      this.tricks.onIntentionalRagdoll();
+    }
     this.state = 'RAGDOLL';
     this.climbTree = null;
     this.wallFence = null;
+    this.activeSpline = null;
     this.grounded = false;
+    this.trickPivot.rotation.set(0, 0, 0);
     this.ragdollQuat.copy(this.bodyPivot.quaternion);
     this.velocity.y = Math.max(this.velocity.y + 3.5, 5.2);
     this.ragdollAngVel.set(
@@ -1092,20 +1715,60 @@ class SquirrelController {
     }
   }
 
+  _trySnapToSpline(radius = 2.0, ignoreCooldown = false) {
+    if (!ignoreCooldown && this.grindCooldown > 0) return false;
+    const exclude = this.grindCooldown > 0 ? this.lastSplineId : -1;
+    const hit = this.splines.findNearestPoint(this.position, radius, exclude);
+    if (!hit) return false;
+
+    this.activeSpline = hit.spline;
+    this.lastSplineId = hit.spline.id;
+    this.splineT = THREE.MathUtils.clamp(hit.t, 0.02, 0.98);
+    this.climbTree = null;
+    this.wallFence = null;
+    this.grounded = false;
+    this.state = 'GRIND';
+
+    // Preserve momentum along curve tangent
+    const dot = this.velocity.dot(hit.tangent);
+    if (Math.abs(dot) > 1.2) {
+      this.splineDir = dot >= 0 ? 1 : -1;
+    } else {
+      const fwd = new THREE.Vector3(Math.sin(this.facingYaw), 0, Math.cos(this.facingYaw));
+      this.splineDir = fwd.dot(hit.tangent) >= 0 ? 1 : -1;
+    }
+
+    this.grindSpeed = THREE.MathUtils.clamp(Math.hypot(this.velocity.x, this.velocity.z) * 1.05, 14.0, 24.5);
+    this.balance = THREE.MathUtils.clamp((Math.random() - 0.5) * 0.25, -0.2, 0.2);
+    this.balanceVel = (Math.random() < 0.5 ? -1 : 1) * 0.35;
+
+    this.tricks.addTrick(hit.spline.name, 300, false);
+    this.sound.playGrindSnap();
+    this.world.spawnParticles(hit.point, 10, 0xfff35c, 5.0, 0.35, 0.85);
+    return true;
+  }
+
   getSpeedMph() {
     return this.velocity.length() * 2.15;
+  }
+
+  getBalanceInfo() {
+    return {
+      active: this.state === 'GRIND' || this.state === 'MANUAL',
+      value: this.balance
+    };
   }
 
   update(dt, cameraYaw) {
     this.climbCooldown = Math.max(0, this.climbCooldown - dt);
     this.wallCooldown = Math.max(0, this.wallCooldown - dt);
+    this.grindCooldown = Math.max(0, this.grindCooldown - dt);
     this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     this.screamTimer = Math.max(0, this.screamTimer - dt);
     this.screamCooldown = Math.max(0, this.screamCooldown - dt);
     this.ragdollBonkCooldown = Math.max(0, this.ragdollBonkCooldown - dt);
     this.targetCameraRoll = 0;
 
-    // Camera-relative input direction on XZ plane
     const moveInX = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0);
     const moveInZ = (this.keys.forward ? 1 : 0) - (this.keys.backward ? 1 : 0);
 
@@ -1119,6 +1782,10 @@ class SquirrelController {
 
     if (this.state === 'RAGDOLL') {
       this._updateRagdoll(dt);
+    } else if (this.state === 'GRIND') {
+      this._updateGrind(dt, moveInX);
+    } else if (this.state === 'MANUAL') {
+      this._updateManual(dt, moveInX);
     } else if (this.state === 'CLIMB') {
       this._updateClimb(dt, moveInX, moveInZ, camForward);
     } else if (this.state === 'WALLRUN') {
@@ -1127,7 +1794,145 @@ class SquirrelController {
       this._updateStandardMovement(dt, moveDir, hasInput);
     }
 
+    // Update TrickEngine & Runner's Vision
+    this.tricks.update(dt, this.state, this.grounded);
+    this.splines.updateRunnersVision(dt, this.position, this.velocity.length(), this.state);
+
     this._updateVisuals(dt);
+  }
+
+  _updateGrind(dt, steerX) {
+    const spline = this.activeSpline;
+    if (!spline) {
+      this.state = 'AIRBORNE';
+      return;
+    }
+
+    // Advance parameter along curve at preserved grind speed
+    const dtParam = (this.splineDir * this.grindSpeed * dt) / Math.max(0.5, spline.length);
+    this.splineT += dtParam;
+
+    // Smooth exit at either end of the branch/wire/rail
+    if (this.splineT <= 0.01 || this.splineT >= 0.99) {
+      const endT = THREE.MathUtils.clamp(this.splineT, 0.01, 0.99);
+      const tan = spline.curve.getTangentAt(endT).normalize().multiplyScalar(this.splineDir);
+      this.velocity.copy(tan).multiplyScalar(this.grindSpeed);
+      this.velocity.y = Math.max(this.velocity.y, 4.8);
+      this.activeSpline = null;
+      this.grindCooldown = 0.28;
+      this.state = 'AIRBORNE';
+      this.canGlide = true;
+      this.sound.playJump(1.05);
+      return;
+    }
+
+    const pos = spline.curve.getPointAt(this.splineT);
+    const tan = spline.curve.getTangentAt(this.splineT).normalize().multiplyScalar(this.splineDir);
+
+    this.position.set(pos.x, pos.y + spline.radius + 0.04, pos.z);
+    this.velocity.copy(tan).multiplyScalar(this.grindSpeed);
+    this.facingYaw = Math.atan2(tan.x, tan.z);
+
+    // Continuous grind combo points!
+    this.tricks.addContinuousPoints(220 * dt);
+
+    // Balance instability physics: natural weave + lean runaway, countered by A/D!
+    this.balanceDriftPhase += dt * 3.1;
+    const naturalDrift = Math.sin(this.balanceDriftPhase) * 0.95 + this.balance * 1.45;
+    const playerCounter = steerX * 3.9;
+    this.balanceVel += (naturalDrift + playerCounter) * dt;
+    this.balanceVel *= Math.exp(-2.2 * dt);
+    this.balance += this.balanceVel * dt;
+
+    // Subtle camera roll matching balance lean
+    this.targetCameraRoll = THREE.MathUtils.clamp(-this.balance * 0.14, -0.16, 0.16);
+
+    // Grind sparks / wood splinters
+    this.sparkTimer -= dt;
+    if (this.sparkTimer <= 0) {
+      this.sparkTimer = 0.055;
+      const sparkColor = spline.type === 'powerline' ? 0x7ee8fa : (spline.type === 'branch' ? 0xffba42 : 0xfff35c);
+      this.world.spawnParticles(pos, 2, sparkColor, 4.2, 0.26, 0.6);
+    }
+
+    // Losing balance triggers automatic Ragdoll bail!
+    if (Math.abs(this.balance) >= 1.0) {
+      const side = Math.sign(this.balance);
+      const right = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
+      this.velocity.addScaledVector(right, side * 7.5);
+      this.velocity.y = 5.5;
+      this.activeSpline = null;
+      this.grindCooldown = 0.55;
+      this.tricks.bailCombo('LOST BALANCE!');
+      this.enterRagdoll(false);
+      return;
+    }
+
+    // Space -> Ollie cleanly off the spline to chain tricks or switch rails!
+    if (this.jumpBufferTimer > 0) {
+      this.jumpBufferTimer = 0;
+      this.activeSpline = null;
+      this.grindCooldown = 0.26;
+      this.velocity.copy(tan).multiplyScalar(this.grindSpeed * 0.96);
+      this.velocity.y = Math.max(11.8, this.velocity.y + 8.5);
+      this.state = 'AIRBORNE';
+      this.canGlide = false;
+      this.sound.playJump(1.22);
+      this.world.spawnParticles(this.position, 8, 0xfff35c, 4.6, 0.35, 0.85);
+    }
+  }
+
+  _updateManual(dt, steerX) {
+    // Nose-Manual (hold Shift + S): preserves combo on ground while balancing on front paws!
+    if (!(this.keys.sprint && this.keys.backward)) {
+      this.state = 'SCURRY';
+      return;
+    }
+
+    // Gentle manual steering with A / D
+    this.facingYaw -= steerX * 2.35 * dt;
+    const manualSpeed = Math.max(9.8, Math.min(14.5, Math.hypot(this.velocity.x, this.velocity.z)));
+    this.velocity.x = Math.sin(this.facingYaw) * manualSpeed;
+    this.velocity.z = Math.cos(this.facingYaw) * manualSpeed;
+    this.velocity.y -= 28.5 * dt;
+
+    this.position.addScaledVector(this.velocity, dt);
+
+    const fwdDir = new THREE.Vector3(Math.sin(this.facingYaw), 0, Math.cos(this.facingYaw));
+    this.grounded = false;
+    this._resolveWorldCollisions(fwdDir, true);
+
+    if (!this.grounded) {
+      this.state = 'AIRBORNE';
+      return;
+    }
+
+    // Balance meter during Nose-Manual
+    this.balanceDriftPhase += dt * 2.8;
+    const naturalDrift = Math.sin(this.balanceDriftPhase * 1.1) * 0.85 + this.balance * 1.25;
+    this.balanceVel += (naturalDrift + steerX * 3.6) * dt;
+    this.balanceVel *= Math.exp(-2.3 * dt);
+    this.balance += this.balanceVel * dt;
+
+    this.tricks.addContinuousPoints(140 * dt);
+    this.targetCameraRoll = THREE.MathUtils.clamp(-this.balance * 0.1, -0.12, 0.12);
+
+    if (Math.abs(this.balance) >= 1.0) {
+      this.tricks.bailCombo('MANUAL BAIL!');
+      this.enterRagdoll(false);
+      return;
+    }
+
+    // Jump straight out of Nose-Manual to keep chaining combos!
+    if (this.jumpBufferTimer > 0) {
+      this.jumpBufferTimer = 0;
+      this.grounded = false;
+      this.canGlide = false;
+      this.velocity.y = 12.2;
+      this.state = 'AIRBORNE';
+      this.sound.playJump(1.12);
+      this.world.spawnParticles(this.position, 6, 0xc77dff, 3.6, 0.32, 0.8);
+    }
   }
 
   _updateStandardMovement(dt, moveDir, hasInput) {
@@ -1136,12 +1941,22 @@ class SquirrelController {
     const horizVel = new THREE.Vector3(this.velocity.x, 0, this.velocity.z);
     const horizSpeed = horizVel.length();
 
-    // Flying Squirrel Glide check
+    // Enter Nose-Manual when grounded & holding Shift + S!
+    if (this.grounded && this.keys.sprint && this.keys.backward && (horizSpeed > 2.5 || this.tricks.active)) {
+      this.state = 'MANUAL';
+      this.balance = 0;
+      this.balanceVel = (Math.random() < 0.5 ? -1 : 1) * 0.25;
+      this.tricks.addTrick('NOSE-MANUAL', 200, false);
+      this.sound.playTrick(0.88);
+      return;
+    }
+
+    // Flying Squirrel Glide
     const wantsGlide = !this.grounded && this.jumpHeld && this.velocity.y < 1.2 && this.position.y > 0.7;
     const isGliding = wantsGlide && this.canGlide;
 
     if (this.grounded) {
-      this.coyoteTimer = 0.12; // 120ms coyote time
+      this.coyoteTimer = 0.12;
       this.canGlide = false;
       this.lastWallId = -1;
 
@@ -1190,9 +2005,7 @@ class SquirrelController {
         const airAccel = 26;
         horizVel.x += moveDir.x * airAccel * dt;
         horizVel.z += moveDir.z * airAccel * dt;
-        if (horizVel.length() > airMax) {
-          horizVel.setLength(airMax);
-        }
+        if (horizVel.length() > airMax) horizVel.setLength(airMax);
         this.velocity.x = horizVel.x;
         this.velocity.z = horizVel.z;
 
@@ -1229,7 +2042,13 @@ class SquirrelController {
 
     this.position.addScaledVector(this.velocity, dt);
 
-    // Turn rate for camera tilt & tail sway
+    // Passive Magnetic Grind Snap when airborne & landing near a spline (generous 2.0-unit snap radius!)
+    if (!this.grounded && this.velocity.y <= 4.5 && this.position.y > 2.2) {
+      if (this._trySnapToSpline(2.0, false)) {
+        return;
+      }
+    }
+
     let deltaYaw = this.facingYaw - prevYaw;
     while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
     while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
@@ -1238,7 +2057,6 @@ class SquirrelController {
       this.targetCameraRoll = THREE.MathUtils.clamp(-this.turnRate * 0.016, -0.075, 0.075);
     }
 
-    // Resolve collisions
     const wasGrounded = this.grounded;
     this.grounded = false;
     this._resolveWorldCollisions(moveDir, hasInput);
@@ -1247,7 +2065,7 @@ class SquirrelController {
       this.world.spawnParticles(this.position, 5, 0xb8e0a0, 2.8, 0.28, 0.7);
     }
 
-    if (this.state !== 'CLIMB' && this.state !== 'WALLRUN') {
+    if (this.state !== 'CLIMB' && this.state !== 'WALLRUN' && this.state !== 'GRIND') {
       if (!this.grounded) {
         this.state = isGliding ? 'GLIDE' : 'AIRBORNE';
       } else if (horizSpeed < 0.7) {
@@ -1298,20 +2116,19 @@ class SquirrelController {
       return;
     }
 
-    // Pop onto canopy crown at top of trunk
     if (this.position.y >= tree.height - 0.3) {
       this.climbTree = null;
       this.climbCooldown = 0.45;
       this.position.y = tree.canopyY + 0.35;
-      this.velocity.set(camForward.x * 7.5, 9.5, camForward.z * 7.5);
+      this.velocity.set(camForward.x * 8.5, 10.2, camForward.z * 8.5);
       this.state = 'AIRBORNE';
       this.canGlide = true;
+      this.tricks.addTrick('CANOPY LAUNCH', 300, false);
       this.sound.playJump(1.3);
       this.world.spawnParticles(this.position, 14, 0x57cc47, 5.5, 0.55, 1.1);
       return;
     }
 
-    // Space launches backward & upward off the trunk
     if (this.jumpBufferTimer > 0) {
       this.jumpBufferTimer = 0;
       const outward = new THREE.Vector3(Math.cos(this.climbAngle), 0, Math.sin(this.climbAngle));
@@ -1324,6 +2141,7 @@ class SquirrelController {
       this.facingYaw = Math.atan2(outward.x, outward.z);
       this.state = 'AIRBORNE';
       this.canGlide = false;
+      this.tricks.addTrick('TRUNK KICK', 250, true);
       this.sound.playJump(1.18);
       this.world.spawnParticles(this.position, 8, 0xb88652, 4.2, 0.38, 0.85);
     }
@@ -1359,6 +2177,7 @@ class SquirrelController {
 
     this.facingYaw = Math.atan2(tangent.x, tangent.z);
     this.targetCameraRoll = -this.wallSide * this.wallDir * 0.19;
+    this.tricks.addContinuousPoints(160 * dt);
 
     this.dustTimer -= dt;
     if (this.dustTimer <= 0) {
@@ -1366,7 +2185,6 @@ class SquirrelController {
       this.world.spawnParticles(this.position, 2, 0xdcb97a, 2.5, 0.3, 0.65);
     }
 
-    // Manual wall-kick
     if (this.jumpBufferTimer > 0) {
       this.jumpBufferTimer = 0;
       this.wallFence = null;
@@ -1377,12 +2195,12 @@ class SquirrelController {
       this.velocity.z = tangent.z * (runSpeed * 0.92) + wallNormal.z * 11.2;
       this.velocity.y = 11.8;
       this.facingYaw = Math.atan2(this.velocity.x, this.velocity.z);
+      this.tricks.addTrick('WALL-KICK', 300, true);
       this.sound.playJump(1.26);
       this.world.spawnParticles(this.position, 9, 0xffba42, 4.6, 0.38, 0.85);
       return;
     }
 
-    // Auto kick-off after 1.5s or fence end
     const outOfBounds = Math.abs(localZ) > fence.halfZ + 0.25 || this.position.y < 0.35 || this.position.y > fence.height + 0.4;
     if (this.wallTimer >= this.wallMaxTime || outOfBounds) {
       this.wallFence = null;
@@ -1407,7 +2225,7 @@ class SquirrelController {
       this.ragdollQuat.premultiply(dq).normalize();
     }
 
-    const bounce = (normal, restitution = 0.64) => {
+    const bounce = (normal, restitution = 0.64, impactTarget = null) => {
       const vn = this.velocity.dot(normal);
       if (vn < 0) {
         this.velocity.addScaledVector(normal, -(1 + restitution) * vn);
@@ -1416,6 +2234,13 @@ class SquirrelController {
           (Math.random() - 0.5) * 10,
           (Math.random() - 0.5) * Math.min(18, Math.abs(vn) * 1.4)
         );
+        if (impactTarget && Math.abs(vn) > 2.2) {
+          // Check Drama Bail -> INSURANCE FRAUD conversion!
+          if (this.tricks.onRagdollImpact(impactTarget)) {
+            this.world.spawnParticles(this.position, 22, 0xfff35c, 9.0, 0.7, 1.3);
+            this.world.spawnShockwave(this.position);
+          }
+        }
         if (Math.abs(vn) > 3.5 && this.ragdollBonkCooldown <= 0) {
           this.ragdollBonkCooldown = 0.12;
           this.sound.playBonk(Math.min(1.5, Math.abs(vn) / 10));
@@ -1426,7 +2251,7 @@ class SquirrelController {
 
     if (this.position.y < 0.32) {
       this.position.y = 0.32;
-      bounce(new THREE.Vector3(0, 1, 0), 0.62);
+      bounce(new THREE.Vector3(0, 1, 0), 0.62, 'ground');
       this.velocity.x *= Math.exp(-1.1 * dt);
       this.velocity.z *= Math.exp(-1.1 * dt);
       this.ragdollAngVel.multiplyScalar(Math.exp(-1.8 * dt));
@@ -1445,36 +2270,55 @@ class SquirrelController {
       }
     }
 
+    // Tree trunk slam -> triggers Insurance Fraud!
     for (const t of this.world.trees) {
       if (this.position.y < t.height + 0.5) {
         const dx = this.position.x - t.x;
         const dz = this.position.z - t.z;
         const d = Math.hypot(dx, dz);
-        const minD = t.radius + 0.38;
+        const minD = t.radius + 0.42;
         if (d < minD && d > 0.001) {
           const nx = dx / d;
           const nz = dz / d;
           this.position.x = t.x + nx * minD;
           this.position.z = t.z + nz * minD;
-          bounce(new THREE.Vector3(nx, 0, nz), 0.75);
+          bounce(new THREE.Vector3(nx, 0, nz), 0.75, 'tree');
         }
       }
     }
 
+    // Utility pole slam -> also counts as tree/pole Insurance Fraud!
+    for (const p of this.splines.poles) {
+      if (this.position.y < p.height + 0.3) {
+        const dx = this.position.x - p.x;
+        const dz = this.position.z - p.z;
+        const d = Math.hypot(dx, dz);
+        const minD = p.radius + 0.38;
+        if (d < minD && d > 0.001) {
+          const nx = dx / d;
+          const nz = dz / d;
+          this.position.x = p.x + nx * minD;
+          this.position.z = p.z + nz * minD;
+          bounce(new THREE.Vector3(nx, 0, nz), 0.75, 'tree');
+        }
+      }
+    }
+
+    // Fence slam -> triggers Insurance Fraud!
     for (const f of this.world.fences) {
       if (this.position.y < f.height + 0.35) {
         const dx = this.position.x - f.x;
         const dz = this.position.z - f.z;
         const lx = dx * f.cos - dz * f.sin;
         const lz = dx * f.sin + dz * f.cos;
-        const rx = f.halfX + 0.38;
-        const rz = f.halfZ + 0.38;
+        const rx = f.halfX + 0.42;
+        const rz = f.halfZ + 0.42;
         if (Math.abs(lx) < rx && Math.abs(lz) < rz) {
           const side = lx >= 0 ? 1 : -1;
           const clampedX = side * rx;
           this.position.x = f.x + clampedX * f.cos + lz * f.sin;
           this.position.z = f.z - clampedX * f.sin + lz * f.cos;
-          bounce(f.normalPosX.clone().multiplyScalar(side), 0.72);
+          bounce(f.normalPosX.clone().multiplyScalar(side), 0.72, 'fence');
         }
       }
     }
@@ -1495,7 +2339,7 @@ class SquirrelController {
             normalLocal.y,
             normalLocal.z * r.cos
           ).normalize();
-          bounce(normalWorld, 0.72);
+          bounce(normalWorld, 0.72, 'ramp');
         }
       }
     }
@@ -1507,7 +2351,7 @@ class SquirrelController {
       const nz = -this.position.z / distOrigin;
       this.position.x = -nx * maxR;
       this.position.z = -nz * maxR;
-      bounce(new THREE.Vector3(nx, 0, nz), 0.75);
+      bounce(new THREE.Vector3(nx, 0, nz), 0.75, 'wall');
     }
   }
 
@@ -1544,8 +2388,9 @@ class SquirrelController {
             const slopeVy = fwdLocalZ * (r.height / r.length);
             this.velocity.y = Math.max(this.velocity.y, slopeVy);
             if (frac > 0.9 && fwdLocalZ > 9.5) {
-              this.velocity.y = Math.max(this.velocity.y, slopeVy * 1.28 + 2.6);
+              this.velocity.y = Math.max(this.velocity.y, slopeVy * 1.28 + 2.8);
               this.grounded = false;
+              this.tricks.addTrick('RAMP LAUNCH', 200, false);
             }
           } else if (this.velocity.y < 0) {
             this.velocity.y = 0;
@@ -1581,6 +2426,7 @@ class SquirrelController {
           this.canGlide = true;
           this.world.triggerUmbrellaSquish(u);
           this.sound.playBounce();
+          this.tricks.addTrick('UMBRELLA BOING', 350, true);
         }
       }
 
@@ -1593,7 +2439,21 @@ class SquirrelController {
       }
     }
 
-    // 4. Climbable Trees
+    // 4. Utility Pole cylinders
+    for (const p of this.splines.poles) {
+      if (this.position.y < p.height) {
+        const dx = this.position.x - p.x;
+        const dz = this.position.z - p.z;
+        const d = Math.hypot(dx, dz);
+        const minD = p.radius + radius;
+        if (d < minD && d > 0.001) {
+          this.position.x = p.x + (dx / d) * minD;
+          this.position.z = p.z + (dz / d) * minD;
+        }
+      }
+    }
+
+    // 5. Climbable Trees
     for (const t of this.world.trees) {
       const dx = this.position.x - t.x;
       const dz = this.position.z - t.z;
@@ -1631,7 +2491,7 @@ class SquirrelController {
       }
     }
 
-    // 5. Wooden Wall-Run Fences
+    // 6. Wooden Wall-Run Fences
     for (const f of this.world.fences) {
       const dx = this.position.x - f.x;
       const dz = this.position.z - f.z;
@@ -1677,6 +2537,7 @@ class SquirrelController {
             this.wallTimer = 0;
             this.velocity.y = Math.max(this.velocity.y * 0.4, 2.2);
             this.state = 'WALLRUN';
+            this.tricks.addTrick('FENCE WALL-RUN', 250, false);
             this.sound.playJump(1.12);
             return;
           }
@@ -1703,7 +2564,7 @@ class SquirrelController {
       }
     }
 
-    // 6. Park props (rocks & benches)
+    // 7. Park props (rocks & benches)
     for (const b of this.world.boxes) {
       const dx = this.position.x - b.x;
       const dz = this.position.z - b.z;
@@ -1728,7 +2589,7 @@ class SquirrelController {
       }
     }
 
-    // 7. Park perimeter wall
+    // 8. Park perimeter
     const distOrigin = Math.hypot(this.position.x, this.position.z);
     const maxR = this.world.parkRadius - 1.0;
     if (distOrigin > maxR) {
@@ -1755,6 +2616,29 @@ class SquirrelController {
     const screamScale = 1 + puffAmt * 0.42;
     const screamJitter = puffAmt > 0 ? (Math.random() - 0.5) * 0.08 : 0;
 
+    // Apply crisp airborne trick animations on dedicated trickPivot!
+    const trick = this.tricks.activeTrick;
+    let tuckAmt = 0;
+    if (trick && this.state !== 'RAGDOLL') {
+      const p = THREE.MathUtils.clamp(trick.elapsed / trick.duration, 0, 1);
+      // Smooth ease-in-out full 360° rotation
+      const spin = p * Math.PI * 2;
+      if (trick.type === 'TAILWHIP') {
+        this.trickPivot.rotation.set(0.12 * Math.sin(p * Math.PI), spin, 0);
+      } else if (trick.type === 'FRONTFLIP') {
+        this.trickPivot.rotation.set(spin, 0, 0);
+      } else if (trick.type === 'BARRELROLL') {
+        this.trickPivot.rotation.set(0, 0, spin);
+      } else if (trick.type === 'ACORNTUCK') {
+        tuckAmt = Math.sin(p * Math.PI);
+        this.trickPivot.rotation.set(tuckAmt * 0.75, spin * 0.5, tuckAmt * 0.35);
+      }
+    } else {
+      this.trickPivot.rotation.x *= Math.exp(-18 * dt);
+      this.trickPivot.rotation.y *= Math.exp(-18 * dt);
+      this.trickPivot.rotation.z *= Math.exp(-18 * dt);
+    }
+
     if (this.state === 'RAGDOLL') {
       this.bodyPivot.position.set(0, 0.32, 0);
       this.bodyPivot.quaternion.copy(this.ragdollQuat);
@@ -1780,6 +2664,12 @@ class SquirrelController {
       } else if (this.state === 'WALLRUN') {
         targetPitch = -0.1;
         targetRoll = this.wallSide * this.wallDir * 0.68;
+      } else if (this.state === 'GRIND') {
+        targetPitch = THREE.MathUtils.clamp(-this.velocity.y * 0.04, -0.4, 0.4);
+        targetRoll = -this.balance * 0.55; // Squirrel visibly leans with the Balance Meter!
+      } else if (this.state === 'MANUAL') {
+        targetPitch = 0.52;               // Pitched forward onto front paws for Nose-Manual!
+        targetRoll = -this.balance * 0.45;
       } else if (this.state === 'GLIDE') {
         targetPitch = 0.14;
         targetRoll = THREE.MathUtils.clamp(-this.turnRate * 0.18, -0.55, 0.55);
@@ -1793,11 +2683,11 @@ class SquirrelController {
       const targetQ = new THREE.Quaternion().setFromEuler(euler);
       this.bodyPivot.quaternion.slerp(targetQ, Math.min(1, dt * 15));
 
-      // Body squash/stretch & Flying Squirrel flattening
       const isGliding = this.state === 'GLIDE';
-      const sx = (isGliding ? 1.38 : 1.0) * screamScale;
-      const sy = (isGliding ? 0.56 : 1.0) * screamScale;
-      const sz = (isGliding ? 1.18 : 1.0) * screamScale;
+      const tuckScale = 1 - tuckAmt * 0.25;
+      const sx = (isGliding ? 1.38 : 1.0) * screamScale * (1 + tuckAmt * 0.18);
+      const sy = (isGliding ? 0.56 : 1.0) * screamScale * (1 + tuckAmt * 0.18);
+      const sz = (isGliding ? 1.18 : 1.0) * screamScale * tuckScale;
       this.torsoGroup.scale.lerp(this._v1.set(sx, sy, sz), Math.min(1, dt * 14));
 
       const flapTarget = isGliding ? 1.0 : 0.01;
@@ -1809,6 +2699,26 @@ class SquirrelController {
         this.legFR.rotation.set(-0.25, 0, -1.35);
         this.legBL.rotation.set(0.35, 0, 1.32);
         this.legBR.rotation.set(0.35, 0, -1.32);
+      } else if (this.state === 'GRIND') {
+        // Cool surfboard/rail-grind stance with arms out for balance!
+        this.legFL.rotation.set(-0.2, 0, 1.05 + this.balance * 0.4);
+        this.legFR.rotation.set(-0.2, 0, -1.05 + this.balance * 0.4);
+        this.legBL.rotation.set(0.15, 0, 0.1);
+        this.legBR.rotation.set(-0.15, 0, -0.1);
+        this.torsoGroup.position.y = 0.34;
+      } else if (this.state === 'MANUAL') {
+        // Nose-manual: front paws planted, hind legs kicked up in the air!
+        this.legFL.rotation.set(-0.35, 0, 0.15);
+        this.legFR.rotation.set(-0.35, 0, -0.15);
+        this.legBL.rotation.set(1.1, 0, 0.35);
+        this.legBR.rotation.set(1.1, 0, -0.35);
+        this.torsoGroup.position.y = 0.42;
+      } else if (tuckAmt > 0.05) {
+        // Acorn Tuck Grab: all 4 paws tucked tightly around belly!
+        this.legFL.rotation.set(0.95, 0, -0.35);
+        this.legFR.rotation.set(0.95, 0, 0.35);
+        this.legBL.rotation.set(-0.95, 0, -0.35);
+        this.legBR.rotation.set(-0.95, 0, 0.35);
       } else if (this.state === 'CLIMB' || this.state === 'SCURRY' || this.state === 'SPRINT' || this.state === 'WALLRUN') {
         const strideSpeed = this.state === 'CLIMB' ? Math.abs(this.velocity.y) * 2.2 : horizSpeed * 1.45;
         this.gaitPhase += dt * (4 + strideSpeed);
@@ -1819,12 +2729,9 @@ class SquirrelController {
         this.legFR.rotation.set(s1 * 0.92, 0, 0);
         this.legBL.rotation.set(s2, 0, 0);
         this.legBR.rotation.set(s2 * 0.92, 0, 0);
-
-        if (this.grounded) {
-          this.torsoGroup.position.y = 0.36 + Math.abs(Math.sin(this.gaitPhase)) * Math.min(0.11, horizSpeed * 0.007);
-        } else {
-          this.torsoGroup.position.y = 0.36;
-        }
+        this.torsoGroup.position.y = this.grounded
+          ? 0.36 + Math.abs(Math.sin(this.gaitPhase)) * Math.min(0.11, horizSpeed * 0.007)
+          : 0.36;
       } else if (this.state === 'AIRBORNE') {
         this.legFL.rotation.set(-0.65, 0, 0.22);
         this.legFR.rotation.set(-0.65, 0, -0.22);
@@ -1849,23 +2756,28 @@ class SquirrelController {
       }
     }
 
-    // Dynamic multi-segment fluffy tail trailing & swaying
+    // Dynamic multi-segment fluffy tail trailing, balance counter-swaying & Tail-Whip flare!
     const speedNorm = THREE.MathUtils.clamp(speed / 18, 0, 1.3);
     const turnSway = THREE.MathUtils.clamp(this.turnRate * 0.14, -0.65, 0.65);
+    const isTailWhip = trick && trick.type === 'TAILWHIP';
 
     for (let i = 0; i < this.tailSegments.length; i++) {
       const seg = this.tailSegments[i];
       const delay = i * 0.58;
-      const streamFactor = this.state === 'GLIDE' ? 0.92 : speedNorm * 0.78;
+      const streamFactor = (this.state === 'GLIDE' || isTailWhip) ? 0.95 : speedNorm * 0.78;
       const waveY = Math.sin(this.tailPhase - delay) * (0.09 + speedNorm * 0.08);
       const waveX = Math.cos(this.tailPhase * 0.85 - delay) * (0.07 + speedNorm * 0.06);
+
+      const balanceCounter = (this.state === 'GRIND' || this.state === 'MANUAL') ? this.balance * 0.45 : 0;
+      const whipFlare = isTailWhip ? 0.45 : 0;
 
       const targetX = THREE.MathUtils.lerp(seg.basePitch, 0.04, Math.min(1, streamFactor))
         + waveX
         + (this.state === 'AIRBORNE' ? THREE.MathUtils.clamp(this.velocity.y * 0.018, -0.25, 0.25) : 0)
+        + (this.state === 'MANUAL' ? 0.25 : 0)
         + (puffAmt * 0.25);
 
-      const targetY = -turnSway * (0.35 + i * 0.12) + waveY;
+      const targetY = -turnSway * (0.35 + i * 0.12) + balanceCounter + whipFlare + waveY;
 
       const stiffness = Math.min(1, dt * (14 - i * 1.2));
       seg.rotX += (targetX - seg.rotX) * stiffness;
@@ -1873,7 +2785,7 @@ class SquirrelController {
 
       seg.pivot.rotation.x = seg.rotX;
       seg.pivot.rotation.y = seg.rotY;
-      seg.pivot.scale.setScalar(1 + puffAmt * 0.45);
+      seg.pivot.scale.setScalar(1 + puffAmt * 0.45 + (isTailWhip ? 0.18 : 0));
     }
   }
 
@@ -1886,14 +2798,13 @@ class SquirrelController {
 }
 
 /* =========================================================================
- * CLASS 4: GAMEENGINE (Renderer, Lighting, 3rd-Person Flow Camera, Loop)
+ * CLASS 6: GAMEENGINE (Renderer, Lighting, Flow Camera, Main Loop)
  * ========================================================================= */
 class GameEngine {
   constructor() {
     this.container = document.getElementById('canvas-container');
     this.clock = new THREE.Clock();
 
-    // Renderer
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -1903,11 +2814,9 @@ class GameEngine {
     this.renderer.toneMappingExposure = 1.08;
     this.container.appendChild(this.renderer.domElement);
 
-    // Scene & Sunlit Park Lighting
     this.scene = new THREE.Scene();
     this._setupLighting();
 
-    // Camera & Spring-Arm Flow State
     this.camera = new THREE.PerspectiveCamera(66, window.innerWidth / window.innerHeight, 0.1, 240);
     this.camYaw = 0;
     this.camPitch = 0.26;
@@ -1918,11 +2827,13 @@ class GameEngine {
     this.pointerLocked = false;
     this.mouseDragging = false;
 
-    // Core Systems
+    // Core Modular Systems (Phase 1 + Phase 2)
     this.sound = new SoundSynth();
     this.hud = new HUD();
     this.world = new TestWorld(this.scene);
-    this.squirrel = new SquirrelController(this.scene, this.world, this.sound, this.hud);
+    this.splines = new SplineNetwork(this.scene, this.world);
+    this.tricks = new TrickEngine(this.sound, this.hud);
+    this.squirrel = new SquirrelController(this.scene, this.world, this.splines, this.tricks, this.sound, this.hud);
 
     this._bindEvents();
     this._animate();
@@ -1981,15 +2892,26 @@ class GameEngine {
       if (!this.pointerLocked) requestLock();
     });
 
+    // Prevent context menu so Right-Click cleanly triggers Barrel Roll!
+    window.addEventListener('contextmenu', (e) => e.preventDefault());
+
     document.addEventListener('pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
       this.hud.setPointerLocked(this.pointerLocked);
     });
 
-    // Mouse look (Pointer Lock primary + drag fallback)
     window.addEventListener('mousedown', (e) => {
-      if (e.button === 0 && !this.pointerLocked) this.mouseDragging = true;
+      if (this.pointerLocked) {
+        // Left-Click = Frontflip, Right-Click = Barrel Roll
+        if (e.button === 0 || e.button === 2) {
+          this.squirrel.onMouseTrick(e.button);
+        }
+      } else {
+        if (e.button === 0) this.mouseDragging = true;
+        if (e.button === 2) this.squirrel.onMouseTrick(2);
+      }
     });
+
     window.addEventListener('mouseup', () => {
       this.mouseDragging = false;
     });
@@ -2027,15 +2949,16 @@ class GameEngine {
     const sqPos = this.squirrel.position;
     const speed = this.squirrel.velocity.length();
 
-    // Dynamic FOV widens with speed
-    const targetFov = THREE.MathUtils.clamp(65 + speed * 1.15, 65, 94);
+    const targetFov = THREE.MathUtils.clamp(65 + speed * 1.15, 65, 95);
     this.camFov += (targetFov - this.camFov) * Math.min(1, dt * 7.5);
     if (Math.abs(this.camera.fov - this.camFov) > 0.05) {
       this.camera.fov = this.camFov;
       this.camera.updateProjectionMatrix();
     }
 
-    const baseDist = this.squirrel.state === 'GLIDE' ? 7.0 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8);
+    const baseDist = this.squirrel.state === 'GLIDE'
+      ? 7.0
+      : (this.squirrel.state === 'GRIND' ? 6.4 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8));
     const armDist = baseDist + Math.min(1.8, speed * 0.065);
 
     const anchor = new THREE.Vector3(sqPos.x, sqPos.y + 1.15, sqPos.z);
@@ -2051,18 +2974,13 @@ class GameEngine {
 
     if (desiredPos.y < 0.7) desiredPos.y = 0.7;
 
-    const posSmooth = 1 - Math.exp(-12.5 * dt);
-    this.camCurrentPos.lerp(desiredPos, posSmooth);
-
-    const lookSmooth = 1 - Math.exp(-16.0 * dt);
-    this.camLookTarget.lerp(anchor, lookSmooth);
+    this.camCurrentPos.lerp(desiredPos, 1 - Math.exp(-12.5 * dt));
+    this.camLookTarget.lerp(anchor, 1 - Math.exp(-16.0 * dt));
 
     this.camera.position.copy(this.camCurrentPos);
     this.camera.lookAt(this.camLookTarget);
 
-    // Flow roll on sharp turns & Mirror's Edge tilt during wall-runs
-    const rollSmooth = 1 - Math.exp(-8.5 * dt);
-    this.camRoll += (this.squirrel.targetCameraRoll - this.camRoll) * rollSmooth;
+    this.camRoll += (this.squirrel.targetCameraRoll - this.camRoll) * (1 - Math.exp(-8.5 * dt));
     this.camera.rotateZ(this.camRoll);
   }
 
@@ -2078,11 +2996,19 @@ class GameEngine {
     const wallRatio = this.squirrel.state === 'WALLRUN'
       ? 1 - (this.squirrel.wallTimer / this.squirrel.wallMaxTime)
       : 0;
-    this.hud.update(dt, this.squirrel.state, this.squirrel.getSpeedMph(), wallRatio);
+
+    this.hud.update(
+      dt,
+      this.squirrel.state,
+      this.squirrel.getSpeedMph(),
+      wallRatio,
+      this.squirrel.getBalanceInfo(),
+      this.tricks.getHudState()
+    );
 
     this.renderer.render(this.scene, this.camera);
   }
 }
 
-// Boot Phase 1 Prototype
+// Boot TAILSPIN Phase 2
 new GameEngine();
