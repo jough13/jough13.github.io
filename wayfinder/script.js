@@ -3666,9 +3666,17 @@ function advanceGameTime(timeAmount) {
     }
 }
 
+function _resolvePostLevelUpState() {
+    const combatStillActive = (currentGameState === GAME_STATES.COMBAT) &&
+        currentCombatContext &&
+        currentCombatContext.pirateHull > 0;
+    if (combatStillActive) return GAME_STATES.COMBAT;
+    return (currentGameState === GAME_STATES.COMBAT) ? GAME_STATES.GALACTIC_MAP : currentGameState;
+}
+
 function resumePendingLevelUpIfNeeded() {
     if (GameState.player.pendingPerkPicks > 0 && currentGameState !== GAME_STATES.LEVEL_UP) {
-        window.previousGameState = (currentGameState === GAME_STATES.COMBAT) ? GAME_STATES.GALACTIC_MAP : currentGameState;
+        window.previousGameState = _resolvePostLevelUpState();
         if (typeof changeGameState === 'function') changeGameState(GAME_STATES.LEVEL_UP);
         if (typeof renderLevelUpScreen === 'function') renderLevelUpScreen();
         return true;
@@ -3717,7 +3725,7 @@ function checkLevelUp() {
     const stationModal = document.getElementById('stationOverlay');
     if (stationModal) stationModal.style.display = 'none';
 
-    window.previousGameState = (currentGameState === GAME_STATES.COMBAT) ? GAME_STATES.GALACTIC_MAP : currentGameState;
+    window.previousGameState = _resolvePostLevelUpState();
 
     if (typeof changeGameState === 'function') changeGameState(GAME_STATES.LEVEL_UP);
     if (typeof renderLevelUpScreen === 'function') renderLevelUpScreen();
