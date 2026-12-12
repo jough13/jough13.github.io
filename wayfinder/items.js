@@ -4,6 +4,18 @@
 // --- INTERNAL ITEM HELPERS ---
 // ==========================================
 
+function _itemEscapeHtml(value) {
+    if (typeof UI !== 'undefined' && typeof UI.escapeHtml === 'function') {
+        return UI.escapeHtml(value);
+    }
+    return String(value === undefined || value === null ? "" : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function _itemHasPerk(perkId) {
     if (typeof hasPlayerPerk === 'function') return hasPlayerPerk(perkId);
     if (typeof playerPerks === 'undefined' || !playerPerks) return false;
@@ -17,10 +29,21 @@ function _itemFormat(num) {
     return String(Math.trunc(Number(num) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
+function _itemBearing(dx, dy) {
+    if (dx === 0 && dy === 0) return "HERE";
+    const dirs = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+    const idx = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+    return dirs[(idx + 8) % 8];
+}
+
 function _sanitizeCustomName(rawInput, fallback) {
     if (!rawInput || typeof rawInput !== 'string') return fallback;
     const cleaned = rawInput.replace(/[<>"'`&]/g, '').replace(/\s+/g, ' ').trim().slice(0, 32);
     return cleaned.length > 0 ? cleaned : fallback;
+}
+
+function _clampAddStat(current, add, max) {
+    return Math.min(max, Math.round((current + add) * 10) / 10);
 }
 
 function _refreshItemUI() {
@@ -30,6 +53,9 @@ function _refreshItemUI() {
         updateModalInfoBar('genericInfoBar');
         updateModalInfoBar('stationInfoBar');
         updateModalInfoBar('xerxesInfoBar');
+    }
+    if (typeof currentGameState !== 'undefined' && currentGameState === 'combat' && typeof renderCombatView === 'function') {
+        renderCombatView();
     }
     if (typeof GameBus !== 'undefined') GameBus.emit('UI_REFRESH_REQUESTED');
 }
@@ -44,6 +70,14 @@ function _findTargetLocalColony() {
         if (exact) return exact;
     }
     return localCols[0];
+}
+
+function _hasProbeAtPlayer() {
+    return Boolean(
+        typeof window.activeProbes !== 'undefined' &&
+        Array.isArray(window.activeProbes) &&
+        window.activeProbes.some(p => p && p.x === playerX && p.y === playerY)
+    );
 }
 
 function _safeAddCargoFromItem(itemId, qty, freedSpace = 0) {
@@ -63,14 +97,20 @@ function _safeAddCargoFromItem(itemId, qty, freedSpace = 0) {
     return actualAdd;
 }
 
-// Rotating black-box transcripts for DERELICT_BLACK_BOX
+// Rotating black-box transcripts for DERELICT_BLACK_BOX (extensible via ItemUtils.registerBlackBoxTranscript)
 const _BLACK_BOX_TRANSCRIPTS = [
     "SSV Kestrel, SD 2441.2: 'Main fold-coil slipped mid-jump. Tell Ceti Alpha we tried to bring the platinum home...'",
     "Free-Trader 'Iron Gull', SD 2449.8: 'They aren't asteroids—they're Terran War proximity mines! Hard port—!' [STATIC]",
     "Survey Vessel 'Meridian', SD 2452.4: 'The obsidian monolith at [-20, -35] is singing on every frequency. Crew refuses to leave orbit...'",
     "Aegis Cutter 44, SD 2454.1: 'Dread Pirate Voss just dropped out of the nebula. That's not a railgun—space itself is tearing apart!'",
     "Cartel Runner 'Silk Ghost', SD 2455.9: 'Dumping the dead-drop cache before SEC-COM locks our transponder. Catch me if you can, badges.'",
-    "Cygnus Probe Tender 09, SD 2456.6: 'Beyond Sector 25 the starlight thins out. Whatever lives in the Silentium Expanse just pinged us back.'"
+    "Cygnus Probe Tender 09, SD 2456.6: 'Beyond Sector 25 the starlight thins out. Whatever lives in the Silentium Expanse just pinged us back.'",
+    "CSS Hesperia Aux-Log, 2144 CE: 'Fold-motivator held for fourteen seconds. Sol is behind us—the stars belong to whoever endures.'",
+    "CSV Valiant Bridge Recorder, 2221 CE: 'Reactor spine cracked. Tell Fleet Command the border line held—sealing bulkheads one through nine.'",
+    "RTV Amber-Six, SD 2453.0: 'Channel Z distress answered at Sector 14! Civilian hauler topped off—jumping back to Port Nomad for coffee.'",
+    "Pilgrim Barge 'Canticle', SD 2455.2: 'Approaching Choir Spire Alpha [-115, -145]. Three harmonic notes ring through the hull plating...'",
+    "Xerxes Survey Skiff 04, SD 2456.1: 'Geothermal spire's firewall cooked our deflectors in two seconds. Never brute-force Layer 1 without a cipher!'",
+    "Aegis Interceptor 'Valkyrie-2', SD 2457.3: 'Commander Elias Thorne broke formation past the rim. He kept repeating: the Directorate buried First Contact...'"
 ];
 
 // Self-contained field decryption handler for Encrypted Engrams, Data Caches, Archives, and Ciphers
@@ -98,7 +138,10 @@ function _executeItemFieldDecryption(itemId, triggeredByCipher = false) {
     // Consume 1x Precursor Cipher if player does not have Cyber Slicer (and wasn't already triggered via PRECURSOR_CIPHER.onUse)
     if (!hasSlicer && !triggeredByCipher) {
         playerCargo['PRECURSOR_CIPHER'] -= 1;
-        if (playerCargo['PRECURSOR_CIPHER'] <= 0) delete playerCargo['PRECURSOR_CIPHER'];
+        if (playerCargo['PRECURSOR_CIPHER'] <= 0) {
+            delete playerCargo['PRECURSOR_CIPHER'];
+            if (window.playerCargoCostBasis) delete window.playerCargoCostBasis['PRECURSOR_CIPHER'];
+        }
         if (typeof logMessage === 'function') {
             logMessage("<span style='color:var(--warning)'>[ FIELD DECRYPTION ] 1x Precursor Cipher consumed to collapse quantum encryption.</span>");
         }
@@ -174,7 +217,7 @@ function _executeItemFieldDecryption(itemId, triggeredByCipher = false) {
         logMessage(`<span style="color:#00E0E0">> SPIRE RESONANCE: Decryption output doubled! (+${finalXP} XP)</span>`);
     }
     if (typeof logMessage === 'function') {
-        logMessage(`<span style="color:#DDA0DD">> FIELD DECRYPTION SUCCESS: ${textReward} (+${finalXP} XP)</span>`);
+        logMessage(`<span style="color:#DDA0DD">> FIELD DECRYPTION SUCCESS: ${_itemEscapeHtml(textReward)} (+${finalXP} XP)</span>`);
     }
     if (typeof showToast === 'function') {
         showToast(`DECRYPTED: +${finalXP} XP${creditReward > 0 ? ` / +${_itemFormat(creditReward)}c` : ''}`, "success");
@@ -200,6 +243,7 @@ const LOOT_TABLES = {
         { weight: 2, type: "ITEM", id: "FOOD_SUPPLIES", min: 5, max: 10, text: "Found sealed emergency rations in the galley." },
         { weight: 2, type: "ITEM", id: "FUEL_CELLS", min: 2, max: 5, text: "Siphoned reserve Fuel Cells from the auxiliary generator." },
         { weight: 1, type: "ITEM", id: "NANO_REPAIR_KIT", min: 1, max: 2, text: "Recovered an emergency Nano-Repair Kit from engineering." },
+        { weight: 1, type: "ITEM", id: "FUEL_RATS_PATCH_KIT", min: 1, max: 1, text: "Found an amber Fuel Rats survival canister bolted beside the airlock." },
         { weight: 1, type: "ITEM", id: "EMERGENCY_COOLANT_CELL", min: 1, max: 2, text: "Pulled intact Cryo-Coolant Cartridges from the reactor manifold." },
         { weight: 1, type: "ITEM", id: "DERELICT_BLACK_BOX", min: 1, max: 1, text: "Extracted the vessel's armored Flight Recorder from the bridge!" },
         { weight: 1, type: "ITEM", id: "MINERAL_GEODE", min: 1, max: 3, text: "Found uncracked survey geodes in the geologist's locker." },
@@ -212,6 +256,7 @@ const LOOT_TABLES = {
         { weight: 2, type: "ITEM", id: "PRECURSOR_NAV_CORE", min: 1, max: 1, text: "You extract a humming Precursor Nav-Core from the ship's computer!" },
         { weight: 2, type: "ITEM", id: "OBSIDIAN_TEAR_PLATING", min: 1, max: 3, text: "You salvage ultra-dense Obsidian Tear Plating from the hull!" },
         { weight: 2, type: "ITEM", id: "ARTIFACT_SHARDS", min: 1, max: 4, text: "You found fragments of strange, humming Precursor glass." },
+        { weight: 1, type: "ITEM", id: "ECLIPSE_SIGNAL_CHIP", min: 1, max: 1, text: "Pulled a live Eclipse Shadow-Key from the dead captain's console!" },
         { weight: 1, type: "ITEM", id: "DERELICT_BLACK_BOX", min: 1, max: 1, text: "Recovered an encrypted military Flight Recorder from the wreck!" },
         { weight: 1, type: "ITEM", id: "CRYO_STASIS_POD", min: 1, max: 1, text: "An active cryo-stasis pod is still humming on backup battery!" },
         { weight: 1, type: "ITEM", id: "SYNDICATE_LEDGER", min: 1, max: 1, text: "Recovered an unredacted Eclipse Cartel account ledger!" },
@@ -224,6 +269,7 @@ const LOOT_TABLES = {
         { weight: 4, type: "XP", amount: 60, text: "Sensors record valuable subspace telemetry." },
         { weight: 2, type: "HEAL", text: "Exotic harmonic radiation revitalizes your ship's deflector grid." },
         { weight: 2, type: "ITEM", id: "VOID_CRYSTALS", min: 1, max: 3, text: "Matter stabilized. Void Crystals recovered." },
+        { weight: 1, type: "ITEM", id: "CYGNUS_STAR_PLATE", min: 1, max: 1, text: "Optical array resolved a pristine Cygnus Spectral Plate!" },
         { weight: 1, type: "ITEM", id: "XENO_SPORE_VIAL", min: 1, max: 2, text: "Collected bioluminescent extremophile spores thriving inside the anomaly!" },
         { weight: 1, type: "ITEM", id: "QUANTUM_LENS", min: 1, max: 1, text: "Gravitational lensing crystallized a flawless Quantum Lens!" },
         { weight: 1, type: "ITEM", id: "ENCRYPTED_ENGRAM", min: 1, max: 1, text: "A bizarre data-matrix crystallized out of the anomaly." },
@@ -235,6 +281,20 @@ const LOOT_TABLES = {
         { weight: 2, type: "ITEM", id: "WEAPONS", min: 1, max: 2, text: "Recovered unspent ordnance pods floating among the wreckage." },
         { weight: 1, type: "ITEM", id: "DERELICT_BLACK_BOX", min: 1, max: 1, text: "Snagged a flashing tactical Flight Recorder from a split frigate." },
         { weight: 1, type: "ITEM", id: "VOID_CRYSTALS", min: 1, max: 2, text: "Harvested crystallized exotic matter from a ruptured warp core." }
+    ],
+    PIRATE_WRECKAGE: [
+        { weight: 3, type: "ITEM", id: "TECH_PARTS", min: 2, max: 6, text: "Recovered salvageable pirate avionics from the debris." },
+        { weight: 2, type: "ITEM", id: "PROHIBITED_STIMS", min: 1, max: 2, text: "Pulled combat stim injectors out of the raider's cockpit pod." },
+        { weight: 2, type: "ITEM", id: "FUEL_CELLS", min: 2, max: 6, text: "Siphoned intact deuterium cells from the broken drive bay." },
+        { weight: 1, type: "ITEM", id: "STOLEN_CONCORD_MEDALS", min: 1, max: 3, text: "Found stolen Concord service medals in the raider's trophy locker." },
+        { weight: 1, type: "ITEM", id: "ECLIPSE_SIGNAL_CHIP", min: 1, max: 1, text: "Extracted an intact Eclipse Shadow-Key from the shattered comms rack." }
+    ],
+    PRECURSOR_CACHE: [
+        { weight: 3, type: "ITEM", id: "ARTIFACT_SHARDS", min: 2, max: 4, text: "Recovered resonant Precursor glass fragments from the pedestal." },
+        { weight: 2, type: "ITEM", id: "VOID_CRYSTALS", min: 1, max: 3, text: "Harvested flawless Void Crystals from the containment plinth." },
+        { weight: 2, type: "ITEM", id: "ENCRYPTED_ENGRAM", min: 1, max: 1, text: "Lifted a humming Encrypted Engram from the archive cradle." },
+        { weight: 1, type: "ITEM", id: "PRECURSOR_CIPHER", min: 1, max: 2, text: "Secured quantum Precursor Ciphers sealed in stasis gel." },
+        { weight: 1, type: "ITEM", id: "PRECURSOR_DATACUBE", min: 1, max: 1, text: "Recovered an intact Precursor Datacube pulsing with cyan light!" }
     ]
 };
 
@@ -270,7 +330,7 @@ const COMMODITIES = {
                 if (typeof showToast === 'function') showToast("TANK ALREADY FULL", "info");
                 return false;
             }
-            playerFuel = Math.min(MAX_FUEL, Math.round((playerFuel + 50) * 10) / 10);
+            playerFuel = _clampAddStat(playerFuel, 50, MAX_FUEL);
             logMessage("<span style='color:var(--warning)'>Emergency Fuel Cell consumed. +50 Fuel.</span>");
             if (typeof soundManager !== 'undefined') soundManager.playBuy();
             _refreshItemUI();
@@ -290,10 +350,35 @@ const COMMODITIES = {
                 if (typeof showToast === 'function') showToast("HULL ALREADY MAXED", "info");
                 return false;
             }
-            playerHull = Math.min(MAX_PLAYER_HULL, playerHull + 35);
+            playerHull = _clampAddStat(playerHull, 35, MAX_PLAYER_HULL);
             logMessage("<span style='color:var(--success)'>Nano-sealant deployed. Hull repaired by 35.</span>");
             if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
             if (typeof showToast === 'function') showToast("HULL REPAIRED (+35)", "success");
+            _refreshItemUI();
+            return true;
+        }
+    },
+    FUEL_RATS_PATCH_KIT: {
+        name: "Nomad Emergency Kit",
+        basePrice: 280,
+        icon: "🧰",
+        weight: 1,
+        illegal: false,
+        category: "CONSUMABLE",
+        loreKey: "FACTION_FUEL_RATS",
+        description: "An amber-striped Fuel Rats Collective deep-space survival canister. Activate in Cargo to simultaneously restore +35 Fuel and weld +20 Hull Integrity.",
+        onUse: () => {
+            const needFuel = typeof playerFuel !== 'undefined' && typeof MAX_FUEL !== 'undefined' && playerFuel < MAX_FUEL;
+            const needHull = typeof playerHull !== 'undefined' && typeof MAX_PLAYER_HULL !== 'undefined' && playerHull < MAX_PLAYER_HULL;
+            if (!needFuel && !needHull) {
+                if (typeof showToast === 'function') showToast("FUEL & HULL ALREADY AT 100%", "info");
+                return false;
+            }
+            if (needFuel) playerFuel = _clampAddStat(playerFuel, 35, MAX_FUEL);
+            if (needHull) playerHull = _clampAddStat(playerHull, 20, MAX_PLAYER_HULL);
+            logMessage("<span style='color:var(--warning)'>[ NOMAD SURVIVAL KIT ]</span> Injected emergency deuterium (+35 Fuel) and applied plasma-weld patches (+20 Hull).");
+            if (typeof soundManager !== 'undefined') soundManager.playRepair ? soundManager.playRepair() : soundManager.playBuy();
+            if (typeof showToast === 'function') showToast("NOMAD KIT: +35 FUEL / +20 HULL", "success");
             _refreshItemUI();
             return true;
         }
@@ -314,7 +399,7 @@ const COMMODITIES = {
                 return false;
             }
             if (typeof stealthHeat !== 'undefined') stealthHeat = 0;
-            if (needHull) playerHull = Math.min(MAX_PLAYER_HULL, playerHull + 10);
+            if (needHull) playerHull = _clampAddStat(playerHull, 10, MAX_PLAYER_HULL);
             logMessage("<span style='color:#66DDFF'>[ CRYO-COOLANT ]</span> Reactor heat sinks flushed to 0 and thermal micro-fractures stabilized (+10 Hull).");
             if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
             if (typeof showToast === 'function') showToast("HEAT FLUSHED & +10 HULL", "success");
@@ -338,7 +423,7 @@ const COMMODITIES = {
                 return false;
             }
             if (typeof playerShields !== 'undefined') {
-                playerShields = Math.min(maxShld, playerShields + 60);
+                playerShields = _clampAddStat(playerShields, 60, maxShld);
             }
             if (typeof stealthHeat !== 'undefined') {
                 stealthHeat = 0;
@@ -436,7 +521,7 @@ const COMMODITIES = {
             const added = _safeAddCargoFromItem(dropId, qty, 1);
             if (added > 0) {
                 const dropName = COMMODITIES[dropId] ? COMMODITIES[dropId].name : dropId;
-                logMessage(`<span style='color:var(--gold-text)'>[ GEODE CRACKED ]</span> Precision laser cut revealed <b>${added}x ${dropName}</b>!`);
+                logMessage(`<span style='color:var(--gold-text)'>[ GEODE CRACKED ]</span> Precision laser cut revealed <b>${added}x ${_itemEscapeHtml(dropName)}</b>!`);
                 if (typeof soundManager !== 'undefined') soundManager.playMining();
                 if (typeof showToast === 'function') showToast(`FOUND: ${added}x ${dropName}`, "success");
             } else {
@@ -479,8 +564,8 @@ const COMMODITIES = {
                 if (typeof showToast === 'function') showToast("HULL ALREADY MAXED", "info");
                 return false;
             }
-            playerHull = Math.min(MAX_PLAYER_HULL, playerHull + 15);
-            logMessage("<span style='color:var(--success)'>Used emergency trauma & bio-sealant kit. Restored +15 Hull Integrity.</span>");
+            playerHull = _clampAddStat(playerHull, 15, MAX_PLAYER_HULL);
+            logMessage("<span style='color:var(--success)'>Used emergency trauma &amp; bio-sealant kit. Restored +15 Hull Integrity.</span>");
             if (typeof soundManager !== 'undefined') soundManager.playRepair();
             if (typeof showToast === 'function') showToast("EMERGENCY PATCH (+15 HULL)", "success");
             _refreshItemUI();
@@ -528,7 +613,7 @@ const COMMODITIES = {
                 if (typeof showToast === 'function') showToast("FUEL TANKS ALREADY FULL", "info");
                 return false;
             }
-            playerFuel = Math.min(MAX_FUEL, Math.round((playerFuel + 100) * 10) / 10);
+            playerFuel = _clampAddStat(playerFuel, 100, MAX_FUEL);
             logMessage("<span style='color:#00E0E0'>[ TRITIUM INJECTION ]</span> Refined Hydrogen-3 injected into main fusion manifold. +100 Fuel!");
             if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
             if (typeof showToast === 'function') showToast("TRITIUM INJECTED (+100 FUEL)", "success");
@@ -553,7 +638,7 @@ const COMMODITIES = {
                 return false;
             }
             if (typeof playerShields !== 'undefined') {
-                playerShields = Math.min(maxShld, playerShields + 35);
+                playerShields = _clampAddStat(playerShields, 35, maxShld);
             }
             if (typeof stealthHeat !== 'undefined') {
                 stealthHeat = 0;
@@ -632,7 +717,7 @@ const COMMODITIES = {
         description: "Living extremophile spores isolated from a deep-space anomaly. Sell to research ports, or activate to culture emergency hull sealant (+25 Hull, +30 XP).",
         onUse: () => {
             if (typeof playerHull !== 'undefined' && typeof MAX_PLAYER_HULL !== 'undefined') {
-                playerHull = Math.min(MAX_PLAYER_HULL, playerHull + 25);
+                playerHull = _clampAddStat(playerHull, 25, MAX_PLAYER_HULL);
             }
             if (typeof playerXP !== 'undefined') playerXP += 30;
             if (typeof unlockLoreEntry === 'function') unlockLoreEntry("LEGEND_SENTIENT_MYCELIUM_NETWORK");
@@ -652,15 +737,35 @@ const COMMODITIES = {
         illegal: false,
         category: "DATA",
         loreKey: "XENO_DERELICTS",
-        description: "A scorched titanium ship black-box pulled from a deep-space wreck. Activate in Cargo to replay its final log and transmit it to Concord Insurance for +200c and +55 XP.",
+        description: "A scorched titanium ship black-box pulled from a deep-space wreck. Turn in at Concord Security for +350c & Rep, or activate in Cargo to replay its final log (+200c, +55 XP).",
         onUse: () => {
             const transcript = _BLACK_BOX_TRANSCRIPTS[Math.floor(Math.random() * _BLACK_BOX_TRANSCRIPTS.length)];
             if (typeof playerCredits !== 'undefined') playerCredits += 200;
             if (typeof playerXP !== 'undefined') playerXP += 55;
             if (typeof unlockLoreEntry === 'function') unlockLoreEntry("XENO_DERELICTS");
-            logMessage(`<span style='color:var(--accent-color); font-weight:bold;'>[ BLACK BOX PLAYBACK ]</span> <i>${transcript}</i><br><span style='color:var(--gold-text)'>Concord Maritime Recovery wired +200c &amp; +55 XP.</span>`);
+            logMessage(`<span style='color:var(--accent-color); font-weight:bold;'>[ BLACK BOX PLAYBACK ]</span> <i>${_itemEscapeHtml(transcript)}</i><br><span style='color:var(--gold-text)'>Concord Maritime Recovery wired +200c &amp; +55 XP.</span>`);
             if (typeof soundManager !== 'undefined') soundManager.playScan();
             if (typeof showToast === 'function') showToast("FLIGHT LOG TRANSMITTED (+200c, +55 XP)", "success");
+            _refreshItemUI();
+            setTimeout(() => { if (typeof checkLevelUp === 'function') checkLevelUp(); }, 50);
+            return true;
+        }
+    },
+    CYGNUS_STAR_PLATE: {
+        name: "Cygnus Spectral Plate",
+        basePrice: 620,
+        icon: "🔭",
+        weight: 1,
+        illegal: false,
+        category: "DATA",
+        loreKey: "LOCATION_CYGNUS_PRIME",
+        description: "A narrowband glass interferometry plate capturing anomalous emission lines. Sell to academic ports or activate in Cargo to upload into your astrometrics bank (+80 XP).",
+        onUse: () => {
+            if (typeof playerXP !== 'undefined') playerXP += 80;
+            if (typeof unlockLoreEntry === 'function') unlockLoreEntry("LOCATION_CYGNUS_PRIME");
+            logMessage("<span style='color:var(--accent-color)'>[ ASTROMETRIC UPLOAD ]</span> Integrated Cygnus Spectral Plate into your ship's star-catalog (+80 XP).");
+            if (typeof soundManager !== 'undefined') soundManager.playScan();
+            if (typeof showToast === 'function') showToast("SPECTRAL PLATE LOGGED (+80 XP)", "success");
             _refreshItemUI();
             setTimeout(() => { if (typeof checkLevelUp === 'function') checkLevelUp(); }, 50);
             return true;
@@ -678,6 +783,7 @@ const COMMODITIES = {
         weight: 1,
         illegal: false,
         category: "DRONE",
+        loreKey: "TECH_AUTOMATED_DRONES",
         description: "An autonomous AI drone. Deploy from your cargo hold while in deep space. It will automatically seek out the nearest asteroid, mine it, and return the materials to your ship.",
         onUse: () => {
             if (typeof deployMiningDrone === 'function') return deployMiningDrone();
@@ -691,6 +797,7 @@ const COMMODITIES = {
         weight: 1,
         illegal: false,
         category: "DRONE",
+        loreKey: "TECH_AUTOMATED_DRONES",
         description: "Deploy from your cargo hold DURING combat. It will swarm the enemy, dealing passive damage every turn, and will sacrifice itself to absorb a direct hit meant for your ship.",
         onUse: () => {
             if (typeof deployCombatDrone === 'function') return deployCombatDrone();
@@ -704,12 +811,17 @@ const COMMODITIES = {
         weight: 1,
         illegal: false,
         category: "DRONE",
-        description: "A single-use automated probe equipped with deep-core sensors. Deployed on a planetary surface or activated over an un-surveyed Star, Planet, or Asteroid to compile Planetary Data.",
+        loreKey: "TECH_AUTOMATED_DRONES",
+        description: "A single-use automated probe equipped with deep-core sensors. Deployed on a planetary surface or activated on the Galactic Map over an un-surveyed Star, Planet, or Asteroid to compile Planetary Data.",
         onUse: () => {
             if (typeof currentGameState !== 'undefined' && currentGameState === 'planet_view' && typeof performGeoSurvey === 'function') {
-                closeGenericModal();
+                if (typeof closeGenericModal === 'function') closeGenericModal();
                 performGeoSurvey();
                 return false; // performGeoSurvey already deducts 1x MINING_DRONE
+            }
+            if (typeof currentGameState !== 'undefined' && currentGameState !== 'galactic_map') {
+                if (typeof showToast === 'function') showToast("LAND ON A PLANET OR RETURN TO GALACTIC MAP", "warning");
+                return false;
             }
             const tile = typeof chunkManager !== 'undefined' ? chunkManager.getTile(playerX, playerY) : null;
             const ch = typeof getTileChar === 'function' ? getTileChar(tile) : tile;
@@ -806,7 +918,7 @@ const COMMODITIES = {
         onUse: () => {
             if (typeof playerXP !== 'undefined') playerXP += 20;
             const nearest = typeof findNearestStation === 'function' ? findNearestStation(playerX, playerY) : null;
-            const navNote = nearest ? ` Nearest safe port: <b>${nearest.name}</b> at [${nearest.x}, ${-nearest.y}].` : "";
+            const navNote = nearest ? ` Nearest safe port: <b>${_itemEscapeHtml(nearest.name)}</b> at [${nearest.x}, ${-nearest.y}].` : "";
             logMessage(`<span style='color:var(--accent-color)'>[ NAV-CHARTS INTEGRATED ]</span> Uploaded local hyperlane star-paths (+20 XP).${navNote}`);
             if (typeof soundManager !== 'undefined') soundManager.playScan();
             if (typeof showToast === 'function') showToast("CHARTS UPLOADED (+20 XP)", "success");
@@ -866,8 +978,8 @@ const COMMODITIES = {
                 return false;
             }
             const tile = typeof chunkManager !== 'undefined' ? chunkManager.getTile(playerX, playerY) : null;
-            if (tile && getTileChar(tile) !== '.') {
-                if (typeof showToast === 'function') showToast("MUST DEPLOY IN EMPTY SPACE", "error");
+            if ((tile && getTileChar(tile) !== '.') || _hasProbeAtPlayer()) {
+                if (typeof showToast === 'function') showToast("MUST DEPLOY IN CLEAR EMPTY SPACE", "error");
                 return false;
             }
 
@@ -888,7 +1000,7 @@ const COMMODITIES = {
 
             if (typeof unlockLoreEntry === 'function') unlockLoreEntry("TECH_STARGATE_NETWORK");
             if (typeof addMilestone === 'function') addMilestone(`Anchored stabilized Stargate '${gateName}' at [${playerX}, ${-playerY}].`);
-            logMessage(`<span style="color:var(--gold-text); font-weight:bold;">[ STARGATE ONLINE ] ${gateName} is now locked into the subspace network!</span>`);
+            logMessage(`<span style="color:var(--gold-text); font-weight:bold;">[ STARGATE ONLINE ] ${_itemEscapeHtml(gateName)} is now locked into the subspace network!</span>`);
             if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
             if (typeof render === 'function') render();
 
@@ -915,8 +1027,8 @@ const COMMODITIES = {
                 return false;
             }
             const tile = typeof chunkManager !== 'undefined' ? chunkManager.getTile(playerX, playerY) : null;
-            if (tile && getTileChar(tile) !== '.') {
-                if (typeof showToast === 'function') showToast("MUST DEPLOY IN EMPTY SPACE", "error");
+            if ((tile && getTileChar(tile) !== '.') || _hasProbeAtPlayer()) {
+                if (typeof showToast === 'function') showToast("MUST DEPLOY IN CLEAR EMPTY SPACE", "error");
                 return false;
             }
 
@@ -941,7 +1053,7 @@ const COMMODITIES = {
             });
 
             if (typeof addMilestone === 'function') addMilestone(`Constructed player waystation '${stationName}' at [${playerX}, ${-playerY}].`);
-            logMessage(`<span style="color:var(--success)">[ OUTPOST CONSTRUCTED ] ${stationName} is now operational!</span>`);
+            logMessage(`<span style="color:var(--success)">[ OUTPOST CONSTRUCTED ] ${_itemEscapeHtml(stationName)} is now operational!</span>`);
             if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
             if (typeof render === 'function') render();
 
@@ -990,7 +1102,7 @@ const COMMODITIES = {
             col.alerts.unshift(`<span style="color:var(--gold-text)">[ PREFAB CORE ] Unpacked Hab Block, Condenser, supplies &amp; 100 settlers.</span>`);
             while (col.alerts.length > 8) col.alerts.pop();
 
-            logMessage(`<span style='color:var(--gold-text); font-weight:bold;'>[ PREFAB CORE DEPLOYED ]</span> Expanded <b>${col.name}</b> with +1 Hab Block, +1 Atmospheric Condenser, +50 Alloys, +30 Food, and +100 Colonists!`);
+            logMessage(`<span style='color:var(--gold-text); font-weight:bold;'>[ PREFAB CORE DEPLOYED ]</span> Expanded <b>${_itemEscapeHtml(col.name)}</b> with +1 Hab Block, +1 Atmospheric Condenser, +50 Alloys, +30 Food, and +100 Colonists!`);
             if (typeof soundManager !== 'undefined') soundManager.playGain();
             if (typeof showToast === 'function') showToast(`EXPANDED ${col.name.toUpperCase()}`, "success");
             _refreshItemUI();
@@ -1069,7 +1181,7 @@ const COMMODITIES = {
                 while (col.alerts.length > 8) col.alerts.pop();
             }
 
-            logMessage(`<span style='color:var(--success)'>[ COLONISTS AWAKENED ]</span> ${toAdd} new pioneers joined <b>${col.name}</b>!`);
+            logMessage(`<span style='color:var(--success)'>[ COLONISTS AWAKENED ]</span> ${toAdd} new pioneers joined <b>${_itemEscapeHtml(col.name)}</b>!`);
             if (typeof soundManager !== 'undefined') soundManager.playGain();
             if (typeof showToast === 'function') showToast(`+${toAdd} COLONISTS`, "success");
             _refreshItemUI();
@@ -1134,7 +1246,7 @@ const COMMODITIES = {
                 if (typeof showToast === 'function') showToast("HULL & CORE TEMPS ALREADY OPTIMAL", "info");
                 return false;
             }
-            if (needHull) playerHull = Math.min(MAX_PLAYER_HULL, playerHull + 10);
+            if (needHull) playerHull = _clampAddStat(playerHull, 10, MAX_PLAYER_HULL);
             if (hasHeat) stealthHeat = Math.max(0, stealthHeat - 1);
             logMessage("<span style='color:var(--gold-text)'>[ FROTHY MOON ALE ]</span> Crisp, dark, and refreshing! +10 Hull Integrity restored.");
             if (typeof soundManager !== 'undefined') soundManager.playUIHover();
@@ -1153,7 +1265,7 @@ const COMMODITIES = {
         loreKey: "LEGEND_DIASPORA_ARKS",
         description: "A remarkably well-preserved vintage from pre-warp Earth. Highly prized by collectors, or uncork with your crew for +20 Hull and +35 XP.",
         onUse: () => {
-            if (typeof playerHull !== 'undefined') playerHull = Math.min(MAX_PLAYER_HULL, playerHull + 20);
+            if (typeof playerHull !== 'undefined') playerHull = _clampAddStat(playerHull, 20, MAX_PLAYER_HULL);
             if (typeof playerXP !== 'undefined') playerXP += 35;
             logMessage("<span style='color:var(--gold-text)'>[ PRE-WARP VINTAGE ]</span> You uncork a bottle of Earth vintage to celebrate survival in the black (+20 Hull, +35 XP).");
             if (typeof soundManager !== 'undefined') soundManager.playGain();
@@ -1198,6 +1310,7 @@ const COMMODITIES = {
         weight: 0,
         illegal: false,
         category: "FACTION",
+        loreKey: "FACTION_CONCORD",
         description: "An encrypted diplomatic merit token issued by Aegis Command. Activate to register +5 Concord Standing and clear 2 Notoriety.",
         onUse: () => {
             if (typeof playerFactionStanding !== 'undefined') {
@@ -1220,6 +1333,7 @@ const COMMODITIES = {
         weight: 1,
         illegal: false,
         category: "FACTION",
+        loreKey: "FACTION_KTHARR",
         description: "Scorched prow-armor taken from a defeated warship. Activate to broadcast your kill to the Ascendancy for +5 K'tharr Standing and +40 XP.",
         onUse: () => {
             if (typeof playerFactionStanding !== 'undefined') {
@@ -1249,6 +1363,30 @@ const COMMODITIES = {
         description: "Highly classified, actively tracked Concord data-cores. Emits a strong sub-space signal that draws patrols. Deliver to the designated Black Market quickly!",
         loreKey: "FACTION_OBSIDIAN_DIRECTORATE"
     },
+    ECLIPSE_SIGNAL_CHIP: {
+        name: "Eclipse Shadow-Key",
+        basePrice: 550,
+        icon: "🔐",
+        weight: 0,
+        illegal: true,
+        category: "CONTRABAND",
+        loreKey: "FACTION_ECLIPSE_SMUGGLING",
+        description: "An encrypted Eclipse Cartel transponder cipher. Fence it at a Shadow Broker, or activate in Cargo to vouch with Station Umbra (+5 Eclipse Standing & -2 Stealth Heat).",
+        onUse: () => {
+            if (typeof playerFactionStanding !== 'undefined') {
+                playerFactionStanding['ECLIPSE'] = (playerFactionStanding['ECLIPSE'] || 0) + 5;
+            }
+            if (typeof stealthHeat !== 'undefined' && stealthHeat > 0) {
+                stealthHeat = Math.max(0, stealthHeat - 2);
+            }
+            if (typeof unlockLoreEntry === 'function') unlockLoreEntry("FACTION_ECLIPSE_SMUGGLING");
+            logMessage("<span style='color:#DDA0DD'>[ SHADOW-KEY AUTHENTICATED ]</span> Transmitted cipher handshake to Station Umbra (+5 Eclipse Standing, thermal baffles vented).");
+            if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
+            if (typeof showToast === 'function') showToast("+5 ECLIPSE STANDING", "success");
+            _refreshItemUI();
+            return true;
+        }
+    },
     PROHIBITED_STIMS: {
         name: "Combat Stims",
         basePrice: 400,
@@ -1266,9 +1404,6 @@ const COMMODITIES = {
             logMessage("<span style='color:var(--danger)'>Injected Prohibited Stims! Combat systems overclocked and ready!</span>");
             if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
             if (typeof showToast === 'function') showToast("ABILITY RECHARGED", "warning");
-            if (typeof currentGameState !== 'undefined' && currentGameState === 'combat' && typeof renderCombatView === 'function') {
-                renderCombatView();
-            }
             _refreshItemUI();
             return true;
         }
@@ -1290,7 +1425,6 @@ const COMMODITIES = {
             playerAbilityCooldown = 0;
             playerIsEvading = true;
             currentCombatContext.playerGuaranteedHit = true;
-            if (typeof renderCombatView === 'function') renderCombatView();
             logMessage("<span style='color:#9933FF; font-weight:bold;'>[ NEURAL OVERDRIVE ]</span> Time dilates! Ability ready, evasion maximized, and targeting locked!");
             if (typeof soundManager !== 'undefined') soundManager.playAbilityActivate();
             if (typeof showToast === 'function') showToast("NEURAL OVERDRIVE ACTIVE", "warning");
@@ -1332,7 +1466,7 @@ const COMMODITIES = {
                 if (typeof showToast === 'function') showToast("HULL INTEGRITY ALREADY AT 100%", "info");
                 return false;
             }
-            playerHull = Math.min(MAX_PLAYER_HULL, playerHull + 60);
+            playerHull = _clampAddStat(playerHull, 60, MAX_PLAYER_HULL);
             logMessage("<span style='color:var(--success)'>[ BIO-GRAFT ]</span> Living Hull Tissue knitted across structural fractures! Restored +60 Hull Integrity.");
             if (typeof soundManager !== 'undefined') soundManager.playRepair();
             if (typeof showToast === 'function') showToast("BIO-GRAFT COMPLETE (+60 HULL)", "success");
@@ -1385,7 +1519,8 @@ const COMMODITIES = {
         weight: 1,
         illegal: true,
         category: "CONTRABAND",
-        description: "An illicit accounting drive detailing Eclipse smuggling routes. Fence it at a Shadow Broker, or activate in Cargo to transmit the intel to Concord SEC-COM for +600c and +5 Concord Rep.",
+        loreKey: "FACTION_ECLIPSE_SMUGGLING",
+        description: "An illicit accounting drive detailing Eclipse smuggling routes. Turn in at Concord Security, fence at a Shadow Broker, or transmit directly from Cargo for +600c and +5 Concord Rep.",
         onUse: () => {
             playerCredits += 600;
             if (typeof playerFactionStanding !== 'undefined') {
@@ -1405,7 +1540,7 @@ const COMMODITIES = {
         weight: 1,
         illegal: true,
         category: "CONTRABAND",
-        description: "A ceremonial K'tharr weapon forged from fallen stars. Stealing one is considered a holy act of war by the Hegemony.",
+        description: "A ceremonial K'tharr weapon forged from fallen stars. Return one at Fortress Drakon or the K'tharr Blood-Cairn [310, -210] for immense Hegemony honor.",
         loreKey: "COMMODITY_KTHARR_ANCESTRAL_BLADE"
     },
 
@@ -1465,6 +1600,7 @@ const COMMODITIES = {
         weight: 1,
         illegal: false,
         category: "DRONE",
+        loreKey: "TECH_AUTOMATED_DRONES",
         description: "Deploy in deep space to passively gather valuable astrometric data over time.",
         onUse: () => {
             if (typeof deployProbe === 'function') {
@@ -1556,7 +1692,7 @@ const COMMODITIES = {
         weight: 1,
         illegal: true,
         category: "QUEST",
-        description: "A legendary Precursor compass. It hums with an energy that makes Concord scanners go blind. Activate in Cargo to project coordinates to The First Nexus.",
+        description: "A legendary Precursor compass. It hums with an energy that makes Concord scanners go blind. Activate in Cargo to triangulate The First Nexus.",
         loreKey: "COMMODITY_WAYFINDER_CORE",
         onUse: () => {
             if (typeof mystery_first_nexus_location !== 'undefined') {
@@ -1569,9 +1705,16 @@ const COMMODITIES = {
                         y: Math.floor(Math.sin(angle) * dist)
                     };
                 }
+                const nx = mystery_first_nexus_location.x;
+                const ny = mystery_first_nexus_location.y;
+                const dx = nx - (typeof playerX !== 'undefined' ? playerX : 0);
+                const dy = ny - (typeof playerY !== 'undefined' ? playerY : 0);
+                const distToNexus = Math.floor(Math.sqrt(dx * dx + dy * dy));
+                const bearing = _itemBearing(dx, dy);
+
                 if (typeof unlockLoreEntry === 'function') unlockLoreEntry("MYSTERY_WAYFINDER_QUEST_COMPLETED");
-                logMessage(`<span style='color:#40E0D0; font-weight:bold;'>[ WAYFINDER RESONANCE ]</span> The First Nexus is locked into your Nav-Computer at coordinates <b>[${mystery_first_nexus_location.x}, ${-mystery_first_nexus_location.y}]</b>!`);
-                if (typeof showToast === 'function') showToast(`NEXUS: [${mystery_first_nexus_location.x}, ${-mystery_first_nexus_location.y}]`, "info");
+                logMessage(`<span style='color:#40E0D0; font-weight:bold;'>[ WAYFINDER RESONANCE ]</span> The First Nexus is locked into your Nav-Computer at <b>[${nx}, ${-ny}]</b> (${_itemFormat(distToNexus)}u <b>${bearing}</b>)!`);
+                if (typeof showToast === 'function') showToast(`NEXUS: [${nx}, ${-ny}] (${distToNexus}u ${bearing})`, "info");
                 if (typeof soundManager !== 'undefined') soundManager.playScan();
             }
             return false;
@@ -1638,8 +1781,18 @@ const COMMODITIES = {
         weight: 1,
         illegal: true,
         category: "PRECURSOR",
-        description: "Intact memory storage from the Ancients. Cryptarchs and Cygnus Prime academics pay top credit for the secrets locked inside.",
-        loreKey: "COMMODITY_PRECURSOR_DATACUBE"
+        description: "Intact memory storage from the Ancients. Cryptarchs and Cygnus Prime academics pay top credit for the secrets locked inside. Activate to inspect its surface glyphs.",
+        loreKey: "COMMODITY_PRECURSOR_DATACUBE",
+        onUse: () => {
+            if (typeof unlockLoreEntry === 'function') {
+                unlockLoreEntry("COMMODITY_PRECURSOR_DATACUBE");
+                unlockLoreEntry("PRECURSOR_ORIGINS");
+            }
+            logMessage("<span style='color:#40E0D0'>[ DATACUBE TELEMETRY ]</span> Geometric light flickers inside the crystal: <i>'Cygnus Prime (300%), The Archivist's Vault (280%), and Cryptarchs will endow this artifact handsomely.'</i>");
+            if (typeof showToast === 'function') showToast("DATACUBE GLYPHS SCANNED", "info");
+            if (typeof soundManager !== 'undefined') soundManager.playScan();
+            return false; // Non-consuming inspection
+        }
     },
     PRECURSOR_CIPHER: {
         name: "Precursor Cipher",
@@ -1660,7 +1813,10 @@ const COMMODITIES = {
             const success = _executeItemFieldDecryption(targetId, true);
             if (success) {
                 playerCargo[targetId] -= 1;
-                if (playerCargo[targetId] <= 0) delete playerCargo[targetId];
+                if (playerCargo[targetId] <= 0) {
+                    delete playerCargo[targetId];
+                    if (window.playerCargoCostBasis) delete window.playerCargoCostBasis[targetId];
+                }
                 if (_itemHasPerk('CYBER_SLICER')) {
                     _refreshItemUI();
                     const modal = document.getElementById('genericModalOverlay');
@@ -1780,6 +1936,8 @@ for (const itemKey in COMMODITIES) {
     if (item.category === undefined) item.category = item.illegal ? "CONTRABAND" : "STANDARD";
 }
 
+const _lootTableWeightCache = new Map();
+
 const ItemUtils = {
     getDef(id) {
         return COMMODITIES[id] || null;
@@ -1809,16 +1967,41 @@ const ItemUtils = {
         const target = String(category || "").toUpperCase();
         return Object.values(COMMODITIES).filter(c => c && String(c.category || "").toUpperCase() === target);
     },
+    getAllCategories() {
+        const cats = new Set();
+        for (const k in COMMODITIES) {
+            if (COMMODITIES[k] && COMMODITIES[k].category) cats.add(COMMODITIES[k].category);
+        }
+        return Array.from(cats).sort();
+    },
     getUsableKeys() {
         return Object.keys(COMMODITIES).filter(id => COMMODITIES[id] && typeof COMMODITIES[id].onUse === 'function');
+    },
+    searchCommodities(query) {
+        const q = String(query || "").trim().toLowerCase();
+        if (!q) return Object.values(COMMODITIES);
+        return Object.values(COMMODITIES).filter(c => c && (
+            String(c.id || "").toLowerCase().includes(q) ||
+            String(c.name || "").toLowerCase().includes(q) ||
+            String(c.category || "").toLowerCase().includes(q) ||
+            String(c.description || "").toLowerCase().includes(q)
+        ));
     },
     rollLootTable(tableName) {
         const table = LOOT_TABLES[tableName];
         if (!Array.isArray(table) || table.length === 0) return null;
-        const total = table.reduce((sum, entry) => sum + (entry.weight || 1), 0);
+
+        let total = _lootTableWeightCache.get(tableName);
+        if (total === undefined) {
+            total = table.reduce((sum, entry) => sum + (entry && entry.weight !== undefined ? Math.max(0, entry.weight) : 1), 0);
+            _lootTableWeightCache.set(tableName, total);
+        }
+        if (total <= 0) return table[0];
+
         let roll = Math.random() * total;
         for (let i = 0; i < table.length; i++) {
-            roll -= (table[i].weight || 1);
+            const w = table[i] && table[i].weight !== undefined ? Math.max(0, table[i].weight) : 1;
+            roll -= w;
             if (roll <= 0) return table[i];
         }
         return table[table.length - 1];
@@ -1835,6 +2018,31 @@ const ItemUtils = {
             description: def.description || "",
             ...def
         };
+        return true;
+    },
+    unregisterCommodity(id) {
+        if (!id || !COMMODITIES[id]) return false;
+        delete COMMODITIES[id];
+        return true;
+    },
+    registerLootEntry(tableName, entryDef) {
+        if (!tableName || !entryDef || !entryDef.type) return false;
+        if (!Array.isArray(LOOT_TABLES[tableName])) LOOT_TABLES[tableName] = [];
+        LOOT_TABLES[tableName].push({ weight: 1, ...entryDef });
+        _lootTableWeightCache.delete(tableName);
+        return true;
+    },
+    registerLootTable(tableName, entries) {
+        if (!tableName || !Array.isArray(entries)) return false;
+        LOOT_TABLES[tableName] = entries.slice();
+        _lootTableWeightCache.delete(tableName);
+        return true;
+    },
+    registerBlackBoxTranscript(text) {
+        if (!text || typeof text !== 'string') return false;
+        const clean = text.trim();
+        if (!clean) return false;
+        _BLACK_BOX_TRANSCRIPTS.push(clean);
         return true;
     }
 };
@@ -1864,6 +2072,9 @@ if (typeof GameRegistry !== 'undefined') {
 
             setTimeout(() => {
                 _hotCargoCheckPending = false;
+                if (typeof currentGameState !== 'undefined' && (currentGameState === 'title_screen' || currentGameState === 'game_over')) {
+                    return;
+                }
                 if (typeof playerActiveMission !== 'undefined' && playerActiveMission &&
                     playerActiveMission.id && String(playerActiveMission.id).startsWith('SMUGGLE_') &&
                     !playerActiveMission.isComplete) {
@@ -1872,7 +2083,7 @@ if (typeof GameRegistry !== 'undefined') {
                         const failedTitle = playerActiveMission.title || "Smuggle Hot Cargo";
                         playerActiveMission = null;
                         if (typeof logMessage === 'function') {
-                            logMessage(`<span style='color:var(--danger); font-weight:bold;'>[ CONTRACT TERMINATED ]</span> Tracked Contraband lost in transit! Your '${failedTitle}' contract has been voided.`);
+                            logMessage(`<span style='color:var(--danger); font-weight:bold;'>[ CONTRACT TERMINATED ]</span> Tracked Contraband lost in transit! Your '${_itemEscapeHtml(failedTitle)}' contract has been voided.`);
                         }
                         if (typeof showToast === 'function') showToast("SMUGGLING CONTRACT VOIDED", "error");
                         if (typeof renderMissionTracker === 'function') renderMissionTracker();
