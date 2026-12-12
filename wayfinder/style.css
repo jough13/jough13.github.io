@@ -108,6 +108,14 @@ textarea:focus-visible {
     outline-offset: 2px;
 }
 
+/* Theme-consistent native select dropdowns */
+select,
+option,
+optgroup {
+    background-color: var(--panel-bg);
+    color: var(--text-color);
+}
+
 /* Eliminate mobile 300ms tap delay on interactive controls */
 button,
 .action-button,
@@ -243,6 +251,11 @@ h1, h2, h3, .game-title, .sector-title, .sys-header, .planet-title, .label {
     to { transform: rotate(360deg); }
 }
 
+@keyframes radarSweep {
+    0% { left: -30%; }
+    100% { left: 100%; }
+}
+
 @keyframes pulse-cyan {
     0% { opacity: 1; text-shadow: 0 0 8px #40E0D0, 0 0 15px #20C0B0; transform: scale(1); }
     50% { opacity: 0.8; text-shadow: 0 0 20px #40E0D0, 0 0 30px #FFFFFF; transform: scale(1.1); }
@@ -328,7 +341,6 @@ h1, h2, h3, .game-title, .sector-title, .sys-header, .planet-title, .label {
     pointer-events: none;
     z-index: var(--z-flash);
     opacity: 0;
-    will-change: opacity;
     transition: opacity 0.15s ease-out;
 }
 
@@ -351,6 +363,7 @@ h1, h2, h3, .game-title, .sector-title, .sys-header, .planet-title, .label {
     align-items: center;
     gap: 10px;
     padding: 0 15px;
+    padding-top: env(safe-area-inset-top, 0px);
     z-index: var(--z-header);
 }
 
@@ -462,7 +475,7 @@ h1, h2, h3, .game-title, .sector-title, .sys-header, .planet-title, .label {
     flex-direction: column;
     gap: 5px;
     z-index: var(--z-sysmenu);
-    width: 220px;
+    width: 224px;
     max-height: calc(100vh - 60px);
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -565,6 +578,7 @@ h1, h2, h3, .game-title, .sector-title, .sys-header, .planet-title, .label {
     grid-template-columns: 1fr 1fr;
     gap: 10px;
     padding: 10px;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
 }
 
 /* Log Panel - Terminal Style */
@@ -1046,7 +1060,6 @@ body.light-mode.crt::before {
     min-height: 0;
     padding: 20px;
     height: 100%;
-    max-height: 75vh;
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
@@ -1486,15 +1499,15 @@ body.light-mode.crt::before {
 }
 
 .toast {
-    background: rgba(10, 15, 22, 0.96);
+    background: var(--panel-bg);
     border: 1px solid var(--accent-color);
     border-left: 5px solid var(--accent-color);
-    color: #fff;
+    color: var(--item-name-color);
     padding: 14px 18px;
     min-width: 260px;
     max-width: 90vw;
     border-radius: var(--radius-sm);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.75);
+    box-shadow: var(--shadow-elevated);
     font-family: var(--title-font);
     font-size: 13px;
     opacity: 0;
@@ -1604,173 +1617,6 @@ body:has(#confirmationOverlay[style*="flex"]) #mobileControls {
     color: #000;
 }
 
-/* --- TABLET / COMPACT LAPTOP HUD SCALING --- */
-@media (max-width: 1180px) and (min-width: 769px) {
-    .hud-group { gap: 10px; }
-    .hud-stat { width: 66px; }
-    .sector-title { font-size: 14px; letter-spacing: 1px; }
-    .coords { font-size: 12px; }
-}
-
-/* --- UNIFIED MOBILE OPTIMIZATIONS --- */
-@media (max-width: 768px) {
-    .side-border {
-        display: none !important;
-    }
-
-    #app-container {
-        display: flex;
-        flex-direction: column;
-        height: 100dvh;
-        width: 100%;
-        overflow: hidden;
-    }
-
-    #main-view {
-        flex-grow: 1;
-        align-items: center;
-        padding: 0;
-        background: var(--bg-color);
-    }
-
-    #gameCanvas {
-        width: 98vw;
-        height: auto;
-        max-height: 50dvh;
-    }
-
-    #bottom-deck {
-        display: flex;
-        flex-direction: column;
-        padding: 5px 10px;
-        gap: 5px;
-        flex-shrink: 0;
-    }
-
-    #context-panel {
-        order: -1;
-    }
-
-    .log-panel {
-        height: 82px;
-        font-size: 11px;
-        padding: 6px;
-    }
-
-    #mobileControls {
-        display: flex;
-        bottom: 16px;
-        left: 16px;
-        right: auto;
-        transform: scale(0.95);
-        transform-origin: bottom left;
-        opacity: 0.82;
-    }
-
-    #top-hud { padding: 0 6px; font-size: 10px; gap: 4px; }
-    .hud-group { gap: 6px; }
-    .hud-stat { width: auto; }
-    .label { display: none; }
-    .bar-container { width: 35px; }
-    .sector-title { font-size: 12px; letter-spacing: 0.5px; }
-    .coords { font-size: 10px; margin-left: 4px; }
-
-    #toastContainer {
-        top: 58px;
-        right: 12px;
-        left: 12px;
-        align-items: flex-end;
-    }
-    .toast {
-        min-width: 0;
-        width: 100%;
-        max-width: 340px;
-        padding: 11px 14px;
-        font-size: 12px;
-    }
-
-    .trade-window, .confirm-window { width: 96%; max-height: 90dvh; }
-    #genericModalOverlay .trade-window { height: 90dvh; max-height: 92dvh; }
-    .combatants-wrapper { gap: 5px; }
-    .combatant-icon { width: 60px; height: 60px; }
-
-    .trade-body {
-        flex-direction: column;
-    }
-    .trade-list-container {
-        width: 100%;
-        height: 45%;
-        border-right: none;
-        border-bottom: 2px solid var(--border-color);
-    }
-    .trade-panel-right {
-        width: 100%;
-        height: 55%;
-        border-left: none;
-        padding: 12px;
-        overflow-y: auto;
-    }
-
-    /* Stack inline two-column flex modals cleanly on mobile */
-    #genericModalContent > div:has(#genericModalList),
-    #genericModalContent:has(#cargoLeftColumn) {
-        flex-direction: column !important;
-        gap: 8px !important;
-    }
-    #cargoLeftColumn,
-    #cargoRightColumn,
-    #genericModalDetails {
-        width: 100% !important;
-        max-width: 100% !important;
-        border-right: none !important;
-        padding-left: 10px !important;
-        padding-right: 10px !important;
-        flex: 1 1 50% !important;
-        min-height: 0 !important;
-    }
-
-    /* Prevent top-edge clipping when 3 perk cards stack vertically on mobile */
-    #levelUpOverlay {
-        justify-content: flex-start;
-        padding-top: 28px;
-    }
-    .perk-card {
-        width: 100%;
-        max-width: 320px;
-    }
-
-    /* Mobile Codex Stacking */
-    .codex-body {
-        flex-direction: column;
-    }
-    #codexCategories, #codexEntries {
-        flex: 0 0 26%;
-        width: 100%;
-        border-right: none;
-        border-bottom: 1px solid var(--border-color);
-    }
-    #codexEntryText {
-        flex: 1;
-    }
-
-    .planet-actions-grid {
-        grid-template-columns: 1fr;
-    }
-    .full-width-btn {
-        grid-column: span 1;
-    }
-
-    .trade-item-row, .codex-list-item {
-        padding: 14px 12px;
-        font-size: 13px;
-    }
-
-    .sys-meta-row {
-        flex-wrap: wrap;
-        gap: 10px;
-    }
-}
-
 /* --- CRITICAL STATUS OVERLAYS --- */
 .status-overlay {
     position: fixed;
@@ -1778,23 +1624,24 @@ body:has(#confirmationOverlay[style*="flex"]) #mobileControls {
     pointer-events: none;
     z-index: var(--z-status);
     opacity: 0;
-    will-change: opacity;
     transition: opacity 0.5s;
 }
 
 .critical-fuel {
+    will-change: opacity;
     box-shadow: inset 0 0 50px rgba(255, 165, 0, 0.6);
     animation: pulse-warning 2s infinite;
 }
 
 .critical-hull {
+    will-change: opacity;
     box-shadow: inset 0 0 50px rgba(255, 0, 0, 0.6);
     animation: pulse-warning 1s infinite;
 }
 
 /* ==========================================
    --- EXPANDABLE RETRO CRT THEME PALETTES ---
-   (Toggleable via body.phosphor-mode / body.amber-mode / body.high-contrast-mode)
+   (Toggleable via body.phosphor-mode / body.amber-mode / body.cobalt-mode / body.crimson-mode / body.high-contrast-mode)
    ========================================== */
 
 body.phosphor-mode {
@@ -1839,6 +1686,50 @@ body.amber-mode {
     --success: #FFD24C;
     --warning: #FF8800;
     --gold-text: #FFD700;
+}
+
+body.cobalt-mode {
+    color-scheme: dark;
+    --bg-color: #030714;
+    --panel-bg: #071024;
+    --header-bg: rgba(8, 22, 48, 0.94);
+    --station-bg: #09142b;
+    --btn-bg: #112242;
+    --btn-hover-bg: #1c3566;
+    --title-radial: #0e1e40;
+    --border-color: #203f73;
+    --scrollbar-thumb: rgba(77, 166, 255, 0.35);
+    --accent-color: #4DA6FF;
+    --accent-glow: rgba(77, 166, 255, 0.28);
+    --accent-soft: rgba(77, 166, 255, 0.14);
+    --text-color: #a8c4e6;
+    --item-name-color: #e6f2ff;
+    --item-desc-color: #6b8eb8;
+    --success: #33DDAA;
+    --warning: #FFBB44;
+    --gold-text: #FFD75E;
+}
+
+body.crimson-mode {
+    color-scheme: dark;
+    --bg-color: #0d0304;
+    --panel-bg: #170608;
+    --header-bg: rgba(34, 8, 12, 0.94);
+    --station-bg: #1c080b;
+    --btn-bg: #2b0e12;
+    --btn-hover-bg: #42161c;
+    --title-radial: #2a0a0f;
+    --border-color: #591d24;
+    --scrollbar-thumb: rgba(255, 85, 68, 0.34);
+    --accent-color: #FF5544;
+    --accent-glow: rgba(255, 85, 68, 0.28);
+    --accent-soft: rgba(255, 85, 68, 0.14);
+    --text-color: #d9a3a0;
+    --item-name-color: #ffe3e0;
+    --item-desc-color: #9e6b68;
+    --success: #66DD77;
+    --warning: #FFAA33;
+    --gold-text: #FFD166;
 }
 
 body.high-contrast-mode {
@@ -1945,6 +1836,30 @@ body.light-mode input[type="range"] {
     background: rgba(0, 0, 0, 0.15);
 }
 
+/* Fix inline dark quote/card boxes inside generic modals & combat view in Light Mode */
+body.light-mode #genericModalOverlay p[style*="rgba(0,0,0"] {
+    background: rgba(0, 119, 119, 0.06) !important;
+    color: #222233 !important;
+}
+body.light-mode #genericModalOverlay div[style*="border-left"][style*="rgba(0,0,0"],
+body.light-mode #combatView div[style*="rgba(0,0,0,0.4)"] {
+    background: rgba(0, 0, 0, 0.04) !important;
+}
+body.light-mode #genericModalOverlay input[type="text"],
+body.light-mode #genericModalOverlay input[type="number"],
+body.light-mode #genericModalOverlay select,
+body.light-mode #genericModalOverlay textarea {
+    background: #FFFFFF !important;
+    color: #222233 !important;
+    border-color: #AAAAAA !important;
+}
+
+/* Fix Game Over inline white text on white Light Mode confirmation card */
+body.light-mode #gameOverOverlay #deathReason,
+body.light-mode #gameOverOverlay #deathLevel {
+    color: #222233 !important;
+}
+
 /* 2. The Log Panel */
 body.light-mode .log-panel,
 body.light-mode #messageArea {
@@ -1973,7 +1888,7 @@ body.light-mode .title-button:hover:not(:disabled) {
     color: var(--accent-color) !important;
 }
 
-/* Explicit disabled button contrast in Light Mode (higher specificity than base Light Mode button rule) */
+/* Explicit disabled button contrast in Light Mode */
 body.light-mode .action-button:disabled,
 body.light-mode .trade-btn:disabled,
 body.light-mode .trade-btn.locked {
@@ -2546,14 +2461,6 @@ body.light-mode .station-action-btn { background: #FFF; border: 1px solid #CCC; 
 body.light-mode .station-action-btn:hover:not(:disabled) { background: #F5FAFA; border-color: var(--accent-color); }
 body.light-mode .btn-label { color: #222; }
 
-/* Responsive Station View */
-@media (max-width: 768px) {
-    .station-body { flex-direction: column; height: auto; max-height: 80dvh; }
-    .station-visual-panel { width: 100%; border-right: none; border-bottom: 1px solid var(--border-color); flex-direction: row; gap: 15px; padding: 10px; }
-    #stationCanvas { width: 80px; height: 80px; margin-bottom: 0; }
-    .station-menu-grid { width: 100%; grid-template-columns: 1fr; }
-}
-
 /* --- LIGHT MODE TEXT VISIBILITY FIXES --- */
 body.light-mode .station-desc {
     color: #333;
@@ -2784,7 +2691,7 @@ body.light-mode #spireInput::placeholder {
     background-size: cover;
     background-position: center bottom;
     border-bottom: 2px solid var(--accent-color);
-    box-shadow: inset 0 -15px 30px rgba(0, 224, 224, 0.2);
+    box-shadow: inset 0 -15px 30px var(--accent-glow);
     margin-bottom: 15px;
     border-radius: 4px 4px 0 0;
 }
@@ -3038,16 +2945,273 @@ body.light-mode .generic-list-item.active {
     transform: scale(1.04);
 }
 
-/* --- REUSABLE EXPANDABILITY UTILITIES --- */
-.badge-illegal {
-    color: var(--danger);
-    border: 1px solid var(--danger);
+/* ==========================================
+   --- RESPONSIVE BREAKPOINTS (CONSOLIDATED) ---
+   ========================================== */
+
+/* Tablet / Compact Laptop HUD Scaling */
+@media (max-width: 1180px) and (min-width: 769px) {
+    .hud-group { gap: 10px; }
+    .hud-stat { width: 66px; }
+    .sector-title { font-size: 14px; letter-spacing: 1px; }
+    .coords { font-size: 12px; }
+}
+
+/* Mobile Layout */
+@media (max-width: 768px) {
+    .side-border {
+        display: none !important;
+    }
+
+    #app-container {
+        display: flex;
+        flex-direction: column;
+        height: 100dvh;
+        width: 100%;
+        overflow: hidden;
+    }
+
+    #main-view {
+        flex-grow: 1;
+        align-items: center;
+        padding: 0;
+        background: var(--bg-color);
+    }
+
+    #gameCanvas {
+        width: 98vw;
+        height: auto;
+        max-height: 50dvh;
+    }
+
+    #bottom-deck {
+        display: flex;
+        flex-direction: column;
+        padding: 5px 10px;
+        padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+        gap: 5px;
+        flex-shrink: 0;
+    }
+
+    #context-panel {
+        order: -1;
+    }
+
+    .log-panel {
+        height: 82px;
+        font-size: 11px;
+        padding: 6px;
+    }
+
+    #mobileControls {
+        display: flex;
+        bottom: 16px;
+        left: 16px;
+        right: auto;
+        transform: scale(0.95);
+        transform-origin: bottom left;
+        opacity: 0.82;
+    }
+
+    #top-hud { padding: 0 6px; font-size: 10px; gap: 4px; }
+    .hud-group { gap: 6px; }
+    .hud-stat { width: auto; }
+    .label { display: none; }
+    .bar-container { width: 35px; }
+    .sector-title { font-size: 12px; letter-spacing: 0.5px; }
+    .coords { font-size: 10px; margin-left: 4px; }
+
+    /* Hide wide ASCII radar line inside #sectorNameStat on mobile to keep sector name & threat readable */
+    #sectorNameStat span[style*="letter-spacing: 2px"] {
+        display: none;
+    }
+
+    #toastContainer {
+        top: 58px;
+        right: 12px;
+        left: 12px;
+        align-items: flex-end;
+    }
+    .toast {
+        min-width: 0;
+        width: 100%;
+        max-width: 340px;
+        padding: 11px 14px;
+        font-size: 12px;
+    }
+
+    .trade-window, .confirm-window { width: 96%; max-height: 90dvh; }
+    #genericModalOverlay .trade-window { height: 90dvh; max-height: 92dvh; }
+    .combatants-wrapper { gap: 5px; }
+    .combatant-icon { width: 60px; height: 60px; }
+
+    .trade-body {
+        flex-direction: column;
+    }
+    .trade-list-container {
+        width: 100%;
+        height: 45%;
+        border-right: none;
+        border-bottom: 2px solid var(--border-color);
+    }
+    .trade-panel-right {
+        width: 100%;
+        height: 55%;
+        border-left: none;
+        padding: 12px;
+        overflow-y: auto;
+    }
+
+    /* Cap tall banners inside generic modals on mobile so lists stay spacious */
+    #genericModalContent > div[style*="height: 180px"],
+    #genericModalContent > div[style*="height: 170px"],
+    #genericModalContent > div[style*="height: 135px"] {
+        height: 88px !important;
+        margin-bottom: 8px !important;
+    }
+
+    /* Stack inline two-column flex modals cleanly on mobile */
+    #genericModalContent > div:has(#genericModalList),
+    #genericModalContent:has(#cargoLeftColumn) {
+        flex-direction: column !important;
+        gap: 8px !important;
+    }
+    #cargoLeftColumn,
+    #cargoRightColumn,
+    #genericModalDetails {
+        width: 100% !important;
+        max-width: 100% !important;
+        border-right: none !important;
+        padding-left: 10px !important;
+        padding-right: 10px !important;
+        flex: 1 1 50% !important;
+        min-height: 0 !important;
+    }
+
+    /* Responsive Station & Xerxes Concourse */
+    .station-body {
+        flex-direction: column;
+        height: auto;
+        max-height: 80dvh;
+        overflow-y: auto;
+    }
+    .station-visual-panel {
+        width: 100%;
+        border-right: none;
+        border-bottom: 1px solid var(--border-color);
+        flex-direction: row;
+        gap: 12px;
+        padding: 10px;
+        flex-shrink: 0;
+    }
+    #stationCanvas,
+    #xerxesCanvas,
+    #stationStaticImg {
+        width: 80px !important;
+        height: 80px !important;
+        max-width: 80px !important;
+        margin: 0 !important;
+        object-fit: cover;
+        flex-shrink: 0;
+    }
+    .station-menu-grid {
+        width: 100%;
+        grid-template-columns: 1fr;
+        flex: 1;
+        min-height: 0;
+    }
+    #spireTerminal {
+        height: 290px !important;
+        padding: 12px !important;
+    }
+
+    /* Prevent top-edge clipping when 3 perk cards stack vertically on mobile */
+    #levelUpOverlay {
+        justify-content: flex-start;
+        padding-top: 28px;
+    }
+    .perk-card {
+        width: 100%;
+        max-width: 320px;
+    }
+
+    /* Mobile Codex Stacking */
+    .codex-body {
+        flex-direction: column;
+    }
+    #codexCategories, #codexEntries {
+        flex: 0 0 26%;
+        width: 100%;
+        border-right: none;
+        border-bottom: 1px solid var(--border-color);
+    }
+    #codexEntryText {
+        flex: 1;
+    }
+    .codex-reading-pane {
+        padding: 18px 16px;
+    }
+    .codex-title {
+        font-size: 22px;
+    }
+
+    .planet-actions-grid {
+        grid-template-columns: 1fr;
+    }
+    .full-width-btn {
+        grid-column: span 1;
+    }
+
+    .trade-item-row, .codex-list-item {
+        padding: 14px 12px;
+        font-size: 13px;
+    }
+
+    .sys-meta-row {
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+}
+
+/* Compact Smartphone Micro-Adjustments */
+@media (max-width: 480px) {
+    .dpad-btn {
+        width: 44px;
+        height: 44px;
+        font-size: 16px;
+    }
+    .game-title {
+        font-size: 36px;
+    }
+    #startButton, #bootButton {
+        padding: 12px 26px;
+        font-size: 15px;
+    }
+}
+
+/* ==========================================
+   --- REUSABLE EXPANDABILITY UTILITIES ---
+   ========================================== */
+
+.badge-illegal,
+.badge-success,
+.badge-warning,
+.badge-accent,
+.badge-gold {
+    display: inline-block;
+    font-family: var(--title-font);
     font-size: 9px;
     padding: 1px 5px;
     border-radius: 2px;
     letter-spacing: 1px;
     font-weight: bold;
 }
+
+.badge-illegal { color: var(--danger); border: 1px solid var(--danger); }
+.badge-success { color: var(--success); border: 1px solid var(--success); }
+.badge-warning { color: var(--warning); border: 1px solid var(--warning); }
+.badge-accent  { color: var(--accent-color); border: 1px solid var(--accent-color); }
+.badge-gold    { color: var(--gold-text); border: 1px solid var(--gold-text); }
 
 .badge-faction,
 .badge-rarity {
@@ -3105,6 +3269,17 @@ body.light-mode .generic-list-item.active {
     color: var(--accent-color);
 }
 
+.btn-row {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+    align-items: center;
+}
+.btn-row > button {
+    flex: 1;
+    margin: 0;
+}
+
 .progress-track {
     width: 100%;
     height: 6px;
@@ -3127,6 +3302,39 @@ body.light-mode .generic-list-item.active {
     padding: 12px;
 }
 
+.telemetry-box {
+    background: var(--surface-2);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 10px 12px;
+    font-family: var(--main-font);
+    font-size: 11px;
+    line-height: 1.65;
+    color: var(--text-color);
+}
+
+.quote-block {
+    background: var(--surface-1);
+    border-left: 3px solid var(--accent-color);
+    border-radius: 0 4px 4px 0;
+    padding: 10px 12px;
+    font-size: 12px;
+    font-style: italic;
+    line-height: 1.55;
+    color: var(--text-color);
+    text-align: left;
+}
+
+.section-label {
+    font-family: var(--title-font);
+    font-size: 10px;
+    letter-spacing: 1.5px;
+    font-weight: bold;
+    color: var(--accent-color);
+    text-transform: uppercase;
+    margin-bottom: 6px;
+}
+
 .data-grid-2 {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -3146,6 +3354,10 @@ body.light-mode .generic-list-item.active {
     border: 0;
     border-top: 1px dashed var(--border-color);
     margin: 12px 0;
+}
+
+.glow-text {
+    text-shadow: 0 0 8px var(--accent-glow);
 }
 
 /* Faction & Semantic Text Utilities */
