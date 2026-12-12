@@ -298,16 +298,15 @@ function handleVictory() {
         }
     }
 
-    // 7. Finalize and Clean Up
+    // 7. Exit Combat State & Finalize
+    currentCombatContext = null;
+
     logMessage(msg);
     if (typeof showToast === 'function') showToast("TARGET DESTROYED", "success");
-    
-    const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false; 
 
-    // 8. Exit Combat State
-    currentCombatContext = null;
-    
-    // ONLY return to the map if the level up screen didn't hijack the view!
+    const leveledUp = typeof checkLevelUp === 'function' ? checkLevelUp() : false;
+
+    // 8. ONLY return to the map if the level up screen didn't hijack the view!
     if (!leveledUp) {
         if (typeof changeGameState === 'function') changeGameState(GAME_STATES.GALACTIC_MAP);
         if (typeof handleInteraction === 'function') handleInteraction();
@@ -333,44 +332,17 @@ function handleCombatAction(action) {
     
     // --- 1. PLAYER TURN ---
     if (action === 'fight') {
-        
         const weaponId = (playerShip && playerShip.components && playerShip.components.weapon) || 'WEAPON_PULSE_LASER_MK1';
-        const weapon = (typeof COMPONENTS_DATABASE !== 'undefined' && COMPONENTS_DATABASE[weaponId])
-            ? COMPONENTS_DATABASE[weaponId]
-            : { name: "Pulse Laser", stats: {} };
-
-        let ammoLabel = "";
-        let isOutOfAmmo = false;
-        if (weapon.stats && weapon.stats.maxAmmo) {
-            const curAmmo = (playerShip.ammo && playerShip.ammo[weaponId] !== undefined)
-                ? playerShip.ammo[weaponId]
-                : weapon.stats.maxAmmo;
-            ammoLabel = ` [${curAmmo}/${weapon.stats.maxAmmo}]`;
-            isOutOfAmmo = curAmmo <= 0;
-        }
-
-        const combatItemIds = ['COMBAT_DRONE_MK1', 'NEURAL_STIM_PACK', 'PROHIBITED_STIMS', 'NANO_REPAIR_KIT', 'OVERCLOCK_CELL', 'WEAPONS'];
-        const readyConsumables = (typeof playerCargo !== 'undefined')
-            ? combatItemIds.reduce((sum, id) => sum + (playerCargo[id] || 0), 0)
-            : 0;
-
         const weaponDef = (typeof COMPONENTS_DATABASE !== 'undefined' && COMPONENTS_DATABASE[weaponId])
             ? COMPONENTS_DATABASE[weaponId]
             : (typeof COMPONENTS_DATABASE !== 'undefined' ? COMPONENTS_DATABASE['WEAPON_PULSE_LASER_MK1'] : null);
         const weaponStats = (weaponDef && weaponDef.stats) ? weaponDef.stats : { damage: 8, hitChance: 0.70, critChance: 0.05 };
-        
+
         // --- AMMO CHECK ---
         if (weaponStats.maxAmmo) {
-            // Ensure ammo entry exists
+            if (!playerShip.ammo) playerShip.ammo = {};
             if (playerShip.ammo[weaponId] === undefined) {
                 playerShip.ammo[weaponId] = weaponStats.maxAmmo;
-            }
-
-            if (playerShip.ammo[weaponId] <= 0) {
-                // Wrap in span instead of passing CSS as second arg
-                logMessage("<span style='color:#FF5555'>⚠️ WEAPON ERROR: AMMUNITION DEPLETED!</span>");
-                if (typeof soundManager !== 'undefined') soundManager.playError();
-                return; // Stop the attack
             }
             
             // Deduct Ammo
@@ -904,9 +876,26 @@ function renderCombatView() {
     if (!currentCombatContext) return;
 
     const combatView = document.getElementById('combatView');
-    const weapon = (typeof COMPONENTS_DATABASE !== 'undefined' && playerShip && playerShip.components && COMPONENTS_DATABASE[playerShip.components.weapon])
-        ? COMPONENTS_DATABASE[playerShip.components.weapon]
-        : { name: "Pulse Laser" };
+    const weaponId = (playerShip && playerShip.components && playerShip.components.weapon) || 'WEAPON_PULSE_LASER_MK1';
+    const weapon = (typeof COMPONENTS_DATABASE !== 'undefined' && COMPONENTS_DATABASE[weaponId])
+        ? COMPONENTS_DATABASE[weaponId]
+        : { name: "Pulse Laser", stats: {} };
+
+    let ammoLabel = "";
+    let isOutOfAmmo = false;
+    if (weapon.stats && weapon.stats.maxAmmo) {
+        const curAmmo = (playerShip.ammo && playerShip.ammo[weaponId] !== undefined)
+            ? playerShip.ammo[weaponId]
+            : weapon.stats.maxAmmo;
+        ammoLabel = ` [${curAmmo}/${weapon.stats.maxAmmo}]`;
+        isOutOfAmmo = curAmmo <= 0;
+    }
+
+    const combatItemIds = ['COMBAT_DRONE_MK1', 'NEURAL_STIM_PACK', 'PROHIBITED_STIMS', 'NANO_REPAIR_KIT', 'OVERCLOCK_CELL', 'WEAPONS'];
+    const readyConsumables = (typeof playerCargo !== 'undefined')
+        ? combatItemIds.reduce((sum, id) => sum + (playerCargo[id] || 0), 0)
+        : 0;
+
     const shipClass = SHIP_CLASSES[playerShip.shipClass];
     const ability = shipClass.ability;
     
