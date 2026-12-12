@@ -28,7 +28,7 @@ html, body {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 20px 24px;
+  padding: 18px 22px;
   z-index: 10;
 }
 
@@ -39,8 +39,14 @@ html, body {
   gap: 16px;
 }
 
+.brand-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .brand-block {
-  background: rgba(16, 26, 36, 0.72);
+  background: rgba(16, 26, 36, 0.76);
   backdrop-filter: blur(8px);
   border: 2px solid rgba(255, 255, 255, 0.22);
   border-radius: 14px;
@@ -50,20 +56,49 @@ html, body {
 }
 
 .brand-title {
-  font-size: 18px;
+  font-size: 22px;
   font-weight: 900;
-  letter-spacing: 1.2px;
+  letter-spacing: 2px;
   color: #ffba42;
-  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.4);
-  line-height: 1.1;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
+  line-height: 1.05;
 }
 
 .brand-sub {
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 10px;
+  font-weight: 800;
   letter-spacing: 1.6px;
-  color: rgba(255, 255, 255, 0.75);
-  margin-top: 2px;
+  color: rgba(255, 255, 255, 0.74);
+  margin-top: 3px;
+}
+
+.score-block {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  background: rgba(16, 26, 36, 0.78);
+  backdrop-filter: blur(8px);
+  border: 2px solid rgba(255, 186, 66, 0.55);
+  border-radius: 12px;
+  padding: 8px 16px;
+  color: #fff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+}
+
+.score-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+  color: #7ee8fa;
+}
+
+#total-score {
+  font-size: 24px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  text-shadow: 0 2px 8px rgba(255, 186, 66, 0.35);
 }
 
 .controls-card {
@@ -71,20 +106,20 @@ html, body {
   backdrop-filter: blur(8px);
   border: 2px solid rgba(255, 255, 255, 0.18);
   border-radius: 14px;
-  padding: 12px 15px;
+  padding: 11px 14px;
   color: #f3f7fa;
-  font-size: 12px;
-  line-height: 1.55;
+  font-size: 11.5px;
+  line-height: 1.5;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
-  max-width: 280px;
+  max-width: 285px;
 }
 
 .controls-title {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 1.4px;
   color: #7ee8fa;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
   text-transform: uppercase;
 }
 
@@ -93,7 +128,7 @@ html, body {
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  margin-bottom: 3px;
+  margin-bottom: 2.5px;
 }
 
 .kbd {
@@ -103,7 +138,7 @@ html, body {
   border-bottom-width: 2px;
   border-radius: 5px;
   padding: 1px 6px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
   color: #fff;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -120,7 +155,7 @@ html, body {
 #chatter-pop {
   position: fixed;
   left: 50%;
-  top: 26%;
+  top: 23%;
   transform: translate(-50%, -50%) scale(0.5);
   font-size: 32px;
   font-weight: 900;
@@ -139,10 +174,57 @@ html, body {
   transform: translate(-50%, -50%) scale(1.08) rotate(-4deg);
 }
 
-/* Bottom Telemetry */
+/* Insurance Fraud Drama Banner */
+#drama-banner {
+  position: fixed;
+  left: 50%;
+  top: 28%;
+  transform: translate(-50%, -50%) scale(0.45) rotate(-5deg);
+  background: linear-gradient(135deg, rgba(255, 46, 99, 0.95), rgba(255, 123, 0, 0.95));
+  border: 3px solid #fff35c;
+  border-radius: 18px;
+  padding: 14px 28px;
+  text-align: center;
+  color: #fff;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.42);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 20;
+  transition: opacity 0.16s ease, transform 0.24s cubic-bezier(0.2, 1.45, 0.35, 1);
+}
+
+#drama-banner.active {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1) rotate(-2deg);
+}
+
+.drama-tag {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  color: #fff35c;
+}
+
+#drama-title {
+  font-size: 30px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 1px;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.35);
+  margin-top: 2px;
+}
+
+#drama-sub {
+  font-size: 14px;
+  font-weight: 800;
+  margin-top: 3px;
+  color: #fffbe6;
+}
+
+/* Bottom Telemetry Row */
 .hud-bottom {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: flex-end;
   gap: 16px;
 }
@@ -150,6 +232,7 @@ html, body {
 .state-panel {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
 }
 
@@ -157,18 +240,18 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  background: rgba(16, 26, 36, 0.78);
+  background: rgba(16, 26, 36, 0.8);
   backdrop-filter: blur(8px);
   border: 2px solid #ffba42;
   border-radius: 14px;
   padding: 10px 18px;
   color: #fff;
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 900;
   letter-spacing: 1.4px;
   text-transform: uppercase;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-  transition: border-color 0.15s ease, transform 0.12s ease;
+  transition: border-color 0.15s ease;
 }
 
 #state-dot {
@@ -182,7 +265,7 @@ html, body {
 #wallrun-bar-wrap {
   width: 210px;
   height: 8px;
-  background: rgba(16, 26, 36, 0.7);
+  background: rgba(16, 26, 36, 0.72);
   border-radius: 99px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.2);
@@ -201,8 +284,170 @@ html, body {
   transform-origin: left center;
 }
 
+/* Center Combo Ticker & Curved Balance Gauge */
+.combo-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 340px;
+  max-width: 560px;
+  position: relative;
+}
+
+#balance-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 4px;
+  opacity: 0;
+  transform: translateY(10px) scale(0.92);
+  transition: opacity 0.14s ease, transform 0.16s ease;
+}
+
+#balance-wrap.visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.balance-label {
+  margin-top: -14px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 1.6px;
+  color: #fff;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+#combo-ticker {
+  background: rgba(14, 22, 32, 0.84);
+  backdrop-filter: blur(10px);
+  border: 2px solid #ffba42;
+  border-radius: 16px;
+  padding: 10px 22px 11px;
+  text-align: center;
+  color: #fff;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.34);
+  opacity: 0;
+  transform: translateY(16px) scale(0.92);
+  transition: opacity 0.15s ease, transform 0.16s cubic-bezier(0.2, 1.4, 0.4, 1), border-color 0.15s ease;
+  width: 100%;
+}
+
+#combo-ticker.visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+#combo-ticker.pulse {
+  transform: translateY(-3px) scale(1.06);
+  border-color: #fff35c;
+}
+
+.combo-score-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  line-height: 1;
+}
+
+#combo-base {
+  font-size: 30px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #fff35c;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.5);
+}
+
+.combo-x {
+  font-size: 20px;
+  font-weight: 900;
+  color: #ff6b35;
+}
+
+#combo-mult {
+  font-size: 30px;
+  font-weight: 900;
+  color: #ff6b35;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.5);
+}
+
+#combo-total {
+  font-size: 13px;
+  font-weight: 800;
+  color: #7ee8fa;
+  margin-left: 8px;
+}
+
+#combo-chain {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  color: rgba(242, 248, 255, 0.94);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#link-bar-wrap {
+  margin-top: 7px;
+  width: 100%;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 99px;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+#link-bar-wrap.visible {
+  opacity: 1;
+}
+
+#link-bar {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #48e5c2, #fff35c);
+  transform-origin: left center;
+}
+
+/* Bank / Bail Pop Flash */
+#combo-flash {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%) scale(0.6);
+  font-size: 26px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 1px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.25s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+#combo-flash.bank {
+  opacity: 1;
+  color: #a8ff78;
+  text-shadow: 0 3px 0 #1b5e20, 0 8px 20px rgba(0, 0, 0, 0.4);
+  transform: translateX(-50%) translateY(-16px) scale(1.1);
+}
+
+#combo-flash.bail {
+  opacity: 1;
+  color: #ff4d6d;
+  text-shadow: 0 3px 0 #590d22, 0 8px 20px rgba(0, 0, 0, 0.4);
+  transform: translateX(-50%) translateY(-10px) scale(1.06) rotate(-3deg);
+}
+
+/* Right: Speedometer */
 .speed-panel {
-  background: rgba(16, 26, 36, 0.78);
+  justify-self: end;
+  background: rgba(16, 26, 36, 0.8);
   backdrop-filter: blur(8px);
   border: 2px solid rgba(255, 255, 255, 0.22);
   border-radius: 16px;
@@ -252,7 +497,7 @@ html, body {
   transition: width 0.05s linear;
 }
 
-/* Crosshair dot */
+/* Reticle */
 #reticle {
   position: fixed;
   left: 50%;
@@ -261,7 +506,7 @@ html, body {
   height: 6px;
   margin: -3px 0 0 -3px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.72);
   box-shadow: 0 0 6px rgba(0, 0, 0, 0.45);
   pointer-events: none;
   opacity: 0;
@@ -273,11 +518,11 @@ html, body {
   opacity: 1;
 }
 
-/* Click-to-Play Overlay */
+/* Start Overlay */
 #start-overlay {
   position: fixed;
   inset: 0;
-  background: radial-gradient(circle at center, rgba(18, 35, 52, 0.55), rgba(10, 20, 30, 0.78));
+  background: radial-gradient(circle at center, rgba(18, 35, 52, 0.55), rgba(10, 20, 30, 0.8));
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
@@ -294,11 +539,11 @@ html, body {
 
 .start-card {
   text-align: center;
-  background: rgba(18, 30, 42, 0.88);
+  background: rgba(18, 30, 42, 0.9);
   border: 3px solid #ffba42;
   border-radius: 22px;
   padding: 32px 40px;
-  max-width: 470px;
+  max-width: 490px;
   color: #fff;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
 }
@@ -310,25 +555,25 @@ html, body {
   font-size: 11px;
   font-weight: 900;
   letter-spacing: 1.8px;
-  padding: 4px 10px;
+  padding: 4px 12px;
   border-radius: 99px;
   margin-bottom: 12px;
 }
 
 .start-card h1 {
-  font-size: 34px;
+  font-size: 42px;
   font-weight: 900;
-  letter-spacing: 1px;
+  letter-spacing: 3px;
   color: #ffba42;
-  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.4);
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.45);
   line-height: 1.05;
 }
 
 .start-card p {
   margin-top: 12px;
   font-size: 14px;
-  line-height: 1.5;
-  color: rgba(235, 244, 255, 0.88);
+  line-height: 1.55;
+  color: rgba(235, 244, 255, 0.9);
 }
 
 .play-btn {
@@ -339,7 +584,7 @@ html, body {
   font-size: 16px;
   font-weight: 900;
   letter-spacing: 1.2px;
-  padding: 13px 32px;
+  padding: 13px 34px;
   border-radius: 12px;
   box-shadow: 0 6px 0 #b83d14, 0 12px 24px rgba(255, 107, 53, 0.35);
 }
