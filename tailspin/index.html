@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TAILSPIN: CANOPY DRAMA — Movement Prototype</title>
+  <title>TAILSPIN — Phase 2: Grind &amp; Trick Engine</title>
   <link rel="stylesheet" href="style.css" />
 
   <script type="importmap">
@@ -17,28 +17,46 @@
 <body>
   <div id="canvas-container"></div>
   <div id="reticle"></div>
+
+  <!-- Center Pop Notifications (Chatter / Insurance Fraud) -->
   <div id="chatter-pop">CHKK-CHKK!!</div>
+  <div id="drama-banner">
+    <div class="drama-tag">DRAMA BAIL CONVERSION</div>
+    <div id="drama-title">INSURANCE FRAUD!</div>
+    <div id="drama-sub">+2,500 PTS — "MY SPINE!!"</div>
+  </div>
 
   <div id="hud">
+    <!-- Top Row -->
     <div class="hud-top">
-      <div class="brand-block">
-        <div class="brand-title">TAILSPIN: CANOPY DRAMA</div>
-        <div class="brand-sub">PHASE 1 // PARKOUR PROTOTYPE</div>
+      <div class="brand-stack">
+        <div class="brand-block">
+          <div class="brand-title">TAILSPIN</div>
+          <div class="brand-sub">PHASE 2 // CANOPY TRICK ENGINE</div>
+        </div>
+        <div class="score-block">
+          <span class="score-label">TOTAL SCORE</span>
+          <span id="total-score">0</span>
+        </div>
       </div>
 
       <div class="controls-card">
-        <div class="controls-title">Controls</div>
-        <div class="ctrl-row"><span class="kbd">W A S D</span><span class="ctrl-desc">Scurry / Climb / Steer</span></div>
-        <div class="ctrl-row"><span class="kbd">SHIFT</span><span class="ctrl-desc">Sprint Boost</span></div>
+        <div class="controls-title">Parkour &amp; Tricks</div>
+        <div class="ctrl-row"><span class="kbd">W A S D</span><span class="ctrl-desc">Scurry / Climb / Balance</span></div>
+        <div class="ctrl-row"><span class="kbd">SHIFT</span><span class="ctrl-desc">Sprint / Runner's Vision</span></div>
         <div class="ctrl-row"><span class="kbd">SPACE</span><span class="ctrl-desc">Jump / Wall-Kick / Hold Glide</span></div>
-        <div class="ctrl-row"><span class="kbd">RUN AT TREE</span><span class="ctrl-desc">Auto Trunk Climb</span></div>
-        <div class="ctrl-row"><span class="kbd">JUMP AT FENCE</span><span class="ctrl-desc">Wall-Run (1.5s)</span></div>
-        <div class="ctrl-row"><span class="kbd">R</span><span class="ctrl-desc">Toggle Ragdoll Chaos</span></div>
+        <div class="ctrl-row"><span class="kbd">F / LAND</span><span class="ctrl-desc">Magnetic Spline Grind</span></div>
+        <div class="ctrl-row"><span class="kbd">SHIFT + S</span><span class="ctrl-desc">Nose-Manual (Link Combos)</span></div>
+        <div class="ctrl-row"><span class="kbd">Q / C</span><span class="ctrl-desc">Tail-Whip 360 / Acorn Tuck</span></div>
+        <div class="ctrl-row"><span class="kbd">LMB / RMB</span><span class="ctrl-desc">Frontflip / Barrel Roll</span></div>
+        <div class="ctrl-row"><span class="kbd">R</span><span class="ctrl-desc">Ragdoll / Insurance Fraud</span></div>
         <div class="ctrl-row"><span class="kbd">E</span><span class="ctrl-desc">Scream / Chatter Wave</span></div>
       </div>
     </div>
 
+    <!-- Bottom Row -->
     <div class="hud-bottom">
+      <!-- Left: Movement State -->
       <div class="state-panel">
         <div id="wallrun-bar-wrap"><div id="wallrun-bar"></div></div>
         <div id="state-badge">
@@ -47,6 +65,44 @@
         </div>
       </div>
 
+      <!-- Center: Curved Balance Gauge + Tony Hawk Combo Ticker -->
+      <div class="combo-center">
+        <div id="balance-wrap">
+          <svg id="balance-svg" viewBox="0 0 220 74" width="220" height="74">
+            <defs>
+              <linearGradient id="balGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#ff3b5c" />
+                <stop offset="28%" stop-color="#ffba42" />
+                <stop offset="50%" stop-color="#48e5c2" />
+                <stop offset="72%" stop-color="#ffba42" />
+                <stop offset="100%" stop-color="#ff3b5c" />
+              </linearGradient>
+            </defs>
+            <path d="M 22 60 Q 110 8 198 60" fill="none" stroke="rgba(12, 22, 32, 0.78)" stroke-width="14" stroke-linecap="round" />
+            <path d="M 22 60 Q 110 8 198 60" fill="none" stroke="url(#balGrad)" stroke-width="7" stroke-linecap="round" />
+            <line x1="110" y1="24" x2="110" y2="42" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity="0.85" />
+            <g id="balance-needle" transform="translate(110, 34)">
+              <polygon points="0,-14 -7,7 7,7" fill="#ffffff" stroke="#101a24" stroke-width="2" />
+            </g>
+          </svg>
+          <div class="balance-label">A ◄ BALANCE ► D</div>
+        </div>
+
+        <div id="combo-ticker">
+          <div class="combo-score-line">
+            <span id="combo-base">0</span>
+            <span class="combo-x">×</span>
+            <span id="combo-mult">1</span>
+            <span id="combo-total"></span>
+          </div>
+          <div id="combo-chain"></div>
+          <div id="link-bar-wrap"><div id="link-bar"></div></div>
+        </div>
+
+        <div id="combo-flash"></div>
+      </div>
+
+      <!-- Right: Speedometer -->
       <div class="speed-panel">
         <div class="speed-readout">
           <span id="speed-value">0</span>
@@ -59,19 +115,22 @@
     </div>
   </div>
 
+  <!-- Start / Pause Overlay -->
   <div id="start-overlay">
     <div class="start-card">
-      <div class="start-badge">OPEN-WORLD SQUIRREL PARKOUR</div>
-      <h1>TAILSPIN:<br />CANOPY DRAMA</h1>
+      <div class="start-badge">PHASE 2 // GRIND &amp; TRICK ENGINE</div>
+      <h1>TAILSPIN</h1>
       <p>
-        Scurry across the sunlit park, sprint up tall tree trunks, wall-run wooden fences,
-        glide from canopy to canopy, bounce off patio umbrellas, and unleash chaotic ragdoll physics.
+        Grind overhanging oak branches, powerlines, and fence rails. Chain airborne flips,
+        tail-whips, wall-kicks, and nose-manuals — or press <strong>R</strong> mid-combo and slam
+        a tree for an <strong>Insurance Fraud</strong> payout!
       </p>
       <div class="play-btn">CLICK TO PLAY</div>
-      <div class="start-hint">Locks mouse for 3rd-person flow camera • Press ESC anytime to release</div>
+      <div class="start-hint">Locks mouse for camera + LMB/RMB flips • Press ESC anytime to pause</div>
     </div>
   </div>
 
-  <script type="module" src="script.js"></script>
+  <!-- Single ES Module Entry Point (automatically resolves all js/*.js imports) -->
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>
