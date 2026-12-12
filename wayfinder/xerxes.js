@@ -1,7 +1,7 @@
 // --- START OF FILE xerxes.js ---
 
 // ==========================================
-// --- XERXES ROGUE PLANET ENGINE (V2) ---
+// --- XERXES ROGUE PLANET ENGINE (V3) ---
 // ==========================================
 
 // Core progression globals persisted by saves.js & vaults.js
@@ -16,9 +16,10 @@ let _vaultIsXerxesCore = false;
     let _spireTimers = [];
     let _artRafId = null;
     let _artActiveCanvasId = null;
-    let _lastResonanceDate = -999;
     let _lastWhisperIdx = -1;
     let _spireHintShownForLevel = -1;
+    let _isSpireCompleting = false;
+    let _spireRejectedGuesses = [];
     let _registeredServices = [];
 
     // Deterministic geothermal city lights & background stars for smooth zero-allocation rendering
@@ -56,9 +57,15 @@ let _vaultIsXerxesCore = false;
         { minLayer: 2, maxLayer: 2, text: "Old Prospector: 'Layer 3 speaks of the invisible tether that crushes without hands and traps even starlight. Respect the pull, Captain.'" },
         { minLayer: 2, maxLayer: 4, text: "Geothermal Engineer: 'With Layer 2 open, you can siphon the Spire's capacitor lattice once a Stardate to overcharge deflectors past 125%.'" },
         { minLayer: 3, maxLayer: 3, text: "Intercepted Static: 'Layer 4 repeats the last voice of dead stars across the void's arrays—no mouth, no ears, yet alive in every transmission.'" },
+        { minLayer: 3, maxLayer: 4, text: "Forger's Apprentice: 'Layer 3 unseals the backroom identity terminals. Bring credits if Concord SEC-COM has your transponder flagged.'" },
         { minLayer: 4, maxLayer: 9, text: "Whisper from the Vaults: 'Beyond the Apex Node lies the Precursor Core. Three final riddles guard an Artifact and a zero-point Void Engine Core.'" },
+        { minLayer: 4, maxLayer: 9, text: "Spire Acoustic Log: 'Once the Core Vault is awakened, the geothermal lattice condenses trace deuterium alongside 135% deflector harmonics.'" },
         { minLayer: 0, maxLayer: 9, text: "Cartel Graffiti near Bay 4: 'Concord claims Xerxes is a dead rogue rock. Funny how dead rocks don't hum in three-part mathematical chords.'" },
-        { minLayer: 0, maxLayer: 9, text: "Drunken Pilot: 'Lost three hull plates testing the Spire's firewall. Bring a Precursor Cipher if you want to skip a lock without getting cooked.'" }
+        { minLayer: 0, maxLayer: 9, text: "Drunken Pilot: 'Lost three hull plates testing the Spire's firewall. Bring a Precursor Cipher if you want to skip a lock without getting cooked.'" },
+        { minLayer: 0, maxLayer: 9, text: "Black-Market Courier: 'Heard The Archivist out at [-240, -260] pays nearly triple for Quasar telemetry and intact Precursor Datacubes.'" },
+        { minLayer: 0, maxLayer: 9, text: "Encrypted Dead-Drop Note: 'Directorate black-ops cutters stopped landing here after Layer 1's countermeasure vaporized an entire survey wing.'" },
+        { minLayer: 1, maxLayer: 9, text: "Exiled Astrophysicist: 'Xerxes didn't form in Sol Sector. Its isotope ratio matches a dead star ejected from the Silentium Expanse four billion years ago.'" },
+        { minLayer: 1, maxLayer: 9, text: "Cantina Regular: 'Follow the 74.4 AM beacon to [39, 17] if you want to see a Precursor conduit that still remembers the First Chord.'" }
     ];
 
     // Subtle per-layer hints for Cyber Slicer / Xeno-Archaeologist perk holders
@@ -98,6 +105,28 @@ let _vaultIsXerxesCore = false;
         return false;
     }
 
+    function _isLightMode() {
+        return Boolean(document.body && document.body.classList.contains('light-mode'));
+    }
+
+    function _getXerxesLedger() {
+        if (typeof worldStateDeltas === 'undefined' || !worldStateDeltas) {
+            return { lastResonanceDate: -999, whispersHeard: 0, resonanceTaps: 0, ciphersBypassed: 0, terminalFaults: 0, isUnique: true };
+        }
+        if (!worldStateDeltas['XERXES_SPIRE_LEDGER']) {
+            worldStateDeltas['XERXES_SPIRE_LEDGER'] = {
+                lastResonanceDate: -999,
+                whispersHeard: 0,
+                resonanceTaps: 0,
+                ciphersBypassed: 0,
+                terminalFaults: 0,
+                isUnique: true
+            };
+        }
+        worldStateDeltas['XERXES_SPIRE_LEDGER'].isUnique = true;
+        return worldStateDeltas['XERXES_SPIRE_LEDGER'];
+    }
+
     function _scheduleSpireTimer(fn, ms) {
         const id = setTimeout(() => {
             _spireTimers = _spireTimers.filter(t => t !== id);
@@ -133,7 +162,8 @@ let _vaultIsXerxesCore = false;
     function _isResonanceReady() {
         if (xerxesPuzzleLevel < 2) return false;
         const now = typeof currentGameDate !== 'undefined' ? currentGameDate : 0;
-        return (now < _lastResonanceDate) || ((now - _lastResonanceDate) >= 1.0);
+        const lastTap = _getXerxesLedger().lastResonanceDate;
+        return (now < lastTap) || ((now - lastTap) >= 1.0);
     }
 
     function _refreshXerxesBars() {
@@ -148,6 +178,7 @@ let _vaultIsXerxesCore = false;
 
     function openXerxesView() {
         _clearSpireTimers();
+        _isSpireCompleting = false;
         if (typeof updateModalInfoBar === 'function') updateModalInfoBar('xerxesInfoBar');
 
         const overlay = document.getElementById('xerxesOverlay');
@@ -185,6 +216,7 @@ let _vaultIsXerxesCore = false;
     function closeXerxesView() {
         _clearSpireTimers();
         _stopXerxesArtLoop();
+        _isSpireCompleting = false;
         const overlay = document.getElementById('xerxesOverlay');
         if (overlay) overlay.style.display = 'none';
         if (typeof updateSideBorderVisibility === 'function') updateSideBorderVisibility();
@@ -215,8 +247,15 @@ let _vaultIsXerxesCore = false;
                 return;
             }
 
+            // Skip GPU/CPU work while browser tab is hidden or a sub-modal covers Xerxes
+            const subModal = document.getElementById('genericModalOverlay');
+            if (document.hidden || (subModal && subModal.style.display && subModal.style.display !== 'none')) {
+                _artRafId = requestAnimationFrame(renderFrame);
+                return;
+            }
+
             const t = (ts || 0) * 0.001;
-            const isLight = document.body && document.body.classList.contains('light-mode');
+            const isLight = _isLightMode();
             const progressRatio = Math.min(1, xerxesPuzzleLevel / Math.max(1, totalLayers));
 
             // 1. Background Void
@@ -246,6 +285,20 @@ let _vaultIsXerxesCore = false;
             ctx.arc(cx, cy, 58, 0, Math.PI * 2);
             ctx.fill();
 
+            // 3.5 Subtle Geothermal Tectonic Arcs (intensify with cleared Spire layers)
+            if (xerxesPuzzleLevel >= 1 || xerxesVaultCleared) {
+                ctx.save();
+                ctx.strokeStyle = xerxesVaultCleared ? 'rgba(64, 224, 208, 0.35)' : 'rgba(238, 136, 255, 0.28)';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                ctx.arc(cx, cy, 34, 0.2 + t * 0.04, 1.8 + t * 0.04);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(cx, cy, 46, 3.3 - t * 0.03, 4.7 - t * 0.03);
+                ctx.stroke();
+                ctx.restore();
+            }
+
             // 4. Geothermal Spire City Lights (Awakening with Puzzle Progress)
             for (let i = 0; i < _SPIRE_LIGHTS.length; i++) {
                 const lt = _SPIRE_LIGHTS[i];
@@ -261,8 +314,15 @@ let _vaultIsXerxesCore = false;
             }
             ctx.globalAlpha = 1.0;
 
-            // 5. Central Spire Beacon
+            // 5. Central Spire Beacon (+ soft cyan pulse halo once Core Vault is cleared)
             const beaconPulse = 0.6 + 0.4 * Math.sin(t * 3.0);
+            if (xerxesVaultCleared) {
+                ctx.beginPath();
+                ctx.arc(cx, cy, 11 + beaconPulse * 5, 0, Math.PI * 2);
+                ctx.strokeStyle = 'rgba(64, 224, 208, 0.4)';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+            }
             ctx.beginPath();
             ctx.arc(cx, cy, 3 + progressRatio * 3.5, 0, Math.PI * 2);
             ctx.fillStyle = xerxesVaultCleared ? '#40E0D0' : (xerxesPuzzleLevel >= 1 ? '#FF66FF' : '#9933FF');
@@ -304,6 +364,10 @@ let _vaultIsXerxesCore = false;
         const menu = document.getElementById('xerxesMenu');
         if (!menu) return;
 
+        const isLight = _isLightMode();
+        const plumAccent = isLight ? '#6A1B9A' : '#DDA0DD';
+        const cyanAccent = isLight ? '#006B7A' : '#40E0D0';
+        const coreAccent = isLight ? '#8E24AA' : '#FF33FF';
         const totalLayers = (typeof SPIRE_PUZZLES !== 'undefined' && SPIRE_PUZZLES.length) ? SPIRE_PUZZLES.length : 4;
         const clampedLvl = Math.max(0, Math.min(totalLayers, xerxesPuzzleLevel));
         const pct = Math.round((clampedLvl / Math.max(1, totalLayers)) * 100);
@@ -312,13 +376,13 @@ let _vaultIsXerxesCore = false;
             : (clampedLvl >= totalLayers ? 'CORE ACCESS OPEN' : `LAYER ${clampedLvl} / ${totalLayers} DECRYPTED`);
 
         let html = `
-            <div style="grid-column: span 2; background: rgba(153, 51, 255, 0.08); border: 1px solid #551188; padding: 8px 12px; border-radius: 4px; margin-bottom: 2px;">
-                <div style="display:flex; justify-content:space-between; font-size:10px; letter-spacing:1.5px; color:#DDA0DD; font-weight:bold; margin-bottom:5px;">
+            <div style="grid-column: span 2; background: ${isLight ? 'rgba(156, 39, 176, 0.08)' : 'rgba(153, 51, 255, 0.08)'}; border: 1px solid ${isLight ? '#CE93D8' : '#551188'}; padding: 8px 12px; border-radius: 4px; margin-bottom: 2px;">
+                <div style="display:flex; justify-content:space-between; font-size:10px; letter-spacing:1.5px; color:${plumAccent}; font-weight:bold; margin-bottom:5px;">
                     <span>SPIRE CLEARANCE</span>
-                    <span style="color:${xerxesVaultCleared ? '#40E0D0' : 'var(--gold-text)'};">${statusTag}</span>
+                    <span style="color:${xerxesVaultCleared ? cyanAccent : 'var(--gold-text)'};">${statusTag}</span>
                 </div>
-                <div style="height:4px; background:rgba(0,0,0,0.5); border-radius:2px; overflow:hidden;">
-                    <div style="height:100%; width:${pct}%; background:${xerxesVaultCleared ? '#40E0D0' : '#9933FF'}; transition:width 0.3s;"></div>
+                <div style="height:4px; background:${isLight ? 'rgba(0,0,0,0.12)' : 'rgba(0,0,0,0.5)'}; border-radius:2px; overflow:hidden;">
+                    <div style="height:100%; width:${pct}%; background:${xerxesVaultCleared ? cyanAccent : '#9933FF'}; transition:width 0.3s;"></div>
                 </div>
             </div>
         `;
@@ -362,11 +426,11 @@ let _vaultIsXerxesCore = false;
                     <span class="btn-sub" style="color:var(--accent-color)">2x Spire Decryption XP</span>
                 </div>
             </button>
-            <button class="station-action-btn xerxes-btn" style="border-left: 3px solid #DDA0DD;" onclick="XerxesUtils.listenToWhispers()">
+            <button class="station-action-btn xerxes-btn" style="border-left: 3px solid ${plumAccent};" onclick="XerxesUtils.listenToWhispers()">
                 <div class="btn-icon">🕯️</div>
                 <div>
                     <div class="btn-label">Spire Whispers</div>
-                    <span class="btn-sub" style="color:#DDA0DD">Intercept Sub-City Intel</span>
+                    <span class="btn-sub" style="color:${plumAccent}">Intercept Sub-City Intel</span>
                 </div>
             </button>
         `;
@@ -395,32 +459,49 @@ let _vaultIsXerxesCore = false;
                         <div class="btn-icon">🎲</div>
                         <div>
                             <div class="btn-label">Shadow Broker</div>
-                            <span class="btn-sub" style="color:#DDA0DD">300% Fence &amp; Hot Cargo</span>
+                            <span class="btn-sub" style="color:${plumAccent}">300% Fence &amp; Hot Cargo</span>
                         </div>
                     </button>
                 `;
             }
         } else {
             html += `
-                <button class="station-action-btn xerxes-btn" disabled style="opacity:0.5; border-color:#555; grid-column: span 2;">
+                <button class="station-action-btn xerxes-btn" disabled style="opacity:0.55; border-color:#555; grid-column: span 2;">
                     <div class="btn-icon">🔒</div>
                     <div>
                         <div class="btn-label">Shadow Network Vaults</div>
-                        <span class="btn-sub" style="color:#888;">Decrypt Spire Layer 1 to Unlock Markets &amp; Broker</span>
+                        <span class="btn-sub" style="color:var(--item-desc-color);">Decrypt Spire Layer 1 to Unlock Markets &amp; Broker</span>
                     </div>
                 </button>
             `;
         }
 
-        // 4. Geothermal Resonance Tap (Unlocked at Layer 2+, once per Stardate)
+        // 4. Geothermal Resonance Tap (Unlocked at Layer 2+, upgrades to Apex Resonance after Core Vault!)
         if (xerxesPuzzleLevel >= 2) {
             const ready = _isResonanceReady();
+            const resLabel = xerxesVaultCleared ? 'Apex Spire Resonance' : 'Spire Resonance';
+            const resSub = ready
+                ? (xerxesVaultCleared ? '135% Shld, +15 Fuel &amp; 0 Heat' : '125% Shields &amp; Flush Heat')
+                : 'Lattice Recharging (1 SD)';
             html += `
-                <button class="station-action-btn xerxes-btn" ${ready ? '' : 'disabled'} style="border-left: 3px solid #40E0D0; ${ready ? '' : 'opacity:0.5;'}" onclick="XerxesUtils.tapSpireResonance()">
+                <button class="station-action-btn xerxes-btn" ${ready ? '' : 'disabled'} style="border-left: 3px solid ${cyanAccent}; ${ready ? '' : 'opacity:0.55;'}" onclick="XerxesUtils.tapSpireResonance()">
                     <div class="btn-icon">⚡</div>
                     <div>
-                        <div class="btn-label" style="color:#40E0D0;">Spire Resonance</div>
-                        <span class="btn-sub">${ready ? '125% Shields &amp; Flush Heat' : 'Lattice Recharging (1 SD)'}</span>
+                        <div class="btn-label" style="color:${cyanAccent};">${resLabel}</div>
+                        <span class="btn-sub">${resSub}</span>
+                    </div>
+                </button>
+            `;
+        }
+
+        // 4.5 The Identity Forger (Unlocked at Layer 3+)
+        if (xerxesPuzzleLevel >= 3 && typeof buyFakeID === 'function') {
+            html += `
+                <button class="station-action-btn xerxes-btn xerxes-spire-btn" onclick="buyFakeID()">
+                    <div class="btn-icon">🪪</div>
+                    <div>
+                        <div class="btn-label">The Forger</div>
+                        <span class="btn-sub" style="color:${plumAccent}">Wipe Heat &amp; Fake IDs</span>
                     </div>
                 </button>
             `;
@@ -434,27 +515,27 @@ let _vaultIsXerxesCore = false;
                     <div class="btn-icon">🏯</div>
                     <div>
                         <div class="btn-label">${_xerxesEscapeHtml(pz.title)}</div>
-                        <span class="btn-sub" style="color:#DDA0DD">Decrypt Layer ${xerxesPuzzleLevel + 1} / ${SPIRE_PUZZLES.length}</span>
+                        <span class="btn-sub" style="color:${plumAccent}">Decrypt Layer ${xerxesPuzzleLevel + 1} / ${SPIRE_PUZZLES.length}</span>
                     </div>
                 </button>
             `;
         } else if (xerxesVaultCleared) {
             html += `
-                <button class="station-action-btn xerxes-btn" disabled style="opacity:0.5; border-color:#555;">
+                <button class="station-action-btn xerxes-btn" disabled style="opacity:0.55; border-color:#555;">
                     <div class="btn-icon">✓</div>
                     <div>
-                        <div class="btn-label" style="color:#888;">Core Vault Cleared</div>
-                        <span class="btn-sub" style="color:#666;">Sanctum artifacts extracted</span>
+                        <div class="btn-label" style="color:var(--item-desc-color);">Core Vault Cleared</div>
+                        <span class="btn-sub" style="color:var(--item-desc-color);">Sanctum artifacts extracted</span>
                     </div>
                 </button>
             `;
         } else {
             html += `
-                <button class="station-action-btn xerxes-btn xerxes-spire-btn" style="border-color: #FF33FF; box-shadow: 0 0 15px rgba(255,51,255,0.3);" onclick="closeXerxesView(); enterPrecursorVault(true);">
-                    <div class="btn-icon" style="color:#FF33FF; filter: drop-shadow(0 0 5px #FF33FF);">🌀</div>
+                <button class="station-action-btn xerxes-btn xerxes-spire-btn" style="border-color: ${coreAccent}; box-shadow: 0 0 15px rgba(255,51,255,0.28);" onclick="closeXerxesView(); enterPrecursorVault(true);">
+                    <div class="btn-icon" style="color:${coreAccent}; filter: drop-shadow(0 0 5px ${coreAccent});">🌀</div>
                     <div>
-                        <div class="btn-label" style="color:#FF33FF;">Descend into the Core</div>
-                        <span class="btn-sub" style="color:#DDA0DD;">Enter the Precursor Vault</span>
+                        <div class="btn-label" style="color:${coreAccent};">Descend into the Core</div>
+                        <span class="btn-sub" style="color:${plumAccent};">Enter the Precursor Vault</span>
                     </div>
                 </button>
             `;
@@ -569,12 +650,14 @@ let _vaultIsXerxesCore = false;
         if (typeof repairShip === 'function') repairShip();
 
         const afterAmmo = (weaponId && playerShip.ammo && playerShip.ammo[weaponId] !== undefined) ? playerShip.ammo[weaponId] : null;
-        const hullGained = Math.floor((typeof playerHull !== 'undefined' ? playerHull : 100) - prevHull);
+        const afterHull = typeof playerHull !== 'undefined' ? playerHull : 100;
+        const hullDelta = afterHull - prevHull;
         const rearmed = prevAmmo !== null && afterAmmo !== null && afterAmmo > prevAmmo;
 
-        if (hullGained > 0) {
-            const spent = prevCredits - playerCredits;
-            xerxesLog(`Shadow Dock welders patched +${hullGained} Hull (${_xerxesFormat(spent)}c). Crude work, but solid.`, "good");
+        if (hullDelta > 0) {
+            const spent = Math.max(0, prevCredits - playerCredits);
+            const shownHull = hullDelta >= 1 ? Math.floor(hullDelta) : hullDelta.toFixed(1);
+            xerxesLog(`Shadow Dock welders patched +${shownHull} Hull (${_xerxesFormat(spent)}c). Crude work, but solid.`, "good");
         } else if (rearmed) {
             xerxesLog("Shadow Dock loaders topped off your ordnance magazines.", "good");
         } else if (prevHull >= (typeof MAX_PLAYER_HULL !== 'undefined' ? MAX_PLAYER_HULL : 100)) {
@@ -596,6 +679,9 @@ let _vaultIsXerxesCore = false;
         }
         _lastWhisperIdx = idx;
 
+        const ledger = _getXerxesLedger();
+        ledger.whispersHeard = (ledger.whispersHeard || 0) + 1;
+
         if (typeof soundManager !== 'undefined') soundManager.playUIHover();
         xerxesLog(pool[idx].text, "neutral");
     }
@@ -606,10 +692,16 @@ let _vaultIsXerxesCore = false;
             return;
         }
 
-        _lastResonanceDate = typeof currentGameDate !== 'undefined' ? currentGameDate : 0;
+        const ledger = _getXerxesLedger();
+        ledger.lastResonanceDate = typeof currentGameDate !== 'undefined' ? currentGameDate : 0;
+        ledger.resonanceTaps = (ledger.resonanceTaps || 0) + 1;
 
+        const shieldMult = xerxesVaultCleared ? 1.35 : 1.25;
         if (typeof MAX_SHIELDS !== 'undefined') {
-            playerShields = Math.max(playerShields, Math.floor(MAX_SHIELDS * 1.25));
+            playerShields = Math.max(playerShields, Math.floor(MAX_SHIELDS * shieldMult));
+        }
+        if (xerxesVaultCleared && typeof playerFuel !== 'undefined' && typeof MAX_FUEL !== 'undefined') {
+            playerFuel = Math.min(MAX_FUEL, Math.round((playerFuel + 15) * 10) / 10);
         }
         if (typeof stealthHeat !== 'undefined') {
             stealthHeat = 0;
@@ -619,8 +711,14 @@ let _vaultIsXerxesCore = false;
             if (typeof soundManager.playShieldRecharge === 'function') soundManager.playShieldRecharge();
             else soundManager.playAbilityActivate();
         }
-        xerxesLog("Channeled Spire geothermal lattice: Deflectors overcharged to 125% & Stealth Heat flushed!", "good");
-        if (typeof showToast === 'function') showToast("SPIRE RESONANCE: 125% SHIELDS", "success");
+
+        if (xerxesVaultCleared) {
+            xerxesLog("Channeled Apex Spire lattice: Deflectors overcharged to 135%, +15 geothermal Fuel condensed, & Stealth Heat flushed!", "good");
+            if (typeof showToast === 'function') showToast("APEX RESONANCE: 135% SHLD & +15 FUEL", "success");
+        } else {
+            xerxesLog("Channeled Spire geothermal lattice: Deflectors overcharged to 125% & Stealth Heat flushed!", "good");
+            if (typeof showToast === 'function') showToast("SPIRE RESONANCE: 125% SHIELDS", "success");
+        }
 
         _refreshXerxesBars();
         renderXerxesMenu();
@@ -631,7 +729,7 @@ let _vaultIsXerxesCore = false;
         const log = document.getElementById('xerxesLog');
         if (!log) return;
 
-        const isLight = document.body && document.body.classList.contains('light-mode');
+        const isLight = _isLightMode();
         let color = isLight ? '#4A148C' : '#DDA0DD';
         if (type === 'bad') color = isLight ? '#CC0000' : '#FF5555';
         else if (type === 'good') color = isLight ? '#007700' : '#00FF00';
@@ -651,12 +749,31 @@ let _vaultIsXerxesCore = false;
     // --- DYNAMIC SPIRE TERMINAL PUZZLE ---
     // ==========================================
 
+    function _finishSpireRebootNow() {
+        _clearSpireTimers();
+        _isSpireCompleting = false;
+        const overlay = document.getElementById('xerxesOverlay');
+        if (!overlay || overlay.style.display === 'none') return;
+        abortSpireHack();
+        if (typeof checkLevelUp === 'function') checkLevelUp();
+        if (typeof autoSaveGame === 'function') autoSaveGame();
+    }
+
     function _completeSpireLayer(puzzle, methodNote = "") {
+        if (_isSpireCompleting) return;
+        _isSpireCompleting = true;
+
         const inputEl = document.getElementById('spireInput');
+        const submitBtn = document.getElementById('spireSubmitBtn');
+        const auxEl = document.getElementById('spireAuxTools');
         const output = document.getElementById('terminalOutput');
         const terminal = document.getElementById('spireTerminal');
 
         if (inputEl) inputEl.disabled = true;
+        if (submitBtn) submitBtn.disabled = true;
+        if (auxEl) {
+            auxEl.innerHTML = `<button onclick="XerxesUtils.skipRebootDelay()" style="flex:1; background:rgba(0,255,120,0.12); color:var(--success); border:1px solid var(--success); cursor:pointer; padding:5px 8px; font-family:'Roboto Mono',monospace; font-size:10px; font-weight:bold;">PROCEED TO CONCOURSE ▶</button>`;
+        }
         if (terminal) {
             terminal.style.borderColor = "#DDA0DD";
             terminal.style.boxShadow = "inset 0 0 50px rgba(153, 51, 255, 0.4)";
@@ -666,6 +783,7 @@ let _vaultIsXerxesCore = false;
 
         xerxesPuzzleLevel++;
         _spireHintShownForLevel = -1;
+        _spireRejectedGuesses = [];
 
         if (typeof unlockLoreEntry === 'function') unlockLoreEntry("XENO_THE_SPIRE");
 
@@ -680,6 +798,8 @@ let _vaultIsXerxesCore = false;
 
         if (xerxesPuzzleLevel === 1) {
             if (typeof showToast === 'function') showToast("Layer Decrypted. Shadow Network Unlocked.", "success");
+        } else if (xerxesPuzzleLevel === 3) {
+            if (typeof showToast === 'function') showToast("Layer 3 Open: Identity Forger Online!", "success");
         } else if (typeof SPIRE_PUZZLES !== 'undefined' && xerxesPuzzleLevel >= SPIRE_PUZZLES.length) {
             if (typeof addMilestone === 'function') {
                 addMilestone("Cracked all four encryption layers of the Xerxes Spire.");
@@ -689,25 +809,22 @@ let _vaultIsXerxesCore = false;
         _refreshXerxesBars();
 
         if (output) {
-            output.innerHTML += `${methodNote}<span style="color:#DDA0DD; font-weight:bold; font-size:16px;">[ ACCESS GRANTED ]</span><br>${_xerxesEscapeHtml(puzzle.flavorSuccess)}<br><br>Rebooting station interfaces...`;
+            const grantCol = _isLightMode() ? '#6A1B9A' : '#DDA0DD';
+            output.innerHTML += `${methodNote}<span style="color:${grantCol}; font-weight:bold; font-size:16px;">[ ACCESS GRANTED ]</span><br>${_xerxesEscapeHtml(puzzle.flavorSuccess)}<br><br>Rebooting station interfaces...`;
             output.scrollTop = output.scrollHeight;
         }
 
-        _scheduleSpireTimer(() => {
-            const overlay = document.getElementById('xerxesOverlay');
-            if (!overlay || overlay.style.display === 'none') return;
-            abortSpireHack();
-            if (typeof checkLevelUp === 'function') checkLevelUp();
-            if (typeof autoSaveGame === 'function') autoSaveGame();
-        }, 2800);
+        _scheduleSpireTimer(_finishSpireRebootNow, 2600);
     }
 
     function enterTheSpire() {
         if (typeof SPIRE_PUZZLES === 'undefined' || xerxesPuzzleLevel >= SPIRE_PUZZLES.length) return;
 
         _clearSpireTimers();
+        _isSpireCompleting = false;
+        _spireRejectedGuesses = [];
         const puzzle = SPIRE_PUZZLES[xerxesPuzzleLevel];
-        const isLight = document.body && document.body.classList.contains('light-mode');
+        const isLight = _isLightMode();
 
         const log = document.getElementById('xerxesLog');
         if (log) log.style.display = "none";
@@ -748,7 +865,6 @@ let _vaultIsXerxesCore = false;
             </div>
         `;
 
-        const output = document.getElementById('terminalOutput');
         const input = document.getElementById('spireInput');
         if (input) input.disabled = true;
 
@@ -766,7 +882,7 @@ let _vaultIsXerxesCore = false;
             _scheduleSpireTimer(() => {
                 const liveOut = document.getElementById('terminalOutput');
                 const liveIn = document.getElementById('spireInput');
-                if (!liveOut) return;
+                if (!liveOut || _isSpireCompleting) return;
 
                 liveOut.innerHTML += line + "<br>";
                 liveOut.scrollTop = liveOut.scrollHeight;
@@ -784,6 +900,7 @@ let _vaultIsXerxesCore = false;
     }
 
     function showSpireLayerHint() {
+        if (_isSpireCompleting) return;
         if (!_xerxesHasPerk('CYBER_SLICER') && !_xerxesHasPerk('XENO_ARCHAEOLOGIST')) return;
         const output = document.getElementById('terminalOutput');
         if (!output || _spireHintShownForLevel === xerxesPuzzleLevel) return;
@@ -796,6 +913,7 @@ let _vaultIsXerxesCore = false;
     }
 
     function bypassSpireLayerWithCipher() {
+        if (_isSpireCompleting) return;
         if (typeof SPIRE_PUZZLES === 'undefined' || xerxesPuzzleLevel >= SPIRE_PUZZLES.length) return;
         if (typeof playerCargo === 'undefined' || (playerCargo['PRECURSOR_CIPHER'] || 0) < 1) {
             if (typeof showToast === 'function') showToast("NO PRECURSOR CIPHER IN HOLD", "error");
@@ -804,14 +922,21 @@ let _vaultIsXerxesCore = false;
 
         const puzzle = SPIRE_PUZZLES[xerxesPuzzleLevel];
         playerCargo['PRECURSOR_CIPHER'] -= 1;
-        if (playerCargo['PRECURSOR_CIPHER'] <= 0) delete playerCargo['PRECURSOR_CIPHER'];
+        if (playerCargo['PRECURSOR_CIPHER'] <= 0) {
+            delete playerCargo['PRECURSOR_CIPHER'];
+            if (window.playerCargoCostBasis) delete window.playerCargoCostBasis['PRECURSOR_CIPHER'];
+        }
         if (typeof updateCurrentCargoLoad === 'function') updateCurrentCargoLoad();
+
+        const ledger = _getXerxesLedger();
+        ledger.ciphersBypassed = (ledger.ciphersBypassed || 0) + 1;
 
         _clearSpireTimers();
         _completeSpireLayer(puzzle, `<br><span style="color:var(--gold-text)">[ PRECURSOR CIPHER CONSUMED — FIREWALL COLLAPSED ]</span><br>`);
     }
 
     function checkSpireAnswer() {
+        if (_isSpireCompleting) return;
         if (typeof SPIRE_PUZZLES === 'undefined' || xerxesPuzzleLevel >= SPIRE_PUZZLES.length) return;
 
         const puzzle = SPIRE_PUZZLES[xerxesPuzzleLevel];
@@ -823,7 +948,12 @@ let _vaultIsXerxesCore = false;
         const rawAnswer = inputEl.value.trim();
         if (rawAnswer === "") return;
 
-        const normalized = rawAnswer.toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+        const normalized = rawAnswer
+            .toLowerCase()
+            .replace(/[-_]+/g, ' ')
+            .replace(/[^a-z0-9\s]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
 
         inputEl.value = "";
         output.innerHTML += `<br><span style="color:#9933FF">&gt;_</span> ${_xerxesEscapeHtml(rawAnswer.toUpperCase())}<br>`;
@@ -839,50 +969,68 @@ let _vaultIsXerxesCore = false;
         if (isCorrect) {
             _clearSpireTimers();
             _completeSpireLayer(puzzle);
-        } else {
-            if (typeof soundManager !== 'undefined') soundManager.playError();
-            if (typeof triggerHaptic === "function") triggerHaptic(300);
-
-            if (typeof GameBus !== 'undefined') {
-                GameBus.emit('HULL_DAMAGED', { amount: 15, reason: `Vaporized by ${puzzle.title} Protocols` });
-            } else {
-                playerHull -= 15;
-            }
-
-            _refreshXerxesBars();
-
-            if (playerHull <= 0) {
-                _clearSpireTimers();
-                closeXerxesView();
-                if (typeof currentGameState === 'undefined' || currentGameState !== 'game_over') {
-                    if (typeof triggerGameOver === 'function') triggerGameOver(`Vaporized by ${puzzle.title} Protocols`);
-                }
-                return;
-            }
-
-            const isLight = document.body && document.body.classList.contains('light-mode');
-            terminal.style.backgroundColor = isLight ? "#FFE5E5" : "#220000";
-            terminal.style.borderColor = "#FF0000";
-            terminal.style.boxShadow = "inset 0 0 40px rgba(255, 0, 0, 0.5)";
-            inputEl.style.color = "#FF0000";
-
-            output.innerHTML += `<span style="color:var(--danger); font-weight:bold;">[ ACCESS DENIED ]<br>LETHAL COUNTERMEASURE DEPLOYED! Hull Integrity -15.</span><br>`;
-            output.scrollTop = output.scrollHeight;
-
-            _scheduleSpireTimer(() => {
-                const liveTerm = document.getElementById('spireTerminal');
-                const liveInput = document.getElementById('spireInput');
-                if (!liveTerm || !liveInput) return;
-                liveTerm.style.backgroundColor = isLight ? "#FAF5FF" : "#020005";
-                liveTerm.style.borderColor = "#9933FF";
-                liveTerm.style.boxShadow = "inset 0 0 30px rgba(153, 51, 255, 0.18)";
-                liveInput.style.color = isLight ? "#4A148C" : "#DDA0DD";
-            }, 400);
+            return;
         }
+
+        // Prevent duplicate penalty on accidental double-submission of the same wrong word
+        if (_spireRejectedGuesses.includes(normalized)) {
+            if (typeof soundManager !== 'undefined') soundManager.playUIHover();
+            output.innerHTML += `<span style="color:var(--warning);">[ ALREADY REJECTED ] Cipher previously failed—try a different key.</span><br>`;
+            output.scrollTop = output.scrollHeight;
+            inputEl.focus();
+            return;
+        }
+
+        _spireRejectedGuesses.push(normalized);
+        if (_spireRejectedGuesses.length > 8) _spireRejectedGuesses.shift();
+
+        const ledger = _getXerxesLedger();
+        ledger.terminalFaults = (ledger.terminalFaults || 0) + 1;
+
+        if (typeof soundManager !== 'undefined') soundManager.playError();
+        if (typeof triggerHaptic === "function") triggerHaptic(300);
+
+        if (typeof GameBus !== 'undefined') {
+            GameBus.emit('HULL_DAMAGED', { amount: 15, reason: `Vaporized by ${puzzle.title} Protocols` });
+        } else {
+            playerHull -= 15;
+        }
+
+        _refreshXerxesBars();
+
+        if (typeof playerHull !== 'undefined' && playerHull <= 0) {
+            _clearSpireTimers();
+            closeXerxesView();
+            if (typeof currentGameState === 'undefined' || currentGameState !== 'game_over') {
+                if (typeof triggerGameOver === 'function') triggerGameOver(`Vaporized by ${puzzle.title} Protocols`);
+            }
+            return;
+        }
+
+        const isLight = _isLightMode();
+        terminal.style.backgroundColor = isLight ? "#FFE5E5" : "#220000";
+        terminal.style.borderColor = "#FF0000";
+        terminal.style.boxShadow = "inset 0 0 40px rgba(255, 0, 0, 0.5)";
+        inputEl.style.color = "#FF0000";
+
+        output.innerHTML += `<span style="color:var(--danger); font-weight:bold;">[ ACCESS DENIED ]<br>LETHAL COUNTERMEASURE DEPLOYED! Hull Integrity -15.</span><br>`;
+        output.scrollTop = output.scrollHeight;
+        inputEl.focus();
+
+        _scheduleSpireTimer(() => {
+            const liveTerm = document.getElementById('spireTerminal');
+            const liveInput = document.getElementById('spireInput');
+            if (!liveTerm || !liveInput) return;
+            liveTerm.style.backgroundColor = isLight ? "#FAF5FF" : "#020005";
+            liveTerm.style.borderColor = "#9933FF";
+            liveTerm.style.boxShadow = "inset 0 0 30px rgba(153, 51, 255, 0.18)";
+            liveInput.style.color = isLight ? "#4A148C" : "#DDA0DD";
+        }, 400);
     }
 
     function abortSpireHack() {
         _clearSpireTimers();
+        _isSpireCompleting = false;
         const log = document.getElementById('xerxesLog');
         if (log) log.style.display = "block";
         renderXerxesMenu();
@@ -909,17 +1057,28 @@ let _vaultIsXerxesCore = false;
             totalLayers: (typeof SPIRE_PUZZLES !== 'undefined' && SPIRE_PUZZLES.length) ? SPIRE_PUZZLES.length : 4,
             vaultCleared: Boolean(xerxesVaultCleared),
             marketUnlocked: xerxesPuzzleLevel >= 1,
+            forgerUnlocked: xerxesPuzzleLevel >= 3,
             resonanceReady: _isResonanceReady()
         }),
+        getCareerStats: () => ({ ..._getXerxesLedger() }),
         getRefuelQuote: _getRefuelQuote,
         listenToWhispers: listenToSpireWhispers,
         tapSpireResonance: tapSpireResonance,
         showLayerHint: showSpireLayerHint,
         bypassLayerWithCipher: bypassSpireLayerWithCipher,
+        skipRebootDelay: _finishSpireRebootNow,
         stopCanvasAnimation: _stopXerxesArtLoop,
         registerService: (serviceDef) => {
             if (!serviceDef || !serviceDef.label || typeof serviceDef.onClick !== 'function') return false;
-            _registeredServices.push(serviceDef);
+            const idx = _registeredServices.findIndex(s => s.label === serviceDef.label);
+            if (idx !== -1) _registeredServices[idx] = serviceDef;
+            else _registeredServices.push(serviceDef);
+            return true;
+        },
+        unregisterService: (label) => {
+            const idx = _registeredServices.findIndex(s => s.label === label);
+            if (idx === -1) return false;
+            _registeredServices.splice(idx, 1);
             return true;
         },
         _runService: (idx) => {
