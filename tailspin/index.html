@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TAILSPIN: CANOPY DRAMA — Movement Prototype</title>
+  <link rel="stylesheet" href="style.css" />
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div id="reticle"></div>
+  <div id="chatter-pop">CHKK-CHKK!!</div>
+
+  <div id="hud">
+    <div class="hud-top">
+      <div class="brand-block">
+        <div class="brand-title">TAILSPIN: CANOPY DRAMA</div>
+        <div class="brand-sub">PHASE 1 // PARKOUR PROTOTYPE</div>
+      </div>
+
+      <div class="controls-card">
+        <div class="controls-title">Controls</div>
+        <div class="ctrl-row"><span class="kbd">W A S D</span><span class="ctrl-desc">Scurry / Climb / Steer</span></div>
+        <div class="ctrl-row"><span class="kbd">SHIFT</span><span class="ctrl-desc">Sprint Boost</span></div>
+        <div class="ctrl-row"><span class="kbd">SPACE</span><span class="ctrl-desc">Jump / Wall-Kick / Hold Glide</span></div>
+        <div class="ctrl-row"><span class="kbd">RUN AT TREE</span><span class="ctrl-desc">Auto Trunk Climb</span></div>
+        <div class="ctrl-row"><span class="kbd">JUMP AT FENCE</span><span class="ctrl-desc">Wall-Run (1.5s)</span></div>
+        <div class="ctrl-row"><span class="kbd">R</span><span class="ctrl-desc">Toggle Ragdoll Chaos</span></div>
+        <div class="ctrl-row"><span class="kbd">E</span><span class="ctrl-desc">Scream / Chatter Wave</span></div>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="state-panel">
+        <div id="wallrun-bar-wrap"><div id="wallrun-bar"></div></div>
+        <div id="state-badge">
+          <span id="state-dot"></span>
+          <span id="state-text">IDLE</span>
+        </div>
+      </div>
+
+      <div class="speed-panel">
+        <div class="speed-readout">
+          <span id="speed-value">0</span>
+          <span class="speed-unit">MPH</span>
+        </div>
+        <div class="speed-bar-bg">
+          <div id="speed-bar-fill"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="start-overlay">
+    <div class="start-card">
+      <div class="start-badge">OPEN-WORLD SQUIRREL PARKOUR</div>
+      <h1>TAILSPIN:<br />CANOPY DRAMA</h1>
+      <p>
+        Scurry across the sunlit park, sprint up tall tree trunks, wall-run wooden fences,
+        glide from canopy to canopy, bounce off patio umbrellas, and unleash chaotic ragdoll physics.
+      </p>
+      <div class="play-btn">CLICK TO PLAY</div>
+      <div class="start-hint">Locks mouse for 3rd-person flow camera • Press ESC anytime to release</div>
+    </div>
+  </div>
+
+  <script type="module" src="script.js"></script>
+</body>
+</html>
