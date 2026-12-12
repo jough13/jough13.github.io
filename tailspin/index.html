@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TAILSPIN — Phase 2: Grind &amp; Trick Engine</title>
+  <title>TAILSPIN — Phase 3: Open-World Park &amp; Chaos Sandbox</title>
   <link rel="stylesheet" href="style.css" />
 
   <script type="importmap">
@@ -18,7 +18,7 @@
   <div id="canvas-container"></div>
   <div id="reticle"></div>
 
-  <!-- Center Pop Notifications (Chatter / Insurance Fraud) -->
+  <!-- Center Pop Notifications -->
   <div id="chatter-pop">CHKK-CHKK!!</div>
   <div id="drama-banner">
     <div class="drama-tag">DRAMA BAIL CONVERSION</div>
@@ -32,25 +32,40 @@
       <div class="brand-stack">
         <div class="brand-block">
           <div class="brand-title">TAILSPIN</div>
-          <div class="brand-sub">PHASE 2 // CANOPY TRICK ENGINE</div>
+          <div class="brand-sub">PHASE 3 // SUBURBAN CANOPY SANDBOX</div>
         </div>
-        <div class="score-block">
-          <span class="score-label">TOTAL SCORE</span>
-          <span id="total-score">0</span>
+        <div class="stats-row">
+          <div class="score-block">
+            <span class="score-label">SCORE</span>
+            <span id="total-score">0</span>
+          </div>
+          <div class="acorn-block">
+            <span class="acorn-icon">🌰</span>
+            <span id="acorn-count">0</span>
+            <span id="acorn-total">/ 0</span>
+          </div>
         </div>
       </div>
 
-      <div class="controls-card">
-        <div class="controls-title">Parkour &amp; Tricks</div>
-        <div class="ctrl-row"><span class="kbd">W A S D</span><span class="ctrl-desc">Scurry / Climb / Balance</span></div>
-        <div class="ctrl-row"><span class="kbd">SHIFT</span><span class="ctrl-desc">Sprint / Runner's Vision</span></div>
-        <div class="ctrl-row"><span class="kbd">SPACE</span><span class="ctrl-desc">Jump / Wall-Kick / Hold Glide</span></div>
-        <div class="ctrl-row"><span class="kbd">F / LAND</span><span class="ctrl-desc">Magnetic Spline Grind</span></div>
-        <div class="ctrl-row"><span class="kbd">SHIFT + S</span><span class="ctrl-desc">Nose-Manual (Link Combos)</span></div>
-        <div class="ctrl-row"><span class="kbd">Q / C</span><span class="ctrl-desc">Tail-Whip 360 / Acorn Tuck</span></div>
-        <div class="ctrl-row"><span class="kbd">LMB / RMB</span><span class="ctrl-desc">Frontflip / Barrel Roll</span></div>
-        <div class="ctrl-row"><span class="kbd">R</span><span class="ctrl-desc">Ragdoll / Insurance Fraud</span></div>
-        <div class="ctrl-row"><span class="kbd">E</span><span class="ctrl-desc">Scream / Chatter Wave</span></div>
+      <div class="top-right-stack">
+        <button id="mute-btn" type="button" title="Toggle Audio (M)">
+          <span id="mute-icon">🔊</span>
+          <span id="mute-label">SOUND ON</span>
+          <span class="kbd">M</span>
+        </button>
+
+        <div class="controls-card">
+          <div class="controls-title">Parkour, Tricks &amp; Chaos</div>
+          <div class="ctrl-row"><span class="kbd">W A S D</span><span class="ctrl-desc">Scurry / Climb / Balance</span></div>
+          <div class="ctrl-row"><span class="kbd">SHIFT</span><span class="ctrl-desc">Sprint / Runner's Vision</span></div>
+          <div class="ctrl-row"><span class="kbd">SPACE</span><span class="ctrl-desc">Jump / Wall-Kick / Hold Glide</span></div>
+          <div class="ctrl-row"><span class="kbd">F / LAND</span><span class="ctrl-desc">Grind Branches / Wires / Lines</span></div>
+          <div class="ctrl-row"><span class="kbd">SHIFT + S</span><span class="ctrl-desc">Nose-Manual (Link Combos)</span></div>
+          <div class="ctrl-row"><span class="kbd">Q / C</span><span class="ctrl-desc">Tail-Whip 360 / Acorn Tuck</span></div>
+          <div class="ctrl-row"><span class="kbd">LMB / RMB</span><span class="ctrl-desc">Frontflip / Barrel Roll</span></div>
+          <div class="ctrl-row"><span class="kbd">R</span><span class="ctrl-desc">Ragdoll / Insurance Fraud</span></div>
+          <div class="ctrl-row"><span class="kbd">E</span><span class="ctrl-desc">Scream Shockwave (Blast Props!)</span></div>
+        </div>
       </div>
     </div>
 
@@ -118,19 +133,18 @@
   <!-- Start / Pause Overlay -->
   <div id="start-overlay">
     <div class="start-card">
-      <div class="start-badge">PHASE 2 // GRIND &amp; TRICK ENGINE</div>
+      <div class="start-badge">PHASE 3 // OPEN-WORLD SANDBOX</div>
       <h1>TAILSPIN</h1>
       <p>
-        Grind overhanging oak branches, powerlines, and fence rails. Chain airborne flips,
-        tail-whips, wall-kicks, and nose-manuals — or press <strong>R</strong> mid-combo and slam
-        a tree for an <strong>Insurance Fraud</strong> payout!
+        Explore a 200×200 suburban park across three vertical layers: wreck picnics, punt lawn gnomes,
+        bounce off trampolines, grind clotheslines &amp; oak canopies, and lap the entire neighborhood
+        on the perimeter powerline loop without ever touching the grass!
       </p>
       <div class="play-btn">CLICK TO PLAY</div>
-      <div class="start-hint">Locks mouse for camera + LMB/RMB flips • Press ESC anytime to pause</div>
+      <div class="start-hint">Click initializes Web Audio + mouse lock • Press M to mute • ESC to pause</div>
     </div>
   </div>
 
-  <!-- Single ES Module Entry Point (automatically resolves all js/*.js imports) -->
   <script type="module" src="js/main.js"></script>
 </body>
 </html>
