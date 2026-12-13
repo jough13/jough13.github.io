@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 
 export class ChaosProps {
-  constructor(scene, world, tricks, sound) {
+  constructor(scene, world, tricks, sound, drama = null) {
     this.scene = scene;
     this.world = world;
     this.tricks = tricks;
     this.sound = sound;
+    this.drama = drama;
     this.props = [];
 
     this._spawnPicnicChaos();
@@ -18,10 +19,11 @@ export class ChaosProps {
     return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.04, flatShading: true });
   }
 
-  _registerProp(mesh, pos, radius, label, points, hanging = false) {
+  _registerProp(mesh, pos, radius, label, points, category, hanging = false) {
     mesh.position.copy(pos);
     this.scene.add(mesh);
     this.props.push({
+      id: this.props.length,
       mesh,
       pos: pos.clone(),
       vel: new THREE.Vector3(),
@@ -29,6 +31,7 @@ export class ChaosProps {
       radius,
       label,
       points,
+      category,
       hanging,
       awake: false,
       hitCooldown: 0
@@ -51,7 +54,7 @@ export class ChaosProps {
         );
         cup.castShadow = true;
         const pos = new THREE.Vector3(tbl.x + (i - 1) * 1.15, tbl.y + 0.18, tbl.z + (i % 2 ? 0.45 : -0.45));
-        this._registerProp(cup, pos, 0.22, 'CUP FLIP CHAOS', 110);
+        this._registerProp(cup, pos, 0.22, 'CUP FLIP CHAOS', 110, 'picnic');
       }
 
       for (let j = 0; j < 2; j++) {
@@ -59,7 +62,7 @@ export class ChaosProps {
         plate.castShadow = true;
         const px = tbl.x + (j === 0 ? -0.65 : 0.65);
         const pz = tbl.z + (j === 0 ? -0.15 : 0.2);
-        this._registerProp(plate, new THREE.Vector3(px, tbl.y + 0.05, pz), 0.3, 'PLATE SMASH', 120);
+        this._registerProp(plate, new THREE.Vector3(px, tbl.y + 0.05, pz), 0.3, 'PLATE SMASH', 120, 'picnic');
 
         const sGroup = new THREE.Group();
         const bot = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.07, 0.38), breadMat);
@@ -72,7 +75,7 @@ export class ChaosProps {
         top.castShadow = true;
         sGroup.add(bot, mid, letc, top);
 
-        this._registerProp(sGroup, new THREE.Vector3(px, tbl.y + 0.15, pz), 0.26, 'PICNIC RUINED', 150);
+        this._registerProp(sGroup, new THREE.Vector3(px, tbl.y + 0.15, pz), 0.26, 'PICNIC RUINED', 150, 'picnic');
       }
     }
   }
@@ -110,7 +113,7 @@ export class ChaosProps {
       hat.castShadow = true;
       g.add(hat);
 
-      this._registerProp(g, new THREE.Vector3(spot.x, 0.02, spot.z), 0.48, 'GNOME PUNT', 180);
+      this._registerProp(g, new THREE.Vector3(spot.x, 0.02, spot.z), 0.48, 'GNOME PUNT', 180, 'gnome');
     }
   }
 
@@ -136,7 +139,7 @@ export class ChaosProps {
       roof.castShadow = true;
       g.add(roof);
 
-      this._registerProp(g, new THREE.Vector3(h.x, h.y, h.z), 0.55, 'FEEDER SMASH', 220, true);
+      this._registerProp(g, new THREE.Vector3(h.x, h.y, h.z), 0.55, 'FEEDER SMASH', 220, 'feeder', true);
     }
   }
 
@@ -161,7 +164,8 @@ export class ChaosProps {
           new THREE.Vector3(tree.x + Math.cos(ang) * dist, 0.22, tree.z + Math.sin(ang) * dist),
           0.26,
           'ACORN SCATTER',
-          90
+          90,
+          'acorn'
         );
       }
     }
@@ -185,6 +189,10 @@ export class ChaosProps {
         p.vel.set((dx / dist) * power, 6.5 + Math.random() * 6.5, (dz / dist) * power);
         p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
         blasted += 1;
+
+        if (p.category === 'picnic' && this.drama) {
+          this.drama.onPicnicPropKnocked(p.id);
+        }
       }
     }
 
@@ -227,6 +235,10 @@ export class ChaosProps {
         this.tricks.addChaosBonus(p.label, p.points);
         this.sound.playChaosPop();
         this.world.spawnParticles(p.pos, 5, 0xfff35c, 4.5, 0.35, 0.7);
+
+        if (p.category === 'picnic' && this.drama) {
+          this.drama.onPicnicPropKnocked(p.id);
+        }
       }
 
       if (!p.awake || p.hanging) continue;
