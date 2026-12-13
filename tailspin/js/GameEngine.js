@@ -17,8 +17,20 @@ import { JuiceFX } from './JuiceFX.js';
 
 const HIGHSCORE_KEY = 'tailspin_highscore_v1';
 
-const LIGHTING_MOODS = [
+const ENGINE_CONFIG = {
+  scoreAttackDuration: 120.0,
+  lookSensitivity: 0.0023,
+  shadowMapSize: 2048,
+  shadowExtent: 56,
+  progressSyncInterval: 0.4,
+  zoomMin: -1.8,
+  zoomMax: 3.2,
+  autoFollowDelay: 1.15
+};
+
+const DEFAULT_LIGHTING_MOODS = [
   {
+    id: 'morning',
     name: '☀️ MORNING',
     sky: 0x76ceff,
     fog: 0xa4e0ff,
@@ -35,6 +47,7 @@ const LIGHTING_MOODS = [
     storm: false
   },
   {
+    id: 'sunset',
     name: '🌅 SUNSET',
     sky: 0xff8c5a,
     fog: 0xffb17a,
@@ -51,6 +64,24 @@ const LIGHTING_MOODS = [
     storm: false
   },
   {
+    id: 'twilight',
+    name: '🌙 TWILIGHT',
+    sky: 0x1b2348,
+    fog: 0x352c5c,
+    fogDensity: 0.0036,
+    hemiSky: 0x7b8cde,
+    hemiGround: 0x26333d,
+    hemiInt: 0.78,
+    sunColor: 0xd8e6ff,
+    sunInt: 1.35,
+    sunOffset: new THREE.Vector3(-42, 46, -24),
+    sunDiscColor: 0xf4f7ff,
+    sunDiscPos: new THREE.Vector3(-125, 118, -78),
+    exposure: 1.14,
+    storm: false
+  },
+  {
+    id: 'storm',
     name: '⛈️ STORM',
     sky: 0x304254,
     fog: 0x3e5266,
@@ -73,35 +104,72 @@ export class GameEngine {
     this.container = document.getElementById('canvas-container');
     this.clock = new THREE.Clock();
 
+    const isCoarsePointer = Boolean(
+      window.matchMedia && window.matchMedia('(pointer: coarse)').matches
+    );
+    const maxDpr = isCoarsePointer ? 1.5 : 2;
+
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.container.appendChild(this.renderer.domElement);
+    if (this.container) this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(66, window.innerWidth / window.innerHeight, 0.08, 360);
     this.camYaw = 0;
     this.camPitch = 0.25;
+    this.camZoomOffset = 0;
     this.camCurrentPos = new THREE.Vector3(0, 5, 29);
     this.camLookTarget = new THREE.Vector3(0, 1.4, 22);
     this.camRoll = 0;
     this.camFov = 66;
     this.isFirstPerson = false;
     this.pointerLocked = false;
-    this.gameActive = false; // Tracks active gameplay cleanly on both desktop & touch devices!
+    this.gameActive = false;
     this.mouseDragging = false;
+    this.photoMode = false;
+    this._photoSavedFirstPerson = false;
+    this._hasStartedOnce = false;
+    this._manualLookIdleTime = 0;
 
+    // Extensible lighting mood presets & storm flash state
+    this.lightingMoods = DEFAULT_LIGHTING_MOODS.map((m) => ({
+      ...m,
+      sunOffset: m.sunOffset.clone(),
+      sunDiscPos: m.sunDiscPos.clone()
+    }));
     this.moodIndex = 0;
     this.lightningTimer = 4.0;
+    this._lightningFlash = 0;
+
     this.scoreAttackMode = false;
-    this.scoreAttackTime = 120.0;
+    this.scoreAttackTime = ENGINE_CONFIG.scoreAttackDuration;
     this.runFinished = false;
     this.highScore = this._loadHighScore();
     this.progressSyncTimer = 0;
+
+    // Rolling FPS diagnostics
+    this._fpsSmooth = 60;
+
+    // Pre-allocated scratch math objects (zero allocations in 60 FPS loop)
+    this._camAnchor = new THREE.Vector3();
+    this._camDesired = new THREE.Vector3();
+    this._camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this._skyColor = new THREE.Color(0x76ceff);
+    this._flashSkyColor = new THREE.Color(0xcce6ff);
+    this._fogColor = new THREE.Color(0xa4e0ff);
+    this._sceneFog = new THREE.FogExp2(0xa4e0ff, 0.0026);
+    this.scene.background = this._skyColor;
+    this.scene.fog = this._sceneFog;
+
+    this._cleanupFns = [];
+    this._disposed = false;
+    this._rafId = 0;
+    this._boundAnimate = this._animate.bind(this);
 
     this._setupLighting();
 
@@ -160,7 +228,7 @@ export class GameEngine {
       mutators: this.wardrobe.getMutators()
     });
 
-    this.bus.on('score:changed', ({ totalScore }) => {
+    this._unsubScore = this.bus.on('score:changed', ({ totalScore }) => {
       if (totalScore > this.highScore) {
         this.highScore = Math.round(totalScore);
         this._saveHighScore(this.highScore);
@@ -172,12 +240,72 @@ export class GameEngine {
     this.hud.setHighScore(this.highScore);
     this._applyLightingMood(0);
 
+    // Pose the squirrel cleanly on frame 0 for the scenic title diorama
+    this.squirrel.syncVisuals(0);
+
     this._bindEvents();
-    this._animate();
+    this._rafId = requestAnimationFrame(this._boundAnimate);
+  }
+
+  _on(target, type, handler, options) {
+    if (!target) return;
+    target.addEventListener(type, handler, options);
+    this._cleanupFns.push(() => target.removeEventListener(type, handler, options));
+  }
+
+  registerExpansion(id, module) {
+    return this.expansions.register(id, module);
+  }
+
+  registerLightingMood(mood) {
+    if (!mood || !mood.name) return -1;
+    const entry = {
+      id: mood.id || `mood_${this.lightingMoods.length}`,
+      name: String(mood.name),
+      sky: mood.sky ?? 0x76ceff,
+      fog: mood.fog ?? 0xa4e0ff,
+      fogDensity: mood.fogDensity ?? 0.0028,
+      hemiSky: mood.hemiSky ?? 0xbbeeff,
+      hemiGround: mood.hemiGround ?? 0x5ca844,
+      hemiInt: mood.hemiInt ?? 0.85,
+      sunColor: mood.sunColor ?? 0xfff5dc,
+      sunInt: mood.sunInt ?? 1.75,
+      sunOffset: mood.sunOffset ? mood.sunOffset.clone() : new THREE.Vector3(36, 56, 28),
+      sunDiscColor: mood.sunDiscColor ?? 0xfff3b0,
+      sunDiscPos: mood.sunDiscPos ? mood.sunDiscPos.clone() : new THREE.Vector3(110, 130, 85),
+      exposure: mood.exposure ?? 1.08,
+      storm: Boolean(mood.storm)
+    };
+    this.lightingMoods.push(entry);
+    return this.lightingMoods.length - 1;
+  }
+
+  setLightingMood(indexOrId) {
+    if (typeof indexOrId === 'string') {
+      const idx = this.lightingMoods.findIndex((m) => m.id === indexOrId || m.name === indexOrId);
+      if (idx !== -1) this._applyLightingMood(idx);
+      return;
+    }
+    if (Number.isFinite(indexOrId)) {
+      const len = this.lightingMoods.length;
+      this._applyLightingMood(((Math.floor(indexOrId) % len) + len) % len);
+    }
+  }
+
+  getPerformanceStats() {
+    const info = this.renderer && this.renderer.info ? this.renderer.info : null;
+    return {
+      fps: Math.round(this._fpsSmooth),
+      calls: info ? info.render.calls : 0,
+      triangles: info ? info.render.triangles : 0,
+      geometries: info ? info.memory.geometries : 0,
+      textures: info ? info.memory.textures : 0
+    };
   }
 
   applyLookDelta(dx, dy) {
-    const sensitivity = 0.0023;
+    this._manualLookIdleTime = 0;
+    const sensitivity = ENGINE_CONFIG.lookSensitivity;
     this.camYaw -= dx * sensitivity;
     const minPitch = this.isFirstPerson ? -1.1 : -0.55;
     const maxPitch = this.isFirstPerson ? 1.05 : 1.18;
@@ -209,11 +337,11 @@ export class GameEngine {
     this.sun = new THREE.DirectionalLight(0xfff5dc, 1.85);
     this.sun.position.copy(this.sunOffset);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.width = 2048;
-    this.sun.shadow.mapSize.height = 2048;
+    this.sun.shadow.mapSize.width = ENGINE_CONFIG.shadowMapSize;
+    this.sun.shadow.mapSize.height = ENGINE_CONFIG.shadowMapSize;
     this.sun.shadow.camera.near = 5;
     this.sun.shadow.camera.far = 165;
-    const d = 56;
+    const d = ENGINE_CONFIG.shadowExtent;
     this.sun.shadow.camera.left = -d;
     this.sun.shadow.camera.right = d;
     this.sun.shadow.camera.top = d;
@@ -229,11 +357,16 @@ export class GameEngine {
   }
 
   _applyLightingMood(idx) {
-    this.moodIndex = idx % LIGHTING_MOODS.length;
-    const m = LIGHTING_MOODS[this.moodIndex];
+    const len = this.lightingMoods.length;
+    this.moodIndex = ((idx % len) + len) % len;
+    const m = this.lightingMoods[this.moodIndex];
 
-    this.scene.background = new THREE.Color(m.sky);
-    this.scene.fog = new THREE.FogExp2(m.fog, m.fogDensity);
+    this._lightningFlash = 0;
+    this._skyColor.setHex(m.sky);
+    this._fogColor.setHex(m.fog);
+    this._sceneFog.color.copy(this._fogColor);
+    this._sceneFog.density = m.fogDensity;
+
     this.hemiLight.color.setHex(m.hemiSky);
     this.hemiLight.groundColor.setHex(m.hemiGround);
     this.hemiLight.intensity = m.hemiInt;
@@ -249,6 +382,7 @@ export class GameEngine {
   }
 
   _toggleFirstPerson() {
+    if (this.photoMode) return;
     this.isFirstPerson = !this.isFirstPerson;
     this.squirrel.setFirstPerson(this.isFirstPerson);
     this.juice.setFirstPersonVisible(this.isFirstPerson);
@@ -256,20 +390,56 @@ export class GameEngine {
     this.camPitch = THREE.MathUtils.clamp(this.camPitch, -0.45, 0.65);
   }
 
+  togglePhotoMode() {
+    if (!this.gameActive || this.runFinished || this.wardrobe.isOpen()) return;
+    this.photoMode = !this.photoMode;
+
+    if (this.photoMode) {
+      this._photoSavedFirstPerson = this.isFirstPerson;
+      if (this.isFirstPerson) {
+        this.isFirstPerson = false;
+        this.squirrel.setFirstPerson(false);
+        this.juice.setFirstPersonVisible(false);
+      }
+      this.juice.spawnComicText('📸 PHOTO MODE [P]', '#7ee8fa', 50, 22);
+    } else {
+      if (this._photoSavedFirstPerson) {
+        this.isFirstPerson = true;
+        this.squirrel.setFirstPerson(true);
+        this.juice.setFirstPersonVisible(true);
+      }
+      this.juice.spawnComicText('PLAY!', '#a8ff78', 50, 22);
+    }
+  }
+
+  _exitPhotoModeIfActive() {
+    if (!this.photoMode) return;
+    this.photoMode = false;
+    if (this._photoSavedFirstPerson) {
+      this.isFirstPerson = true;
+      this.squirrel.setFirstPerson(true);
+      this.juice.setFirstPersonVisible(true);
+    }
+  }
+
   _toggleWardrobe() {
     this.sound.unlock();
+    this._exitPhotoModeIfActive();
     const completedGoals = this.expansions.getCompletedGoalCount();
-    this.wardrobe.syncProgress(this.world.collectedAcorns, completedGoals);
+    const totalGoals = this.expansions.getGoals().length;
+    this.wardrobe.syncProgress(this.world.collectedAcorns, completedGoals, null, totalGoals);
     this.wardrobe.toggle();
     this.hud.setPointerLocked(this.gameActive || this.wardrobe.isOpen());
   }
 
   _quickRespawnToPlaza() {
+    this._exitPhotoModeIfActive();
     this.squirrel.resetPosition();
     this.squirrel.position.set(0, 2.2, 12.2);
     this.squirrel.velocity.set(0, -1.5, 0);
     this.camYaw = 0;
     this.camPitch = 0.24;
+    this.camRoll = 0;
     this.camCurrentPos.set(0, 5.5, 19);
     this.camLookTarget.set(0, 1.5, 12.2);
     this.world.spawnParticles(this.squirrel.position, 14, 0x7ee8fa, 5.8, 0.45, 0.95);
@@ -278,6 +448,7 @@ export class GameEngine {
   }
 
   _startMode(isScoreAttack) {
+    this._exitPhotoModeIfActive();
     this.wardrobe.close(false);
     this.scoreAttackMode = isScoreAttack;
     this.runFinished = false;
@@ -285,7 +456,7 @@ export class GameEngine {
     this.hud.setGameMode(isScoreAttack);
 
     if (isScoreAttack) {
-      this.scoreAttackTime = 120.0;
+      this.scoreAttackTime = ENGINE_CONFIG.scoreAttackDuration;
       this.hud.updateTimer(this.scoreAttackTime);
       this.tricks.resetRun();
       this.squirrel.resetPosition();
@@ -294,14 +465,23 @@ export class GameEngine {
       this.expansions.resetAll({ mode: 'scoreAttack' });
       this.camYaw = 0;
       this.camPitch = 0.22;
+      this.camRoll = 0;
       this.camCurrentPos.set(0, 5, 29);
       this.camLookTarget.set(0, 1.4, 22);
       this.juice.spawnComicText('2:00 GO!!', '#7ee8fa', 50, 40);
+    } else if (!this._hasStartedOnce) {
+      this.camYaw = 0;
+      this.camPitch = 0.24;
+      this.camCurrentPos.set(0, 5, 29);
+      this.camLookTarget.set(0, 1.4, 22);
     }
+
+    this._hasStartedOnce = true;
     this._enterPlaySession();
   }
 
   _finishScoreAttack() {
+    this._exitPhotoModeIfActive();
     this.runFinished = true;
     this.gameActive = false;
     this.tricks.bankCombo();
@@ -326,11 +506,12 @@ export class GameEngine {
 
   _enterPlaySession() {
     this.sound.unlock();
+    this._hasStartedOnce = true;
     this.gameActive = true;
+    this.hud.setPointerLocked(true);
 
-    // On touch/mobile devices, skip Pointer Lock and immediately enter gameplay!
+    // On touch/mobile devices, skip Pointer Lock and immediately enter gameplay
     if (this.mobile.enabled) {
-      this.hud.setPointerLocked(true);
       return;
     }
 
@@ -341,8 +522,6 @@ export class GameEngine {
       } catch {
         this.hud.setPointerLocked(true);
       }
-    } else {
-      this.hud.setPointerLocked(true);
     }
   }
 
@@ -360,41 +539,50 @@ export class GameEngine {
     const btnRunAgain = document.getElementById('btn-run-again');
     const btnRunFree = document.getElementById('btn-run-freeroam');
 
-    muteBtn.addEventListener('click', (e) => { e.stopPropagation(); this._toggleMute(); });
-    camBtn.addEventListener('click', (e) => { e.stopPropagation(); this._toggleFirstPerson(); });
-    lightBtn.addEventListener('click', (e) => { e.stopPropagation(); this._applyLightingMood(this.moodIndex + 1); });
-    modeBtn.addEventListener('click', (e) => { e.stopPropagation(); this._startMode(!this.scoreAttackMode); });
-    wardrobeBtn.addEventListener('click', (e) => { e.stopPropagation(); this._toggleWardrobe(); });
-    startWardrobeBtn.addEventListener('click', (e) => { e.stopPropagation(); this._toggleWardrobe(); });
-    checklistBtn.addEventListener('click', (e) => { e.stopPropagation(); this.hud.toggleChecklist(); });
+    this._on(muteBtn, 'click', (e) => { e.stopPropagation(); this._toggleMute(); });
+    this._on(camBtn, 'click', (e) => { e.stopPropagation(); this._toggleFirstPerson(); });
+    this._on(lightBtn, 'click', (e) => { e.stopPropagation(); this._applyLightingMood(this.moodIndex + 1); });
+    this._on(modeBtn, 'click', (e) => { e.stopPropagation(); this._startMode(!this.scoreAttackMode); });
+    this._on(wardrobeBtn, 'click', (e) => { e.stopPropagation(); this._toggleWardrobe(); });
+    this._on(startWardrobeBtn, 'click', (e) => { e.stopPropagation(); this._toggleWardrobe(); });
+    this._on(checklistBtn, 'click', (e) => { e.stopPropagation(); this.hud.toggleChecklist(); });
 
-    btnPlayFree.addEventListener('click', (e) => { e.stopPropagation(); this._startMode(false); });
-    btnPlayAttack.addEventListener('click', (e) => { e.stopPropagation(); this._startMode(true); });
-    btnRunAgain.addEventListener('click', (e) => { e.stopPropagation(); this._startMode(true); });
-    btnRunFree.addEventListener('click', (e) => { e.stopPropagation(); this._startMode(false); });
+    this._on(btnPlayFree, 'click', (e) => { e.stopPropagation(); this._startMode(false); });
+    this._on(btnPlayAttack, 'click', (e) => { e.stopPropagation(); this._startMode(true); });
+    this._on(btnRunAgain, 'click', (e) => { e.stopPropagation(); this._startMode(true); });
+    this._on(btnRunFree, 'click', (e) => { e.stopPropagation(); this._startMode(false); });
 
-    this.renderer.domElement.addEventListener('click', () => {
+    this._on(this.renderer.domElement, 'click', () => {
       this.sound.unlock();
       if (!this.pointerLocked && !this.runFinished && !this.wardrobe.isOpen() && !this.mobile.enabled) {
         this._enterPlaySession();
       }
     });
 
-    window.addEventListener('contextmenu', (e) => e.preventDefault());
+    this._on(window, 'contextmenu', (e) => e.preventDefault());
 
-    document.addEventListener('pointerlockchange', () => {
+    this._on(document, 'pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
       if (!this.mobile.enabled) {
+        if (!this.pointerLocked) {
+          this._exitPhotoModeIfActive();
+        }
         this.gameActive = this.pointerLocked;
         this.hud.setPointerLocked(this.pointerLocked || this.wardrobe.isOpen());
       }
     });
 
-    window.addEventListener('mousedown', (e) => {
+    this._on(window, 'mousedown', (e) => {
       if (this.wardrobe.isOpen()) return;
       if (e.target && e.target.closest && e.target.closest('button, #checklist-panel, #start-overlay, #run-complete-modal, #wardrobe-modal, #mobile-controls')) {
         return;
       }
+      if (this.photoMode) {
+        if (e.button === 0) this.mouseDragging = true;
+        return;
+      }
+      if (!this.gameActive) return;
+
       if (this.pointerLocked) {
         if (e.button === 0 || e.button === 2) this.squirrel.onMouseTrick(e.button);
       } else {
@@ -403,48 +591,73 @@ export class GameEngine {
       }
     });
 
-    window.addEventListener('mouseup', () => {
+    this._on(window, 'mouseup', () => {
       this.mouseDragging = false;
     });
 
-    window.addEventListener('mousemove', (e) => {
+    this._on(window, 'mousemove', (e) => {
       if (this.wardrobe.isOpen()) return;
       if (!this.pointerLocked && !this.mouseDragging) return;
       this.applyLookDelta(e.movementX, e.movementY);
     });
 
-    window.addEventListener('keydown', (e) => {
+    // Smooth mouse-wheel 3rd-person camera zoom (also works in Photo Mode)
+    this._on(window, 'wheel', (e) => {
+      if (this.wardrobe.isOpen() || this.isFirstPerson || !this.gameActive) return;
+      this.camZoomOffset = THREE.MathUtils.clamp(
+        this.camZoomOffset + Math.sign(e.deltaY) * 0.45,
+        ENGINE_CONFIG.zoomMin,
+        ENGINE_CONFIG.zoomMax
+      );
+    }, { passive: true });
+
+    this._on(window, 'keydown', (e) => {
       if (['Space', 'Tab', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
       }
       if (e.code === 'KeyU' && !e.repeat) { this._toggleWardrobe(); return; }
-      if (e.code === 'Escape' && this.wardrobe.isOpen()) {
-        this.wardrobe.close(false);
-        this.hud.setPointerLocked(this.gameActive);
-        return;
+      if (e.code === 'Escape') {
+        if (this.wardrobe.isOpen()) {
+          this.wardrobe.close(false);
+          this.hud.setPointerLocked(this.gameActive);
+          return;
+        }
+        if (this.photoMode) {
+          this.togglePhotoMode();
+          return;
+        }
+        if (!this.pointerLocked && this.gameActive && !this.runFinished) {
+          this.gameActive = false;
+          this.hud.setPointerLocked(false);
+          return;
+        }
       }
       if (this.wardrobe.isOpen()) return;
 
       if (e.code === 'KeyM' && !e.repeat) { this._toggleMute(); return; }
-      if (e.code === 'KeyV' && !e.repeat) { this._toggleFirstPerson(); return; }
       if (e.code === 'KeyL' && !e.repeat) { this._applyLightingMood(this.moodIndex + 1); return; }
       if (e.code === 'KeyG' && !e.repeat) { this._startMode(!this.scoreAttackMode); return; }
       if (e.code === 'Tab' && !e.repeat)  { this.hud.toggleChecklist(); return; }
-      if (e.code === 'Backspace' && !e.repeat && !this.runFinished) {
+      if (e.code === 'KeyP' && !e.repeat) { this.togglePhotoMode(); return; }
+
+      if (this.photoMode) return;
+
+      if (e.code === 'KeyV' && !e.repeat) { this._toggleFirstPerson(); return; }
+      if (e.code === 'Backspace' && !e.repeat && !this.runFinished && this.gameActive) {
         this._quickRespawnToPlaza();
         return;
       }
 
-      if (!this.runFinished) {
+      if (this.gameActive && !this.runFinished) {
         this.squirrel.onKeyDown(e.code);
       }
     });
 
-    window.addEventListener('keyup', (e) => {
+    this._on(window, 'keyup', (e) => {
       this.squirrel.onKeyUp(e.code);
     });
 
-    window.addEventListener('resize', () => {
+    this._on(window, 'resize', () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -452,14 +665,66 @@ export class GameEngine {
     });
   }
 
+  _clampThirdPersonCamera(desiredPos, anchor) {
+    // Keep camera cleanly inside the perimeter picket fence
+    const camBound = this.world.worldHalf - 1.4;
+    desiredPos.x = THREE.MathUtils.clamp(desiredPos.x, -camBound, camBound);
+    desiredPos.z = THREE.MathUtils.clamp(desiredPos.z, -camBound, camBound);
+    if (desiredPos.y < 0.7) desiredPos.y = 0.7;
+
+    // Prevent clipping inside large solid boxes (shed, gazebo, elevated decks, fountain)
+    const boxes = this.world.boxes;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      const dx = desiredPos.x - b.x;
+      const dz = desiredPos.z - b.z;
+      const cos = b.cos !== undefined ? b.cos : 1;
+      const sin = b.sin !== undefined ? b.sin : 0;
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+      const rx = b.hx + 0.45;
+      const rz = b.hz + 0.45;
+      const topY = b.y + b.hy;
+      const botY = b.y - b.hy;
+
+      if (Math.abs(lx) < rx && Math.abs(lz) < rz && desiredPos.y < topY + 0.45 && desiredPos.y > botY - 0.2) {
+        // Lift smoothly over low roofs/decks or pull gently toward player anchor
+        if (topY - desiredPos.y < 1.8) {
+          desiredPos.y = topY + 0.55;
+        } else {
+          desiredPos.lerp(anchor, 0.42);
+        }
+      }
+    }
+  }
+
   _updateFlowCamera(dt) {
     const sqPos = this.squirrel.position;
     const speed = this.squirrel.velocity.length();
     const kaijuScale = this.squirrel.getKaijuScale();
 
+    // Gentle scenic orbit on the initial title screen before first play
+    if (!this._hasStartedOnce && !this.gameActive) {
+      this.camYaw += dt * 0.14;
+      this.camPitch = 0.28;
+    } else if (this.gameActive && !this.photoMode) {
+      this._manualLookIdleTime += dt;
+      // Subtle hands-free chase alignment while grinding or gliding
+      const autoState = this.squirrel.state === 'GRIND' || this.squirrel.state === 'GLIDE';
+      if (autoState && speed > 6.5 && this._manualLookIdleTime > ENGINE_CONFIG.autoFollowDelay) {
+        const travelYaw = this.squirrel.facingYaw + Math.PI;
+        let diff = travelYaw - this.camYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.camYaw += diff * Math.min(1, dt * 1.15);
+      }
+    }
+
     const baseFov = this.isFirstPerson ? 80 : 65;
     const maxFov = this.isFirstPerson ? 108 : 95;
-    const targetFov = THREE.MathUtils.clamp(baseFov + speed * 1.2, baseFov, maxFov);
+    const targetFov = this.photoMode
+      ? 60
+      : THREE.MathUtils.clamp(baseFov + speed * 1.2, baseFov, maxFov);
     this.camFov += (targetFov - this.camFov) * Math.min(1, dt * 8.0);
     if (Math.abs(this.camera.fov - this.camFov) > 0.05) {
       this.camera.fov = this.camFov;
@@ -468,7 +733,8 @@ export class GameEngine {
 
     const rollSmooth = 1 - Math.exp(-9.0 * dt);
     const rollMultiplier = this.isFirstPerson ? 1.55 : 1.0;
-    this.camRoll += (this.squirrel.targetCameraRoll * rollMultiplier - this.camRoll) * rollSmooth;
+    const desiredRoll = this.photoMode ? 0 : this.squirrel.targetCameraRoll * rollMultiplier;
+    this.camRoll += (desiredRoll - this.camRoll) * rollSmooth;
 
     if (this.isFirstPerson) {
       const bob = (this.squirrel.grounded && speed > 1.5)
@@ -497,61 +763,94 @@ export class GameEngine {
       if (this.squirrel.state === 'RAGDOLL') {
         this.camera.quaternion.copy(this.squirrel.ragdollQuat);
       } else {
-        const euler = new THREE.Euler(-this.camPitch + trickPitch, this.camYaw + trickYaw, this.camRoll + trickRoll, 'YXZ');
-        this.camera.quaternion.setFromEuler(euler);
+        this._camEuler.set(-this.camPitch + trickPitch, this.camYaw + trickYaw, this.camRoll + trickRoll, 'YXZ');
+        this.camera.quaternion.setFromEuler(this._camEuler);
       }
 
       this.juice.updateFirstPersonPaws(dt, this.squirrel.state, speed, this.squirrel.balance);
     } else {
-      const baseDist = (this.squirrel.state === 'GLIDE'
-        ? 7.2
-        : (this.squirrel.state === 'GRIND' ? 6.5 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8)))
-        * (kaijuScale > 1 ? 1.42 : 1.0);
-      const armDist = baseDist + Math.min(1.8, speed * 0.065);
+      const stateDist = this.photoMode
+        ? 5.2
+        : (this.squirrel.state === 'GLIDE'
+          ? 7.2
+          : (this.squirrel.state === 'GRIND' ? 6.5 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8)));
+      const baseDist = stateDist * (kaijuScale > 1 ? 1.42 : 1.0);
+      const speedPull = this.photoMode ? 0 : Math.min(1.8, speed * 0.065);
+      const armDist = Math.max(2.6, baseDist + speedPull + this.camZoomOffset);
 
-      const anchor = new THREE.Vector3(sqPos.x, sqPos.y + 1.15 * kaijuScale, sqPos.z);
-      anchor.addScaledVector(this.squirrel.velocity, 0.032);
+      this._camAnchor.set(sqPos.x, sqPos.y + 1.15 * kaijuScale, sqPos.z);
+      if (!this.photoMode) {
+        this._camAnchor.addScaledVector(this.squirrel.velocity, 0.032);
+      }
 
       const cosP = Math.cos(this.camPitch);
       const sinP = Math.sin(this.camPitch);
-      const desiredPos = new THREE.Vector3(
-        anchor.x + Math.sin(this.camYaw) * cosP * armDist,
-        anchor.y + sinP * armDist + 0.35,
-        anchor.z + Math.cos(this.camYaw) * cosP * armDist
+      this._camDesired.set(
+        this._camAnchor.x + Math.sin(this.camYaw) * cosP * armDist,
+        this._camAnchor.y + sinP * armDist + 0.35,
+        this._camAnchor.z + Math.cos(this.camYaw) * cosP * armDist
       );
 
-      if (desiredPos.y < 0.7) desiredPos.y = 0.7;
+      this._clampThirdPersonCamera(this._camDesired, this._camAnchor);
 
-      this.camCurrentPos.lerp(desiredPos, 1 - Math.exp(-12.5 * dt));
-      this.camLookTarget.lerp(anchor, 1 - Math.exp(-16.0 * dt));
+      const posLerp = 1 - Math.exp(-(this.photoMode ? 16.0 : 12.5) * dt);
+      const lookLerp = 1 - Math.exp(-16.0 * dt);
+      this.camCurrentPos.lerp(this._camDesired, posLerp);
+      this.camLookTarget.lerp(this._camAnchor, lookLerp);
 
       this.camera.position.copy(this.camCurrentPos).add(this.juice.shakeOffset);
       this.camera.lookAt(this.camLookTarget);
       this.camera.rotateZ(this.camRoll);
     }
 
-    this.sun.target.position.set(sqPos.x, 0, sqPos.z);
-    this.sun.position.set(sqPos.x + this.sunOffset.x, this.sunOffset.y, sqPos.z + this.sunOffset.z);
+    // Texel-snapped sun shadow follow prevents shadow-edge swimming on flat-shaded geometry
+    const texelSize = (ENGINE_CONFIG.shadowExtent * 2) / ENGINE_CONFIG.shadowMapSize;
+    const snapX = Math.round(sqPos.x / texelSize) * texelSize;
+    const snapZ = Math.round(sqPos.z / texelSize) * texelSize;
+    this.sun.target.position.set(snapX, 0, snapZ);
+    this.sun.position.set(snapX + this.sunOffset.x, this.sunOffset.y, snapZ + this.sunOffset.z);
 
-    if (LIGHTING_MOODS[this.moodIndex].storm) {
+    // Storm lightning illumination & sky pulse
+    const mood = this.lightingMoods[this.moodIndex];
+    if (mood && mood.storm) {
       this.lightningTimer -= dt;
       if (this.lightningTimer <= 0) {
         this.lightningTimer = 5.5 + Math.random() * 8.0;
-        this.sun.intensity = 3.2;
+        this._lightningFlash = 1.0;
+        this.sun.intensity = 3.4;
       } else {
-        this.sun.intensity += (LIGHTING_MOODS[this.moodIndex].sunInt - this.sun.intensity) * Math.min(1, dt * 8);
+        this.sun.intensity += (mood.sunInt - this.sun.intensity) * Math.min(1, dt * 8);
+      }
+
+      if (this._lightningFlash > 0.005) {
+        this._lightningFlash *= Math.exp(-9.0 * dt);
+        this._skyColor.setHex(mood.sky).lerp(this._flashSkyColor, this._lightningFlash * 0.45);
+        this._sceneFog.color.setHex(mood.fog).lerp(this._flashSkyColor, this._lightningFlash * 0.35);
+      } else if (this._lightningFlash !== 0) {
+        this._lightningFlash = 0;
+        this._skyColor.setHex(mood.sky);
+        this._sceneFog.color.setHex(mood.fog);
       }
     }
   }
 
   _animate() {
-    requestAnimationFrame(() => this._animate());
+    if (this._disposed) return;
+    this._rafId = requestAnimationFrame(this._boundAnimate);
+
+    // Pause GPU work cleanly while browser tab is hidden
+    if (document.hidden) return;
 
     const rawDt = Math.min(this.clock.getDelta(), 0.05);
-    const inHitStop = this.juice.consumeHitStop(rawDt);
+    if (rawDt > 0.0001) {
+      this._fpsSmooth += ((1 / rawDt) - this._fpsSmooth) * 0.08;
+    }
 
-    if (!inHitStop && !this.runFinished && !this.wardrobe.isOpen()) {
-      if (this.scoreAttackMode && this.gameActive) {
+    const inHitStop = this.juice.consumeHitStop(rawDt);
+    const simRunning = !inHitStop && !this.runFinished && !this.wardrobe.isOpen() && this.gameActive && !this.photoMode;
+
+    if (simRunning) {
+      if (this.scoreAttackMode) {
         this.scoreAttackTime -= rawDt;
         this.hud.updateTimer(this.scoreAttackTime);
         if (this.scoreAttackTime <= 0) {
@@ -563,7 +862,7 @@ export class GameEngine {
 
       // Deterministic frame simulation pipeline:
       // 1. Squirrel kinematics & collisions
-      // 2. Modular expansions (ChaosProps, DramaDirector, BackyardEvents, future Phase 6+)
+      // 2. Modular expansions (ChaosProps, DramaDirector, BackyardEvents, future expansions)
       // 3. Trick engine, Runner's Vision splines, continuous audio, rig visuals & world FX
       this.squirrel.update(rawDt, this.camYaw);
       this.expansions.update(rawDt);
@@ -579,17 +878,22 @@ export class GameEngine {
       this.world.update(rawDt);
 
       this.progressSyncTimer += rawDt;
-      if (this.progressSyncTimer >= 0.4) {
+      if (this.progressSyncTimer >= ENGINE_CONFIG.progressSyncInterval) {
         this.progressSyncTimer = 0;
         const completedGoals = this.expansions.getCompletedGoalCount();
+        const totalGoals = this.expansions.getGoals().length;
         this.wardrobe.syncProgress(this.world.collectedAcorns, completedGoals, (msg) => {
           this.juice.spawnComicText(msg, '#ffd700', 50, 26);
           this.sound.playGoalFanfare();
-        });
+        }, totalGoals);
       }
+    } else if (!this.photoMode && !inHitStop) {
+      // Keep ambient park scenery alive on the Title / Pause screens
+      this.world.update(rawDt);
+      this.sound.updateContinuous(rawDt, 0, 'IDLE', null);
     }
 
-    this.juice.update(rawDt, this.squirrel.position, this.squirrel.getSpeedMph());
+    this.juice.update(rawDt, this.squirrel.position, this.photoMode ? 0 : this.squirrel.getSpeedMph());
     this._updateFlowCamera(rawDt);
 
     const wallRatio = this.squirrel.state === 'WALLRUN'
@@ -618,5 +922,50 @@ export class GameEngine {
     );
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+
+    if (this._rafId) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = 0;
+    }
+
+    for (let i = 0; i < this._cleanupFns.length; i++) {
+      this._cleanupFns[i]();
+    }
+    this._cleanupFns.length = 0;
+
+    if (this._unsubScore) {
+      this._unsubScore();
+      this._unsubScore = null;
+    }
+
+    if (this.expansions && typeof this.expansions.disposeAll === 'function') this.expansions.disposeAll();
+    if (this.squirrel && typeof this.squirrel.dispose === 'function') this.squirrel.dispose();
+    if (this.tricks && typeof this.tricks.dispose === 'function') this.tricks.dispose();
+    if (this.splines && typeof this.splines.dispose === 'function') this.splines.dispose();
+    if (this.world && typeof this.world.dispose === 'function') this.world.dispose();
+    if (this.juice && typeof this.juice.dispose === 'function') this.juice.dispose();
+    if (this.mobile && typeof this.mobile.dispose === 'function') this.mobile.dispose();
+    if (this.wardrobe && typeof this.wardrobe.dispose === 'function') this.wardrobe.dispose();
+    if (this.hud && typeof this.hud.dispose === 'function') this.hud.dispose();
+    if (this.sound && typeof this.sound.dispose === 'function') this.sound.dispose();
+    if (this.bus && typeof this.bus.clear === 'function') this.bus.clear();
+
+    if (this.sunDisc) {
+      this.scene.remove(this.sunDisc);
+      if (this.sunDisc.geometry) this.sunDisc.geometry.dispose();
+      if (this.sunDiscMat) this.sunDiscMat.dispose();
+    }
+
+    if (this.renderer) {
+      this.renderer.dispose();
+      if (this.renderer.domElement && this.renderer.domElement.parentNode) {
+        this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);
+      }
+    }
   }
 }
