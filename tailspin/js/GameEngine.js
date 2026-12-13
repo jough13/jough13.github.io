@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GameBus } from './GameBus.js';
+import { ExpansionManager } from './ExpansionManager.js';
 import { SoundEngine } from './SoundEngine.js';
 import { HUD } from './HUD.js';
 import { CompassHUD } from './CompassHUD.js';
@@ -103,43 +105,46 @@ export class GameEngine {
 
     this._setupLighting();
 
-    // Modular Systems
+    // Event Bus & Core Systems
+    this.bus = new GameBus();
     this.sound = new SoundEngine();
     this.hud = new HUD();
     this.compass = new CompassHUD();
     this.juice = new JuiceFX(this.scene, this.camera);
     this.world = new CanopyWorld(this.scene);
     this.splines = new SplineNetwork(this.scene, this.world);
-    this.tricks = new TrickEngine(this.sound, this.hud, this.juice);
-    this.drama = new DramaDirector(this.scene, this.world, this.splines, this.tricks, this.sound, this.hud, this.juice);
-    this.chaosProps = new ChaosProps(this.scene, this.world, this.tricks, this.sound, this.drama, this.juice);
-    this.backyardEvents = new BackyardEvents(
-      this.scene,
-      this.world,
-      this.splines,
-      this.chaosProps,
-      this.drama,
-      this.tricks,
-      this.sound,
-      this.hud,
-      this.juice
-    );
-    this.squirrel = new SquirrelController(
-      this.scene,
-      this.world,
-      this.splines,
-      this.chaosProps,
-      this.drama,
-      this.tricks,
-      this.sound,
-      this.hud,
-      this.juice
-    );
+
+    // Shared Context for Core & Modular Expansions
+    this.ctx = {
+      bus: this.bus,
+      engine: this,
+      expansions: null,
+      scene: this.scene,
+      camera: this.camera,
+      world: this.world,
+      splines: this.splines,
+      squirrel: null,
+      tricks: null,
+      sound: this.sound,
+      hud: this.hud,
+      juice: this.juice
+    };
+
+    this.tricks = new TrickEngine(this.ctx);
+    this.ctx.tricks = this.tricks;
+
+    this.squirrel = new SquirrelController(this.ctx);
+    this.ctx.squirrel = this.squirrel;
+
+    // Modular Expansion Registry
+    this.expansions = new ExpansionManager(this.ctx);
+    this.chaosProps = this.expansions.register('chaosProps', new ChaosProps());
+    this.drama = this.expansions.register('drama', new DramaDirector());
+    this.backyardEvents = this.expansions.register('backyardEvents', new BackyardEvents());
 
     this.wardrobe = new WardrobeSystem(
       (equipped, mutators) => {
-        this.squirrel.applyCosmetic(equipped);
-        this.squirrel.setMutators(mutators);
+        this.bus.emit('wardrobe:changed', { equipped, mutators });
       },
       () => {
         if (!this.runFinished) this._enterPlaySession();
@@ -149,16 +154,19 @@ export class GameEngine {
     // Multi-Touch Mobile Controls
     this.mobile = new MobileControls(this);
 
-    this.squirrel.applyCosmetic(this.wardrobe.getEquipped());
-    this.squirrel.setMutators(this.wardrobe.getMutators());
+    // Apply initial saved wardrobe & mutators via GameBus
+    this.bus.emit('wardrobe:changed', {
+      equipped: this.wardrobe.getEquipped(),
+      mutators: this.wardrobe.getMutators()
+    });
 
-    this.tricks.onScoreChanged = (score) => {
-      if (score > this.highScore) {
-        this.highScore = Math.round(score);
+    this.bus.on('score:changed', ({ totalScore }) => {
+      if (totalScore > this.highScore) {
+        this.highScore = Math.round(totalScore);
         this._saveHighScore(this.highScore);
         this.hud.setHighScore(this.highScore);
       }
-    };
+    });
 
     this.hud.setAcornCount(0, this.world.acorns.length);
     this.hud.setHighScore(this.highScore);
@@ -250,7 +258,7 @@ export class GameEngine {
 
   _toggleWardrobe() {
     this.sound.unlock();
-    const completedGoals = this.drama.goals.filter((g) => g.done).length;
+    const completedGoals = this.expansions.getCompletedGoalCount();
     this.wardrobe.syncProgress(this.world.collectedAcorns, completedGoals);
     this.wardrobe.toggle();
     this.hud.setPointerLocked(this.gameActive || this.wardrobe.isOpen());
@@ -281,8 +289,13 @@ export class GameEngine {
       this.hud.updateTimer(this.scoreAttackTime);
       this.tricks.resetRun();
       this.squirrel.resetPosition();
+      this.world.resetAcorns();
+      this.hud.setAcornCount(0, this.world.acorns.length);
+      this.expansions.resetAll({ mode: 'scoreAttack' });
       this.camYaw = 0;
       this.camPitch = 0.22;
+      this.camCurrentPos.set(0, 5, 29);
+      this.camLookTarget.set(0, 1.4, 22);
       this.juice.spawnComicText('2:00 GO!!', '#7ee8fa', 50, 40);
     }
     this._enterPlaySession();
@@ -548,14 +561,27 @@ export class GameEngine {
         }
       }
 
+      // Deterministic frame simulation pipeline:
+      // 1. Squirrel kinematics & collisions
+      // 2. Modular expansions (ChaosProps, DramaDirector, BackyardEvents, future Phase 6+)
+      // 3. Trick engine, Runner's Vision splines, continuous audio, rig visuals & world FX
       this.squirrel.update(rawDt, this.camYaw);
-      this.backyardEvents.update(rawDt, this.squirrel);
+      this.expansions.update(rawDt);
+      this.tricks.update(rawDt, this.squirrel.state, this.squirrel.grounded);
+      this.splines.update(rawDt, this.squirrel.position, this.squirrel.velocity.length(), this.squirrel.state);
+      this.sound.updateContinuous(
+        rawDt,
+        this.squirrel.velocity.length(),
+        this.squirrel.state,
+        this.squirrel.activeSpline ? this.squirrel.activeSpline.type : null
+      );
+      this.squirrel.syncVisuals(rawDt);
       this.world.update(rawDt);
 
       this.progressSyncTimer += rawDt;
       if (this.progressSyncTimer >= 0.4) {
         this.progressSyncTimer = 0;
-        const completedGoals = this.drama.goals.filter((g) => g.done).length;
+        const completedGoals = this.expansions.getCompletedGoalCount();
         this.wardrobe.syncProgress(this.world.collectedAcorns, completedGoals, (msg) => {
           this.juice.spawnComicText(msg, '#ffd700', 50, 26);
           this.sound.playGoalFanfare();
@@ -578,7 +604,7 @@ export class GameEngine {
       wallRatio,
       this.squirrel.getBalanceInfo(),
       trickState,
-      this.drama.getHeatInfo()
+      this.expansions.getHeatInfo()
     );
 
     this.mobile.update(this.squirrel.state, trickState);
@@ -586,7 +612,7 @@ export class GameEngine {
     this.compass.update(
       this.camYaw,
       this.squirrel.position,
-      this.drama.getCompassTargets(),
+      this.expansions.getCompassTargets(),
       this.world.acorns,
       this.scoreAttackMode
     );
