@@ -5,23 +5,23 @@ export class CanopyWorld {
     this.scene = scene;
     this.worldHalf = 98; // 200x200 suburban park enclosed by white picket fences
 
-    this.trees = [];          // 18 giant oak & pine trees
-    this.fences = [];         // Wall-run wooden parkour fences
-    this.ramps = [];          // Sloped launch ramps
-    this.bouncers = [];       // Trampolines, patio umbrellas, and fountain water jet
-    this.boxes = [];          // Solid OBB platforms: picnic tables, shed, gazebo, decks, fountain
-    this.decks = [];          // Deck anchors for mid-layer clotheslines
-    this.picnicTables = [];   // Spawn points for picnic chaos props
-    this.feederHooks = [];    // Shepherd's hooks holding hanging bird feeders
-    this.gnomeSpots = [];     // Yard spots for lawn gnomes
+    this.trees = [];
+    this.fences = [];
+    this.ramps = [];
+    this.bouncers = [];
+    this.boxes = [];
+    this.decks = [];
+    this.picnicTables = [];
+    this.feederHooks = [];
+    this.gnomeSpots = [];
 
     this.acorns = [];
     this.collectedAcorns = 0;
     this.clouds = [];
     this.fountainRings = [];
     this.particles = [];
-    this.maxParticles = 260;
-    this.particleMaterials = new Map(); // Cached shared materials by hex color (prevents WebGL leaks!)
+    this.maxParticles = 250;
+    this.particleMaterials = new Map(); // Shared MeshStandardMaterial cache keyed by hex color
     this.shockwaves = [];
     this.particleGeo = new THREE.DodecahedronGeometry(0.14, 0);
     this.time = 0;
@@ -115,7 +115,6 @@ export class CanopyWorld {
       this.scene.add(patch);
     }
 
-    // White Suburban Picket Fence enclosing the entire 200x200 yard
     const picketMat = this._mat(0xf7f7f2, 0.78);
     const railMat = this._mat(0xe8e8e0, 0.8);
     const H = this.worldHalf;
@@ -154,7 +153,6 @@ export class CanopyWorld {
     buildSide(false, -1);
     buildSide(false, 1);
 
-    // Stylized suburban houses & hedges outside the picket fence
     const houseColors = [0xf2d0a9, 0xd4e4f7, 0xf7d6e0, 0xd8f3dc, 0xfff1c9];
     const roofColors = [0x6e473b, 0x4a5759, 0x8d4a3a, 0x3d5a80];
     const hedgeMat = this._mat(0x3a9d3f, 0.92);
@@ -321,7 +319,6 @@ export class CanopyWorld {
       }
 
       this.scene.add(g);
-      // True Oriented Bounding Box (OBB) matching each picnic table's exact rotation!
       this._addBox(cfg.x, 0.62, cfg.z, 1.92, 0.63, 1.02, cfg.rot);
       this.picnicTables.push({ x: cfg.x, y: 1.25, z: cfg.z, rot: cfg.rot });
     }
@@ -893,11 +890,9 @@ export class CanopyWorld {
   }
 
   spawnParticles(pos, count, color, speed = 4.5, life = 0.45, scale = 1.0) {
-    // Reuse cached material per color so zero MeshStandardMaterials are leaked!
     const mat = this._getParticleMat(color);
 
     for (let i = 0; i < count; i++) {
-      // Enforce particle cap by evicting oldest particle cleanly
       if (this.particles.length >= this.maxParticles) {
         const oldest = this.particles.shift();
         this.scene.remove(oldest.mesh);
