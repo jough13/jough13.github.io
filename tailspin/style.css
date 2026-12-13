@@ -730,3 +730,86 @@ body.mobile-mode .right-telemetry {
 .run-stat-label { font-size: 10px; font-weight: 800; letter-spacing: 1.5px; color: #7ee8fa; }
 .run-stat-val { font-size: 30px; font-weight: 900; font-variant-numeric: tabular-nums; color: #fff; }
 .run-stat-val.gold { color: #ffe066; }
+
+/* =========================================================================
+ * DUAL-ORIENTATION MOBILE POLISH (Portrait + Short Landscape)
+ * ========================================================================= */
+
+/* Portrait Phones (Vertical): stack telemetry cleanly & shrink touch cluster slightly */
+@media (max-width: 600px) and (orientation: portrait) {
+  #compass-bar {
+    top: 108px;
+    width: 86vw;
+    height: 36px;
+  }
+  #compass-bar.shifted { top: 148px; }
+  #drama-toast { top: 152px; max-width: 92vw; }
+
+  .hud-top { gap: 6px; }
+  .brand-stack { max-width: 54vw; }
+  .quick-pills { max-width: 42vw; gap: 4px; }
+  #nuts-tracker { padding: 4px 7px; }
+  .nuts-tile { width: 19px; height: 19px; font-size: 11px; }
+
+  /* Re-flow bottom HUD so Combo Ticker sits cleanly above Touch Controls */
+  body.mobile-mode .hud-bottom {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding-bottom: 195px;
+  }
+
+  body.mobile-mode .state-panel {
+    position: fixed;
+    left: 12px;
+    bottom: 184px;
+    transform: scale(0.76);
+    transform-origin: bottom left;
+  }
+
+  body.mobile-mode .right-telemetry {
+    position: fixed;
+    right: 10px;
+    bottom: 204px;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+    transform: scale(0.72);
+    transform-origin: bottom right;
+  }
+
+  #mobile-joy-zone { width: 124px; height: 136px; left: 10px; bottom: 12px; }
+  #mobile-joy-base { width: 108px; height: 108px; }
+  #mobile-joy-knob { width: 46px; height: 46px; }
+
+  #mobile-action-cluster { right: 10px; bottom: 12px; gap: 6px; }
+  .m-btn { padding: 7px 9px; font-size: 10px; border-radius: 12px; }
+  .m-btn.jump { width: 82px; height: 64px; font-size: 11px; }
+  .m-btn.grind { width: 74px; height: 54px; font-size: 10px; }
+}
+
+/* Short Landscape Phones (Horizontal): compact top HUD & keep touch controls sleek */
+@media (max-height: 500px) and (orientation: landscape) {
+  #hud { padding: 8px 14px; }
+  .brand-block { display: none; }
+  #checklist-panel { max-height: 110px; overflow-y: auto; }
+  #compass-bar { top: 8px; height: 34px; width: 250px; }
+  #compass-bar.shifted { top: 44px; }
+  #drama-toast { top: 52px; padding: 6px 12px; }
+  #drama-portrait { width: 44px; height: 44px; }
+
+  body.mobile-mode .hud-bottom { padding-bottom: 118px; }
+  body.mobile-mode .state-panel { transform: scale(0.72); }
+  body.mobile-mode .right-telemetry { transform: scale(0.72); }
+
+  #mobile-joy-zone { width: 118px; height: 126px; bottom: 10px; left: 14px; }
+  #mobile-joy-base { width: 102px; height: 102px; }
+  #mobile-joy-knob { width: 44px; height: 44px; }
+  .joy-hint { display: none; }
+
+  #mobile-action-cluster { bottom: 10px; right: 14px; gap: 5px; }
+  .m-btn { padding: 6px 9px; font-size: 9.5px; }
+  .m-btn.jump { width: 80px; height: 56px; font-size: 11px; }
+  .m-btn.grind { width: 74px; height: 48px; font-size: 9.5px; }
+}
