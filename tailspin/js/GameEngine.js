@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SoundEngine } from './SoundEngine.js';
 import { HUD } from './HUD.js';
+import { CompassHUD } from './CompassHUD.js';
 import { CanopyWorld } from './CanopyWorld.js';
 import { SplineNetwork } from './SplineNetwork.js';
 import { ChaosProps } from './ChaosProps.js';
@@ -88,7 +89,6 @@ export class GameEngine {
     this.pointerLocked = false;
     this.mouseDragging = false;
 
-    // Atmosphere & Score Attack state
     this.moodIndex = 0;
     this.lightningTimer = 4.0;
     this.scoreAttackMode = false;
@@ -101,6 +101,7 @@ export class GameEngine {
     // Modular Systems
     this.sound = new SoundEngine();
     this.hud = new HUD();
+    this.compass = new CompassHUD();
     this.juice = new JuiceFX(this.scene, this.camera);
     this.world = new CanopyWorld(this.scene);
     this.splines = new SplineNetwork(this.scene, this.world);
@@ -119,7 +120,6 @@ export class GameEngine {
       this.juice
     );
 
-    // Auto-save High Score whenever score updates
     this.tricks.onScoreChanged = (score) => {
       if (score > this.highScore) {
         this.highScore = Math.round(score);
@@ -148,7 +148,7 @@ export class GameEngine {
     try {
       localStorage.setItem(HIGHSCORE_KEY, String(Math.round(val)));
     } catch {
-      // Ignore storage quota / privacy mode errors
+      // Ignore storage errors
     }
   }
 
@@ -205,8 +205,21 @@ export class GameEngine {
     this.squirrel.setFirstPerson(this.isFirstPerson);
     this.juice.setFirstPersonVisible(this.isFirstPerson);
     this.hud.setCameraMode(this.isFirstPerson);
-    // Align pitch cleanly when entering Squirrel Cam
     this.camPitch = THREE.MathUtils.clamp(this.camPitch, -0.45, 0.65);
+  }
+
+  _quickRespawnToPlaza() {
+    // Smoothly drop back onto the sunlit central fountain plaza if stuck!
+    this.squirrel.resetPosition();
+    this.squirrel.position.set(0, 2.2, 12.2);
+    this.squirrel.velocity.set(0, -1.5, 0);
+    this.camYaw = 0;
+    this.camPitch = 0.24;
+    this.camCurrentPos.set(0, 5.5, 19);
+    this.camLookTarget.set(0, 1.5, 12.2);
+    this.world.spawnParticles(this.squirrel.position, 14, 0x7ee8fa, 5.8, 0.45, 0.95);
+    this.sound.playJump(1.38);
+    this.juice.spawnComicText('RELOCATED!', '#7ee8fa', 50, 38);
   }
 
   _startMode(isScoreAttack) {
@@ -324,7 +337,7 @@ export class GameEngine {
     });
 
     window.addEventListener('keydown', (e) => {
-      if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+      if (['Space', 'Tab', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
       }
       if (e.code === 'KeyM' && !e.repeat) { this._toggleMute(); return; }
@@ -332,6 +345,10 @@ export class GameEngine {
       if (e.code === 'KeyL' && !e.repeat) { this._applyLightingMood(this.moodIndex + 1); return; }
       if (e.code === 'KeyG' && !e.repeat) { this._startMode(!this.scoreAttackMode); return; }
       if (e.code === 'Tab' && !e.repeat)  { this.hud.toggleChecklist(); return; }
+      if (e.code === 'Backspace' && !e.repeat && !this.runFinished) {
+        this._quickRespawnToPlaza();
+        return;
+      }
 
       if (!this.runFinished) {
         this.squirrel.onKeyDown(e.code);
@@ -354,7 +371,6 @@ export class GameEngine {
     const sqPos = this.squirrel.position;
     const speed = this.squirrel.velocity.length();
 
-    // Dynamic FOV widens with speed (wider & punchier in Mirror's Edge Squirrel Cam!)
     const baseFov = this.isFirstPerson ? 80 : 65;
     const maxFov = this.isFirstPerson ? 108 : 95;
     const targetFov = THREE.MathUtils.clamp(baseFov + speed * 1.2, baseFov, maxFov);
@@ -369,7 +385,6 @@ export class GameEngine {
     this.camRoll += (this.squirrel.targetCameraRoll * rollMultiplier - this.camRoll) * rollSmooth;
 
     if (this.isFirstPerson) {
-      // MIRROR'S EDGE FIRST-PERSON SQUIRREL CAM!
       const bob = (this.squirrel.grounded && speed > 1.5)
         ? Math.sin(this.squirrel.gaitPhase * 2) * Math.min(0.06, speed * 0.004)
         : 0;
@@ -380,7 +395,6 @@ export class GameEngine {
         sqPos.z + this.juice.shakeOffset.z * 0.5
       );
 
-      // Add dramatic 360° trick flips & barrel rolls directly into First-Person camera!
       let trickPitch = 0;
       let trickRoll = 0;
       let trickYaw = 0;
@@ -391,6 +405,7 @@ export class GameEngine {
         if (trick.type === 'FRONTFLIP') trickPitch = -spin;
         else if (trick.type === 'BARRELROLL') trickRoll = -spin;
         else if (trick.type === 'TAILWHIP') trickYaw = spin;
+        else if (trick.type === 'VORTEX900') { trickYaw = p * Math.PI * 5; trickRoll = spin; }
       }
 
       if (this.squirrel.state === 'RAGDOLL') {
@@ -402,7 +417,6 @@ export class GameEngine {
 
       this.juice.updateFirstPersonPaws(dt, this.squirrel.state, speed, this.squirrel.balance);
     } else {
-      // THIRD-PERSON TRICK FLOW CAM
       const baseDist = this.squirrel.state === 'GLIDE'
         ? 7.2
         : (this.squirrel.state === 'GRIND' ? 6.5 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8));
@@ -429,11 +443,9 @@ export class GameEngine {
       this.camera.rotateZ(this.camRoll);
     }
 
-    // Track crisp 2048x2048 shadows around the squirrel
     this.sun.target.position.set(sqPos.x, 0, sqPos.z);
     this.sun.position.set(sqPos.x + this.sunOffset.x, this.sunOffset.y, sqPos.z + this.sunOffset.z);
 
-    // Subtle occasional distant lightning flash during Dramatic Storm mood
     if (LIGHTING_MOODS[this.moodIndex].storm) {
       this.lightningTimer -= dt;
       if (this.lightningTimer <= 0) {
@@ -449,12 +461,9 @@ export class GameEngine {
     requestAnimationFrame(() => this._animate());
 
     const rawDt = Math.min(this.clock.getDelta(), 0.05);
-
-    // 40ms Hit-Stop freezes physics briefly while keeping screen-shake & speed-lines crisp!
     const inHitStop = this.juice.consumeHitStop(rawDt);
 
     if (!inHitStop && !this.runFinished) {
-      // 2-Minute Classic Score Attack Countdown
       if (this.scoreAttackMode && this.pointerLocked) {
         this.scoreAttackTime -= rawDt;
         this.hud.updateTimer(this.scoreAttackTime);
@@ -484,6 +493,15 @@ export class GameEngine {
       this.squirrel.getBalanceInfo(),
       this.tricks.getHudState(),
       this.drama.getHeatInfo()
+    );
+
+    // Update Mirror's Edge Top-Center Compass Bar
+    this.compass.update(
+      this.camYaw,
+      this.squirrel.position,
+      this.drama.getCompassTargets(),
+      this.world.acorns,
+      this.scoreAttackMode
     );
 
     this.renderer.render(this.scene, this.camera);
