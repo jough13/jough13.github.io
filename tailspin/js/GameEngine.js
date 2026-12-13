@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { SoundSynth } from './SoundSynth.js';
+import { SoundEngine } from './SoundEngine.js';
 import { HUD } from './HUD.js';
-import { TestWorld } from './TestWorld.js';
+import { CanopyWorld } from './CanopyWorld.js';
 import { SplineNetwork } from './SplineNetwork.js';
+import { ChaosProps } from './ChaosProps.js';
 import { TrickEngine } from './TrickEngine.js';
 import { SquirrelController } from './SquirrelController.js';
 
@@ -23,58 +24,85 @@ export class GameEngine {
     this.scene = new THREE.Scene();
     this._setupLighting();
 
-    this.camera = new THREE.PerspectiveCamera(66, window.innerWidth / window.innerHeight, 0.1, 240);
+    this.camera = new THREE.PerspectiveCamera(66, window.innerWidth / window.innerHeight, 0.1, 360);
     this.camYaw = 0;
-    this.camPitch = 0.26;
-    this.camCurrentPos = new THREE.Vector3(0, 4, 20);
-    this.camLookTarget = new THREE.Vector3(0, 1.2, 13);
+    this.camPitch = 0.25;
+    this.camCurrentPos = new THREE.Vector3(0, 5, 29);
+    this.camLookTarget = new THREE.Vector3(0, 1.4, 22);
     this.camRoll = 0;
     this.camFov = 66;
     this.pointerLocked = false;
     this.mouseDragging = false;
 
-    // Modular Game Systems
-    this.sound = new SoundSynth();
+    // Phase 3 Modular Game Systems
+    this.sound = new SoundEngine();
     this.hud = new HUD();
-    this.world = new TestWorld(this.scene);
+    this.world = new CanopyWorld(this.scene);
     this.splines = new SplineNetwork(this.scene, this.world);
     this.tricks = new TrickEngine(this.sound, this.hud);
-    this.squirrel = new SquirrelController(this.scene, this.world, this.splines, this.tricks, this.sound, this.hud);
+    this.chaosProps = new ChaosProps(this.scene, this.world, this.tricks, this.sound);
+    this.squirrel = new SquirrelController(
+      this.scene,
+      this.world,
+      this.splines,
+      this.chaosProps,
+      this.tricks,
+      this.sound,
+      this.hud
+    );
+
+    // Initialize Golden Acorn counter now that both ground & spline acorns are spawned
+    this.hud.setAcornCount(0, this.world.acorns.length);
 
     this._bindEvents();
     this._animate();
   }
 
   _setupLighting() {
-    const hemiLight = new THREE.HemisphereLight(0xbbeeff, 0x5ca844, 0.85);
-    hemiLight.position.set(0, 50, 0);
+    const hemiLight = new THREE.HemisphereLight(0xbbeeff, 0x5ca844, 0.88);
+    hemiLight.position.set(0, 60, 0);
     this.scene.add(hemiLight);
 
-    const sun = new THREE.DirectionalLight(0xfff5dc, 1.85);
-    sun.position.set(28, 44, 22);
-    sun.castShadow = true;
-    sun.shadow.mapSize.width = 2048;
-    sun.shadow.mapSize.height = 2048;
-    sun.shadow.camera.near = 5;
-    sun.shadow.camera.far = 130;
-    const d = 48;
-    sun.shadow.camera.left = -d;
-    sun.shadow.camera.right = d;
-    sun.shadow.camera.top = d;
-    sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0005;
-    this.scene.add(sun);
+    // Dynamic shadow-tracking sun so 2048x2048 shadows stay crisp across the entire 200x200 world
+    this.sunOffset = new THREE.Vector3(36, 56, 28);
+    this.sun = new THREE.DirectionalLight(0xfff5dc, 1.85);
+    this.sun.position.copy(this.sunOffset);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.width = 2048;
+    this.sun.shadow.mapSize.height = 2048;
+    this.sun.shadow.camera.near = 5;
+    this.sun.shadow.camera.far = 160;
+    const d = 56;
+    this.sun.shadow.camera.left = -d;
+    this.sun.shadow.camera.right = d;
+    this.sun.shadow.camera.top = d;
+    this.sun.shadow.camera.bottom = -d;
+    this.sun.shadow.bias = -0.0005;
+    this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
 
     const sunDisc = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(4.2, 1),
+      new THREE.IcosahedronGeometry(6.5, 1),
       new THREE.MeshBasicMaterial({ color: 0xfff3b0 })
     );
-    sunDisc.position.set(62, 84, 48);
+    sunDisc.position.set(110, 130, 85);
     this.scene.add(sunDisc);
+  }
+
+  _toggleMute() {
+    this.sound.unlock();
+    const muted = this.sound.toggleMute();
+    this.hud.setMuted(muted);
   }
 
   _bindEvents() {
     const overlay = document.getElementById('start-overlay');
+    const muteBtn = document.getElementById('mute-btn');
+
+    muteBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._toggleMute();
+    });
 
     const requestLock = () => {
       this.sound.unlock();
@@ -104,6 +132,7 @@ export class GameEngine {
     });
 
     window.addEventListener('mousedown', (e) => {
+      if (e.target && e.target.closest && e.target.closest('#mute-btn')) return;
       if (this.pointerLocked) {
         if (e.button === 0 || e.button === 2) this.squirrel.onMouseTrick(e.button);
       } else {
@@ -126,6 +155,10 @@ export class GameEngine {
     window.addEventListener('keydown', (e) => {
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
+      }
+      if (e.code === 'KeyM' && !e.repeat) {
+        this._toggleMute();
+        return;
       }
       this.squirrel.onKeyDown(e.code);
     });
@@ -153,8 +186,8 @@ export class GameEngine {
     }
 
     const baseDist = this.squirrel.state === 'GLIDE'
-      ? 7.0
-      : (this.squirrel.state === 'GRIND' ? 6.4 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8));
+      ? 7.2
+      : (this.squirrel.state === 'GRIND' ? 6.5 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8));
     const armDist = baseDist + Math.min(1.8, speed * 0.065);
 
     const anchor = new THREE.Vector3(sqPos.x, sqPos.y + 1.15, sqPos.z);
@@ -178,6 +211,10 @@ export class GameEngine {
 
     this.camRoll += (this.squirrel.targetCameraRoll - this.camRoll) * (1 - Math.exp(-8.5 * dt));
     this.camera.rotateZ(this.camRoll);
+
+    // Keep shadow frustum centered on the squirrel across the entire 200x200 neighborhood
+    this.sun.target.position.set(sqPos.x, 0, sqPos.z);
+    this.sun.position.set(sqPos.x + this.sunOffset.x, this.sunOffset.y, sqPos.z + this.sunOffset.z);
   }
 
   _animate() {
