@@ -48,6 +48,59 @@ export class DramaDirector {
     return new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true });
   }
 
+  _buildFloatingMarker(accentHex, heightOffset = 2.6) {
+    // Diegetic 3D floating marker above each rival:
+    // - Calm: sleek colored territory crown/diamond
+    // - Annoyed: pulsing yellow-orange '!' exclamation mark
+    // - Chasing: rapidly spinning bright pink/gold angry starburst!
+    const root = new THREE.Group();
+    root.position.y = heightOffset;
+
+    const calmGroup = new THREE.Group();
+    const diamondMat = new THREE.MeshStandardMaterial({
+      color: accentHex,
+      emissive: new THREE.Color(accentHex),
+      emissiveIntensity: 0.45,
+      roughness: 0.3,
+      flatShading: true
+    });
+    const crownRing = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), diamondMat);
+    crownRing.scale.set(0.85, 1.25, 0.85);
+    calmGroup.add(crownRing);
+
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.54, 0.055, 5, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.72 })
+    );
+    halo.rotation.x = Math.PI / 2;
+    calmGroup.add(halo);
+    root.add(calmGroup);
+
+    // Annoyed '!' indicator
+    const annoyedGroup = new THREE.Group();
+    const warnMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.78, 0.24), warnMat);
+    bar.position.y = 0.24;
+    const dot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.24), warnMat);
+    dot.position.y = -0.34;
+    annoyedGroup.add(bar, dot);
+    annoyedGroup.visible = false;
+    root.add(annoyedGroup);
+
+    // Chasing angry starburst indicator
+    const chaseGroup = new THREE.Group();
+    const angryMatA = new THREE.MeshBasicMaterial({ color: 0xff2e63 });
+    const angryMatB = new THREE.MeshBasicMaterial({ color: 0xfff35c });
+    const starA = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), angryMatA);
+    const starB = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), angryMatB);
+    starB.rotation.set(Math.PI / 4, Math.PI / 4, Math.PI / 4);
+    chaseGroup.add(starA, starB);
+    chaseGroup.visible = false;
+    root.add(chaseGroup);
+
+    return { root, calmGroup, annoyedGroup, chaseGroup, baseY: heightOffset };
+  }
+
   _buildSquirrelNPC(furColor, bellyColor, bandanaColor, hasTiara = false, hasMonocle = false, scale = 1.2) {
     const group = new THREE.Group();
     const fur = this._mat(furColor, 0.82);
@@ -253,6 +306,9 @@ export class DramaDirector {
         name: 'BARNABY THE HOARDER',
         role: 'GAZEBO TYRANT',
         accent: '#e63946',
+        accentHex: 0xe63946,
+        compassIcon: 'B',
+        markerHeight: 2.3,
         home: new THREE.Vector3(-42, 1.0, -18),
         turfRadius: 14,
         mesh: this._buildSquirrelNPC(0x8a4c28, 0xf3d9b1, 0xe63946, false, true, 1.35),
@@ -271,6 +327,9 @@ export class DramaDirector {
         name: 'DUCHESS FLUFFINGTON',
         role: 'EAST OAK ARISTOCRAT',
         accent: '#9b5de5',
+        accentHex: 0x9b5de5,
+        compassIcon: '👑',
+        markerHeight: 2.3,
         home: new THREE.Vector3(eastOak.x, eastOak.canopyY, eastOak.z),
         turfRadius: 15,
         mesh: this._buildSquirrelNPC(0xf2f5fa, 0xffffff, 0x9b5de5, true, false, 1.25),
@@ -288,6 +347,9 @@ export class DramaDirector {
         name: 'GREG',
         role: 'SUSPICIOUSLY CALM CROW',
         accent: '#00d4ff',
+        accentHex: 0x00d4ff,
+        compassIcon: '🐦',
+        markerHeight: 2.7,
         home: gregPerch,
         turfRadius: 13,
         mesh: this._buildGregCrow(),
@@ -305,6 +367,9 @@ export class DramaDirector {
         name: 'MITTENS',
         role: 'PICNIC ENFORCER',
         accent: '#f28c28',
+        accentHex: 0xf28c28,
+        compassIcon: '🐱',
+        markerHeight: 2.8,
         home: new THREE.Vector3(31, 0, 26),
         turfRadius: 18,
         mesh: this._buildMittensCat(),
@@ -331,8 +396,15 @@ export class DramaDirector {
       s.pos = s.home.clone();
       s.mesh.position.copy(s.pos);
       this.scene.add(s.mesh);
+
+      // Attach diegetic 3D floating marker in world space (follows rival cleanly without inheriting scale)
+      const marker = this._buildFloatingMarker(s.accentHex, s.markerHeight);
+      marker.root.position.set(s.pos.x, s.pos.y + s.markerHeight, s.pos.z);
+      this.scene.add(marker.root);
+
       this.rivals.push({
         ...s,
+        marker,
         pettiness: 0,
         chasing: false,
         chaseTimer: 0,
@@ -507,6 +579,17 @@ export class DramaDirector {
     this.projectiles.push({ mesh, vel, life: 3.0 });
   }
 
+  getCompassTargets() {
+    return this.rivals.map((r) => ({
+      id: r.id,
+      icon: r.compassIcon,
+      color: r.accent,
+      pos: r.pos,
+      chasing: r.chasing,
+      pettiness: r.pettiness
+    }));
+  }
+
   getHeatInfo() {
     let maxHeat = 0;
     let hottest = null;
@@ -627,6 +710,9 @@ export class DramaDirector {
 
       r.mesh.position.copy(r.pos);
       if (r.canFlyChase) r.mesh.position.y += Math.sin(this.time * 4.0) * 0.25;
+
+      // Update Diegetic 3D Floating Marker above this rival!
+      this._updateRivalMarker(r, dt, dist);
     }
 
     this.tricks.setDramaMultiplier(anyChasing ? 2 : 1);
@@ -660,6 +746,44 @@ export class DramaDirector {
     if (this.uiRefreshTimer >= 0.2) {
       this.uiRefreshTimer = 0;
       this.hud.renderChecklist(this.goals);
+    }
+  }
+
+  _updateRivalMarker(r, dt, dist) {
+    const m = r.marker;
+    if (!m) return;
+
+    // Hide cleanly when very close so it never obstructs First-Person or close-up views
+    if (dist < 5.5) {
+      m.root.visible = false;
+      return;
+    }
+
+    m.root.visible = true;
+    const bob = Math.sin(this.time * 3.8 + r.pos.x) * 0.24;
+    const distScale = THREE.MathUtils.clamp(dist / 22, 0.72, 2.35);
+
+    m.root.position.set(r.mesh.position.x, r.mesh.position.y + m.baseY + bob + distScale * 0.35, r.mesh.position.z);
+    m.root.scale.setScalar(distScale);
+
+    const isChasing = r.chasing;
+    const isAnnoyed = !isChasing && r.pettiness >= 0.25;
+
+    m.chaseGroup.visible = isChasing;
+    m.annoyedGroup.visible = isAnnoyed;
+    m.calmGroup.visible = !isChasing && !isAnnoyed;
+
+    if (isChasing) {
+      m.chaseGroup.rotation.y += 7.5 * dt;
+      m.chaseGroup.rotation.x += 4.2 * dt;
+      const pulse = 1.0 + Math.sin(this.time * 16) * 0.18;
+      m.chaseGroup.scale.setScalar(pulse);
+    } else if (isAnnoyed) {
+      m.annoyedGroup.rotation.y += 3.2 * dt;
+      const pulse = 1.0 + Math.sin(this.time * 10) * 0.12;
+      m.annoyedGroup.scale.setScalar(pulse);
+    } else {
+      m.calmGroup.rotation.y += 1.6 * dt;
     }
   }
 
