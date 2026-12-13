@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createSquirrelRig } from './SquirrelMesh.js';
 
 export class SquirrelController {
-  constructor(scene, world, splineNetwork, chaosProps, dramaDirector, trickEngine, sound, hud) {
+  constructor(scene, world, splineNetwork, chaosProps, dramaDirector, trickEngine, sound, hud, juice) {
     this.scene = scene;
     this.world = world;
     this.splines = splineNetwork;
@@ -11,6 +11,7 @@ export class SquirrelController {
     this.tricks = trickEngine;
     this.sound = sound;
     this.hud = hud;
+    this.juice = juice;
 
     this.position = new THREE.Vector3(0, 0.5, 22);
     this.velocity = new THREE.Vector3(0, 0, 0);
@@ -25,6 +26,7 @@ export class SquirrelController {
     this.canGlide = false;
     this.turnRate = 0;
     this.dustTimer = 0;
+    this.leafBurstCooldown = 0;
 
     this.climbTree = null;
     this.climbAngle = 0;
@@ -49,7 +51,6 @@ export class SquirrelController {
     this.balanceDriftPhase = 0;
     this.sparkTimer = 0;
 
-    // Phase 4: Tracks jumping/ragdolling off a high oak branch for Insurance Fraud onto Mittens!
     this.launchedFromHighBranch = false;
 
     this.ragdollQuat = new THREE.Quaternion();
@@ -75,6 +76,25 @@ export class SquirrelController {
     this.scene.add(this.rig.root);
 
     this._v1 = new THREE.Vector3();
+  }
+
+  setFirstPerson(enabled) {
+    this.rig.root.visible = !enabled;
+  }
+
+  resetPosition() {
+    this.position.set(0, 0.5, 22);
+    this.velocity.set(0, 0, 0);
+    this.facingYaw = Math.PI;
+    this.visualYaw = Math.PI;
+    this.state = 'IDLE';
+    this.grounded = false;
+    this.climbTree = null;
+    this.wallFence = null;
+    this.activeSpline = null;
+    this.launchedFromHighBranch = false;
+    this.rig.bodyPivot.quaternion.identity();
+    this.rig.trickPivot.rotation.set(0, 0, 0);
   }
 
   onKeyDown(code) {
@@ -143,6 +163,7 @@ export class SquirrelController {
     this.hud.triggerChatterPop();
     this.world.spawnShockwave(this.position);
     this.world.spawnParticles(this.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 12, 0xfff35c, 6.8, 0.42, 0.95);
+    if (this.juice) this.juice.addScreenShake(0.14);
 
     this.chaosProps.blastFromScream(this.position, 12.5);
     this.drama.onPlayerScream(this.position);
@@ -172,7 +193,6 @@ export class SquirrelController {
   }
 
   launchTurboRagdoll(dirVec, horizontalSpeed = 26.0, upSpeed = 17.5) {
-    // Mittens swat launches the squirrel into TURBO-RAGDOLL!
     this.tricks.bailCombo('SWATTED BY MITTENS!');
     this.enterRagdoll(false);
     this.velocity.set(dirVec.x * horizontalSpeed, upSpeed, dirVec.z * horizontalSpeed);
@@ -225,8 +245,26 @@ export class SquirrelController {
     this.tricks.addTrick(hit.spline.name, 300, false, true);
     this.drama.onSplineGrindStart(hit.spline);
     this.sound.playGrindSnap();
-    this.world.spawnParticles(hit.point, 10, 0xfff35c, 5.0, 0.35, 0.85);
+
+    const snapColor = hit.spline.type === 'powerline' ? 0x38e8ff : 0xfff35c;
+    this.world.spawnParticles(hit.point, 12, snapColor, 5.5, 0.38, 0.9);
+    if (this.juice) this.juice.addScreenShake(0.14);
     return true;
+  }
+
+  _checkCanopyLeafBurst() {
+    if (this.leafBurstCooldown > 0 || this.grounded) return;
+    if (this.velocity.lengthSq() < 25) return;
+
+    for (const t of this.world.trees) {
+      const distXZ = Math.hypot(this.position.x - t.x, this.position.z - t.z);
+      if (distXZ < t.canopyRadius + 0.6 && this.position.y > t.height - 4.0 && this.position.y < t.canopyY + 1.5) {
+        this.leafBurstCooldown = 0.28;
+        this.world.spawnParticles(this.position, 11, 0x4fd153, 5.8, 0.65, 1.05);
+        this.world.spawnParticles(this.position, 6, 0x8ac926, 4.6, 0.55, 0.85);
+        break;
+      }
+    }
   }
 
   getSpeedMph() {
@@ -248,6 +286,7 @@ export class SquirrelController {
     this.screamTimer = Math.max(0, this.screamTimer - dt);
     this.screamCooldown = Math.max(0, this.screamCooldown - dt);
     this.ragdollBonkCooldown = Math.max(0, this.ragdollBonkCooldown - dt);
+    this.leafBurstCooldown = Math.max(0, this.leafBurstCooldown - dt);
     this.targetCameraRoll = 0;
 
     const moveInX = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0);
@@ -274,6 +313,8 @@ export class SquirrelController {
     } else {
       this._updateStandardMovement(dt, moveDir, hasInput);
     }
+
+    this._checkCanopyLeafBurst();
 
     const picked = this.world.collectAcorns(this.position, 1.7);
     if (picked > 0) {
@@ -336,13 +377,22 @@ export class SquirrelController {
     this.balanceVel *= Math.exp(-2.25 * dt);
     this.balance += this.balanceVel * dt;
 
-    this.targetCameraRoll = THREE.MathUtils.clamp(-this.balance * 0.14, -0.16, 0.16);
+    this.targetCameraRoll = THREE.MathUtils.clamp(-this.balance * 0.16, -0.18, 0.18);
 
+    // Electric blue sparks on powerlines, warm wood chips on oak branches & rails!
     this.sparkTimer -= dt;
     if (this.sparkTimer <= 0) {
-      this.sparkTimer = 0.055;
-      const sparkColor = spline.type === 'powerline' ? 0x7ee8fa : (spline.type === 'branch' ? 0xffba42 : 0xfff35c);
-      this.world.spawnParticles(pos, 2, sparkColor, 4.2, 0.26, 0.6);
+      if (spline.type === 'powerline') {
+        this.sparkTimer = 0.035;
+        this.world.spawnParticles(pos, 3, 0x38e8ff, 6.2, 0.24, 0.58);
+        if (Math.random() < 0.45) {
+          this.world.spawnParticles(pos, 1, 0xffffff, 7.5, 0.18, 0.5);
+        }
+      } else {
+        this.sparkTimer = 0.055;
+        const sparkColor = spline.type === 'branch' ? 0xffba42 : 0xfff35c;
+        this.world.spawnParticles(pos, 2, sparkColor, 4.2, 0.26, 0.6);
+      }
     }
 
     if (Math.abs(this.balance) >= 1.0) {
@@ -366,7 +416,7 @@ export class SquirrelController {
       this.state = 'AIRBORNE';
       this.canGlide = false;
       this.sound.playJump(1.22);
-      this.world.spawnParticles(this.position, 8, 0xfff35c, 4.6, 0.35, 0.85);
+      this.world.spawnParticles(this.position, 8, spline.type === 'powerline' ? 0x38e8ff : 0xfff35c, 4.6, 0.35, 0.85);
     }
   }
 
@@ -516,6 +566,7 @@ export class SquirrelController {
       this.velocity.y -= grav * dt;
     }
 
+    const impactVy = this.velocity.y;
     this.position.addScaledVector(this.velocity, dt);
 
     if (!this.grounded && this.velocity.y <= 4.5 && this.position.y > 2.2) {
@@ -527,15 +578,29 @@ export class SquirrelController {
     while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
     this.turnRate += ((deltaYaw / Math.max(0.001, dt)) - this.turnRate) * Math.min(1, dt * 10);
     if (horizSpeed > 6) {
-      this.targetCameraRoll = THREE.MathUtils.clamp(-this.turnRate * 0.016, -0.075, 0.075);
+      this.targetCameraRoll = THREE.MathUtils.clamp(-this.turnRate * 0.016, -0.085, 0.085);
     }
 
     const wasGrounded = this.grounded;
     this.grounded = false;
     this._resolveWorldCollisions(moveDir, hasInput);
 
-    if (!wasGrounded && this.grounded && this.velocity.y <= 0.1) {
-      this.world.spawnParticles(this.position, 5, 0xb8e0a0, 2.8, 0.28, 0.7);
+    // Hard-landing dust puffs, micro screen-shake & 40ms hit-stop on huge drops!
+    if (!wasGrounded && this.grounded) {
+      if (impactVy < -17.5) {
+        this.world.spawnParticles(this.position, 18, 0xe8d4ad, 6.8, 0.55, 1.15);
+        this.sound.playBonk(1.1);
+        if (this.juice) {
+          this.juice.triggerHitStop(0.04);
+          this.juice.addScreenShake(0.36);
+          this.juice.spawnComicText('WHOA!', '#fff35c');
+        }
+      } else if (impactVy < -9.5) {
+        this.world.spawnParticles(this.position, 10, 0xd8c9a8, 4.4, 0.4, 0.85);
+        if (this.juice) this.juice.addScreenShake(0.14);
+      } else {
+        this.world.spawnParticles(this.position, 4, 0xb8e0a0, 2.5, 0.25, 0.65);
+      }
     }
 
     if (this.state !== 'CLIMB' && this.state !== 'WALLRUN' && this.state !== 'GRIND') {
@@ -596,7 +661,7 @@ export class SquirrelController {
       this.launchedFromHighBranch = true;
       this.tricks.addTrick('CANOPY LAUNCH', 300, false, true);
       this.sound.playJump(1.3);
-      this.world.spawnParticles(this.position, 14, 0x57cc47, 5.5, 0.55, 1.1);
+      this.world.spawnParticles(this.position, 18, 0x57cc47, 6.5, 0.6, 1.15);
       return;
     }
 
@@ -646,7 +711,7 @@ export class SquirrelController {
     this.position.z = fence.z - clampedX * fence.sin + localZ * fence.cos;
 
     this.facingYaw = Math.atan2(tangent.x, tangent.z);
-    this.targetCameraRoll = -this.wallSide * this.wallDir * 0.19;
+    this.targetCameraRoll = -this.wallSide * this.wallDir * 0.24;
     this.tricks.addContinuousPoints(160 * dt);
 
     this.dustTimer -= dt;
@@ -714,6 +779,7 @@ export class SquirrelController {
           this.ragdollBonkCooldown = 0.12;
           this.sound.playBonk(Math.min(1.5, Math.abs(vn) / 10));
           this.world.spawnParticles(this.position, 5, 0xfff1d6, 3.8, 0.35, 0.75);
+          if (this.juice && Math.abs(vn) > 9) this.juice.addScreenShake(0.24);
         }
       }
     };
@@ -864,6 +930,10 @@ export class SquirrelController {
           this.world.triggerBouncerSquish(b);
           this.sound.playBounce(b.name.includes('TRAMPOLINE') ? 0.92 : 1.1);
           this.tricks.addTrick(b.name, 350, true, false);
+          if (this.juice) {
+            this.juice.addScreenShake(0.2);
+            this.juice.spawnComicText('BOING!!', '#7ee8fa');
+          }
         }
       }
 
