@@ -3,12 +3,15 @@
   margin: 0;
   padding: 0;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  touch-action: none;
   background: #67c5ff;
   font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
 }
@@ -123,7 +126,7 @@ html, body {
   border: 3px solid #ffba42;
   border-radius: 18px;
   padding: 10px 18px 10px 12px;
-  max-width: 520px;
+  max-width: min(520px, 92vw);
   color: #fff;
   box-shadow: 0 14px 38px rgba(0, 0, 0, 0.42), 0 0 0 2px rgba(255, 77, 141, 0.35);
   pointer-events: none;
@@ -197,7 +200,6 @@ html, body {
 #acorn-count { font-size: 18px; font-weight: 900; color: #ffe066; font-variant-numeric: tabular-nums; }
 #acorn-total { font-size: 11px; font-weight: 800; color: rgba(255, 255, 255, 0.65); }
 
-/* Compact Tony Hawk N-U-T-S Letter Hunt Tracker */
 #nuts-tracker {
   display: flex;
   align-items: center;
@@ -213,22 +215,9 @@ html, body {
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-#nuts-tracker.complete {
-  border-color: #ffd700;
-  box-shadow: 0 0 18px rgba(255, 215, 0, 0.45);
-}
-
-.nuts-label {
-  font-size: 9.5px;
-  font-weight: 900;
-  letter-spacing: 1.4px;
-  color: #7ee8fa;
-}
-
-.nuts-tiles {
-  display: flex;
-  gap: 5px;
-}
+#nuts-tracker.complete { border-color: #ffd700; box-shadow: 0 0 18px rgba(255, 215, 0, 0.45); }
+.nuts-label { font-size: 9.5px; font-weight: 900; letter-spacing: 1.4px; color: #7ee8fa; }
+.nuts-tiles { display: flex; gap: 5px; }
 
 .nuts-tile {
   width: 24px;
@@ -245,20 +234,8 @@ html, body {
   transition: transform 0.2s cubic-bezier(0.2, 1.5, 0.4, 1), background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
 }
 
-.nuts-tile.collected {
-  background: linear-gradient(135deg, #ffd700, #ff8800);
-  border-color: #fff35c;
-  color: #151e28;
-  transform: scale(1.1);
-  box-shadow: 0 0 10px rgba(255, 215, 0, 0.75);
-}
-
-#nuts-reward {
-  font-size: 10px;
-  font-weight: 900;
-  color: #ffe066;
-  letter-spacing: 0.6px;
-}
+.nuts-tile.collected { background: linear-gradient(135deg, #ffd700, #ff8800); border-color: #fff35c; color: #151e28; transform: scale(1.1); box-shadow: 0 0 10px rgba(255, 215, 0, 0.75); }
+#nuts-reward { font-size: 10px; font-weight: 900; color: #ffe066; letter-spacing: 0.6px; }
 
 #heat-panel {
   background: rgba(20, 18, 32, 0.84);
@@ -311,7 +288,7 @@ html, body {
 .cl-sub { font-size: 10px; color: rgba(220, 236, 250, 0.72); font-weight: 600; }
 
 .top-right-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-.quick-pills { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 360px; }
+.quick-pills { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 390px; }
 
 .hud-pill {
   pointer-events: auto;
@@ -436,6 +413,234 @@ html, body {
 #reticle { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255, 255, 255, 0.72); box-shadow: 0 0 6px rgba(0, 0, 0, 0.45); pointer-events: none; opacity: 0; transition: opacity 0.2s ease; z-index: 9; }
 #reticle.visible { opacity: 1; }
 
+/* =========================================================================
+ * MOBILE MULTI-TOUCH CONTROLS OVERLAY
+ * ========================================================================= */
+#mobile-controls {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  display: none;
+  z-index: 16;
+}
+
+body.mobile-mode #mobile-controls {
+  display: block;
+}
+
+/* Hide desktop keyboard cheat sheet & reposition bottom telemetry neatly in mobile mode */
+body.mobile-mode .controls-card {
+  display: none;
+}
+
+body.mobile-mode .hud-bottom {
+  padding-bottom: 165px;
+}
+
+body.mobile-mode .state-panel {
+  transform: scale(0.86);
+  transform-origin: bottom left;
+}
+
+body.mobile-mode .right-telemetry {
+  transform: scale(0.82);
+  transform-origin: bottom right;
+}
+
+/* Left Virtual Analog Thumbstick */
+#mobile-joy-zone {
+  position: fixed;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: 148px;
+  height: 158px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+#mobile-joy-base {
+  width: 128px;
+  height: 128px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(16, 26, 36, 0.42), rgba(16, 26, 36, 0.72));
+  border: 2.5px solid rgba(255, 255, 255, 0.34);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.32);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+#mobile-joy-base.sprinting {
+  border-color: #ffba42;
+  box-shadow: 0 0 22px rgba(255, 186, 66, 0.65);
+}
+
+#mobile-joy-knob {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ffba42, #ff6b35);
+  border: 2.5px solid #fff3c4;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+  will-change: transform;
+}
+
+.joy-hint {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+/* Right Thumb Action Arc */
+#mobile-action-cluster {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+#mobile-special-row,
+#mobile-trick-row,
+.mobile-util-row,
+.mobile-primary-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+#mobile-special-row {
+  opacity: 0;
+  transform: translateY(10px) scale(0.9);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+#mobile-special-row.visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+#mobile-special-row.visible .m-btn {
+  pointer-events: auto;
+}
+
+#mobile-trick-row {
+  opacity: 0.52;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+#mobile-trick-row.airborne {
+  opacity: 1;
+  transform: scale(1.04);
+}
+
+.m-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  border: 2px solid rgba(255, 255, 255, 0.34);
+  background: rgba(16, 26, 36, 0.78);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  font-weight: 900;
+  font-size: 11px;
+  letter-spacing: 0.8px;
+  border-radius: 14px;
+  padding: 10px 13px;
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.32);
+  transition: transform 0.08s ease, background 0.1s ease, border-color 0.12s ease;
+}
+
+.m-btn.pressed {
+  transform: scale(0.91);
+  background: rgba(255, 186, 66, 0.35);
+  border-color: #fff35c;
+}
+
+.m-btn.jump {
+  width: 96px;
+  height: 76px;
+  border-radius: 22px;
+  background: linear-gradient(135deg, rgba(255, 186, 66, 0.92), rgba(255, 107, 53, 0.92));
+  border-color: #fff3c4;
+  color: #151e28;
+  font-size: 12.5px;
+  line-height: 1.15;
+}
+
+.m-btn.grind {
+  width: 86px;
+  height: 62px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(72, 229, 194, 0.84), rgba(25, 130, 196, 0.88));
+  border-color: #b8f5ff;
+  color: #0e1e26;
+  font-size: 11px;
+  line-height: 1.15;
+}
+
+.m-btn.trick {
+  border-color: rgba(126, 232, 250, 0.65);
+  color: #7ee8fa;
+  padding: 8px 12px;
+  font-size: 10.5px;
+}
+
+.m-btn.special {
+  background: linear-gradient(135deg, #ffd700, #ff8800);
+  border-color: #fff35c;
+  color: #151e28;
+  font-size: 11px;
+  padding: 8px 13px;
+  box-shadow: 0 0 18px rgba(255, 215, 0, 0.72);
+}
+
+.m-btn.chaos {
+  border-color: rgba(255, 77, 141, 0.65);
+  color: #ffc2d4;
+  padding: 8px 10px;
+  font-size: 10px;
+}
+
+.m-btn.dash {
+  border-color: rgba(255, 224, 102, 0.75);
+  color: #ffe066;
+  padding: 8px 11px;
+  font-size: 10.5px;
+}
+
+/* Compact Responsive Breakpoint for Small Phone Screens */
+@media (max-width: 768px) {
+  #hud { padding: 10px 12px; }
+  .brand-block { padding: 6px 10px; }
+  .brand-title { font-size: 16px; }
+  .brand-sub { display: none; }
+  .brand-stack { max-width: 215px; gap: 5px; }
+  .score-block { padding: 5px 8px; }
+  #total-score { font-size: 16px; }
+  #best-score { font-size: 11px; }
+  .acorn-block { padding: 5px 8px; }
+  #acorn-count { font-size: 15px; }
+  .hud-pill { padding: 5px 7px; font-size: 9.5px; }
+  .hud-pill .kbd { display: none; }
+  #compass-bar { width: min(260px, 52vw); height: 38px; top: 10px; }
+  #compass-bar.shifted { top: 48px; }
+  .combo-center { min-width: 220px; max-width: 300px; }
+  #combo-base, #combo-mult { font-size: 22px; }
+  #combo-chain { font-size: 10px; }
+}
+
 /* Dark-Glass Modals */
 #start-overlay, #run-complete-modal, #wardrobe-modal {
   position: fixed;
@@ -506,7 +711,7 @@ html, body {
 .wardrobe-card:not(.mutator).active .wc-tag { background: #ffd700; color: #151e28; }
 .wardrobe-footer { margin-top: 20px; display: flex; justify-content: center; }
 
-.start-card { text-align: center; background: rgba(18, 30, 42, 0.92); border: 3px solid #ffba42; border-radius: 22px; padding: 30px 38px; max-width: 560px; color: #fff; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.48); }
+.start-card { text-align: center; background: rgba(18, 30, 42, 0.92); border: 3px solid #ffba42; border-radius: 22px; padding: 28px 34px; max-width: min(560px, 92vw); color: #fff; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.48); }
 .start-badge { display: inline-block; background: #ff2e63; color: #fff; font-size: 11px; font-weight: 900; letter-spacing: 1.8px; padding: 4px 12px; border-radius: 99px; margin-bottom: 12px; }
 .start-card h1 { font-size: 42px; font-weight: 900; letter-spacing: 3px; color: #ffba42; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.45); line-height: 1.05; }
 .start-card p { margin-top: 12px; font-size: 14px; line-height: 1.55; color: rgba(235, 244, 255, 0.9); }
