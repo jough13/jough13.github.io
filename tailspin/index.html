@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TAILSPIN — Phase 3: Open-World Park &amp; Chaos Sandbox</title>
+  <title>TAILSPIN — Phase 4: Canopy Drama</title>
   <link rel="stylesheet" href="style.css" />
 
   <script type="importmap">
@@ -18,10 +18,22 @@
   <div id="canvas-container"></div>
   <div id="reticle"></div>
 
+  <!-- Soap-Opera Rival Dialogue Toast (Top-Center) -->
+  <div id="drama-toast">
+    <div id="drama-portrait"></div>
+    <div class="drama-toast-body">
+      <div class="drama-toast-header">
+        <span id="drama-speaker">BARNABY THE HOARDER</span>
+        <span id="drama-role">GAZEBO TYRANT</span>
+      </div>
+      <div id="drama-quote">"YOU THINK YOU CAN TAIL-WHIP IN MY ZIP CODE?!"</div>
+    </div>
+  </div>
+
   <!-- Center Pop Notifications -->
   <div id="chatter-pop">CHKK-CHKK!!</div>
   <div id="drama-banner">
-    <div class="drama-tag">DRAMA BAIL CONVERSION</div>
+    <div id="drama-tag" class="drama-tag">DRAMA BAIL CONVERSION</div>
     <div id="drama-title">INSURANCE FRAUD!</div>
     <div id="drama-sub">+2,500 PTS — "MY SPINE!!"</div>
   </div>
@@ -29,11 +41,13 @@
   <div id="hud">
     <!-- Top Row -->
     <div class="hud-top">
+      <!-- Top-Left: Brand, Score, Acorns, Pettiness Heat & Collapsible Chaos Checklist -->
       <div class="brand-stack">
         <div class="brand-block">
           <div class="brand-title">TAILSPIN</div>
-          <div class="brand-sub">PHASE 3 // SUBURBAN CANOPY SANDBOX</div>
+          <div class="brand-sub">PHASE 4 // CANOPY DRAMA</div>
         </div>
+
         <div class="stats-row">
           <div class="score-block">
             <span class="score-label">SCORE</span>
@@ -45,8 +59,32 @@
             <span id="acorn-total">/ 0</span>
           </div>
         </div>
+
+        <!-- Pettiness Meter & 2x Drama Chase Indicator -->
+        <div id="heat-panel">
+          <div class="heat-header">
+            <span id="heat-rival">PETTINESS HEAT</span>
+            <span id="drama-mult-badge">2× DRAMA</span>
+          </div>
+          <div class="heat-bar-bg">
+            <div id="heat-bar-fill"></div>
+          </div>
+        </div>
+
+        <!-- Collapsible Goat Simulator-Style Chaos Checklist -->
+        <div id="checklist-panel">
+          <button id="checklist-toggle" type="button" title="Toggle Objectives (Tab)">
+            <span class="cl-title">📋 CANOPY DRAMA GOALS</span>
+            <span class="cl-right">
+              <span id="cl-progress">0/5</span>
+              <span id="cl-caret">▼</span>
+            </span>
+          </button>
+          <ul id="checklist-items"></ul>
+        </div>
       </div>
 
+      <!-- Top-Right: Mute + Controls -->
       <div class="top-right-stack">
         <button id="mute-btn" type="button" title="Toggle Audio (M)">
           <span id="mute-icon">🔊</span>
@@ -55,7 +93,7 @@
         </button>
 
         <div class="controls-card">
-          <div class="controls-title">Parkour, Tricks &amp; Chaos</div>
+          <div class="controls-title">Parkour, Tricks &amp; Drama</div>
           <div class="ctrl-row"><span class="kbd">W A S D</span><span class="ctrl-desc">Scurry / Climb / Balance</span></div>
           <div class="ctrl-row"><span class="kbd">SHIFT</span><span class="ctrl-desc">Sprint / Runner's Vision</span></div>
           <div class="ctrl-row"><span class="kbd">SPACE</span><span class="ctrl-desc">Jump / Wall-Kick / Hold Glide</span></div>
@@ -63,8 +101,8 @@
           <div class="ctrl-row"><span class="kbd">SHIFT + S</span><span class="ctrl-desc">Nose-Manual (Link Combos)</span></div>
           <div class="ctrl-row"><span class="kbd">Q / C</span><span class="ctrl-desc">Tail-Whip 360 / Acorn Tuck</span></div>
           <div class="ctrl-row"><span class="kbd">LMB / RMB</span><span class="ctrl-desc">Frontflip / Barrel Roll</span></div>
-          <div class="ctrl-row"><span class="kbd">R</span><span class="ctrl-desc">Ragdoll / Insurance Fraud</span></div>
-          <div class="ctrl-row"><span class="kbd">E</span><span class="ctrl-desc">Scream Shockwave (Blast Props!)</span></div>
+          <div class="ctrl-row"><span class="kbd">R / E</span><span class="ctrl-desc">Ragdoll / Scream Shockwave</span></div>
+          <div class="ctrl-row"><span class="kbd">TAB</span><span class="ctrl-desc">Toggle Drama Checklist</span></div>
         </div>
       </div>
     </div>
@@ -108,6 +146,7 @@
             <span id="combo-base">0</span>
             <span class="combo-x">×</span>
             <span id="combo-mult">1</span>
+            <span id="combo-drama-tag">2× DRAMA!</span>
             <span id="combo-total"></span>
           </div>
           <div id="combo-chain"></div>
@@ -133,15 +172,15 @@
   <!-- Start / Pause Overlay -->
   <div id="start-overlay">
     <div class="start-card">
-      <div class="start-badge">PHASE 3 // OPEN-WORLD SANDBOX</div>
+      <div class="start-badge">PHASE 4 // CANOPY DRAMA</div>
       <h1>TAILSPIN</h1>
       <p>
-        Explore a 200×200 suburban park across three vertical layers: wreck picnics, punt lawn gnomes,
-        bounce off trampolines, grind clotheslines &amp; oak canopies, and lap the entire neighborhood
-        on the perimeter powerline loop without ever touching the grass!
+        Invade <strong>Barnaby's Gazebo</strong>, disrespect <strong>Duchess Fluffington</strong> in the East Oak,
+        mess with <strong>Greg</strong> on the powerlines, dodge (or ragdoll onto!) <strong>Mittens the Cat</strong>,
+        and trigger <strong>2× Drama Chases</strong> while checking off chaotic park objectives!
       </p>
       <div class="play-btn">CLICK TO PLAY</div>
-      <div class="start-hint">Click initializes Web Audio + mouse lock • Press M to mute • ESC to pause</div>
+      <div class="start-hint">Web Audio + Mouse Lock • M to Mute • TAB to toggle Goals • ESC to Pause</div>
     </div>
   </div>
 
