@@ -7,6 +7,60 @@ import { ChaosProps } from './ChaosProps.js';
 import { DramaDirector } from './DramaDirector.js';
 import { TrickEngine } from './TrickEngine.js';
 import { SquirrelController } from './SquirrelController.js';
+import { JuiceFX } from './JuiceFX.js';
+
+const HIGHSCORE_KEY = 'tailspin_highscore_v1';
+
+const LIGHTING_MOODS = [
+  {
+    name: '☀️ MORNING',
+    sky: 0x76ceff,
+    fog: 0xa4e0ff,
+    fogDensity: 0.0026,
+    hemiSky: 0xbbeeff,
+    hemiGround: 0x5ca844,
+    hemiInt: 0.88,
+    sunColor: 0xfff5dc,
+    sunInt: 1.85,
+    sunOffset: new THREE.Vector3(36, 56, 28),
+    sunDiscColor: 0xfff3b0,
+    sunDiscPos: new THREE.Vector3(110, 130, 85),
+    exposure: 1.08,
+    storm: false
+  },
+  {
+    name: '🌅 SUNSET',
+    sky: 0xff8c5a,
+    fog: 0xffb17a,
+    fogDensity: 0.0034,
+    hemiSky: 0xffb38a,
+    hemiGround: 0x6b4a6e,
+    hemiInt: 0.92,
+    sunColor: 0xffae52,
+    sunInt: 2.25,
+    sunOffset: new THREE.Vector3(62, 24, -36),
+    sunDiscColor: 0xffcc66,
+    sunDiscPos: new THREE.Vector3(155, 48, -95),
+    exposure: 1.12,
+    storm: false
+  },
+  {
+    name: '⛈️ STORM',
+    sky: 0x304254,
+    fog: 0x3e5266,
+    fogDensity: 0.0046,
+    hemiSky: 0x89a9c7,
+    hemiGround: 0x2a4538,
+    hemiInt: 0.72,
+    sunColor: 0xcce2ff,
+    sunInt: 1.05,
+    sunOffset: new THREE.Vector3(-28, 48, 30),
+    sunDiscColor: 0x9ab4cc,
+    sunDiscPos: new THREE.Vector3(-85, 115, 95),
+    exposure: 0.96,
+    storm: true
+  }
+];
 
 export class GameEngine {
   constructor() {
@@ -23,26 +77,36 @@ export class GameEngine {
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this._setupLighting();
-
-    this.camera = new THREE.PerspectiveCamera(66, window.innerWidth / window.innerHeight, 0.1, 360);
+    this.camera = new THREE.PerspectiveCamera(66, window.innerWidth / window.innerHeight, 0.08, 360);
     this.camYaw = 0;
     this.camPitch = 0.25;
     this.camCurrentPos = new THREE.Vector3(0, 5, 29);
     this.camLookTarget = new THREE.Vector3(0, 1.4, 22);
     this.camRoll = 0;
     this.camFov = 66;
+    this.isFirstPerson = false;
     this.pointerLocked = false;
     this.mouseDragging = false;
 
-    // Phase 4 Modular Systems
+    // Atmosphere & Score Attack state
+    this.moodIndex = 0;
+    this.lightningTimer = 4.0;
+    this.scoreAttackMode = false;
+    this.scoreAttackTime = 120.0;
+    this.runFinished = false;
+    this.highScore = this._loadHighScore();
+
+    this._setupLighting();
+
+    // Modular Systems
     this.sound = new SoundEngine();
     this.hud = new HUD();
+    this.juice = new JuiceFX(this.scene, this.camera);
     this.world = new CanopyWorld(this.scene);
     this.splines = new SplineNetwork(this.scene, this.world);
-    this.tricks = new TrickEngine(this.sound, this.hud);
-    this.drama = new DramaDirector(this.scene, this.world, this.splines, this.tricks, this.sound, this.hud);
-    this.chaosProps = new ChaosProps(this.scene, this.world, this.tricks, this.sound, this.drama);
+    this.tricks = new TrickEngine(this.sound, this.hud, this.juice);
+    this.drama = new DramaDirector(this.scene, this.world, this.splines, this.tricks, this.sound, this.hud, this.juice);
+    this.chaosProps = new ChaosProps(this.scene, this.world, this.tricks, this.sound, this.drama, this.juice);
     this.squirrel = new SquirrelController(
       this.scene,
       this.world,
@@ -51,19 +115,47 @@ export class GameEngine {
       this.drama,
       this.tricks,
       this.sound,
-      this.hud
+      this.hud,
+      this.juice
     );
 
+    // Auto-save High Score whenever score updates
+    this.tricks.onScoreChanged = (score) => {
+      if (score > this.highScore) {
+        this.highScore = Math.round(score);
+        this._saveHighScore(this.highScore);
+        this.hud.setHighScore(this.highScore);
+      }
+    };
+
     this.hud.setAcornCount(0, this.world.acorns.length);
+    this.hud.setHighScore(this.highScore);
+    this._applyLightingMood(0);
 
     this._bindEvents();
     this._animate();
   }
 
+  _loadHighScore() {
+    try {
+      return Number(localStorage.getItem(HIGHSCORE_KEY)) || 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  _saveHighScore(val) {
+    try {
+      localStorage.setItem(HIGHSCORE_KEY, String(Math.round(val)));
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  }
+
   _setupLighting() {
-    const hemiLight = new THREE.HemisphereLight(0xbbeeff, 0x5ca844, 0.88);
-    hemiLight.position.set(0, 60, 0);
-    this.scene.add(hemiLight);
+    this.hemiLight = new THREE.HemisphereLight(0xbbeeff, 0x5ca844, 0.88);
+    this.hemiLight.position.set(0, 60, 0);
+    this.scene.add(this.hemiLight);
 
     this.sunOffset = new THREE.Vector3(36, 56, 28);
     this.sun = new THREE.DirectionalLight(0xfff5dc, 1.85);
@@ -72,7 +164,7 @@ export class GameEngine {
     this.sun.shadow.mapSize.width = 2048;
     this.sun.shadow.mapSize.height = 2048;
     this.sun.shadow.camera.near = 5;
-    this.sun.shadow.camera.far = 160;
+    this.sun.shadow.camera.far = 165;
     const d = 56;
     this.sun.shadow.camera.left = -d;
     this.sun.shadow.camera.right = d;
@@ -82,12 +174,73 @@ export class GameEngine {
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
-    const sunDisc = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(6.5, 1),
-      new THREE.MeshBasicMaterial({ color: 0xfff3b0 })
-    );
-    sunDisc.position.set(110, 130, 85);
-    this.scene.add(sunDisc);
+    this.sunDiscMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0 });
+    this.sunDisc = new THREE.Mesh(new THREE.IcosahedronGeometry(6.5, 1), this.sunDiscMat);
+    this.sunDisc.position.set(110, 130, 85);
+    this.scene.add(this.sunDisc);
+  }
+
+  _applyLightingMood(idx) {
+    this.moodIndex = idx % LIGHTING_MOODS.length;
+    const m = LIGHTING_MOODS[this.moodIndex];
+
+    this.scene.background = new THREE.Color(m.sky);
+    this.scene.fog = new THREE.FogExp2(m.fog, m.fogDensity);
+    this.hemiLight.color.setHex(m.hemiSky);
+    this.hemiLight.groundColor.setHex(m.hemiGround);
+    this.hemiLight.intensity = m.hemiInt;
+    this.sun.color.setHex(m.sunColor);
+    this.sun.intensity = m.sunInt;
+    this.sunOffset.copy(m.sunOffset);
+    this.sunDiscMat.color.setHex(m.sunDiscColor);
+    this.sunDisc.position.copy(m.sunDiscPos);
+    this.renderer.toneMappingExposure = m.exposure;
+
+    this.juice.setStormMode(m.storm);
+    this.hud.setLightingLabel(m.name);
+  }
+
+  _toggleFirstPerson() {
+    this.isFirstPerson = !this.isFirstPerson;
+    this.squirrel.setFirstPerson(this.isFirstPerson);
+    this.juice.setFirstPersonVisible(this.isFirstPerson);
+    this.hud.setCameraMode(this.isFirstPerson);
+    // Align pitch cleanly when entering Squirrel Cam
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch, -0.45, 0.65);
+  }
+
+  _startMode(isScoreAttack) {
+    this.scoreAttackMode = isScoreAttack;
+    this.runFinished = false;
+    this.hud.hideRunComplete();
+    this.hud.setGameMode(isScoreAttack);
+
+    if (isScoreAttack) {
+      this.scoreAttackTime = 120.0;
+      this.hud.updateTimer(this.scoreAttackTime);
+      this.tricks.resetRun();
+      this.squirrel.resetPosition();
+      this.camYaw = 0;
+      this.camPitch = 0.22;
+      this.juice.spawnComicText('2:00 GO!!', '#7ee8fa', 50, 40);
+    }
+    this._requestPointerLock();
+  }
+
+  _finishScoreAttack() {
+    this.runFinished = true;
+    this.tricks.bankCombo();
+    const finalScore = this.tricks.totalScore;
+    let isNewRecord = false;
+    if (finalScore > this.highScore) {
+      this.highScore = Math.round(finalScore);
+      this._saveHighScore(this.highScore);
+      this.hud.setHighScore(this.highScore);
+      isNewRecord = true;
+    }
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.sound.playGoalFanfare();
+    this.hud.showRunComplete(finalScore, this.highScore, isNewRecord);
   }
 
   _toggleMute() {
@@ -96,39 +249,46 @@ export class GameEngine {
     this.hud.setMuted(muted);
   }
 
-  _bindEvents() {
-    const overlay = document.getElementById('start-overlay');
-    const muteBtn = document.getElementById('mute-btn');
-    const checklistBtn = document.getElementById('checklist-toggle');
-
-    muteBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this._toggleMute();
-    });
-
-    checklistBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.hud.toggleChecklist();
-    });
-
-    const requestLock = () => {
-      this.sound.unlock();
-      if (this.renderer.domElement.requestPointerLock) {
-        try {
-          const p = this.renderer.domElement.requestPointerLock();
-          if (p && p.catch) p.catch(() => this.hud.setPointerLocked(true));
-        } catch {
-          this.hud.setPointerLocked(true);
-        }
-      } else {
+  _requestPointerLock() {
+    this.sound.unlock();
+    if (this.renderer.domElement.requestPointerLock) {
+      try {
+        const p = this.renderer.domElement.requestPointerLock();
+        if (p && p.catch) p.catch(() => this.hud.setPointerLocked(true));
+      } catch {
         this.hud.setPointerLocked(true);
       }
-    };
+    } else {
+      this.hud.setPointerLocked(true);
+    }
+  }
 
-    overlay.addEventListener('click', requestLock);
+  _bindEvents() {
+    const muteBtn = document.getElementById('mute-btn');
+    const camBtn = document.getElementById('cam-btn');
+    const lightBtn = document.getElementById('light-btn');
+    const modeBtn = document.getElementById('mode-btn');
+    const checklistBtn = document.getElementById('checklist-toggle');
+
+    const btnPlayFree = document.getElementById('btn-play-freeroam');
+    const btnPlayAttack = document.getElementById('btn-play-attack');
+    const btnRunAgain = document.getElementById('btn-run-again');
+    const btnRunFree = document.getElementById('btn-run-freeroam');
+
+    muteBtn.addEventListener('click', (e) => { e.stopPropagation(); this._toggleMute(); });
+    camBtn.addEventListener('click', (e) => { e.stopPropagation(); this._toggleFirstPerson(); });
+    lightBtn.addEventListener('click', (e) => { e.stopPropagation(); this._applyLightingMood(this.moodIndex + 1); });
+    modeBtn.addEventListener('click', (e) => { e.stopPropagation(); this._startMode(!this.scoreAttackMode); });
+    checklistBtn.addEventListener('click', (e) => { e.stopPropagation(); this.hud.toggleChecklist(); });
+
+    btnPlayFree.addEventListener('click', (e) => { e.stopPropagation(); this._startMode(false); });
+    btnPlayAttack.addEventListener('click', (e) => { e.stopPropagation(); this._startMode(true); });
+    btnRunAgain.addEventListener('click', (e) => { e.stopPropagation(); this._startMode(true); });
+    btnRunFree.addEventListener('click', (e) => { e.stopPropagation(); this._startMode(false); });
+
     this.renderer.domElement.addEventListener('click', () => {
       this.sound.unlock();
-      if (!this.pointerLocked) requestLock();
+      if (!this.pointerLocked && !this.runFinished) this._requestPointerLock();
     });
 
     window.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -139,7 +299,7 @@ export class GameEngine {
     });
 
     window.addEventListener('mousedown', (e) => {
-      if (e.target && e.target.closest && (e.target.closest('#mute-btn') || e.target.closest('#checklist-panel'))) {
+      if (e.target && e.target.closest && e.target.closest('button, #checklist-panel, #start-overlay, #run-complete-modal')) {
         return;
       }
       if (this.pointerLocked) {
@@ -158,22 +318,24 @@ export class GameEngine {
       if (!this.pointerLocked && !this.mouseDragging) return;
       const sensitivity = 0.0023;
       this.camYaw -= e.movementX * sensitivity;
-      this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * sensitivity, -0.55, 1.18);
+      const minPitch = this.isFirstPerson ? -1.1 : -0.55;
+      const maxPitch = this.isFirstPerson ? 1.05 : 1.18;
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * sensitivity, minPitch, maxPitch);
     });
 
     window.addEventListener('keydown', (e) => {
       if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
       }
-      if (e.code === 'KeyM' && !e.repeat) {
-        this._toggleMute();
-        return;
+      if (e.code === 'KeyM' && !e.repeat) { this._toggleMute(); return; }
+      if (e.code === 'KeyV' && !e.repeat) { this._toggleFirstPerson(); return; }
+      if (e.code === 'KeyL' && !e.repeat) { this._applyLightingMood(this.moodIndex + 1); return; }
+      if (e.code === 'KeyG' && !e.repeat) { this._startMode(!this.scoreAttackMode); return; }
+      if (e.code === 'Tab' && !e.repeat)  { this.hud.toggleChecklist(); return; }
+
+      if (!this.runFinished) {
+        this.squirrel.onKeyDown(e.code);
       }
-      if (e.code === 'Tab' && !e.repeat) {
-        this.hud.toggleChecklist();
-        return;
-      }
-      this.squirrel.onKeyDown(e.code);
     });
 
     window.addEventListener('keyup', (e) => {
@@ -184,6 +346,7 @@ export class GameEngine {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.juice.resize();
     });
   }
 
@@ -191,59 +354,130 @@ export class GameEngine {
     const sqPos = this.squirrel.position;
     const speed = this.squirrel.velocity.length();
 
-    const targetFov = THREE.MathUtils.clamp(65 + speed * 1.15, 65, 95);
-    this.camFov += (targetFov - this.camFov) * Math.min(1, dt * 7.5);
+    // Dynamic FOV widens with speed (wider & punchier in Mirror's Edge Squirrel Cam!)
+    const baseFov = this.isFirstPerson ? 80 : 65;
+    const maxFov = this.isFirstPerson ? 108 : 95;
+    const targetFov = THREE.MathUtils.clamp(baseFov + speed * 1.2, baseFov, maxFov);
+    this.camFov += (targetFov - this.camFov) * Math.min(1, dt * 8.0);
     if (Math.abs(this.camera.fov - this.camFov) > 0.05) {
       this.camera.fov = this.camFov;
       this.camera.updateProjectionMatrix();
     }
 
-    const baseDist = this.squirrel.state === 'GLIDE'
-      ? 7.2
-      : (this.squirrel.state === 'GRIND' ? 6.5 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8));
-    const armDist = baseDist + Math.min(1.8, speed * 0.065);
+    const rollSmooth = 1 - Math.exp(-9.0 * dt);
+    const rollMultiplier = this.isFirstPerson ? 1.55 : 1.0;
+    this.camRoll += (this.squirrel.targetCameraRoll * rollMultiplier - this.camRoll) * rollSmooth;
 
-    const anchor = new THREE.Vector3(sqPos.x, sqPos.y + 1.15, sqPos.z);
-    anchor.addScaledVector(this.squirrel.velocity, 0.032);
+    if (this.isFirstPerson) {
+      // MIRROR'S EDGE FIRST-PERSON SQUIRREL CAM!
+      const bob = (this.squirrel.grounded && speed > 1.5)
+        ? Math.sin(this.squirrel.gaitPhase * 2) * Math.min(0.06, speed * 0.004)
+        : 0;
 
-    const cosP = Math.cos(this.camPitch);
-    const sinP = Math.sin(this.camPitch);
-    const desiredPos = new THREE.Vector3(
-      anchor.x + Math.sin(this.camYaw) * cosP * armDist,
-      anchor.y + sinP * armDist + 0.35,
-      anchor.z + Math.cos(this.camYaw) * cosP * armDist
-    );
+      this.camera.position.set(
+        sqPos.x + this.juice.shakeOffset.x * 0.5,
+        sqPos.y + 0.68 + bob + this.juice.shakeOffset.y * 0.5,
+        sqPos.z + this.juice.shakeOffset.z * 0.5
+      );
 
-    if (desiredPos.y < 0.7) desiredPos.y = 0.7;
+      // Add dramatic 360° trick flips & barrel rolls directly into First-Person camera!
+      let trickPitch = 0;
+      let trickRoll = 0;
+      let trickYaw = 0;
+      const trick = this.tricks.activeTrick;
+      if (trick && this.squirrel.state !== 'RAGDOLL') {
+        const p = THREE.MathUtils.clamp(trick.elapsed / trick.duration, 0, 1);
+        const spin = p * Math.PI * 2;
+        if (trick.type === 'FRONTFLIP') trickPitch = -spin;
+        else if (trick.type === 'BARRELROLL') trickRoll = -spin;
+        else if (trick.type === 'TAILWHIP') trickYaw = spin;
+      }
 
-    this.camCurrentPos.lerp(desiredPos, 1 - Math.exp(-12.5 * dt));
-    this.camLookTarget.lerp(anchor, 1 - Math.exp(-16.0 * dt));
+      if (this.squirrel.state === 'RAGDOLL') {
+        this.camera.quaternion.copy(this.squirrel.ragdollQuat);
+      } else {
+        const euler = new THREE.Euler(-this.camPitch + trickPitch, this.camYaw + trickYaw, this.camRoll + trickRoll, 'YXZ');
+        this.camera.quaternion.setFromEuler(euler);
+      }
 
-    this.camera.position.copy(this.camCurrentPos);
-    this.camera.lookAt(this.camLookTarget);
+      this.juice.updateFirstPersonPaws(dt, this.squirrel.state, speed, this.squirrel.balance);
+    } else {
+      // THIRD-PERSON TRICK FLOW CAM
+      const baseDist = this.squirrel.state === 'GLIDE'
+        ? 7.2
+        : (this.squirrel.state === 'GRIND' ? 6.5 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8));
+      const armDist = baseDist + Math.min(1.8, speed * 0.065);
 
-    this.camRoll += (this.squirrel.targetCameraRoll - this.camRoll) * (1 - Math.exp(-8.5 * dt));
-    this.camera.rotateZ(this.camRoll);
+      const anchor = new THREE.Vector3(sqPos.x, sqPos.y + 1.15, sqPos.z);
+      anchor.addScaledVector(this.squirrel.velocity, 0.032);
 
+      const cosP = Math.cos(this.camPitch);
+      const sinP = Math.sin(this.camPitch);
+      const desiredPos = new THREE.Vector3(
+        anchor.x + Math.sin(this.camYaw) * cosP * armDist,
+        anchor.y + sinP * armDist + 0.35,
+        anchor.z + Math.cos(this.camYaw) * cosP * armDist
+      );
+
+      if (desiredPos.y < 0.7) desiredPos.y = 0.7;
+
+      this.camCurrentPos.lerp(desiredPos, 1 - Math.exp(-12.5 * dt));
+      this.camLookTarget.lerp(anchor, 1 - Math.exp(-16.0 * dt));
+
+      this.camera.position.copy(this.camCurrentPos).add(this.juice.shakeOffset);
+      this.camera.lookAt(this.camLookTarget);
+      this.camera.rotateZ(this.camRoll);
+    }
+
+    // Track crisp 2048x2048 shadows around the squirrel
     this.sun.target.position.set(sqPos.x, 0, sqPos.z);
     this.sun.position.set(sqPos.x + this.sunOffset.x, this.sunOffset.y, sqPos.z + this.sunOffset.z);
+
+    // Subtle occasional distant lightning flash during Dramatic Storm mood
+    if (LIGHTING_MOODS[this.moodIndex].storm) {
+      this.lightningTimer -= dt;
+      if (this.lightningTimer <= 0) {
+        this.lightningTimer = 5.5 + Math.random() * 8.0;
+        this.sun.intensity = 3.2;
+      } else {
+        this.sun.intensity += (LIGHTING_MOODS[this.moodIndex].sunInt - this.sun.intensity) * Math.min(1, dt * 8);
+      }
+    }
   }
 
   _animate() {
     requestAnimationFrame(() => this._animate());
 
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const rawDt = Math.min(this.clock.getDelta(), 0.05);
 
-    this.squirrel.update(dt, this.camYaw);
-    this.world.update(dt);
-    this._updateFlowCamera(dt);
+    // 40ms Hit-Stop freezes physics briefly while keeping screen-shake & speed-lines crisp!
+    const inHitStop = this.juice.consumeHitStop(rawDt);
+
+    if (!inHitStop && !this.runFinished) {
+      // 2-Minute Classic Score Attack Countdown
+      if (this.scoreAttackMode && this.pointerLocked) {
+        this.scoreAttackTime -= rawDt;
+        this.hud.updateTimer(this.scoreAttackTime);
+        if (this.scoreAttackTime <= 0) {
+          this.scoreAttackTime = 0;
+          this.hud.updateTimer(0);
+          this._finishScoreAttack();
+        }
+      }
+
+      this.squirrel.update(rawDt, this.camYaw);
+      this.world.update(rawDt);
+    }
+
+    this.juice.update(rawDt, this.squirrel.position, this.squirrel.getSpeedMph());
+    this._updateFlowCamera(rawDt);
 
     const wallRatio = this.squirrel.state === 'WALLRUN'
       ? 1 - (this.squirrel.wallTimer / this.squirrel.wallMaxTime)
       : 0;
 
     this.hud.update(
-      dt,
+      rawDt,
       this.squirrel.state,
       this.squirrel.getSpeedMph(),
       wallRatio,
