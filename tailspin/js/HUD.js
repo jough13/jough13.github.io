@@ -133,8 +133,8 @@ export class HUD {
     this.dramaTitle = document.getElementById('drama-title');
     this.dramaSub = document.getElementById('drama-sub');
 
-    // Dynamically mount the glowing "GOING NUTS" Special Meter next to the speed panel
     this._mountSpecialMeter();
+    this._mountNutsTracker();
 
     this.displaySpeed = 0;
     this.displayTotalScore = 0;
@@ -191,6 +191,46 @@ export class HUD {
     this.specialTitle = document.getElementById('special-title');
     this.specialPct = document.getElementById('special-pct');
     this.specialBarFill = document.getElementById('special-bar-fill');
+  }
+
+  _mountNutsTracker() {
+    const statsRow = document.querySelector('.stats-row');
+    if (!statsRow || !statsRow.parentElement) return;
+
+    const tracker = document.createElement('div');
+    tracker.id = 'nuts-tracker';
+    tracker.innerHTML = `
+      <span class="nuts-label">HUNT</span>
+      <div class="nuts-tiles">
+        <span class="nuts-tile" data-letter="N">N</span>
+        <span class="nuts-tile" data-letter="U">U</span>
+        <span class="nuts-tile" data-letter="T">T</span>
+        <span class="nuts-tile" data-letter="S">S</span>
+      </div>
+      <span id="nuts-reward">+10K</span>
+    `;
+
+    statsRow.insertAdjacentElement('afterend', tracker);
+    this.nutsTracker = tracker;
+    this.nutsTiles = {};
+    tracker.querySelectorAll('.nuts-tile').forEach((el) => {
+      this.nutsTiles[el.dataset.letter] = el;
+    });
+  }
+
+  setNutsLetters(letterState) {
+    if (!this.nutsTiles) return;
+    let allDone = true;
+    for (const ch of ['N', 'U', 'T', 'S']) {
+      const got = Boolean(letterState[ch]);
+      if (!got) allDone = false;
+      if (this.nutsTiles[ch]) {
+        this.nutsTiles[ch].classList.toggle('collected', got);
+      }
+    }
+    if (this.nutsTracker) {
+      this.nutsTracker.classList.toggle('complete', allDone);
+    }
   }
 
   setPointerLocked(locked) {
