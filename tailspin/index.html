@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TAILSPIN — Phase 5: Definitive Edition</title>
+  <title>TAILSPIN — Definitive Edition</title>
   <link rel="stylesheet" href="style.css" />
 
   <script type="importmap">
@@ -26,7 +26,14 @@
     <span id="timer-value">02:00</span>
   </div>
 
-  <!-- Soap-Opera Rival Dialogue Toast (Top-Center) -->
+  <!-- Mirror's Edge Top-Center Compass Bar -->
+  <div id="compass-bar">
+    <div id="compass-ticks"></div>
+    <div id="compass-markers"></div>
+    <div class="compass-center-pin"></div>
+  </div>
+
+  <!-- Soap-Opera Rival Dialogue Toast -->
   <div id="drama-toast">
     <div id="drama-portrait"></div>
     <div class="drama-toast-body">
@@ -49,11 +56,10 @@
   <div id="hud">
     <!-- Top Row -->
     <div class="hud-top">
-      <!-- Top-Left: Brand, Score/Best, Acorns, Pettiness Heat & Collapsible Chaos Checklist -->
       <div class="brand-stack">
         <div class="brand-block">
           <div class="brand-title">TAILSPIN</div>
-          <div class="brand-sub">PHASE 5 // CANOPY DRAMA EDITION</div>
+          <div class="brand-sub">DEFINITIVE // CANOPY DRAMA</div>
         </div>
 
         <div class="stats-row">
@@ -74,7 +80,6 @@
           </div>
         </div>
 
-        <!-- Pettiness Meter & 2x Drama Chase Indicator -->
         <div id="heat-panel">
           <div class="heat-header">
             <span id="heat-rival">PETTINESS HEAT</span>
@@ -85,7 +90,6 @@
           </div>
         </div>
 
-        <!-- Collapsible Chaos Checklist -->
         <div id="checklist-panel">
           <button id="checklist-toggle" type="button" title="Toggle Objectives (Tab)">
             <span class="cl-title">📋 CANOPY DRAMA GOALS</span>
@@ -98,7 +102,6 @@
         </div>
       </div>
 
-      <!-- Top-Right: Quick Toggles (Mode / Lighting / Cam / Mute) + Controls -->
       <div class="top-right-stack">
         <div class="quick-pills">
           <button id="mode-btn" class="hud-pill" type="button" title="Toggle Game Mode (G)">
@@ -123,12 +126,13 @@
         <div class="controls-card">
           <div class="controls-title">Controls</div>
           <div class="ctrl-row"><span class="kbd">W A S D</span><span class="ctrl-desc">Scurry / Climb / Balance</span></div>
-          <div class="ctrl-row"><span class="kbd">SHIFT / SPACE</span><span class="ctrl-desc">Sprint / Jump &amp; Hold Glide</span></div>
-          <div class="ctrl-row"><span class="kbd">F / SHIFT+S</span><span class="ctrl-desc">Spline Grind / Nose-Manual</span></div>
+          <div class="ctrl-row"><span class="kbd">SHIFT / SPACE</span><span class="ctrl-desc">Sprint &amp; Air Dash / Jump &amp; Glide</span></div>
+          <div class="ctrl-row"><span class="kbd">F / C</span><span class="ctrl-desc">Spline Grind / Ground Manual</span></div>
           <div class="ctrl-row"><span class="kbd">Q / C / LMB / RMB</span><span class="ctrl-desc">Whip / Tuck / Flip / Roll</span></div>
+          <div class="ctrl-row"><span class="kbd">1 / 2 (SPECIAL)</span><span class="ctrl-desc">900 Vortex / Superman T-Pose</span></div>
           <div class="ctrl-row"><span class="kbd">R / E</span><span class="ctrl-desc">Ragdoll / Scream Shockwave</span></div>
-          <div class="ctrl-row"><span class="kbd">V / L / G</span><span class="ctrl-desc">1st-Person / Mood / 2-Min Mode</span></div>
-          <div class="ctrl-row"><span class="kbd">TAB / M</span><span class="ctrl-desc">Goals Checklist / Mute</span></div>
+          <div class="ctrl-row"><span class="kbd">V / L / G</span><span class="ctrl-desc">Squirrel Cam / Mood / 2-Min Mode</span></div>
+          <div class="ctrl-row"><span class="kbd">BACKSPACE</span><span class="ctrl-desc">Quick Respawn to Plaza</span></div>
         </div>
       </div>
     </div>
@@ -195,19 +199,19 @@
   <!-- Start / Pause Overlay -->
   <div id="start-overlay">
     <div class="start-card">
-      <div class="start-badge">PHASE 5 // DEFINITIVE EDITION</div>
+      <div class="start-badge">DEFINITIVE EDITION</div>
       <h1>TAILSPIN</h1>
       <p>
-        Switch to <strong>First-Person Squirrel Cam (V)</strong> with pumping paws, cycle lighting moods
-        (<strong>L</strong>) from Morning to Sunset to Storm, and compete in <strong>2-Minute Classic Score Attack</strong>
-        or chaotic <strong>Free-Roam Drama</strong>!
+        Use the <strong>Compass Bar</strong> to hunt down rivals and Golden Acorns, fill your
+        <strong>GOING NUTS</strong> Special Meter to unlock signature tricks (<strong>1 / 2</strong>),
+        switch to <strong>First-Person Squirrel Cam (V)</strong>, or press <strong>Backspace</strong> anytime to relocate to the plaza!
       </p>
       <div class="start-actions">
         <button id="btn-play-freeroam" class="play-btn" type="button">FREE-ROAM DRAMA</button>
         <button id="btn-play-attack" class="play-btn alt" type="button">⏱ 2-MIN SCORE ATTACK</button>
       </div>
       <div id="start-best-line" class="start-best">ALL-TIME HIGH SCORE: 0</div>
-      <div class="start-hint">Web Audio + Mouse Lock • V: Squirrel Cam • L: Lighting • ESC: Pause</div>
+      <div class="start-hint">Web Audio + Mouse Lock • V: Squirrel Cam • L: Lighting • Backspace: Respawn</div>
     </div>
   </div>
 
