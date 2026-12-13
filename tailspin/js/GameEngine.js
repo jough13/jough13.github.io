@@ -7,6 +7,7 @@ import { CanopyWorld } from './CanopyWorld.js';
 import { SplineNetwork } from './SplineNetwork.js';
 import { ChaosProps } from './ChaosProps.js';
 import { DramaDirector } from './DramaDirector.js';
+import { BackyardEvents } from './BackyardEvents.js';
 import { TrickEngine } from './TrickEngine.js';
 import { SquirrelController } from './SquirrelController.js';
 import { JuiceFX } from './JuiceFX.js';
@@ -110,6 +111,17 @@ export class GameEngine {
     this.tricks = new TrickEngine(this.sound, this.hud, this.juice);
     this.drama = new DramaDirector(this.scene, this.world, this.splines, this.tricks, this.sound, this.hud, this.juice);
     this.chaosProps = new ChaosProps(this.scene, this.world, this.tricks, this.sound, this.drama, this.juice);
+    this.backyardEvents = new BackyardEvents(
+      this.scene,
+      this.world,
+      this.splines,
+      this.chaosProps,
+      this.drama,
+      this.tricks,
+      this.sound,
+      this.hud,
+      this.juice
+    );
     this.squirrel = new SquirrelController(
       this.scene,
       this.world,
@@ -122,7 +134,6 @@ export class GameEngine {
       this.juice
     );
 
-    // Acorn Wardrobe & Mutators Drawer
     this.wardrobe = new WardrobeSystem(
       (equipped, mutators) => {
         this.squirrel.applyCosmetic(equipped);
@@ -133,7 +144,6 @@ export class GameEngine {
       }
     );
 
-    // Apply any saved cosmetic & mutators immediately on boot
     this.squirrel.applyCosmetic(this.wardrobe.getEquipped());
     this.squirrel.setMutators(this.wardrobe.getMutators());
 
@@ -514,9 +524,9 @@ export class GameEngine {
       }
 
       this.squirrel.update(rawDt, this.camYaw);
+      this.backyardEvents.update(rawDt, this.squirrel);
       this.world.update(rawDt);
 
-      // Sync Wardrobe milestones every 0.4s for live hat & mutator unlocks
       this.progressSyncTimer += rawDt;
       if (this.progressSyncTimer >= 0.4) {
         this.progressSyncTimer = 0;
