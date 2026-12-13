@@ -16,6 +16,7 @@ export class TrickEngine {
     this.active = false;
     this.basePoints = 0;
     this.multiplier = 0;
+    this.dramaMultiplier = 1; // Becomes 2x during active Rival Drama Chases!
     this.chain = [];
     this.lastTrickName = '';
 
@@ -24,6 +25,8 @@ export class TrickEngine {
 
     this.activeTrick = null;
     this.trickCooldown = 0;
+
+    this.onComboEnded = null; // Optional listener for DramaDirector objectives
 
     this.dramaEligible = false;
     this.dramaPendingPoints = 0;
@@ -35,6 +38,14 @@ export class TrickEngine {
       'THAT TREE JUMPED OUT!!',
       'WORKERS COMP SECURED!!'
     ];
+  }
+
+  setDramaMultiplier(mult) {
+    this.dramaMultiplier = mult;
+  }
+
+  addBonusScore(points) {
+    this.totalScore += points;
   }
 
   addTrick(name, points, allowRepeatMultiplier = false, playChime = true) {
@@ -88,20 +99,23 @@ export class TrickEngine {
 
   onIntentionalRagdoll() {
     if (this.active && this.basePoints > 0) {
-      this.dramaPendingPoints = Math.floor(this.basePoints) * Math.max(1, this.multiplier);
+      this.dramaPendingPoints = Math.floor(this.basePoints) * Math.max(1, this.multiplier) * this.dramaMultiplier;
       this.dramaEligible = true;
-      this.dramaTimer = 4.0;
+      this.dramaTimer = 4.5;
       this._clearCombo();
     }
   }
 
   onRagdollImpact(targetType) {
-    if (this.dramaEligible && (targetType === 'tree' || targetType === 'fence')) {
-      const bonus = Math.round(this.dramaPendingPoints * 1.25) + 500;
+    if (this.dramaEligible && (targetType === 'tree' || targetType === 'fence' || targetType === 'mittens')) {
+      const mult = targetType === 'mittens' ? 1.75 : 1.25;
+      const bonus = Math.round(this.dramaPendingPoints * mult) + (targetType === 'mittens' ? 1000 : 500);
       this.totalScore += bonus;
       this.dramaEligible = false;
       this.dramaPendingPoints = 0;
-      const quip = this.fraudQuips[Math.floor(Math.random() * this.fraudQuips.length)];
+      const quip = targetType === 'mittens'
+        ? 'MITTENS HIT ME FIRST!!'
+        : this.fraudQuips[Math.floor(Math.random() * this.fraudQuips.length)];
       this.hud.showInsuranceFraud(bonus, quip);
       this.sound.playFraudJackpot();
       return true;
@@ -121,7 +135,7 @@ export class TrickEngine {
 
   bankCombo() {
     if (!this.active) return;
-    const payout = Math.floor(this.basePoints) * Math.max(1, this.multiplier);
+    const payout = Math.floor(this.basePoints) * Math.max(1, this.multiplier) * this.dramaMultiplier;
     if (payout > 0) {
       this.totalScore += payout;
       this.hud.showBankFlash(payout);
@@ -137,6 +151,7 @@ export class TrickEngine {
     this.chain = [];
     this.lastTrickName = '';
     this.graceTimer = 0;
+    if (this.onComboEnded) this.onComboEnded();
   }
 
   update(dt, state, grounded) {
@@ -185,6 +200,7 @@ export class TrickEngine {
       active: this.active,
       basePoints: this.basePoints,
       multiplier: Math.max(1, this.multiplier),
+      dramaMultiplier: this.dramaMultiplier,
       chain: this.chain,
       graceRatio: this.active ? THREE.MathUtils.clamp(this.graceTimer / this.graceWindow, 0, 1) : 0
     };
