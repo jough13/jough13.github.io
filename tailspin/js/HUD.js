@@ -1,5 +1,73 @@
 import * as THREE from 'three';
 
+const PORTRAITS = {
+  barnaby: `<svg viewBox="0 0 64 64" width="64" height="64">
+    <rect width="64" height="64" fill="#3a1c28"/>
+    <polygon points="10,24 18,6 26,20" fill="#7c4728"/>
+    <polygon points="54,24 46,6 38,20" fill="#7c4728"/>
+    <circle cx="32" cy="37" r="21" fill="#8f532d"/>
+    <ellipse cx="22" cy="44" rx="9" ry="7" fill="#f3d9b1"/>
+    <ellipse cx="42" cy="44" rx="9" ry="7" fill="#f3d9b1"/>
+    <rect x="12" y="18" width="40" height="8" rx="3" fill="#e63946"/>
+    <polygon points="48,22 61,16 58,26" fill="#e63946"/>
+    <circle cx="23" cy="34" r="4" fill="#111"/>
+    <circle cx="41" cy="34" r="4" fill="#111"/>
+    <circle cx="41" cy="34" r="7" fill="none" stroke="#ffd700" stroke-width="2"/>
+    <line x1="17" y1="27" x2="29" y2="31" stroke="#220e06" stroke-width="3.2" stroke-linecap="round"/>
+    <line x1="47" y1="27" x2="35" y2="31" stroke="#220e06" stroke-width="3.2" stroke-linecap="round"/>
+    <polygon points="29,40 35,40 32,44" fill="#2a160c"/>
+    <path d="M 24 50 Q 32 45 40 50" fill="none" stroke="#2a160c" stroke-width="2.5" stroke-linecap="round"/>
+  </svg>`,
+
+  duchess: `<svg viewBox="0 0 64 64" width="64" height="64">
+    <rect width="64" height="64" fill="#2b1940"/>
+    <polygon points="12,26 19,8 27,22" fill="#d8dde6"/>
+    <polygon points="52,26 45,8 37,22" fill="#d8dde6"/>
+    <circle cx="32" cy="38" r="20" fill="#f2f5fa"/>
+    <polygon points="20,18 25,8 32,15 39,8 44,18" fill="#ffd700" stroke="#b8860b" stroke-width="1.5"/>
+    <path d="M 14 52 Q 32 62 50 52 L 50 64 L 14 64 Z" fill="#9b5de5"/>
+    <path d="M 18 33 Q 23 30 28 33" fill="none" stroke="#222" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M 36 33 Q 41 30 46 33" fill="none" stroke="#222" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="23" cy="35" r="2.6" fill="#222"/>
+    <circle cx="41" cy="35" r="2.6" fill="#222"/>
+    <polygon points="30,41 34,41 32,44" fill="#e5989b"/>
+    <path d="M 27 49 Q 32 47 37 49" fill="none" stroke="#9e2a2b" stroke-width="2.2" stroke-linecap="round"/>
+  </svg>`,
+
+  greg: `<svg viewBox="0 0 64 64" width="64" height="64">
+    <rect width="64" height="64" fill="#172a3a"/>
+    <circle cx="32" cy="37" r="22" fill="#1d2229"/>
+    <path d="M 14 52 Q 32 60 50 52 L 52 64 L 12 64 Z" fill="#00d4ff"/>
+    <circle cx="22" cy="31" r="6.5" fill="#ffffff"/>
+    <circle cx="42" cy="31" r="6.5" fill="#ffffff"/>
+    <circle cx="23" cy="31" r="2.6" fill="#000000"/>
+    <circle cx="41" cy="31" r="2.6" fill="#000000"/>
+    <line x1="15" y1="25" x2="29" y2="25" stroke="#1d2229" stroke-width="4"/>
+    <line x1="35" y1="25" x2="49" y2="25" stroke="#1d2229" stroke-width="4"/>
+    <polygon points="24,38 40,38 32,53" fill="#ffbe0b" stroke="#c77d00" stroke-width="1.5"/>
+  </svg>`,
+
+  mittens: `<svg viewBox="0 0 64 64" width="64" height="64">
+    <rect width="64" height="64" fill="#1f3326"/>
+    <polygon points="9,28 13,7 27,20" fill="#f28c28"/>
+    <polygon points="55,28 51,7 37,20" fill="#f28c28"/>
+    <polygon points="13,24 16,12 24,20" fill="#ffcad4"/>
+    <polygon points="51,24 48,12 40,20" fill="#ffcad4"/>
+    <ellipse cx="32" cy="39" rx="23" ry="19" fill="#f28c28"/>
+    <path d="M 28 20 L 30 28 M 32 19 L 32 28 M 36 20 L 34 28" stroke="#b8530b" stroke-width="2.5" stroke-linecap="round"/>
+    <circle cx="22" cy="36" r="5" fill="#d9ed92"/>
+    <circle cx="42" cy="36" r="5" fill="#d9ed92"/>
+    <ellipse cx="22" cy="36" rx="1.6" ry="4" fill="#111"/>
+    <ellipse cx="42" cy="36" rx="1.6" ry="4" fill="#111"/>
+    <line x1="16" y1="30" x2="28" y2="33" stroke="#7a3204" stroke-width="2.8" stroke-linecap="round"/>
+    <line x1="48" y1="30" x2="36" y2="33" stroke="#7a3204" stroke-width="2.8" stroke-linecap="round"/>
+    <polygon points="29,43 35,43 32,46" fill="#ff758f"/>
+    <path d="M 26 50 Q 32 47 38 50" fill="none" stroke="#5c2404" stroke-width="2.2" stroke-linecap="round"/>
+    <rect x="16" y="55" width="32" height="5" rx="2" fill="#38b000"/>
+    <circle cx="32" cy="59" r="4" fill="#ffd700"/>
+  </svg>`
+};
+
 export class HUD {
   constructor() {
     this.stateBadge = document.getElementById('state-badge');
@@ -20,17 +88,34 @@ export class HUD {
     this.muteIcon = document.getElementById('mute-icon');
     this.muteLabel = document.getElementById('mute-label');
 
+    // Phase 4: Soap-Opera Drama Toast, Heat Panel & Chaos Checklist
+    this.dramaToast = document.getElementById('drama-toast');
+    this.dramaPortrait = document.getElementById('drama-portrait');
+    this.dramaSpeaker = document.getElementById('drama-speaker');
+    this.dramaRole = document.getElementById('drama-role');
+    this.dramaQuote = document.getElementById('drama-quote');
+    this.heatPanel = document.getElementById('heat-panel');
+    this.heatRival = document.getElementById('heat-rival');
+    this.heatBarFill = document.getElementById('heat-bar-fill');
+
+    this.checklistPanel = document.getElementById('checklist-panel');
+    this.checklistToggle = document.getElementById('checklist-toggle');
+    this.checklistItemsEl = document.getElementById('checklist-items');
+    this.checklistProgressEl = document.getElementById('cl-progress');
+
     this.balanceWrap = document.getElementById('balance-wrap');
     this.balanceNeedle = document.getElementById('balance-needle');
     this.comboTicker = document.getElementById('combo-ticker');
     this.comboBaseEl = document.getElementById('combo-base');
     this.comboMultEl = document.getElementById('combo-mult');
+    this.comboDramaTag = document.getElementById('combo-drama-tag');
     this.comboTotalEl = document.getElementById('combo-total');
     this.comboChainEl = document.getElementById('combo-chain');
     this.linkBarWrap = document.getElementById('link-bar-wrap');
     this.linkBar = document.getElementById('link-bar');
     this.comboFlash = document.getElementById('combo-flash');
     this.dramaBanner = document.getElementById('drama-banner');
+    this.dramaTag = document.getElementById('drama-tag');
     this.dramaTitle = document.getElementById('drama-title');
     this.dramaSub = document.getElementById('drama-sub');
 
@@ -39,15 +124,10 @@ export class HUD {
     this.chatterTimer = 0;
     this.flashTimer = 0;
     this.dramaTimer = 0;
+    this.toastTimer = 0;
     this.pulseTimer = 0;
 
-    this.chatterPhrases = [
-      'CHKK-CHKK!!',
-      'SKREEE!!',
-      'MY ACORNS!!',
-      'KRR-KRR-KRR!!',
-      'CHAOS MODE!!'
-    ];
+    this.chatterPhrases = ['CHKK-CHKK!!', 'SKREEE!!', 'MY ACORNS!!', 'KRR-KRR-KRR!!', 'CHAOS MODE!!'];
 
     this.stateStyles = {
       IDLE:     { label: 'IDLE',           color: '#9ad1d4' },
@@ -74,9 +154,53 @@ export class HUD {
     this.muteLabel.textContent = muted ? 'MUTED' : 'SOUND ON';
   }
 
+  toggleChecklist() {
+    this.checklistPanel.classList.toggle('collapsed');
+  }
+
   setAcornCount(collected, total) {
     this.acornCountEl.textContent = String(collected);
     this.acornTotalEl.textContent = `/ ${total}`;
+  }
+
+  showDramaToast(rivalId, name, role, quote, accentColor = '#ffba42') {
+    this.dramaPortrait.innerHTML = PORTRAITS[rivalId] || PORTRAITS.barnaby;
+    this.dramaSpeaker.textContent = name;
+    this.dramaRole.textContent = role;
+    this.dramaRole.style.background = accentColor;
+    this.dramaToast.style.borderColor = accentColor;
+    this.dramaQuote.textContent = quote;
+    this.dramaToast.classList.add('active');
+    this.toastTimer = 3.8;
+  }
+
+  renderChecklist(goals) {
+    let doneCount = 0;
+    const html = goals.map((g) => {
+      if (g.done) doneCount += 1;
+      return `<li class="cl-item ${g.done ? 'done' : ''}">
+        <span class="cl-box">${g.done ? '✓' : ''}</span>
+        <span class="cl-text-wrap">
+          <span class="cl-name">${g.title}</span>
+          <span class="cl-sub">${g.done ? 'COMPLETE!' : g.progressText}</span>
+        </span>
+      </li>`;
+    }).join('');
+    this.checklistItemsEl.innerHTML = html;
+    this.checklistProgressEl.textContent = `${doneCount}/${goals.length}`;
+  }
+
+  updateDramaHeat(heatInfo) {
+    if (!heatInfo || heatInfo.maxHeat <= 0.02) {
+      this.heatPanel.classList.remove('visible', 'chase');
+      return;
+    }
+    this.heatPanel.classList.add('visible');
+    this.heatPanel.classList.toggle('chase', heatInfo.chaseActive);
+    this.heatRival.textContent = heatInfo.chaseActive
+      ? `${heatInfo.rivalName} IS CHASING YOU!`
+      : `${heatInfo.rivalName} PETTINESS`;
+    this.heatBarFill.style.width = `${Math.min(100, heatInfo.maxHeat * 100).toFixed(1)}%`;
   }
 
   triggerChatterPop() {
@@ -104,17 +228,29 @@ export class HUD {
   }
 
   showInsuranceFraud(bonus, quip) {
+    this.dramaBanner.classList.remove('goal');
+    this.dramaTag.textContent = 'DRAMA BAIL CONVERSION';
     this.dramaTitle.textContent = 'INSURANCE FRAUD!';
     this.dramaSub.textContent = `+${bonus.toLocaleString()} PTS — "${quip}"`;
     this.dramaBanner.classList.add('active');
-    this.dramaTimer = 2.2;
+    this.dramaTimer = 2.4;
   }
 
-  update(dt, state, speedMph, wallRunRatio, balanceInfo, trickState) {
+  showGoalComplete(title, bonus) {
+    this.dramaBanner.classList.add('goal');
+    this.dramaTag.textContent = 'CHAOS GOAL COMPLETE!';
+    this.dramaTitle.textContent = title.toUpperCase();
+    this.dramaSub.textContent = `+${bonus.toLocaleString()} BONUS PTS`;
+    this.dramaBanner.classList.add('active');
+    this.dramaTimer = 2.6;
+  }
+
+  update(dt, state, speedMph, wallRunRatio, balanceInfo, trickState, heatInfo) {
     this._updateSpeedAndScore(dt, speedMph, trickState.totalScore);
     this._updateStateBadge(state, wallRunRatio);
     this._updateBalanceGauge(balanceInfo);
     this._updateComboTicker(trickState);
+    this.updateDramaHeat(heatInfo);
     this._tickPopTimers(dt);
   }
 
@@ -168,9 +304,11 @@ export class HUD {
 
     this.comboTicker.classList.add('visible');
     const baseInt = Math.floor(trickState.basePoints);
-    const pending = baseInt * trickState.multiplier;
+    const dramaMult = trickState.dramaMultiplier || 1;
+    const pending = baseInt * trickState.multiplier * dramaMult;
     this.comboBaseEl.textContent = baseInt.toLocaleString();
     this.comboMultEl.textContent = String(trickState.multiplier);
+    this.comboDramaTag.classList.toggle('active', dramaMult > 1);
     this.comboTotalEl.textContent = `= ${pending.toLocaleString()} PTS`;
 
     const tailChain = trickState.chain.slice(-5);
@@ -201,6 +339,10 @@ export class HUD {
     if (this.dramaTimer > 0) {
       this.dramaTimer -= dt;
       if (this.dramaTimer <= 0) this.dramaBanner.classList.remove('active');
+    }
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) this.dramaToast.classList.remove('active');
     }
   }
 }
