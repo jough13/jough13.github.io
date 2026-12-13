@@ -8,15 +8,16 @@ const AIR_TRICKS = {
 };
 
 export class TrickEngine {
-  constructor(sound, hud) {
+  constructor(sound, hud, juice = null) {
     this.sound = sound;
     this.hud = hud;
+    this.juice = juice;
 
     this.totalScore = 0;
     this.active = false;
     this.basePoints = 0;
     this.multiplier = 0;
-    this.dramaMultiplier = 1; // Becomes 2x during active Rival Drama Chases!
+    this.dramaMultiplier = 1;
     this.chain = [];
     this.lastTrickName = '';
 
@@ -26,7 +27,8 @@ export class TrickEngine {
     this.activeTrick = null;
     this.trickCooldown = 0;
 
-    this.onComboEnded = null; // Optional listener for DramaDirector objectives
+    this.onComboEnded = null;
+    this.onScoreChanged = null;
 
     this.dramaEligible = false;
     this.dramaPendingPoints = 0;
@@ -40,12 +42,22 @@ export class TrickEngine {
     ];
   }
 
+  resetRun() {
+    this.totalScore = 0;
+    this.dramaMultiplier = 1;
+    this.dramaEligible = false;
+    this.dramaPendingPoints = 0;
+    this.activeTrick = null;
+    this._clearCombo();
+  }
+
   setDramaMultiplier(mult) {
     this.dramaMultiplier = mult;
   }
 
   addBonusScore(points) {
     this.totalScore += points;
+    if (this.onScoreChanged) this.onScoreChanged(this.totalScore);
   }
 
   addTrick(name, points, allowRepeatMultiplier = false, playChime = true) {
@@ -67,6 +79,9 @@ export class TrickEngine {
       this.hud.pulseCombo();
       if (playChime) {
         this.sound.playComboChime(this.multiplier);
+      }
+      if (this.juice && this.multiplier >= 3 && this.multiplier % 2 === 1) {
+        this.juice.spawnComicText();
       }
     }
   }
@@ -118,6 +133,12 @@ export class TrickEngine {
         : this.fraudQuips[Math.floor(Math.random() * this.fraudQuips.length)];
       this.hud.showInsuranceFraud(bonus, quip);
       this.sound.playFraudJackpot();
+      if (this.juice) {
+        this.juice.triggerHitStop(0.04);
+        this.juice.addScreenShake(0.55);
+        this.juice.spawnComicText('SCANDALOUS!', '#ff4d8d');
+      }
+      if (this.onScoreChanged) this.onScoreChanged(this.totalScore);
       return true;
     }
     return false;
@@ -128,6 +149,7 @@ export class TrickEngine {
       this._clearCombo();
       this.hud.showBailFlash(reason);
       this.sound.playBail();
+      if (this.juice) this.juice.addScreenShake(0.32);
     }
     this.dramaEligible = false;
     this.activeTrick = null;
@@ -140,6 +162,10 @@ export class TrickEngine {
       this.totalScore += payout;
       this.hud.showBankFlash(payout);
       this.sound.playBank(payout);
+      if (this.juice && payout >= 1800) {
+        this.juice.spawnComicText(payout >= 4000 ? 'NUTS!!' : 'WHOA!', '#a8ff78');
+      }
+      if (this.onScoreChanged) this.onScoreChanged(this.totalScore);
     }
     this._clearCombo();
   }
