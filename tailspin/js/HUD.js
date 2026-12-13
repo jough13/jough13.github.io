@@ -13,8 +13,13 @@ export class HUD {
     this.reticle = document.getElementById('reticle');
     this.startOverlay = document.getElementById('start-overlay');
     this.totalScoreEl = document.getElementById('total-score');
+    this.acornCountEl = document.getElementById('acorn-count');
+    this.acornTotalEl = document.getElementById('acorn-total');
 
-    // Balance Gauge & Combo Ticker elements
+    this.muteBtn = document.getElementById('mute-btn');
+    this.muteIcon = document.getElementById('mute-icon');
+    this.muteLabel = document.getElementById('mute-label');
+
     this.balanceWrap = document.getElementById('balance-wrap');
     this.balanceNeedle = document.getElementById('balance-needle');
     this.comboTicker = document.getElementById('combo-ticker');
@@ -61,6 +66,17 @@ export class HUD {
   setPointerLocked(locked) {
     this.startOverlay.classList.toggle('hidden', locked);
     this.reticle.classList.toggle('visible', locked);
+  }
+
+  setMuted(muted) {
+    this.muteBtn.classList.toggle('muted', muted);
+    this.muteIcon.textContent = muted ? '🔇' : '🔊';
+    this.muteLabel.textContent = muted ? 'MUTED' : 'SOUND ON';
+  }
+
+  setAcornCount(collected, total) {
+    this.acornCountEl.textContent = String(collected);
+    this.acornTotalEl.textContent = `/ ${total}`;
   }
 
   triggerChatterPop() {
