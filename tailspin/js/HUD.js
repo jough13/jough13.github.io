@@ -1,6 +1,6 @@
-import * as THREE from 'three';
+const clamp = (val, min, max) => (val < min ? min : (val > max ? max : val));
 
-const PORTRAITS = {
+const DEFAULT_PORTRAITS = {
   barnaby: `<svg viewBox="0 0 64 64" width="64" height="64">
     <rect width="64" height="64" fill="#3a1c28"/>
     <polygon points="10,24 18,6 26,20" fill="#7c4728"/>
@@ -65,8 +65,54 @@ const PORTRAITS = {
     <path d="M 26 50 Q 32 47 38 50" fill="none" stroke="#5c2404" stroke-width="2.2" stroke-linecap="round"/>
     <rect x="16" y="55" width="32" height="5" rx="2" fill="#38b000"/>
     <circle cx="32" cy="59" r="4" fill="#ffd700"/>
+  </svg>`,
+
+  hoa: `<svg viewBox="0 0 64 64" width="64" height="64">
+    <rect width="64" height="64" fill="#2b161b"/>
+    <rect x="27" y="9" width="10" height="10" rx="3" fill="#ff7b00"/>
+    <rect x="10" y="21" width="44" height="28" rx="8" fill="#d62828"/>
+    <rect x="8" y="45" width="48" height="9" rx="3" fill="#20262e"/>
+    <rect x="17" y="29" width="11" height="7" fill="#ffffff"/>
+    <rect x="36" y="29" width="11" height="7" fill="#ffffff"/>
+    <rect x="21" y="31" width="4" height="4" fill="#111116"/>
+    <rect x="39" y="31" width="4" height="4" fill="#111116"/>
+    <line x1="15" y1="25" x2="29" y2="29" stroke="#20262e" stroke-width="3.5" stroke-linecap="round"/>
+    <line x1="49" y1="25" x2="35" y2="29" stroke="#20262e" stroke-width="3.5" stroke-linecap="round"/>
   </svg>`
 };
+
+const DEFAULT_STATE_STYLES = {
+  IDLE:     { label: 'IDLE',           color: '#9ad1d4' },
+  SCURRY:   { label: 'SCURRY',         color: '#48e5c2' },
+  SPRINT:   { label: 'TURBO SPRINT',   color: '#ffba42' },
+  AIRBORNE: { label: 'AIRBORNE',       color: '#7ee8fa' },
+  GLIDE:    { label: 'FLYING GLIDE',   color: '#a8ff78' },
+  CLIMB:    { label: 'TREE CLIMB',     color: '#f7b267' },
+  WALLRUN:  { label: 'WALL-RUN',       color: '#ff6b4a' },
+  GRIND:    { label: 'RAIL GRIND',     color: '#fff35c' },
+  MANUAL:   { label: 'NOSE-MANUAL',    color: '#c77dff' },
+  RAGDOLL:  { label: 'RAGDOLL CHAOS',  color: '#ff4d8d' }
+};
+
+const CHATTER_PHRASES = [
+  'CHKK-CHKK!!',
+  'SKREEE!!',
+  'MY ACORNS!!',
+  'KRR-KRR-KRR!!',
+  'CHAOS MODE!!',
+  'NO HOA!!',
+  'CANOPY KING!!',
+  'TAILSPIN!!'
+];
+
+const RUN_RANKS = [
+  { min: 60000, title: 'CANOPY DEITY' },
+  { min: 35000, title: 'APEX MENACE' },
+  { min: 20000, title: 'ACORN TYCOON' },
+  { min: 10000, title: 'ROOFTOP BANDIT' },
+  { min: 4000,  title: 'BACKYARD RASCAL' },
+  { min: 0,     title: 'PARK ROOKIE' }
+];
 
 export class HUD {
   constructor() {
@@ -119,6 +165,7 @@ export class HUD {
 
     this.balanceWrap = document.getElementById('balance-wrap');
     this.balanceNeedle = document.getElementById('balance-needle');
+    this.balanceNeedlePoly = this.balanceNeedle ? this.balanceNeedle.querySelector('polygon') : null;
     this.comboTicker = document.getElementById('combo-ticker');
     this.comboBaseEl = document.getElementById('combo-base');
     this.comboMultEl = document.getElementById('combo-mult');
@@ -133,8 +180,26 @@ export class HUD {
     this.dramaTitle = document.getElementById('drama-title');
     this.dramaSub = document.getElementById('drama-sub');
 
+    // Extensible registries
+    this.portraits = { ...DEFAULT_PORTRAITS };
+    this.stateStyles = { ...DEFAULT_STATE_STYLES };
+    this.chatterPhrases = CHATTER_PHRASES.slice();
+    this._lastChatterIdx = -1;
+
+    // Pooled checklist rows (zero innerHTML thrash)
+    this._checklistRows = new Map();
+    this._lastChecklistProgress = '';
+
+    // Queues so back-to-back drama callouts & goal banners are never dropped
+    this._bannerQueue = [];
+    this._toastQueue = [];
+
     this._mountSpecialMeter();
     this._mountNutsTracker();
+
+    if (this.checklistToggle && this.checklistPanel) {
+      this.checklistToggle.setAttribute('aria-expanded', String(!this.checklistPanel.classList.contains('collapsed')));
+    }
 
     this.displaySpeed = 0;
     this.displayTotalScore = 0;
@@ -145,23 +210,61 @@ export class HUD {
     this.toastTimer = 0;
     this.pulseTimer = 0;
 
-    this.chatterPhrases = ['CHKK-CHKK!!', 'SKREEE!!', 'MY ACORNS!!', 'KRR-KRR-KRR!!', 'CHAOS MODE!!'];
-
-    this.stateStyles = {
-      IDLE:     { label: 'IDLE',           color: '#9ad1d4' },
-      SCURRY:   { label: 'SCURRY',         color: '#48e5c2' },
-      SPRINT:   { label: 'TURBO SPRINT',   color: '#ffba42' },
-      AIRBORNE: { label: 'AIRBORNE',       color: '#7ee8fa' },
-      GLIDE:    { label: 'FLYING GLIDE',   color: '#a8ff78' },
-      CLIMB:    { label: 'TREE CLIMB',     color: '#f7b267' },
-      WALLRUN:  { label: 'WALL-RUN',       color: '#ff6b4a' },
-      GRIND:    { label: 'RAIL GRIND',     color: '#fff35c' },
-      MANUAL:   { label: 'NOSE-MANUAL',    color: '#c77dff' },
-      RAGDOLL:  { label: 'RAGDOLL CHAOS',  color: '#ff4d8d' }
+    // Dirty-checking cache for zero steady-state DOM writes at 60 FPS
+    this._cache = {
+      speedInt: -1,
+      speedBarW: '',
+      scoreInt: -1,
+      specialActive: null,
+      specialBarW: '',
+      specialTitle: '',
+      specialPct: '',
+      state: '',
+      wallVisible: false,
+      wallScale: '',
+      balanceVisible: false,
+      balanceTransform: '',
+      balanceDanger: false,
+      comboVisible: false,
+      comboBase: -1,
+      comboMult: -1,
+      comboDrama: null,
+      comboPending: -1,
+      comboChain: '',
+      comboTier: 0,
+      linkVisible: false,
+      linkScale: '',
+      heatVisible: false,
+      heatChase: false,
+      heatText: '',
+      heatBarW: '',
+      timerSec: -1,
+      timerUrgent: null
     };
   }
 
+  registerPortrait(id, svgMarkup) {
+    if (typeof id === 'string' && id && typeof svgMarkup === 'string') {
+      this.portraits[id] = svgMarkup;
+    }
+  }
+
+  registerStateStyle(key, label, color) {
+    if (typeof key === 'string' && key) {
+      this.stateStyles[key] = { label: String(label || key), color: String(color || '#ffba42') };
+    }
+  }
+
   _mountSpecialMeter() {
+    const existing = document.getElementById('special-panel');
+    if (existing) {
+      this.specialPanel = existing;
+      this.specialTitle = document.getElementById('special-title');
+      this.specialPct = document.getElementById('special-pct');
+      this.specialBarFill = document.getElementById('special-bar-fill');
+      return;
+    }
+
     const speedPanel = document.querySelector('.speed-panel');
     if (!speedPanel || !speedPanel.parentElement) return;
 
@@ -187,6 +290,7 @@ export class HUD {
     wrap.appendChild(specialPanel);
     wrap.appendChild(speedPanel);
 
+    this._rightTelemetryWrap = wrap;
     this.specialPanel = specialPanel;
     this.specialTitle = document.getElementById('special-title');
     this.specialPct = document.getElementById('special-pct');
@@ -194,6 +298,16 @@ export class HUD {
   }
 
   _mountNutsTracker() {
+    const existing = document.getElementById('nuts-tracker');
+    if (existing) {
+      this.nutsTracker = existing;
+      this.nutsTiles = {};
+      existing.querySelectorAll('.nuts-tile').forEach((el) => {
+        this.nutsTiles[el.dataset.letter] = el;
+      });
+      return;
+    }
+
     const statsRow = document.querySelector('.stats-row');
     if (!statsRow || !statsRow.parentElement) return;
 
@@ -219,7 +333,7 @@ export class HUD {
   }
 
   setNutsLetters(letterState) {
-    if (!this.nutsTiles) return;
+    if (!this.nutsTiles || !letterState) return;
     let allDone = true;
     for (const ch of ['N', 'U', 'T', 'S']) {
       const got = Boolean(letterState[ch]);
@@ -234,150 +348,338 @@ export class HUD {
   }
 
   setPointerLocked(locked) {
-    this.startOverlay.classList.toggle('hidden', locked || this.runModal.classList.contains('visible'));
-    this.reticle.classList.toggle('visible', locked);
+    const modalVisible = Boolean(this.runModal && this.runModal.classList.contains('visible'));
+    if (this.startOverlay) this.startOverlay.classList.toggle('hidden', Boolean(locked) || modalVisible);
+    if (this.reticle) this.reticle.classList.toggle('visible', Boolean(locked));
   }
 
   setMuted(muted) {
-    this.muteBtn.classList.toggle('muted', muted);
-    this.muteIcon.textContent = muted ? '🔇' : '🔊';
-    this.muteLabel.textContent = muted ? 'OFF' : 'ON';
+    const isMuted = Boolean(muted);
+    if (this.muteBtn) {
+      this.muteBtn.classList.toggle('muted', isMuted);
+      this.muteBtn.setAttribute('aria-pressed', String(isMuted));
+    }
+    if (this.muteIcon) this.muteIcon.textContent = isMuted ? '🔇' : '🔊';
+    if (this.muteLabel) this.muteLabel.textContent = isMuted ? 'OFF' : 'ON';
   }
 
   setCameraMode(isFirstPerson) {
-    this.camBtn.classList.toggle('active', isFirstPerson);
-    this.camLabel.textContent = isFirstPerson ? '🐿️ SQUIRREL CAM' : '🎥 3RD CAM';
+    const fp = Boolean(isFirstPerson);
+    if (this.camBtn) {
+      this.camBtn.classList.toggle('active', fp);
+      this.camBtn.setAttribute('aria-pressed', String(fp));
+    }
+    if (this.camLabel) this.camLabel.textContent = fp ? '🐿️ SQUIRREL CAM' : '🎥 3RD CAM';
   }
 
   setLightingLabel(label) {
-    this.lightLabel.textContent = label;
+    if (this.lightLabel) this.lightLabel.textContent = String(label || '');
   }
 
   setGameMode(isScoreAttack) {
-    this.modeBtn.classList.toggle('active', isScoreAttack);
-    this.modeLabel.textContent = isScoreAttack ? '⏱ SCORE ATTACK' : 'FREE-ROAM';
-    this.timerPill.classList.toggle('visible', isScoreAttack);
+    const sa = Boolean(isScoreAttack);
+    if (this.modeBtn) {
+      this.modeBtn.classList.toggle('active', sa);
+      this.modeBtn.setAttribute('aria-pressed', String(sa));
+    }
+    if (this.modeLabel) this.modeLabel.textContent = sa ? '⏱ SCORE ATTACK' : 'FREE-ROAM';
+    if (this.timerPill) this.timerPill.classList.toggle('visible', sa);
+    if (!sa) {
+      this._cache.timerSec = -1;
+      this._cache.timerUrgent = null;
+    }
   }
 
   updateTimer(secondsLeft) {
     const s = Math.max(0, Math.ceil(secondsLeft));
-    const mins = Math.floor(s / 60);
-    const secs = s % 60;
-    this.timerValue.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    this.timerPill.classList.toggle('urgent', s <= 15);
+    if (s !== this._cache.timerSec) {
+      this._cache.timerSec = s;
+      const mins = Math.floor(s / 60);
+      const secs = s % 60;
+      if (this.timerValue) {
+        this.timerValue.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      }
+    }
+    const urgent = s <= 15;
+    if (urgent !== this._cache.timerUrgent) {
+      this._cache.timerUrgent = urgent;
+      if (this.timerPill) this.timerPill.classList.toggle('urgent', urgent);
+    }
   }
 
   setHighScore(best) {
-    const formatted = Math.round(best).toLocaleString();
-    this.bestScoreEl.textContent = formatted;
-    this.startBestLine.textContent = `ALL-TIME HIGH SCORE: ${formatted}`;
+    const formatted = Math.round(best || 0).toLocaleString();
+    if (this.bestScoreEl) this.bestScoreEl.textContent = formatted;
+    if (this.startBestLine) this.startBestLine.textContent = `ALL-TIME HIGH SCORE: ${formatted}`;
+  }
+
+  _getRunRankTitle(score) {
+    for (let i = 0; i < RUN_RANKS.length; i++) {
+      if (score >= RUN_RANKS[i].min) return RUN_RANKS[i].title;
+    }
+    return 'PARK ROOKIE';
   }
 
   showRunComplete(finalScore, highScore, isNewRecord) {
-    this.runBadge.textContent = isNewRecord ? '🏆 NEW HIGH SCORE!' : "TIME'S UP!";
-    this.runFinalScore.textContent = Math.round(finalScore).toLocaleString();
-    this.runHighScore.textContent = Math.round(highScore).toLocaleString();
-    this.runModal.classList.add('visible');
-    this.startOverlay.classList.add('hidden');
+    const score = Math.round(finalScore || 0);
+    const rank = this._getRunRankTitle(score);
+    if (this.runBadge) {
+      this.runBadge.textContent = isNewRecord
+        ? `🏆 NEW HIGH SCORE! • ${rank}`
+        : `TIME'S UP! • ${rank}`;
+    }
+    if (this.runFinalScore) this.runFinalScore.textContent = score.toLocaleString();
+    if (this.runHighScore) this.runHighScore.textContent = Math.round(highScore || 0).toLocaleString();
+    if (this.runModal) this.runModal.classList.add('visible');
+    if (this.startOverlay) this.startOverlay.classList.add('hidden');
   }
 
   hideRunComplete() {
-    this.runModal.classList.remove('visible');
+    if (this.runModal) this.runModal.classList.remove('visible');
   }
 
   toggleChecklist() {
-    this.checklistPanel.classList.toggle('collapsed');
+    if (!this.checklistPanel) return;
+    const collapsed = this.checklistPanel.classList.toggle('collapsed');
+    if (this.checklistToggle) {
+      this.checklistToggle.setAttribute('aria-expanded', String(!collapsed));
+    }
   }
 
   setAcornCount(collected, total) {
-    this.acornCountEl.textContent = String(collected);
-    this.acornTotalEl.textContent = `/ ${total}`;
+    if (this.acornCountEl) this.acornCountEl.textContent = String(collected);
+    if (this.acornTotalEl) this.acornTotalEl.textContent = `/ ${total}`;
   }
 
   showDramaToast(rivalId, name, role, quote, accentColor = '#ffba42') {
-    this.dramaPortrait.innerHTML = PORTRAITS[rivalId] || PORTRAITS.barnaby;
-    this.dramaSpeaker.textContent = name;
-    this.dramaRole.textContent = role;
-    this.dramaRole.style.background = accentColor;
+    if (!this.dramaToast) return;
+    const payload = { rivalId, name, role, quote, accentColor };
+    if (this.toastTimer > 0.35 && this._toastQueue.length < 3) {
+      // Avoid queuing duplicate identical quotes
+      const last = this._toastQueue[this._toastQueue.length - 1];
+      if (!last || last.quote !== quote) {
+        this._toastQueue.push(payload);
+      }
+      return;
+    }
+    this._displayDramaToast(payload);
+  }
+
+  _displayDramaToast({ rivalId, name, role, quote, accentColor }) {
+    if (this.dramaPortrait) {
+      this.dramaPortrait.innerHTML = this.portraits[rivalId] || this.portraits.barnaby;
+    }
+    if (this.dramaSpeaker) this.dramaSpeaker.textContent = name;
+    if (this.dramaRole) {
+      this.dramaRole.textContent = role;
+      this.dramaRole.style.background = accentColor;
+    }
     this.dramaToast.style.borderColor = accentColor;
-    this.dramaQuote.textContent = quote;
+    if (this.dramaQuote) this.dramaQuote.textContent = quote;
     this.dramaToast.classList.add('active');
-    this.toastTimer = 3.8;
+    this.toastTimer = 3.6;
   }
 
   renderChecklist(goals) {
+    if (!this.checklistItemsEl || !Array.isArray(goals)) return;
+
     let doneCount = 0;
-    const html = goals.map((g) => {
-      if (g.done) doneCount += 1;
-      return `<li class="cl-item ${g.done ? 'done' : ''}">
-        <span class="cl-box">${g.done ? '✓' : ''}</span>
-        <span class="cl-text-wrap">
-          <span class="cl-name">${g.title}</span>
-          <span class="cl-sub">${g.done ? 'COMPLETE!' : g.progressText}</span>
-        </span>
-      </li>`;
-    }).join('');
-    this.checklistItemsEl.innerHTML = html;
-    this.checklistProgressEl.textContent = `${doneCount}/${goals.length}`;
+    const seenIds = new Set();
+
+    for (let i = 0; i < goals.length; i++) {
+      const g = goals[i];
+      if (!g) continue;
+      const key = g.id || `goal_${i}`;
+      seenIds.add(key);
+
+      const done = Boolean(g.done);
+      if (done) doneCount += 1;
+
+      const subText = done ? 'COMPLETE!' : String(g.progressText || '');
+      const titleText = String(g.title || '');
+
+      let entry = this._checklistRows.get(key);
+      if (!entry) {
+        const li = document.createElement('li');
+        li.className = 'cl-item';
+
+        const box = document.createElement('span');
+        box.className = 'cl-box';
+
+        const wrap = document.createElement('span');
+        wrap.className = 'cl-text-wrap';
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'cl-name';
+
+        const subEl = document.createElement('span');
+        subEl.className = 'cl-sub';
+
+        wrap.appendChild(nameEl);
+        wrap.appendChild(subEl);
+        li.appendChild(box);
+        li.appendChild(wrap);
+        this.checklistItemsEl.appendChild(li);
+
+        entry = { li, box, nameEl, subEl, done: null, title: '', sub: '' };
+        this._checklistRows.set(key, entry);
+      }
+
+      if (entry.done !== done) {
+        entry.done = done;
+        entry.li.classList.toggle('done', done);
+        entry.box.textContent = done ? '✓' : '';
+      }
+      if (entry.title !== titleText) {
+        entry.title = titleText;
+        entry.nameEl.textContent = titleText;
+      }
+      if (entry.sub !== subText) {
+        entry.sub = subText;
+        entry.subEl.textContent = subText;
+      }
+    }
+
+    // Remove rows for any goals unregistered by dynamic expansions
+    if (this._checklistRows.size > seenIds.size) {
+      for (const [key, entry] of this._checklistRows) {
+        if (!seenIds.has(key)) {
+          if (entry.li.parentNode) entry.li.parentNode.removeChild(entry.li);
+          this._checklistRows.delete(key);
+        }
+      }
+    }
+
+    const prog = `${doneCount}/${goals.length}`;
+    if (prog !== this._lastChecklistProgress) {
+      this._lastChecklistProgress = prog;
+      if (this.checklistProgressEl) this.checklistProgressEl.textContent = prog;
+    }
   }
 
   updateDramaHeat(heatInfo) {
+    if (!this.heatPanel) return;
+    const c = this._cache;
+
     if (!heatInfo || heatInfo.maxHeat <= 0.02) {
-      this.heatPanel.classList.remove('visible', 'chase');
+      if (c.heatVisible) {
+        c.heatVisible = false;
+        c.heatChase = false;
+        this.heatPanel.classList.remove('visible', 'chase');
+      }
       return;
     }
-    this.heatPanel.classList.add('visible');
-    this.heatPanel.classList.toggle('chase', heatInfo.chaseActive);
-    this.heatRival.textContent = heatInfo.chaseActive
+
+    if (!c.heatVisible) {
+      c.heatVisible = true;
+      this.heatPanel.classList.add('visible');
+    }
+
+    const chase = Boolean(heatInfo.chaseActive);
+    if (chase !== c.heatChase) {
+      c.heatChase = chase;
+      this.heatPanel.classList.toggle('chase', chase);
+    }
+
+    const label = chase
       ? `${heatInfo.rivalName} IS CHASING YOU!`
       : `${heatInfo.rivalName} PETTINESS`;
-    this.heatBarFill.style.width = `${Math.min(100, heatInfo.maxHeat * 100).toFixed(1)}%`;
+    if (label !== c.heatText) {
+      c.heatText = label;
+      if (this.heatRival) this.heatRival.textContent = label;
+    }
+
+    const barW = `${Math.min(100, heatInfo.maxHeat * 100).toFixed(1)}%`;
+    if (barW !== c.heatBarW) {
+      c.heatBarW = barW;
+      if (this.heatBarFill) this.heatBarFill.style.width = barW;
+    }
   }
 
   triggerChatterPop() {
-    const phrase = this.chatterPhrases[Math.floor(Math.random() * this.chatterPhrases.length)];
-    this.chatterPop.textContent = phrase;
+    if (!this.chatterPop || this.chatterPhrases.length === 0) return;
+    let idx = Math.floor(Math.random() * this.chatterPhrases.length);
+    if (this.chatterPhrases.length > 1 && idx === this._lastChatterIdx) {
+      idx = (idx + 1) % this.chatterPhrases.length;
+    }
+    this._lastChatterIdx = idx;
+
+    this.chatterPop.textContent = this.chatterPhrases[idx];
     this.chatterPop.classList.add('active');
     this.chatterTimer = 0.65;
   }
 
   pulseCombo() {
+    if (!this.comboTicker) return;
     this.comboTicker.classList.add('pulse');
     this.pulseTimer = 0.14;
   }
 
+  _triggerComboFlash(cls, text, duration) {
+    if (!this.comboFlash) return;
+    // Reset class if same type is already active so the pop transition replays cleanly
+    if (this.comboFlash.className === cls) {
+      this.comboFlash.className = '';
+      void this.comboFlash.offsetWidth;
+    }
+    this.comboFlash.className = cls;
+    this.comboFlash.textContent = text;
+    this.flashTimer = duration;
+  }
+
   showBankFlash(points) {
-    this.comboFlash.className = 'bank';
-    this.comboFlash.textContent = `BANKED +${points.toLocaleString()}!`;
-    this.flashTimer = 1.15;
+    const pts = Math.round(points || 0);
+    let flair = '';
+    if (pts >= 20000) flair = ' ★ CANOPY GOD!';
+    else if (pts >= 8000) flair = ' ★ UNHINGED!';
+    else if (pts >= 3000) flair = ' ★ SICK!';
+    this._triggerComboFlash('bank', `BANKED +${pts.toLocaleString()}!${flair}`, 1.2);
   }
 
   showBailFlash(reason = 'BAIL!') {
-    this.comboFlash.className = 'bail';
-    this.comboFlash.textContent = reason;
-    this.flashTimer = 1.05;
+    this._triggerComboFlash('bail', reason, 1.05);
+  }
+
+  _enqueueBanner(entry) {
+    if (!this.dramaBanner) return;
+    if (this.dramaTimer > 0.25 && this._bannerQueue.length < 4) {
+      this._bannerQueue.push(entry);
+      return;
+    }
+    this._displayBanner(entry);
+  }
+
+  _displayBanner({ isGoal, tag, title, sub, duration }) {
+    this.dramaBanner.classList.toggle('goal', Boolean(isGoal));
+    if (this.dramaTag) this.dramaTag.textContent = tag;
+    if (this.dramaTitle) this.dramaTitle.textContent = title;
+    if (this.dramaSub) this.dramaSub.textContent = sub;
+    this.dramaBanner.classList.add('active');
+    this.dramaTimer = duration;
   }
 
   showInsuranceFraud(bonus, quip) {
-    this.dramaBanner.classList.remove('goal');
-    this.dramaTag.textContent = 'DRAMA BAIL CONVERSION';
-    this.dramaTitle.textContent = 'INSURANCE FRAUD!';
-    this.dramaSub.textContent = `+${bonus.toLocaleString()} PTS — "${quip}"`;
-    this.dramaBanner.classList.add('active');
-    this.dramaTimer = 2.4;
+    this._enqueueBanner({
+      isGoal: false,
+      tag: 'DRAMA BAIL CONVERSION',
+      title: 'INSURANCE FRAUD!',
+      sub: `+${Math.round(bonus || 0).toLocaleString()} PTS — "${quip}"`,
+      duration: 2.4
+    });
   }
 
   showGoalComplete(title, bonus) {
-    this.dramaBanner.classList.add('goal');
-    this.dramaTag.textContent = 'CHAOS GOAL COMPLETE!';
-    this.dramaTitle.textContent = title.toUpperCase();
-    this.dramaSub.textContent = `+${bonus.toLocaleString()} BONUS PTS`;
-    this.dramaBanner.classList.add('active');
-    this.dramaTimer = 2.6;
+    this._enqueueBanner({
+      isGoal: true,
+      tag: 'CHAOS GOAL COMPLETE!',
+      title: String(title || '').toUpperCase(),
+      sub: `+${Math.round(bonus || 0).toLocaleString()} BONUS PTS`,
+      duration: 2.5
+    });
   }
 
   update(dt, state, speedMph, wallRunRatio, balanceInfo, trickState, heatInfo) {
-    this._updateSpeedAndScore(dt, speedMph, trickState.totalScore);
+    this._updateSpeedAndScore(dt, speedMph, trickState ? trickState.totalScore : 0);
     this._updateSpecialMeter(dt, trickState);
     this._updateStateBadge(state, wallRunRatio);
     this._updateBalanceGauge(balanceInfo);
@@ -387,112 +689,294 @@ export class HUD {
   }
 
   _updateSpeedAndScore(dt, speedMph, totalScore) {
-    this.displaySpeed += (speedMph - this.displaySpeed) * Math.min(1, dt * 14);
-    this.speedValue.textContent = String(Math.round(this.displaySpeed));
-    this.speedBarFill.style.width = `${Math.min(100, (this.displaySpeed / 48) * 100).toFixed(1)}%`;
+    const c = this._cache;
 
-    this.displayTotalScore += (totalScore - this.displayTotalScore) * Math.min(1, dt * 10);
-    this.totalScoreEl.textContent = Math.round(this.displayTotalScore).toLocaleString();
+    this.displaySpeed += (speedMph - this.displaySpeed) * Math.min(1, dt * 14);
+    if (Math.abs(speedMph - this.displaySpeed) < 0.05) this.displaySpeed = speedMph;
+
+    const speedInt = Math.round(this.displaySpeed);
+    if (speedInt !== c.speedInt) {
+      c.speedInt = speedInt;
+      if (this.speedValue) this.speedValue.textContent = String(speedInt);
+    }
+
+    const speedBarW = `${Math.min(100, (this.displaySpeed / 48) * 100).toFixed(1)}%`;
+    if (speedBarW !== c.speedBarW) {
+      c.speedBarW = speedBarW;
+      if (this.speedBarFill) this.speedBarFill.style.width = speedBarW;
+    }
+
+    // Snap immediately when score resets downward (e.g., fresh Score Attack run)
+    if (totalScore < this.displayTotalScore) {
+      this.displayTotalScore = totalScore;
+    } else {
+      this.displayTotalScore += (totalScore - this.displayTotalScore) * Math.min(1, dt * 10);
+      if (Math.abs(totalScore - this.displayTotalScore) < 0.5) {
+        this.displayTotalScore = totalScore;
+      }
+    }
+
+    const scoreInt = Math.round(this.displayTotalScore);
+    if (scoreInt !== c.scoreInt) {
+      c.scoreInt = scoreInt;
+      if (this.totalScoreEl) this.totalScoreEl.textContent = scoreInt.toLocaleString();
+    }
   }
 
   _updateSpecialMeter(dt, trickState) {
-    if (!this.specialPanel) return;
+    if (!this.specialPanel || !trickState) return;
+    const c = this._cache;
+
     const target = trickState.specialMeter || 0;
-    this.displaySpecial += (target - this.displaySpecial) * Math.min(1, dt * 12);
+    if (target === 0 && this.displaySpecial > 0 && !trickState.specialActive) {
+      this.displaySpecial = 0;
+    } else {
+      this.displaySpecial += (target - this.displaySpecial) * Math.min(1, dt * 12);
+      if (Math.abs(target - this.displaySpecial) < 0.1) this.displaySpecial = target;
+    }
 
     const active = Boolean(trickState.specialActive);
-    this.specialPanel.classList.toggle('ready', active);
-    this.specialBarFill.style.width = `${THREE.MathUtils.clamp(this.displaySpecial, 0, 100).toFixed(1)}%`;
+    if (active !== c.specialActive) {
+      c.specialActive = active;
+      this.specialPanel.classList.toggle('ready', active);
+    }
 
-    if (active) {
-      this.specialTitle.textContent = '⚡ SPECIAL READY!';
-      this.specialPct.textContent = `${Math.ceil(trickState.specialTimeLeft)}s`;
-    } else {
-      this.specialTitle.textContent = 'GOING NUTS';
-      this.specialPct.textContent = `${Math.round(this.displaySpecial)}%`;
+    const barW = `${clamp(this.displaySpecial, 0, 100).toFixed(1)}%`;
+    if (barW !== c.specialBarW) {
+      c.specialBarW = barW;
+      if (this.specialBarFill) this.specialBarFill.style.width = barW;
+    }
+
+    const title = active ? '⚡ SPECIAL READY!' : 'GOING NUTS';
+    if (title !== c.specialTitle) {
+      c.specialTitle = title;
+      if (this.specialTitle) this.specialTitle.textContent = title;
+    }
+
+    const pct = active ? `${Math.ceil(trickState.specialTimeLeft)}s` : `${Math.round(this.displaySpecial)}%`;
+    if (pct !== c.specialPct) {
+      c.specialPct = pct;
+      if (this.specialPct) this.specialPct.textContent = pct;
     }
   }
 
   _updateStateBadge(state, wallRunRatio) {
-    const style = this.stateStyles[state] || this.stateStyles.IDLE;
-    this.stateText.textContent = style.label;
-    this.stateBadge.style.borderColor = style.color;
-    this.stateDot.style.background = style.color;
-    this.stateDot.style.boxShadow = `0 0 12px ${style.color}`;
+    const c = this._cache;
 
-    if (state === 'WALLRUN') {
-      this.wallrunWrap.classList.add('visible');
-      this.wallrunBar.style.transform = `scaleX(${Math.max(0, Math.min(1, wallRunRatio))})`;
-    } else {
-      this.wallrunWrap.classList.remove('visible');
+    if (state !== c.state) {
+      c.state = state;
+      const style = this.stateStyles[state] || this.stateStyles.IDLE;
+      if (this.stateText) this.stateText.textContent = style.label;
+      if (this.stateBadge) this.stateBadge.style.borderColor = style.color;
+      if (this.stateDot) {
+        this.stateDot.style.background = style.color;
+        this.stateDot.style.boxShadow = `0 0 12px ${style.color}`;
+      }
+    }
+
+    const showWall = state === 'WALLRUN';
+    if (showWall !== c.wallVisible) {
+      c.wallVisible = showWall;
+      if (this.wallrunWrap) this.wallrunWrap.classList.toggle('visible', showWall);
+    }
+
+    if (showWall && this.wallrunBar) {
+      const scaleStr = `scaleX(${clamp(wallRunRatio, 0, 1).toFixed(3)})`;
+      if (scaleStr !== c.wallScale) {
+        c.wallScale = scaleStr;
+        this.wallrunBar.style.transform = scaleStr;
+      }
     }
   }
 
   _updateBalanceGauge(balanceInfo) {
-    if (!balanceInfo.active) {
-      this.balanceWrap.classList.remove('visible');
+    if (!this.balanceWrap) return;
+    const c = this._cache;
+    const active = Boolean(balanceInfo && balanceInfo.active);
+
+    if (!active) {
+      if (c.balanceVisible) {
+        c.balanceVisible = false;
+        this.balanceWrap.classList.remove('visible');
+      }
       return;
     }
 
-    this.balanceWrap.classList.add('visible');
-    const u = THREE.MathUtils.clamp((balanceInfo.value + 1) * 0.5, 0, 1);
+    if (!c.balanceVisible) {
+      c.balanceVisible = true;
+      this.balanceWrap.classList.add('visible');
+    }
+
+    const val = balanceInfo.value || 0;
+    const u = clamp((val + 1) * 0.5, 0, 1);
     const inv = 1 - u;
     const x = inv * inv * 22 + 2 * inv * u * 110 + u * u * 198;
     const y = inv * inv * 60 + 2 * inv * u * 8 + u * u * 60;
     const dx = 2 * inv * (110 - 22) + 2 * u * (198 - 110);
     const dy = 2 * inv * (8 - 60) + 2 * u * (60 - 8);
     const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
-    this.balanceNeedle.setAttribute('transform', `translate(${x.toFixed(1)}, ${y.toFixed(1)}) rotate(${deg.toFixed(1)})`);
+
+    const danger = Math.abs(val) > 0.72;
+    const scale = danger ? ' scale(1.16)' : '';
+    const transform = `translate(${x.toFixed(1)}, ${y.toFixed(1)}) rotate(${deg.toFixed(1)})${scale}`;
+
+    if (transform !== c.balanceTransform) {
+      c.balanceTransform = transform;
+      if (this.balanceNeedle) this.balanceNeedle.setAttribute('transform', transform);
+    }
+
+    if (danger !== c.balanceDanger) {
+      c.balanceDanger = danger;
+      if (this.balanceNeedlePoly) {
+        this.balanceNeedlePoly.setAttribute('fill', danger ? '#ff3b5c' : '#ffffff');
+      }
+    }
   }
 
   _updateComboTicker(trickState) {
-    if (!trickState.active) {
-      this.comboTicker.classList.remove('visible');
-      this.linkBarWrap.classList.remove('visible');
+    if (!this.comboTicker) return;
+    const c = this._cache;
+
+    if (!trickState || !trickState.active) {
+      if (c.comboVisible) {
+        c.comboVisible = false;
+        c.comboTier = 0;
+        this.comboTicker.classList.remove('visible');
+        this.comboTicker.style.boxShadow = '';
+      }
+      if (c.linkVisible) {
+        c.linkVisible = false;
+        if (this.linkBarWrap) this.linkBarWrap.classList.remove('visible');
+      }
       return;
     }
 
-    this.comboTicker.classList.add('visible');
+    if (!c.comboVisible) {
+      c.comboVisible = true;
+      this.comboTicker.classList.add('visible');
+    }
+
     const baseInt = Math.floor(trickState.basePoints);
+    const mult = trickState.multiplier;
     const dramaMult = trickState.dramaMultiplier || 1;
-    const pending = baseInt * trickState.multiplier * dramaMult;
-    this.comboBaseEl.textContent = baseInt.toLocaleString();
-    this.comboMultEl.textContent = String(trickState.multiplier);
-    this.comboDramaTag.classList.toggle('active', dramaMult > 1);
-    this.comboTotalEl.textContent = `= ${pending.toLocaleString()} PTS`;
+    const pending = baseInt * mult * dramaMult;
 
-    const tailChain = trickState.chain.slice(-5);
-    const prefix = trickState.chain.length > 5 ? '... + ' : '';
-    this.comboChainEl.textContent = prefix + tailChain.join(' + ');
+    if (baseInt !== c.comboBase) {
+      c.comboBase = baseInt;
+      if (this.comboBaseEl) this.comboBaseEl.textContent = baseInt.toLocaleString();
+    }
 
-    if (trickState.graceRatio > 0 && trickState.graceRatio < 1) {
-      this.linkBarWrap.classList.add('visible');
-      this.linkBar.style.transform = `scaleX(${trickState.graceRatio.toFixed(3)})`;
-    } else {
-      this.linkBarWrap.classList.remove('visible');
+    if (mult !== c.comboMult) {
+      c.comboMult = mult;
+      if (this.comboMultEl) this.comboMultEl.textContent = String(mult);
+    }
+
+    const isDrama = dramaMult > 1;
+    if (isDrama !== c.comboDrama) {
+      c.comboDrama = isDrama;
+      if (this.comboDramaTag) this.comboDramaTag.classList.toggle('active', isDrama);
+    }
+
+    if (pending !== c.comboPending) {
+      c.comboPending = pending;
+      if (this.comboTotalEl) this.comboTotalEl.textContent = `= ${pending.toLocaleString()} PTS`;
+
+      // Subtle escalating glow as a combo heats up
+      const tier = pending >= 20000 ? 3 : (pending >= 8000 ? 2 : (pending >= 3000 ? 1 : 0));
+      if (tier !== c.comboTier) {
+        c.comboTier = tier;
+        if (tier === 3) this.comboTicker.style.boxShadow = '0 10px 36px rgba(255, 46, 99, 0.45)';
+        else if (tier === 2) this.comboTicker.style.boxShadow = '0 10px 34px rgba(126, 232, 250, 0.35)';
+        else if (tier === 1) this.comboTicker.style.boxShadow = '0 10px 32px rgba(255, 215, 0, 0.3)';
+        else this.comboTicker.style.boxShadow = '';
+      }
+    }
+
+    const chain = trickState.chain;
+    const start = Math.max(0, chain.length - 5);
+    let chainText = start > 0 ? '... + ' : '';
+    for (let i = start; i < chain.length; i++) {
+      if (i > start) chainText += ' + ';
+      chainText += chain[i];
+    }
+
+    if (chainText !== c.comboChain) {
+      c.comboChain = chainText;
+      if (this.comboChainEl) this.comboChainEl.textContent = chainText;
+    }
+
+    const showLink = trickState.graceRatio > 0 && trickState.graceRatio < 1;
+    if (showLink !== c.linkVisible) {
+      c.linkVisible = showLink;
+      if (this.linkBarWrap) this.linkBarWrap.classList.toggle('visible', showLink);
+    }
+
+    if (showLink && this.linkBar) {
+      const linkScale = `scaleX(${trickState.graceRatio.toFixed(3)})`;
+      if (linkScale !== c.linkScale) {
+        c.linkScale = linkScale;
+        this.linkBar.style.transform = linkScale;
+      }
     }
   }
 
   _tickPopTimers(dt) {
     if (this.pulseTimer > 0) {
       this.pulseTimer -= dt;
-      if (this.pulseTimer <= 0) this.comboTicker.classList.remove('pulse');
+      if (this.pulseTimer <= 0 && this.comboTicker) {
+        this.comboTicker.classList.remove('pulse');
+      }
     }
+
     if (this.chatterTimer > 0) {
       this.chatterTimer -= dt;
-      if (this.chatterTimer <= 0) this.chatterPop.classList.remove('active');
+      if (this.chatterTimer <= 0 && this.chatterPop) {
+        this.chatterPop.classList.remove('active');
+      }
     }
+
     if (this.flashTimer > 0) {
       this.flashTimer -= dt;
-      if (this.flashTimer <= 0) this.comboFlash.className = '';
+      if (this.flashTimer <= 0 && this.comboFlash) {
+        this.comboFlash.className = '';
+      }
     }
+
     if (this.dramaTimer > 0) {
       this.dramaTimer -= dt;
-      if (this.dramaTimer <= 0) this.dramaBanner.classList.remove('active');
+      if (this.dramaTimer <= 0 && this.dramaBanner) {
+        if (this._bannerQueue.length > 0) {
+          const nextBanner = this._bannerQueue.shift();
+          this._displayBanner(nextBanner);
+        } else {
+          this.dramaBanner.classList.remove('active');
+        }
+      }
     }
+
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
-      if (this.toastTimer <= 0) this.dramaToast.classList.remove('active');
+      if (this.toastTimer <= 0 && this.dramaToast) {
+        if (this._toastQueue.length > 0) {
+          const nextToast = this._toastQueue.shift();
+          this._displayDramaToast(nextToast);
+        } else {
+          this.dramaToast.classList.remove('active');
+        }
+      }
+    }
+  }
+
+  dispose() {
+    this._bannerQueue.length = 0;
+    this._toastQueue.length = 0;
+    this._checklistRows.clear();
+
+    if (this.nutsTracker && this.nutsTracker.parentNode) {
+      this.nutsTracker.parentNode.removeChild(this.nutsTracker);
+    }
+    if (this.specialPanel && this.specialPanel.parentNode) {
+      this.specialPanel.parentNode.removeChild(this.specialPanel);
     }
   }
 }
