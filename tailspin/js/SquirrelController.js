@@ -30,10 +30,18 @@ export class SquirrelController {
     this.dustTimer = 0;
     this.leafBurstCooldown = 0;
 
-    // 1-use-per-airtime Canopy Air Dash (tap Shift midair)
     this.airDashAvailable = true;
     this.specialTrailTimer = 0;
     this.rainbowIdx = 0;
+
+    // Live Wardrobe Cosmetics & Goat Simulator Mutators
+    this.equippedCosmetic = 'default';
+    this.mutators = {
+      moonCanopy: false,
+      megaTail: false,
+      ragdollCannon: false,
+      giantKaiju: false
+    };
 
     this.climbTree = null;
     this.climbAngle = 0;
@@ -87,6 +95,30 @@ export class SquirrelController {
     this.lastCameraYaw = 0;
   }
 
+  applyCosmetic(id) {
+    this.equippedCosmetic = id || 'default';
+    const c = this.rig.cosmetics;
+    c.bandana.visible = id === 'bandana';
+    c.goggles.visible = id === 'goggles';
+    c.tophat.visible = id === 'tophat';
+    c.royalHead.visible = id === 'royal';
+    c.royalCape.visible = id === 'royal';
+  }
+
+  setMutators(mutators) {
+    this.mutators = { ...this.mutators, ...mutators };
+    const kaijuScale = this.mutators.giantKaiju ? 2.2 : 1.0;
+    this.rig.root.scale.setScalar(kaijuScale);
+  }
+
+  getGravityScale() {
+    return this.mutators.moonCanopy ? 0.45 : 1.0;
+  }
+
+  getKaijuScale() {
+    return this.mutators.giantKaiju ? 2.2 : 1.0;
+  }
+
   setFirstPerson(enabled) {
     this.rig.root.visible = !enabled;
   }
@@ -115,7 +147,6 @@ export class SquirrelController {
     if (code === 'KeyC') this.keys.manual = true;
 
     if (code === 'ShiftLeft' || code === 'ShiftRight') {
-      // Tap Shift while airborne for 1-use-per-airtime Canopy Air Dash!
       if (!this.keys.sprint && !this.grounded && (this.state === 'AIRBORNE' || this.state === 'GLIDE')) {
         this._triggerAirDash();
       }
@@ -142,7 +173,6 @@ export class SquirrelController {
       if (code === 'KeyC' && this.tricks.triggerAirTrick('ACORNTUCK')) {
         this.drama.onAirTrick(this.position);
       }
-      // Signature "GOING NUTS" Special Air Tricks ('1' & '2')!
       if (code === 'Digit1' && this.tricks.triggerAirTrick('VORTEX900')) {
         this.drama.onAirTrick(this.position);
         this.velocity.y = Math.max(this.velocity.y, 6.2);
@@ -226,9 +256,11 @@ export class SquirrelController {
     this.hud.triggerChatterPop();
     this.world.spawnShockwave(this.position);
     this.world.spawnParticles(this.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 12, 0xfff35c, 6.8, 0.42, 0.95);
-    if (this.juice) this.juice.addScreenShake(0.14);
+    if (this.juice) this.juice.addScreenShake(this.mutators.giantKaiju ? 0.34 : 0.14);
 
-    this.chaosProps.blastFromScream(this.position, 12.5);
+    // GIANT KAIJU SQUIRREL doubles chaos prop blast radius (25.0 vs 12.5)!
+    const blastRadius = this.mutators.giantKaiju ? 25.0 : 12.5;
+    this.chaosProps.blastFromScream(this.position, blastRadius);
     this.drama.onPlayerScream(this.position);
 
     if (this.tricks.active) this.tricks.addTrick('CHAOS CHATTER', 150, false, false);
@@ -250,9 +282,24 @@ export class SquirrelController {
     this.grounded = false;
     this.rig.trickPivot.rotation.set(0, 0, 0);
     this.ragdollQuat.copy(this.rig.bodyPivot.quaternion);
-    this.velocity.y = Math.max(this.velocity.y + 3.5, 5.2);
-    this.ragdollAngVel.set((Math.random() - 0.5) * 14 + 6, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 14);
-    this.sound.playBonk(0.8);
+
+    if (isIntentional && this.mutators.ragdollCannon) {
+      // TURBO RAGDOLL CANNON: launches forward like a high-speed bouncy cannonball!
+      const fwd = new THREE.Vector3(-Math.sin(this.lastCameraYaw), 0, -Math.cos(this.lastCameraYaw)).normalize();
+      this.velocity.set(fwd.x * 34.0, 14.5, fwd.z * 34.0);
+      this.ragdollAngVel.set(22, 16, -24);
+      this.sound.playBounce(0.75);
+      this.world.spawnParticles(this.position, 18, 0xff6b35, 9.0, 0.5, 1.2);
+      if (this.juice) {
+        this.juice.triggerHitStop(0.04);
+        this.juice.addScreenShake(0.45);
+        this.juice.spawnComicText('CANNONBALL!!', '#ff6b35');
+      }
+    } else {
+      this.velocity.y = Math.max(this.velocity.y + 3.5, 5.2);
+      this.ragdollAngVel.set((Math.random() - 0.5) * 14 + 6, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 14);
+      this.sound.playBonk(0.8);
+    }
   }
 
   launchTurboRagdoll(dirVec, horizontalSpeed = 26.0, upSpeed = 17.5) {
@@ -287,7 +334,7 @@ export class SquirrelController {
     this.climbTree = null;
     this.wallFence = null;
     this.grounded = false;
-    this.airDashAvailable = true; // Recharges Canopy Air Dash!
+    this.airDashAvailable = true;
     this.state = 'GRIND';
 
     if (hit.spline.type === 'branch' && hit.point.y > 7.0) {
@@ -332,6 +379,34 @@ export class SquirrelController {
     }
   }
 
+  _kaijuStompProps() {
+    if (!this.mutators.giantKaiju) return;
+    const sqSpeed = this.velocity.length();
+    if (sqSpeed < 1.5) return;
+
+    const kaijuRadius = 1.95;
+    for (const p of this.chaosProps.props) {
+      if (p.hitCooldown > 0) continue;
+      const dx = p.pos.x - this.position.x;
+      const dy = p.pos.y - (this.position.y + 0.7);
+      const dz = p.pos.z - this.position.z;
+      const minD = p.radius + kaijuRadius;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < minD * minD) {
+        const dist = Math.max(0.1, Math.sqrt(dSq));
+        const kick = Math.max(12.5, sqSpeed * 1.45);
+        p.hanging = false;
+        p.awake = true;
+        p.hitCooldown = 0.45;
+        p.vel.set((dx / dist) * kick, 7.5 + Math.random() * 4.5, (dz / dist) * kick);
+        p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 22);
+        this.tricks.addChaosBonus(`KAIJU ${p.label}`, Math.round(p.points * 1.25));
+        this.sound.playChaosPop();
+        if (p.category === 'picnic') this.drama.onPicnicPropKnocked(p.id);
+      }
+    }
+  }
+
   _emitSpecialTrickVFX(dt) {
     const trick = this.tricks.activeTrick;
     if (!trick || !trick.special) return;
@@ -340,7 +415,6 @@ export class SquirrelController {
     if (this.specialTrailTimer > 0) return;
 
     if (trick.type === 'VORTEX900') {
-      // Gold particle spiral orbiting the squirrel during THE 900 ACORN VORTEX!
       this.specialTrailTimer = 0.025;
       const angle = (trick.elapsed / trick.duration) * Math.PI * 10;
       const spiralPos = new THREE.Vector3(
@@ -350,7 +424,6 @@ export class SquirrelController {
       );
       this.world.spawnParticles(spiralPos, 2, 0xffd700, 3.2, 0.42, 0.85);
     } else if (trick.type === 'SUPERMAN') {
-      // Vibrant rainbow particle trail during SUPERMAN GLIDE T-POSE!
       this.specialTrailTimer = 0.028;
       const color = RAINBOW_COLORS[this.rainbowIdx % RAINBOW_COLORS.length];
       this.rainbowIdx += 1;
@@ -409,8 +482,10 @@ export class SquirrelController {
 
     this._checkCanopyLeafBurst();
     this._emitSpecialTrickVFX(dt);
+    this._kaijuStompProps();
 
-    const picked = this.world.collectAcorns(this.position, 1.7);
+    const pickupRadius = this.mutators.giantKaiju ? 2.8 : 1.7;
+    const picked = this.world.collectAcorns(this.position, pickupRadius);
     if (picked > 0) {
       this.sound.playAcornPickup();
       this.tricks.addTrick('GOLDEN ACORN', 200 * picked, false, false);
@@ -531,7 +606,7 @@ export class SquirrelController {
     const manualSpeed = Math.max(9.8 * specialBoost, Math.min(14.5 * specialBoost, Math.hypot(this.velocity.x, this.velocity.z)));
     this.velocity.x = Math.sin(this.facingYaw) * manualSpeed;
     this.velocity.z = Math.cos(this.facingYaw) * manualSpeed;
-    this.velocity.y -= 28.5 * dt;
+    this.velocity.y -= 28.5 * this.getGravityScale() * dt;
 
     this.position.addScaledVector(this.velocity, dt);
 
@@ -572,7 +647,8 @@ export class SquirrelController {
 
   _updateStandardMovement(dt, moveDir, hasInput) {
     const prevYaw = this.facingYaw;
-    const specialBoost = this.tricks.isSpecialActive() ? 1.12 : 1.0; // +12% speed when GOING NUTS!
+    const specialBoost = this.tricks.isSpecialActive() ? 1.12 : 1.0;
+    const gravScale = this.getGravityScale();
     const maxSpeed = (this.keys.sprint ? 19.5 : 12.2) * specialBoost;
     const horizVel = new THREE.Vector3(this.velocity.x, 0, this.velocity.z);
     const horizSpeed = horizVel.length();
@@ -595,7 +671,7 @@ export class SquirrelController {
     if (this.grounded) {
       this.coyoteTimer = 0.12;
       this.canGlide = false;
-      this.airDashAvailable = true; // Recharges Canopy Air Dash on ground!
+      this.airDashAvailable = true;
       this.lastWallId = -1;
       if (this.position.y < 0.5) this.launchedFromHighBranch = false;
 
@@ -663,18 +739,18 @@ export class SquirrelController {
       this.world.spawnParticles(this.position, 6, 0xd8efc8, 3.2, 0.3, 0.8);
     }
 
-    // Dramatic low-gravity midair hang during SUPERMAN GLIDE T-POSE!
     const isSupermanPose = this.tricks.activeTrick && this.tricks.activeTrick.type === 'SUPERMAN';
     if (isSupermanPose) {
-      this.velocity.y -= 5.5 * dt;
+      this.velocity.y -= 5.5 * gravScale * dt;
       if (this.velocity.y < -1.2) this.velocity.y = -1.2;
     } else if (isGliding) {
-      this.velocity.y -= 11.5 * dt;
-      if (this.velocity.y < -3.0) {
-        this.velocity.y += (-3.0 - this.velocity.y) * Math.min(1, dt * 10);
+      this.velocity.y -= 11.5 * gravScale * dt;
+      const glideFloor = this.mutators.moonCanopy ? -1.8 : -3.0;
+      if (this.velocity.y < glideFloor) {
+        this.velocity.y += (glideFloor - this.velocity.y) * Math.min(1, dt * 10);
       }
     } else {
-      const grav = (!this.jumpHeld && this.velocity.y > 0) ? 40.0 : 28.5;
+      const grav = ((!this.jumpHeld && this.velocity.y > 0) ? 40.0 : 28.5) * gravScale;
       this.velocity.y -= grav * dt;
     }
 
@@ -734,14 +810,14 @@ export class SquirrelController {
       return;
     }
 
-    this.airDashAvailable = true; // Recharges Canopy Air Dash on tree climb!
+    this.airDashAvailable = true;
     const specialBoost = this.tricks.isSpecialActive() ? 1.12 : 1.0;
     const climbSpeed = (this.keys.sprint ? 14.5 : 10.4) * specialBoost;
     const dy = moveInZ * climbSpeed;
     this.position.y += dy * dt;
     this.climbAngle -= moveInX * 2.6 * dt;
 
-    const attachR = tree.radius + 0.3;
+    const attachR = tree.radius + 0.3 * this.getKaijuScale();
     this.position.x = tree.x + Math.cos(this.climbAngle) * attachR;
     this.position.z = tree.z + Math.sin(this.climbAngle) * attachR;
     this.velocity.set(0, dy, 0);
@@ -802,12 +878,12 @@ export class SquirrelController {
       return;
     }
 
-    this.airDashAvailable = true; // Recharges Canopy Air Dash on wall-run!
+    this.airDashAvailable = true;
     this.wallTimer += dt;
     const specialBoost = this.tricks.isSpecialActive() ? 1.12 : 1.0;
     const runSpeed = Math.max(15.6 * specialBoost, Math.hypot(this.velocity.x, this.velocity.z));
 
-    this.velocity.y -= 5.8 * dt;
+    this.velocity.y -= 5.8 * this.getGravityScale() * dt;
     if (this.velocity.y < -1.8) this.velocity.y = -1.8;
 
     const tangent = fence.tangentPosZ.clone().multiplyScalar(this.wallDir);
@@ -865,7 +941,7 @@ export class SquirrelController {
   }
 
   _updateRagdoll(dt) {
-    this.velocity.y -= 27.0 * dt;
+    this.velocity.y -= 27.0 * this.getGravityScale() * dt;
     this.position.addScaledVector(this.velocity, dt);
 
     const angSpeed = this.ragdollAngVel.length();
@@ -875,10 +951,13 @@ export class SquirrelController {
       this.ragdollQuat.premultiply(dq).normalize();
     }
 
-    const bounce = (normal, restitution = 0.64, impactTarget = null) => {
+    const cannonRestitution = this.mutators.ragdollCannon ? 0.88 : 0.64;
+
+    const bounce = (normal, restitution = cannonRestitution, impactTarget = null) => {
       const vn = this.velocity.dot(normal);
       if (vn < 0) {
-        this.velocity.addScaledVector(normal, -(1 + restitution) * vn);
+        const effRest = this.mutators.ragdollCannon ? Math.max(restitution, 0.86) : restitution;
+        this.velocity.addScaledVector(normal, -(1 + effRest) * vn);
         this.ragdollAngVel.set(
           (Math.random() - 0.5) * Math.min(18, Math.abs(vn) * 1.4),
           (Math.random() - 0.5) * 10,
@@ -899,12 +978,14 @@ export class SquirrelController {
       }
     };
 
-    if (this.position.y < 0.32) {
-      this.position.y = 0.32;
+    const floorY = 0.32 * this.getKaijuScale();
+    if (this.position.y < floorY) {
+      this.position.y = floorY;
       bounce(new THREE.Vector3(0, 1, 0), 0.62, 'ground');
-      this.velocity.x *= Math.exp(-1.1 * dt);
-      this.velocity.z *= Math.exp(-1.1 * dt);
-      this.ragdollAngVel.multiplyScalar(Math.exp(-1.8 * dt));
+      const drag = this.mutators.ragdollCannon ? 0.55 : 1.1;
+      this.velocity.x *= Math.exp(-drag * dt);
+      this.velocity.z *= Math.exp(-drag * dt);
+      this.ragdollAngVel.multiplyScalar(Math.exp(-1.6 * dt));
       if (this.velocity.lengthSq() < 2.5) this.launchedFromHighBranch = false;
     }
 
@@ -979,7 +1060,7 @@ export class SquirrelController {
   }
 
   _resolveWorldCollisions(moveDir, hasInput) {
-    const radius = 0.34;
+    const radius = 0.34 * (this.mutators.giantKaiju ? 1.55 : 1.0);
 
     if (this.position.y <= 0) {
       this.position.y = 0;
@@ -1183,7 +1264,6 @@ export class SquirrelController {
       }
     }
 
-    // Oriented Bounding Box (OBB) collisions for rotated Picnic Tables & park structures
     for (const b of this.world.boxes) {
       const dx = this.position.x - b.x;
       const dz = this.position.z - b.z;
@@ -1236,6 +1316,13 @@ export class SquirrelController {
     const screamScale = 1 + puffAmt * 0.42;
     const screamJitter = puffAmt > 0 ? (Math.random() - 0.5) * 0.08 : 0;
 
+    // Flutter Duchess's Royal Purple Cape dynamically with speed!
+    if (rig.capePivot.visible) {
+      const flutter = Math.sin(this.tailPhase * 2.1) * (0.08 + Math.min(0.28, speed * 0.015));
+      rig.capePivot.rotation.x = THREE.MathUtils.clamp(0.18 + speed * 0.022, 0.15, 0.78) + flutter;
+      rig.capePivot.rotation.z = THREE.MathUtils.clamp(-this.turnRate * 0.1, -0.35, 0.35);
+    }
+
     const trick = this.tricks.activeTrick;
     let tuckAmt = 0;
     let supermanAmt = 0;
@@ -1253,11 +1340,9 @@ export class SquirrelController {
         tuckAmt = Math.sin(p * Math.PI);
         rig.trickPivot.rotation.set(tuckAmt * 0.75, spin * 0.5, tuckAmt * 0.35);
       } else if (trick.type === 'VORTEX900') {
-        // Rapid multi-axis 900-degree corkscrew spin!
         const spin900 = p * Math.PI * 5;
         rig.trickPivot.rotation.set(spin * 2, spin900, spin * 2);
       } else if (trick.type === 'SUPERMAN') {
-        // Dramatic heroic T-Pose freeze!
         supermanAmt = Math.sin(p * Math.PI);
         rig.trickPivot.rotation.set(-0.22 * supermanAmt, 0, 0);
       }
@@ -1324,7 +1409,6 @@ export class SquirrelController {
   _animateLimbs(dt, isGliding, tuckAmt, supermanAmt, horizSpeed) {
     const rig = this.rig;
     if (supermanAmt > 0.1) {
-      // Heroic rigid T-Pose with hind legs stretched straight back!
       rig.legFL.rotation.set(0, 0, Math.PI * 0.5);
       rig.legFR.rotation.set(0, 0, -Math.PI * 0.5);
       rig.legBL.rotation.set(1.4, 0, 0.05);
@@ -1386,6 +1470,9 @@ export class SquirrelController {
     const turnSway = THREE.MathUtils.clamp(this.turnRate * 0.14, -0.65, 0.65);
     const isTailWhip = trick && (trick.type === 'TAILWHIP' || trick.type === 'VORTEX900');
 
+    // MEGA-FLUFF TAIL mutator scales the 6-segment tail root to 2.5x size!
+    const megaRootScale = this.mutators.megaTail ? 2.5 : 1.0;
+
     for (let i = 0; i < this.rig.tailSegments.length; i++) {
       const seg = this.rig.tailSegments[i];
       const delay = i * 0.58;
@@ -1410,7 +1497,9 @@ export class SquirrelController {
 
       seg.pivot.rotation.x = seg.rotX;
       seg.pivot.rotation.y = seg.rotY;
-      seg.pivot.scale.setScalar(1 + puffAmt * 0.45 + (isTailWhip ? 0.18 : 0));
+
+      const baseSegScale = 1 + puffAmt * 0.45 + (isTailWhip ? 0.18 : 0);
+      seg.pivot.scale.setScalar(i === 0 ? baseSegScale * megaRootScale : baseSegScale);
     }
   }
 
