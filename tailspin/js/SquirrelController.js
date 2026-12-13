@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { createSquirrelRig } from './SquirrelMesh.js';
 
 export class SquirrelController {
-  constructor(scene, world, splineNetwork, chaosProps, trickEngine, sound, hud) {
+  constructor(scene, world, splineNetwork, chaosProps, dramaDirector, trickEngine, sound, hud) {
     this.scene = scene;
     this.world = world;
     this.splines = splineNetwork;
     this.chaosProps = chaosProps;
+    this.drama = dramaDirector;
     this.tricks = trickEngine;
     this.sound = sound;
     this.hud = hud;
@@ -47,6 +48,9 @@ export class SquirrelController {
     this.balanceVel = 0;
     this.balanceDriftPhase = 0;
     this.sparkTimer = 0;
+
+    // Phase 4: Tracks jumping/ragdolling off a high oak branch for Insurance Fraud onto Mittens!
+    this.launchedFromHighBranch = false;
 
     this.ragdollQuat = new THREE.Quaternion();
     this.ragdollAngVel = new THREE.Vector3();
@@ -94,10 +98,10 @@ export class SquirrelController {
     }
 
     if (code === 'KeyQ' && (this.state === 'AIRBORNE' || this.state === 'GLIDE')) {
-      this.tricks.triggerAirTrick('TAILWHIP');
+      if (this.tricks.triggerAirTrick('TAILWHIP')) this.drama.onAirTrick(this.position);
     }
     if (code === 'KeyC' && (this.state === 'AIRBORNE' || this.state === 'GLIDE')) {
-      this.tricks.triggerAirTrick('ACORNTUCK');
+      if (this.tricks.triggerAirTrick('ACORNTUCK')) this.drama.onAirTrick(this.position);
     }
 
     if (code === 'KeyR') {
@@ -124,8 +128,11 @@ export class SquirrelController {
 
   onMouseTrick(button) {
     if (this.state !== 'AIRBORNE' && this.state !== 'GLIDE') return;
-    if (button === 0) this.tricks.triggerAirTrick('FRONTFLIP');
-    else if (button === 2) this.tricks.triggerAirTrick('BARRELROLL');
+    if (button === 0 && this.tricks.triggerAirTrick('FRONTFLIP')) {
+      this.drama.onAirTrick(this.position);
+    } else if (button === 2 && this.tricks.triggerAirTrick('BARRELROLL')) {
+      this.drama.onAirTrick(this.position);
+    }
   }
 
   triggerScream() {
@@ -138,6 +145,7 @@ export class SquirrelController {
     this.world.spawnParticles(this.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 12, 0xfff35c, 6.8, 0.42, 0.95);
 
     this.chaosProps.blastFromScream(this.position, 12.5);
+    this.drama.onPlayerScream(this.position);
 
     if (this.tricks.active) this.tricks.addTrick('CHAOS CHATTER', 150, false, false);
     if (this.grounded && this.state !== 'RAGDOLL' && this.state !== 'MANUAL') {
@@ -147,6 +155,9 @@ export class SquirrelController {
   }
 
   enterRagdoll(isIntentional = false) {
+    if (this.activeSpline && this.activeSpline.type === 'branch' && this.position.y > 7.0) {
+      this.launchedFromHighBranch = true;
+    }
     if (isIntentional) this.tricks.onIntentionalRagdoll();
     this.state = 'RAGDOLL';
     this.climbTree = null;
@@ -160,8 +171,17 @@ export class SquirrelController {
     this.sound.playBonk(0.8);
   }
 
+  launchTurboRagdoll(dirVec, horizontalSpeed = 26.0, upSpeed = 17.5) {
+    // Mittens swat launches the squirrel into TURBO-RAGDOLL!
+    this.tricks.bailCombo('SWATTED BY MITTENS!');
+    this.enterRagdoll(false);
+    this.velocity.set(dirVec.x * horizontalSpeed, upSpeed, dirVec.z * horizontalSpeed);
+    this.ragdollAngVel.set(22, 18, -20);
+  }
+
   exitRagdoll(withHop = true) {
     this.state = 'AIRBORNE';
+    this.launchedFromHighBranch = false;
     this.rig.bodyPivot.quaternion.identity();
     if (withHop) {
       this.velocity.y = Math.max(this.velocity.y, 8.2);
@@ -186,6 +206,10 @@ export class SquirrelController {
     this.grounded = false;
     this.state = 'GRIND';
 
+    if (hit.spline.type === 'branch' && hit.point.y > 7.0) {
+      this.launchedFromHighBranch = true;
+    }
+
     const dot = this.velocity.dot(hit.tangent);
     if (Math.abs(dot) > 1.2) {
       this.splineDir = dot >= 0 ? 1 : -1;
@@ -199,6 +223,7 @@ export class SquirrelController {
     this.balanceVel = (Math.random() < 0.5 ? -1 : 1) * 0.35;
 
     this.tricks.addTrick(hit.spline.name, 300, false, true);
+    this.drama.onSplineGrindStart(hit.spline);
     this.sound.playGrindSnap();
     this.world.spawnParticles(hit.point, 10, 0xfff35c, 5.0, 0.35, 0.85);
     return true;
@@ -258,6 +283,7 @@ export class SquirrelController {
     }
 
     this.chaosProps.update(dt, this.position, this.velocity, this.state);
+    this.drama.update(dt, this);
     this.tricks.update(dt, this.state, this.grounded);
     this.splines.update(dt, this.position, this.velocity.length(), this.state);
     this.sound.updateContinuous(dt, this.velocity.length(), this.state, this.activeSpline ? this.activeSpline.type : null);
@@ -274,6 +300,10 @@ export class SquirrelController {
 
     const dtParam = (this.splineDir * this.grindSpeed * dt) / Math.max(0.5, spline.length);
     this.splineT += dtParam;
+
+    if (spline === this.splines.perimeterLoopSpline) {
+      this.drama.onPerimeterLoopProgress(dtParam);
+    }
 
     if (spline.closed) {
       if (this.splineT >= 1.0) this.splineT -= 1.0;
@@ -410,6 +440,7 @@ export class SquirrelController {
       this.coyoteTimer = 0.12;
       this.canGlide = false;
       this.lastWallId = -1;
+      if (this.position.y < 0.5) this.launchedFromHighBranch = false;
 
       if (hasInput) {
         const targetVel = moveDir.clone().multiplyScalar(maxSpeed);
@@ -562,6 +593,7 @@ export class SquirrelController {
       this.velocity.set(camForward.x * 9.0, 10.5, camForward.z * 9.0);
       this.state = 'AIRBORNE';
       this.canGlide = true;
+      this.launchedFromHighBranch = true;
       this.tricks.addTrick('CANOPY LAUNCH', 300, false, true);
       this.sound.playJump(1.3);
       this.world.spawnParticles(this.position, 14, 0x57cc47, 5.5, 0.55, 1.1);
@@ -578,6 +610,7 @@ export class SquirrelController {
       this.facingYaw = Math.atan2(outward.x, outward.z);
       this.state = 'AIRBORNE';
       this.canGlide = false;
+      if (this.position.y > 7.5) this.launchedFromHighBranch = true;
       this.tricks.addTrick('TRUNK KICK', 250, true, true);
       this.sound.playJump(1.18);
       this.world.spawnParticles(this.position, 8, 0xb88652, 4.2, 0.38, 0.85);
@@ -691,6 +724,7 @@ export class SquirrelController {
       this.velocity.x *= Math.exp(-1.1 * dt);
       this.velocity.z *= Math.exp(-1.1 * dt);
       this.ragdollAngVel.multiplyScalar(Math.exp(-1.8 * dt));
+      if (this.velocity.lengthSq() < 2.5) this.launchedFromHighBranch = false;
     }
 
     for (const b of this.world.bouncers) {
