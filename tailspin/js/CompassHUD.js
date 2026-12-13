@@ -36,8 +36,10 @@ export class CompassHUD {
       });
     }
 
-    // Reusable marker DOM nodes for 4 Rivals + 1 Nearest Golden Acorn
-    this.rivalNodes = new Map();
+    // Reusable marker DOM nodes for any expansion compass targets + nearest Golden Acorn
+    this.targetNodes = new Map();
+    this._activeTargetIds = new Set();
+
     this.acornNode = document.createElement('div');
     this.acornNode.className = 'compass-marker acorn';
     this.acornNode.innerHTML = `<span class="cm-dot">🌰</span><span class="cm-dist"></span>`;
@@ -50,20 +52,35 @@ export class CompassHUD {
     return a;
   }
 
-  _getRivalNode(rival) {
-    let node = this.rivalNodes.get(rival.id);
-    if (!node) {
-      node = document.createElement('div');
-      node.className = 'compass-marker rival';
-      node.style.setProperty('--accent', rival.color);
-      node.innerHTML = `<span class="cm-icon">${rival.icon}</span><span class="cm-dist"></span>`;
-      this.markersEl.appendChild(node);
-      this.rivalNodes.set(rival.id, node);
+  _getTargetNode(target) {
+    let entry = this.targetNodes.get(target.id);
+    if (!entry) {
+      const el = document.createElement('div');
+      el.className = 'compass-marker rival';
+      el.style.setProperty('--accent', target.color || '#ffba42');
+      el.innerHTML = `<span class="cm-icon"></span><span class="cm-dist"></span>`;
+      const iconEl = el.querySelector('.cm-icon');
+      const distEl = el.querySelector('.cm-dist');
+      iconEl.textContent = target.icon || '★';
+      this.markersEl.appendChild(el);
+      entry = { el, iconEl, distEl, lastIcon: target.icon || '★', lastColor: target.color || '#ffba42' };
+      this.targetNodes.set(target.id, entry);
+    } else {
+      const nextIcon = target.icon || '★';
+      const nextColor = target.color || '#ffba42';
+      if (entry.lastIcon !== nextIcon) {
+        entry.iconEl.textContent = nextIcon;
+        entry.lastIcon = nextIcon;
+      }
+      if (entry.lastColor !== nextColor) {
+        entry.el.style.setProperty('--accent', nextColor);
+        entry.lastColor = nextColor;
+      }
     }
-    return node;
+    return entry;
   }
 
-  _placeMarker(node, relAngle, distMeters, clampAtEdges = false) {
+  _placeMarker(node, relAngle, distMeters, clampAtEdges = false, distEl = null) {
     const norm = relAngle / this.halfFovRad; // -1..+1 across strip
     if (!clampAtEdges && Math.abs(norm) > 1.04) {
       node.style.display = 'none';
@@ -75,15 +92,15 @@ export class CompassHUD {
     node.style.display = 'flex';
     node.style.left = `${leftPct.toFixed(2)}%`;
 
-    // Fade gently near strip edges unless actively clamped during a chase
+    // Fade gently near strip edges unless actively clamped
     const edgeFade = clampAtEdges ? 1 : Math.max(0.2, Math.min(1, 1.15 - Math.abs(norm) * 0.85));
     node.style.opacity = edgeFade.toFixed(2);
 
-    const distEl = node.querySelector('.cm-dist');
-    if (distEl) distEl.textContent = `${Math.round(distMeters)}m`;
+    const targetDistEl = distEl || node.querySelector('.cm-dist');
+    if (targetDistEl) targetDistEl.textContent = `${Math.round(distMeters)}m`;
   }
 
-  update(camYaw, playerPos, rivalTargets, acorns, isScoreAttack) {
+  update(camYaw, playerPos, targets, acorns, isScoreAttack) {
     if (!this.bar) return;
 
     // Auto-shift cleanly below the Score Attack timer when active
@@ -93,7 +110,8 @@ export class CompassHUD {
     const playerHeading = this._wrapAngle(-camYaw);
 
     // 1. Scroll cardinal & degree ticks smoothly
-    for (const t of this.tickNodes) {
+    for (let i = 0; i < this.tickNodes.length; i++) {
+      const t = this.tickNodes[i];
       const rel = this._wrapAngle(t.rad - playerHeading);
       const norm = rel / this.halfFovRad;
       if (Math.abs(norm) > 1.05) {
@@ -105,24 +123,45 @@ export class CompassHUD {
       }
     }
 
-    // 2. Plot all 4 Rival NPCs (pulse bright pink/gold & clamp to edge when chasing!)
-    for (const r of rivalTargets) {
-      const node = this._getRivalNode(r);
-      const dx = r.pos.x - playerPos.x;
-      const dz = r.pos.z - playerPos.z;
-      const dist = Math.hypot(dx, dz);
-      const bearing = Math.atan2(dx, -dz);
-      const rel = this._wrapAngle(bearing - playerHeading);
+    // 2. Plot all aggregated expansion targets (Rivals + any future Phase 6+ compass markers!)
+    this._activeTargetIds.clear();
+    if (targets && targets.length) {
+      for (let i = 0; i < targets.length; i++) {
+        const target = targets[i];
+        if (!target || !target.pos) continue;
 
-      node.classList.toggle('chasing', Boolean(r.chasing));
-      node.classList.toggle('annoyed', !r.chasing && r.pettiness >= 0.25);
-      this._placeMarker(node, rel, dist, Boolean(r.chasing));
+        this._activeTargetIds.add(target.id);
+        const entry = this._getTargetNode(target);
+        const dx = target.pos.x - playerPos.x;
+        const dz = target.pos.z - playerPos.z;
+        const dist = Math.hypot(dx, dz);
+        const bearing = Math.atan2(dx, -dz);
+        const rel = this._wrapAngle(bearing - playerHeading);
+
+        const isChasing = Boolean(target.chasing);
+        const isAnnoyed = target.annoyed !== undefined
+          ? Boolean(target.annoyed)
+          : (!isChasing && (target.pettiness || 0) >= 0.25);
+        const clamp = target.clampAtEdges !== undefined ? Boolean(target.clampAtEdges) : isChasing;
+
+        entry.el.classList.toggle('chasing', isChasing);
+        entry.el.classList.toggle('annoyed', isAnnoyed);
+        this._placeMarker(entry.el, rel, dist, clamp, entry.distEl);
+      }
+    }
+
+    // Hide any stale markers removed by dynamic expansions
+    for (const [id, entry] of this.targetNodes) {
+      if (!this._activeTargetIds.has(id)) {
+        entry.el.style.display = 'none';
+      }
     }
 
     // 3. Plot nearest uncollected Golden Acorn
     let nearestAcorn = null;
     let bestDistSq = Infinity;
-    for (const a of acorns) {
+    for (let i = 0; i < acorns.length; i++) {
+      const a = acorns[i];
       if (a.collected) continue;
       const dx = a.mesh.position.x - playerPos.x;
       const dz = a.mesh.position.z - playerPos.z;
