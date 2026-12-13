@@ -80,15 +80,32 @@ export class HUD {
     this.chatterPop = document.getElementById('chatter-pop');
     this.reticle = document.getElementById('reticle');
     this.startOverlay = document.getElementById('start-overlay');
+    this.startBestLine = document.getElementById('start-best-line');
     this.totalScoreEl = document.getElementById('total-score');
+    this.bestScoreEl = document.getElementById('best-score');
     this.acornCountEl = document.getElementById('acorn-count');
     this.acornTotalEl = document.getElementById('acorn-total');
 
+    // Quick Pills
     this.muteBtn = document.getElementById('mute-btn');
     this.muteIcon = document.getElementById('mute-icon');
     this.muteLabel = document.getElementById('mute-label');
+    this.camBtn = document.getElementById('cam-btn');
+    this.camLabel = document.getElementById('cam-label');
+    this.lightBtn = document.getElementById('light-btn');
+    this.lightLabel = document.getElementById('light-label');
+    this.modeBtn = document.getElementById('mode-btn');
+    this.modeLabel = document.getElementById('mode-label');
 
-    // Phase 4: Soap-Opera Drama Toast, Heat Panel & Chaos Checklist
+    // Score Attack Timer & Run Complete Modal
+    this.timerPill = document.getElementById('timer-pill');
+    this.timerValue = document.getElementById('timer-value');
+    this.runModal = document.getElementById('run-complete-modal');
+    this.runBadge = document.getElementById('run-badge');
+    this.runFinalScore = document.getElementById('run-final-score');
+    this.runHighScore = document.getElementById('run-high-score');
+
+    // Drama Toast, Heat Panel & Chaos Checklist
     this.dramaToast = document.getElementById('drama-toast');
     this.dramaPortrait = document.getElementById('drama-portrait');
     this.dramaSpeaker = document.getElementById('drama-speaker');
@@ -144,14 +161,55 @@ export class HUD {
   }
 
   setPointerLocked(locked) {
-    this.startOverlay.classList.toggle('hidden', locked);
+    this.startOverlay.classList.toggle('hidden', locked || this.runModal.classList.contains('visible'));
     this.reticle.classList.toggle('visible', locked);
   }
 
   setMuted(muted) {
     this.muteBtn.classList.toggle('muted', muted);
     this.muteIcon.textContent = muted ? '🔇' : '🔊';
-    this.muteLabel.textContent = muted ? 'MUTED' : 'SOUND ON';
+    this.muteLabel.textContent = muted ? 'OFF' : 'ON';
+  }
+
+  setCameraMode(isFirstPerson) {
+    this.camBtn.classList.toggle('active', isFirstPerson);
+    this.camLabel.textContent = isFirstPerson ? '🐿️ SQUIRREL CAM' : '🎥 3RD CAM';
+  }
+
+  setLightingLabel(label) {
+    this.lightLabel.textContent = label;
+  }
+
+  setGameMode(isScoreAttack) {
+    this.modeBtn.classList.toggle('active', isScoreAttack);
+    this.modeLabel.textContent = isScoreAttack ? '⏱ SCORE ATTACK' : 'FREE-ROAM';
+    this.timerPill.classList.toggle('visible', isScoreAttack);
+  }
+
+  updateTimer(secondsLeft) {
+    const s = Math.max(0, Math.ceil(secondsLeft));
+    const mins = Math.floor(s / 60);
+    const secs = s % 60;
+    this.timerValue.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    this.timerPill.classList.toggle('urgent', s <= 15);
+  }
+
+  setHighScore(best) {
+    const formatted = Math.round(best).toLocaleString();
+    this.bestScoreEl.textContent = formatted;
+    this.startBestLine.textContent = `ALL-TIME HIGH SCORE: ${formatted}`;
+  }
+
+  showRunComplete(finalScore, highScore, isNewRecord) {
+    this.runBadge.textContent = isNewRecord ? '🏆 NEW HIGH SCORE!' : "TIME'S UP!";
+    this.runFinalScore.textContent = Math.round(finalScore).toLocaleString();
+    this.runHighScore.textContent = Math.round(highScore).toLocaleString();
+    this.runModal.classList.add('visible');
+    this.startOverlay.classList.add('hidden');
+  }
+
+  hideRunComplete() {
+    this.runModal.classList.remove('visible');
   }
 
   toggleChecklist() {
