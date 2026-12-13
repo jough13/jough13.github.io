@@ -10,10 +10,11 @@ const AIR_TRICKS = {
 };
 
 export class TrickEngine {
-  constructor(sound, hud, juice = null) {
-    this.sound = sound;
-    this.hud = hud;
-    this.juice = juice;
+  constructor(ctx) {
+    this.bus = ctx.bus;
+    this.sound = ctx.sound;
+    this.hud = ctx.hud;
+    this.juice = ctx.juice || null;
 
     this.totalScore = 0;
     this.active = false;
@@ -35,9 +36,6 @@ export class TrickEngine {
 
     this.activeTrick = null;
     this.trickCooldown = 0;
-
-    this.onComboEnded = null;
-    this.onScoreChanged = null;
 
     this.dramaEligible = false;
     this.dramaPendingPoints = 0;
@@ -87,7 +85,7 @@ export class TrickEngine {
 
   addBonusScore(points) {
     this.totalScore += points;
-    if (this.onScoreChanged) this.onScoreChanged(this.totalScore);
+    if (this.bus) this.bus.emit('score:changed', { totalScore: this.totalScore });
   }
 
   addTrick(name, points, allowRepeatMultiplier = false, playChime = true) {
@@ -216,7 +214,10 @@ export class TrickEngine {
         this.juice.addScreenShake(0.55);
         this.juice.spawnComicText('SCANDALOUS!', '#ff4d8d');
       }
-      if (this.onScoreChanged) this.onScoreChanged(this.totalScore);
+      if (this.bus) {
+        this.bus.emit('trick:insuranceFraud', { targetType, bonus });
+        this.bus.emit('score:changed', { totalScore: this.totalScore });
+      }
       return true;
     }
     return false;
@@ -240,6 +241,7 @@ export class TrickEngine {
       this.hud.showBailFlash(reason);
       this.sound.playBail();
       if (this.juice) this.juice.addScreenShake(0.32);
+      if (this.bus) this.bus.emit('combo:bailed', { reason });
     }
     this.dramaEligible = false;
     this.activeTrick = null;
@@ -257,7 +259,10 @@ export class TrickEngine {
       if (this.juice && payout >= 1800) {
         this.juice.spawnComicText(payout >= 4000 ? 'NUTS!!' : 'WHOA!', '#a8ff78');
       }
-      if (this.onScoreChanged) this.onScoreChanged(this.totalScore);
+      if (this.bus) {
+        this.bus.emit('combo:banked', { payout, totalScore: this.totalScore });
+        this.bus.emit('score:changed', { totalScore: this.totalScore });
+      }
     }
     this._clearCombo();
   }
@@ -270,7 +275,7 @@ export class TrickEngine {
     this.lastTrickName = '';
     this.comboTrickCounts.clear();
     this.graceTimer = 0;
-    if (this.onComboEnded) this.onComboEnded();
+    if (this.bus) this.bus.emit('combo:ended', {});
   }
 
   update(dt, state, grounded) {
