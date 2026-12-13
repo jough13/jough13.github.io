@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 
 const AIR_TRICKS = {
-  TAILWHIP:   { name: 'TAIL-WHIP 360',   points: 350, duration: 0.42, pitch: 1.15 },
-  ACORNTUCK:  { name: 'ACORN TUCK GRAB', points: 300, duration: 0.40, pitch: 0.95 },
-  FRONTFLIP:  { name: 'FRONTFLIP',       points: 450, duration: 0.46, pitch: 1.05 },
-  BARRELROLL: { name: 'BARREL ROLL',     points: 400, duration: 0.42, pitch: 1.25 }
+  TAILWHIP:   { name: 'TAIL-WHIP 360',   points: 350, duration: 0.42 },
+  ACORNTUCK:  { name: 'ACORN TUCK GRAB', points: 300, duration: 0.40 },
+  FRONTFLIP:  { name: 'FRONTFLIP',       points: 450, duration: 0.46 },
+  BARRELROLL: { name: 'BARREL ROLL',     points: 400, duration: 0.42 }
 };
 
 export class TrickEngine {
@@ -19,15 +19,12 @@ export class TrickEngine {
     this.chain = [];
     this.lastTrickName = '';
 
-    // 1.5-second Scurry Link grace window on landing
     this.graceWindow = 1.5;
     this.graceTimer = 0;
 
-    // Active airborne trick animation state
     this.activeTrick = null;
     this.trickCooldown = 0;
 
-    // Drama Bail ("INSURANCE FRAUD") tracking
     this.dramaEligible = false;
     this.dramaPendingPoints = 0;
     this.dramaTimer = 0;
@@ -40,7 +37,7 @@ export class TrickEngine {
     ];
   }
 
-  addTrick(name, points, allowRepeatMultiplier = false) {
+  addTrick(name, points, allowRepeatMultiplier = false, playChime = true) {
     if (!this.active) {
       this.active = true;
       this.basePoints = 0;
@@ -57,7 +54,14 @@ export class TrickEngine {
       this.chain.push(name);
       this.lastTrickName = name;
       this.hud.pulseCombo();
+      if (playChime) {
+        this.sound.playComboChime(this.multiplier);
+      }
     }
+  }
+
+  addChaosBonus(label, points) {
+    this.addTrick(label, points, false, true);
   }
 
   addContinuousPoints(pts) {
@@ -78,8 +82,7 @@ export class TrickEngine {
       duration: def.duration
     };
     this.trickCooldown = 0.28;
-    this.addTrick(def.name, def.points, true);
-    this.sound.playTrick(def.pitch);
+    this.addTrick(def.name, def.points, true, true);
     return true;
   }
 
@@ -122,7 +125,7 @@ export class TrickEngine {
     if (payout > 0) {
       this.totalScore += payout;
       this.hud.showBankFlash(payout);
-      this.sound.playBank();
+      this.sound.playBank(payout);
     }
     this._clearCombo();
   }
