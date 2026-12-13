@@ -86,7 +86,6 @@ export class HUD {
     this.acornCountEl = document.getElementById('acorn-count');
     this.acornTotalEl = document.getElementById('acorn-total');
 
-    // Quick Pills
     this.muteBtn = document.getElementById('mute-btn');
     this.muteIcon = document.getElementById('mute-icon');
     this.muteLabel = document.getElementById('mute-label');
@@ -97,7 +96,6 @@ export class HUD {
     this.modeBtn = document.getElementById('mode-btn');
     this.modeLabel = document.getElementById('mode-label');
 
-    // Score Attack Timer & Run Complete Modal
     this.timerPill = document.getElementById('timer-pill');
     this.timerValue = document.getElementById('timer-value');
     this.runModal = document.getElementById('run-complete-modal');
@@ -105,7 +103,6 @@ export class HUD {
     this.runFinalScore = document.getElementById('run-final-score');
     this.runHighScore = document.getElementById('run-high-score');
 
-    // Drama Toast, Heat Panel & Chaos Checklist
     this.dramaToast = document.getElementById('drama-toast');
     this.dramaPortrait = document.getElementById('drama-portrait');
     this.dramaSpeaker = document.getElementById('drama-speaker');
@@ -136,8 +133,12 @@ export class HUD {
     this.dramaTitle = document.getElementById('drama-title');
     this.dramaSub = document.getElementById('drama-sub');
 
+    // Dynamically mount the glowing "GOING NUTS" Special Meter next to the speed panel
+    this._mountSpecialMeter();
+
     this.displaySpeed = 0;
     this.displayTotalScore = 0;
+    this.displaySpecial = 0;
     this.chatterTimer = 0;
     this.flashTimer = 0;
     this.dramaTimer = 0;
@@ -158,6 +159,38 @@ export class HUD {
       MANUAL:   { label: 'NOSE-MANUAL',    color: '#c77dff' },
       RAGDOLL:  { label: 'RAGDOLL CHAOS',  color: '#ff4d8d' }
     };
+  }
+
+  _mountSpecialMeter() {
+    const speedPanel = document.querySelector('.speed-panel');
+    if (!speedPanel || !speedPanel.parentElement) return;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'right-telemetry';
+    speedPanel.parentElement.insertBefore(wrap, speedPanel);
+
+    const specialPanel = document.createElement('div');
+    specialPanel.id = 'special-panel';
+    specialPanel.innerHTML = `
+      <div class="special-header">
+        <span id="special-title">GOING NUTS</span>
+        <span id="special-pct">0%</span>
+      </div>
+      <div class="special-bar-bg">
+        <div id="special-bar-fill"></div>
+      </div>
+      <div id="special-hints">
+        <span class="kbd">1</span> 900 Vortex &nbsp; <span class="kbd">2</span> T-Pose
+      </div>
+    `;
+
+    wrap.appendChild(specialPanel);
+    wrap.appendChild(speedPanel);
+
+    this.specialPanel = specialPanel;
+    this.specialTitle = document.getElementById('special-title');
+    this.specialPct = document.getElementById('special-pct');
+    this.specialBarFill = document.getElementById('special-bar-fill');
   }
 
   setPointerLocked(locked) {
@@ -305,6 +338,7 @@ export class HUD {
 
   update(dt, state, speedMph, wallRunRatio, balanceInfo, trickState, heatInfo) {
     this._updateSpeedAndScore(dt, speedMph, trickState.totalScore);
+    this._updateSpecialMeter(dt, trickState);
     this._updateStateBadge(state, wallRunRatio);
     this._updateBalanceGauge(balanceInfo);
     this._updateComboTicker(trickState);
@@ -319,6 +353,24 @@ export class HUD {
 
     this.displayTotalScore += (totalScore - this.displayTotalScore) * Math.min(1, dt * 10);
     this.totalScoreEl.textContent = Math.round(this.displayTotalScore).toLocaleString();
+  }
+
+  _updateSpecialMeter(dt, trickState) {
+    if (!this.specialPanel) return;
+    const target = trickState.specialMeter || 0;
+    this.displaySpecial += (target - this.displaySpecial) * Math.min(1, dt * 12);
+
+    const active = Boolean(trickState.specialActive);
+    this.specialPanel.classList.toggle('ready', active);
+    this.specialBarFill.style.width = `${THREE.MathUtils.clamp(this.displaySpecial, 0, 100).toFixed(1)}%`;
+
+    if (active) {
+      this.specialTitle.textContent = '⚡ SPECIAL READY!';
+      this.specialPct.textContent = `${Math.ceil(trickState.specialTimeLeft)}s`;
+    } else {
+      this.specialTitle.textContent = 'GOING NUTS';
+      this.specialPct.textContent = `${Math.round(this.displaySpecial)}%`;
+    }
   }
 
   _updateStateBadge(state, wallRunRatio) {
