@@ -1,9 +1,22 @@
 import * as THREE from 'three';
 
+const WORLD_CONFIG = {
+  worldHalf: 98, // 200x200 suburban park enclosed by white picket fences
+  maxParticles: 320,
+  shockwavePoolSize: 16,
+  wildflowerCount: 220,
+  butterflyCount: 18,
+  pollenCount: 70,
+  fountainDropletCount: 14
+};
+
+const FLOWER_COLORS = [0xfff35c, 0xff6b9d, 0x7ee8fa, 0xffffff, 0xc77dff, 0xff924c];
+const BUTTERFLY_COLORS = [0xffe066, 0x7ee8fa, 0xff758f, 0xc77dff, 0xffba42];
+
 export class CanopyWorld {
   constructor(scene) {
     this.scene = scene;
-    this.worldHalf = 98; // 200x200 suburban park enclosed by white picket fences
+    this.worldHalf = WORLD_CONFIG.worldHalf;
 
     this.trees = [];
     this.fences = [];
@@ -19,12 +32,42 @@ export class CanopyWorld {
     this.collectedAcorns = 0;
     this.clouds = [];
     this.fountainRings = [];
-    this.particles = [];
-    this.maxParticles = 250;
-    this.particleMaterials = new Map(); // Shared MeshStandardMaterial cache keyed by hex color
-    this.shockwaves = [];
-    this.particleGeo = new THREE.DodecahedronGeometry(0.14, 0);
+    this.fountainDroplets = [];
+    this.butterflies = [];
+    this.weathervane = null;
+    this.pollenPoints = null;
+
     this.time = 0;
+    this._rootObjects = [];
+    this._matCache = new Map();
+
+    // Shared scratch math objects (zero per-frame allocations)
+    this._dummy = new THREE.Object3D();
+    this._colorScratch = new THREE.Color();
+    this._vecScratch = new THREE.Vector3();
+
+    // Shared Golden Acorn geometries & materials
+    this._acornNutGeo = new THREE.DodecahedronGeometry(0.36, 0);
+    this._acornCapGeo = new THREE.ConeGeometry(0.4, 0.3, 7);
+    this._acornStemGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.2, 5);
+    this._acornGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xffd700,
+      roughness: 0.25,
+      metalness: 0.65,
+      emissive: new THREE.Color(0xff9900),
+      emissiveIntensity: 0.45,
+      flatShading: true
+    });
+    this._acornCapMat = this._mat(0x9c5a21, 0.7);
+
+    // Pre-allocated single-draw-call InstancedMesh particle pool
+    this.maxParticles = WORLD_CONFIG.maxParticles;
+    this.particleGeo = new THREE.DodecahedronGeometry(0.14, 0);
+    this._initParticlePool();
+
+    // Pre-allocated shockwave ring pool
+    this._shockwaveGeo = new THREE.TorusGeometry(0.65, 0.095, 6, 22);
+    this._initShockwavePool();
 
     this._buildTerrainAndPicketPerimeter();
     this._buildFountain();
@@ -35,25 +78,108 @@ export class CanopyWorld {
     this._buildWallRunFencesAndRamps();
     this._buildShepherdHooks();
     this._buildGiantTrees();
+    this._buildParkLandmarksAndLife();
     this._buildFloorAndMidAcorns();
   }
 
-  _mat(color, roughness = 0.86, metalness = 0.02, emissiveColor = null) {
-    const opts = { color, roughness, metalness, flatShading: true };
-    if (emissiveColor !== null) {
-      opts.emissive = new THREE.Color(emissiveColor);
-      opts.emissiveIntensity = 0;
-    }
-    return new THREE.MeshStandardMaterial(opts);
+  _addToScene(obj) {
+    this.scene.add(obj);
+    this._rootObjects.push(obj);
+    return obj;
   }
 
-  _getParticleMat(color) {
-    let mat = this.particleMaterials.get(color);
+  _mat(color, roughness = 0.86, metalness = 0.02, emissiveColor = null) {
+    // Emissive Runner's Vision materials are mutated per-object, so keep them unique
+    if (emissiveColor !== null) {
+      return new THREE.MeshStandardMaterial({
+        color,
+        roughness,
+        metalness,
+        flatShading: true,
+        emissive: new THREE.Color(emissiveColor),
+        emissiveIntensity: 0
+      });
+    }
+
+    const colorHex = color instanceof THREE.Color ? color.getHex() : color;
+    const key = `${colorHex}_${roughness}_${metalness}`;
+    let mat = this._matCache.get(key);
     if (!mat) {
-      mat = this._mat(color, 0.9);
-      this.particleMaterials.set(color, mat);
+      mat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        roughness,
+        metalness,
+        flatShading: true
+      });
+      this._matCache.set(key, mat);
     }
     return mat;
+  }
+
+  _initParticlePool() {
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.86,
+      metalness: 0.04,
+      flatShading: true
+    });
+
+    this.particleMesh = new THREE.InstancedMesh(this.particleGeo, mat, this.maxParticles);
+    this.particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.particleMesh.frustumCulled = false;
+
+    this.particles = [];
+    this._activeParticleCount = 0;
+    this._particleOverflowIdx = 0;
+
+    this._dummy.scale.set(0, 0, 0);
+    this._dummy.updateMatrix();
+    this._colorScratch.setHex(0xffffff);
+
+    for (let i = 0; i < this.maxParticles; i++) {
+      this.particleMesh.setMatrixAt(i, this._dummy.matrix);
+      this.particleMesh.setColorAt(i, this._colorScratch);
+      this.particles.push({
+        x: 0, y: 0, z: 0,
+        vx: 0, vy: 0, vz: 0,
+        rx: 0, ry: 0,
+        life: 0, maxLife: 1,
+        baseScale: 1,
+        colorHex: 0xffffff
+      });
+    }
+
+    this.particleMesh.count = 0;
+    this.particleMesh.instanceMatrix.needsUpdate = true;
+    if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+    this._addToScene(this.particleMesh);
+  }
+
+  _initShockwavePool() {
+    this.shockwaves = [];
+    this._shockwaveCursor = 0;
+
+    for (let i = 0; i < WORLD_CONFIG.shockwavePoolSize; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xfff35c,
+        transparent: true,
+        opacity: 0
+      });
+      const mesh = new THREE.Mesh(this._shockwaveGeo, mat);
+      mesh.rotation.x = Math.PI / 2;
+      mesh.visible = false;
+      this._addToScene(mesh);
+
+      this.shockwaves.push({
+        mesh,
+        mat,
+        active: false,
+        age: 0,
+        maxAge: 0.58,
+        speed: 20,
+        baseScale: 1
+      });
+    }
   }
 
   _addBox(x, y, z, hx, hy, hz, yaw = 0) {
@@ -80,7 +206,7 @@ export class CanopyWorld {
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
-    this.scene.add(ground);
+    this._addToScene(ground);
 
     const pathMat = this._mat(0xe0c48e, 0.95);
     const grassPatchMat = this._mat(0x76d95b, 0.95);
@@ -88,32 +214,38 @@ export class CanopyWorld {
     const centralPlaza = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 14, 0.06, 20), pathMat);
     centralPlaza.position.y = 0.02;
     centralPlaza.receiveShadow = true;
-    this.scene.add(centralPlaza);
+    this._addToScene(centralPlaza);
 
     const walkNS = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.04, 185), pathMat);
     walkNS.position.y = 0.015;
     walkNS.receiveShadow = true;
-    this.scene.add(walkNS);
+    this._addToScene(walkNS);
 
     const walkEW = new THREE.Mesh(new THREE.BoxGeometry(185, 0.04, 5.5), pathMat);
     walkEW.position.y = 0.015;
     walkEW.receiveShadow = true;
-    this.scene.add(walkEW);
+    this._addToScene(walkEW);
 
     const outerLoop = new THREE.Mesh(new THREE.RingGeometry(56, 61.5, 48), pathMat);
     outerLoop.rotation.x = -Math.PI / 2;
     outerLoop.position.y = 0.025;
     outerLoop.receiveShadow = true;
-    this.scene.add(outerLoop);
+    this._addToScene(outerLoop);
 
+    const patchGeo = new THREE.CylinderGeometry(5.5, 6.2, 0.03, 7);
+    const patchInst = new THREE.InstancedMesh(patchGeo, grassPatchMat, 24);
+    patchInst.receiveShadow = true;
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
       const dist = 24 + (i % 4) * 18;
-      const patch = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 6.2, 0.03, 7), grassPatchMat);
-      patch.position.set(Math.cos(a) * dist, 0.01, Math.sin(a) * dist);
-      patch.receiveShadow = true;
-      this.scene.add(patch);
+      this._dummy.position.set(Math.cos(a) * dist, 0.01, Math.sin(a) * dist);
+      this._dummy.rotation.set(0, a, 0);
+      this._dummy.scale.set(1, 1, 1);
+      this._dummy.updateMatrix();
+      patchInst.setMatrixAt(i, this._dummy.matrix);
     }
+    patchInst.instanceMatrix.needsUpdate = true;
+    this._addToScene(patchInst);
 
     const picketMat = this._mat(0xf7f7f2, 0.78);
     const railMat = this._mat(0xe8e8e0, 0.8);
@@ -129,7 +261,7 @@ export class CanopyWorld {
         rail.position.set(isZ ? 0 : sign * H, ry, isZ ? sign * H : 0);
         rail.castShadow = true;
         rail.receiveShadow = true;
-        this.scene.add(rail);
+        this._addToScene(rail);
       }
 
       const step = 1.6;
@@ -138,14 +270,16 @@ export class CanopyWorld {
       const inst = new THREE.InstancedMesh(picketGeo, picketMat, count);
       inst.castShadow = true;
       inst.receiveShadow = true;
-      const dummy = new THREE.Object3D();
       for (let i = 0; i < count; i++) {
         const offset = -H + i * step + 0.8;
-        dummy.position.set(isZ ? offset : sign * H, 1.05, isZ ? sign * H : offset);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
+        this._dummy.position.set(isZ ? offset : sign * H, 1.05, isZ ? sign * H : offset);
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.set(1, 1, 1);
+        this._dummy.updateMatrix();
+        inst.setMatrixAt(i, this._dummy.matrix);
       }
-      this.scene.add(inst);
+      inst.instanceMatrix.needsUpdate = true;
+      this._addToScene(inst);
     };
 
     buildSide(true, -1);
@@ -156,6 +290,18 @@ export class CanopyWorld {
     const houseColors = [0xf2d0a9, 0xd4e4f7, 0xf7d6e0, 0xd8f3dc, 0xfff1c9];
     const roofColors = [0x6e473b, 0x4a5759, 0x8d4a3a, 0x3d5a80];
     const hedgeMat = this._mat(0x3a9d3f, 0.92);
+    const windowGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xffe8a3,
+      emissive: new THREE.Color(0xffba42),
+      emissiveIntensity: 0.35,
+      roughness: 0.4,
+      flatShading: true
+    });
+
+    const houseBodyGeo = new THREE.BoxGeometry(16, 9, 12);
+    const houseRoofGeo = new THREE.ConeGeometry(12.5, 5.5, 4);
+    const houseWinGeo = new THREE.BoxGeometry(2.4, 2.2, 0.25);
+    const hedgeGeo = new THREE.DodecahedronGeometry(3.5, 0);
 
     for (let i = 0; i < 16; i++) {
       const side = Math.floor(i / 4);
@@ -173,40 +319,54 @@ export class CanopyWorld {
       house.rotation.y = rot;
 
       const body = new THREE.Mesh(
-        new THREE.BoxGeometry(16, 9, 12),
+        houseBodyGeo,
         this._mat(houseColors[i % houseColors.length], 0.88)
       );
       body.position.y = 4.5;
       house.add(body);
 
       const roof = new THREE.Mesh(
-        new THREE.ConeGeometry(12.5, 5.5, 4),
+        houseRoofGeo,
         this._mat(roofColors[i % roofColors.length], 0.85)
       );
       roof.position.y = 11.75;
       roof.rotation.y = Math.PI / 4;
       house.add(roof);
 
-      this.scene.add(house);
+      for (const wx of [-4.2, 4.2]) {
+        const win = new THREE.Mesh(houseWinGeo, windowGlowMat);
+        win.position.set(wx, 5.2, 6.08);
+        house.add(win);
+      }
 
-      const hedge = new THREE.Mesh(new THREE.DodecahedronGeometry(3.5, 0), hedgeMat);
+      this._addToScene(house);
+
+      const hedge = new THREE.Mesh(hedgeGeo, hedgeMat);
       hedge.position.set(hx * 0.9, 2.0, hz * 0.9);
       hedge.scale.set(1.5, 0.9, 1.5);
-      this.scene.add(hedge);
+      this._addToScene(hedge);
     }
 
     const cloudMat = this._mat(0xffffff, 1.0);
+    const puffGeoA = new THREE.DodecahedronGeometry(3.4, 0);
+    const puffGeoB = new THREE.DodecahedronGeometry(4.9, 0);
+
     for (let i = 0; i < 16; i++) {
       const group = new THREE.Group();
       for (let j = 0; j < 4; j++) {
-        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(3.4 + (j === 1 ? 1.5 : 0), 0), cloudMat);
+        const puff = new THREE.Mesh(j === 1 ? puffGeoB : puffGeoA, cloudMat);
         puff.position.set((j - 1.5) * 2.8, (j % 2) * 1.0, (j % 2) * 1.1);
         puff.scale.set(1.3, 0.72, 1.0);
         group.add(puff);
       }
       group.position.set((Math.random() - 0.5) * 210, 44 + Math.random() * 18, (Math.random() - 0.5) * 210);
-      this.scene.add(group);
-      this.clouds.push({ mesh: group, speed: 0.7 + Math.random() * 0.9 });
+      this._addToScene(group);
+      this.clouds.push({
+        mesh: group,
+        speed: 0.7 + Math.random() * 0.9,
+        baseY: group.position.y,
+        phase: Math.random() * Math.PI * 2
+      });
     }
   }
 
@@ -254,7 +414,22 @@ export class CanopyWorld {
       this.fountainRings.push({ mesh: ring, phase: i * Math.PI });
     }
 
-    this.scene.add(group);
+    // Animated arching fountain water droplets
+    const dropGeo = new THREE.DodecahedronGeometry(0.14, 0);
+    const dropMat = new THREE.MeshBasicMaterial({ color: 0xd8f8ff, transparent: true, opacity: 0.82 });
+    const dropCount = WORLD_CONFIG.fountainDropletCount;
+    for (let i = 0; i < dropCount; i++) {
+      const drop = new THREE.Mesh(dropGeo, dropMat);
+      group.add(drop);
+      this.fountainDroplets.push({
+        mesh: drop,
+        angle: (i / dropCount) * Math.PI * 2,
+        phase: (i / dropCount) + (i % 3) * 0.13,
+        spread: 1.9 + (i % 3) * 0.55
+      });
+    }
+
+    this._addToScene(group);
     this._addBox(0, 0.55, 0, 4.9, 0.55, 4.9, 0);
 
     this.bouncers.push({
@@ -284,20 +459,23 @@ export class CanopyWorld {
 
     const woodMat = this._mat(0xc48245, 0.88);
     const legMat = this._mat(0x8c5628, 0.92);
+    const topGeo = new THREE.BoxGeometry(3.8, 0.2, 1.9);
+    const benchGeo = new THREE.BoxGeometry(3.6, 0.16, 0.55);
+    const legGeo = new THREE.BoxGeometry(0.18, 1.25, 0.18);
 
     for (const cfg of tableConfigs) {
       const g = new THREE.Group();
       g.position.set(cfg.x, 0, cfg.z);
       g.rotation.y = cfg.rot;
 
-      const top = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.2, 1.9), woodMat);
+      const top = new THREE.Mesh(topGeo, woodMat);
       top.position.y = 1.15;
       top.castShadow = true;
       top.receiveShadow = true;
       g.add(top);
 
       for (const bz of [-1.45, 1.45]) {
-        const bench = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.16, 0.55), woodMat);
+        const bench = new THREE.Mesh(benchGeo, woodMat);
         bench.position.set(0, 0.62, bz);
         bench.castShadow = true;
         bench.receiveShadow = true;
@@ -305,20 +483,20 @@ export class CanopyWorld {
       }
 
       for (const lx of [-1.35, 1.35]) {
-        const legA = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.25, 0.18), legMat);
+        const legA = new THREE.Mesh(legGeo, legMat);
         legA.position.set(lx, 0.58, -0.65);
         legA.rotation.x = 0.22;
         legA.castShadow = true;
         g.add(legA);
 
-        const legB = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.25, 0.18), legMat);
+        const legB = new THREE.Mesh(legGeo, legMat);
         legB.position.set(lx, 0.58, 0.65);
         legB.rotation.x = -0.22;
         legB.castShadow = true;
         g.add(legB);
       }
 
-      this.scene.add(g);
+      this._addToScene(g);
       this._addBox(cfg.x, 0.62, cfg.z, 1.92, 0.63, 1.02, cfg.rot);
       this.picnicTables.push({ x: cfg.x, y: 1.25, z: cfg.z, rot: cfg.rot });
     }
@@ -341,6 +519,18 @@ export class CanopyWorld {
     door.position.set(0, 1.9, 3.8);
     shedGroup.add(door);
 
+    // Warm shed side window
+    const shedWinMat = new THREE.MeshStandardMaterial({
+      color: 0xffe8a3,
+      emissive: new THREE.Color(0xffb703),
+      emissiveIntensity: 0.45,
+      roughness: 0.35,
+      flatShading: true
+    });
+    const shedWin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.5, 1.8), shedWinMat);
+    shedWin.position.set(-4.78, 3.0, 0);
+    shedGroup.add(shedWin);
+
     const roofMat = this._mat(0x4b5866, 0.82);
     const shedRoof = new THREE.Mesh(new THREE.ConeGeometry(7.2, 2.8, 4), roofMat);
     shedRoof.position.y = 6.55;
@@ -350,7 +540,25 @@ export class CanopyWorld {
     shedRoof.receiveShadow = true;
     shedGroup.add(shedRoof);
 
-    this.scene.add(shedGroup);
+    // Spinning brass weathervane atop the Garden Shed
+    const brassMat = this._mat(0xffd166, 0.3, 0.7);
+    const vanePost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.2, 6), brassMat);
+    vanePost.position.y = 8.45;
+    shedGroup.add(vanePost);
+
+    const vanePivot = new THREE.Group();
+    vanePivot.position.y = 8.95;
+    const vaneArrow = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.09, 0.09), brassMat);
+    const vaneTip = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.42, 4), brassMat);
+    vaneTip.rotation.z = -Math.PI / 2;
+    vaneTip.position.x = 0.82;
+    const vaneFin = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.34, 0.06), brassMat);
+    vaneFin.position.x = -0.62;
+    vanePivot.add(vaneArrow, vaneTip, vaneFin);
+    shedGroup.add(vanePivot);
+    this.weathervane = vanePivot;
+
+    this._addToScene(shedGroup);
     this._addBox(shedX, 2.8, shedZ, 4.85, 2.8, 3.85, 0);
     this._addBox(shedX, 6.1, shedZ, 3.6, 0.9, 2.9, 0);
 
@@ -361,6 +569,13 @@ export class CanopyWorld {
 
     const creamMat = this._mat(0xfff3de, 0.82);
     const shingleMat = this._mat(0x3a6ea5, 0.82);
+    const bulbMat = new THREE.MeshStandardMaterial({
+      color: 0xfff3b0,
+      emissive: new THREE.Color(0xffba42),
+      emissiveIntensity: 0.9,
+      roughness: 0.3,
+      flatShading: true
+    });
 
     const deck = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 7.2, 1.0, 8), this._mat(0xb87b48, 0.88));
     deck.position.y = 0.5;
@@ -368,12 +583,19 @@ export class CanopyWorld {
     deck.receiveShadow = true;
     gazGroup.add(deck);
 
+    const postGeo = new THREE.BoxGeometry(0.35, 4.6, 0.35);
+    const bulbGeo = new THREE.DodecahedronGeometry(0.18, 0);
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, 4.6, 0.35), creamMat);
+      const post = new THREE.Mesh(postGeo, creamMat);
       post.position.set(Math.cos(a) * 5.8, 3.3, Math.sin(a) * 5.8);
       post.castShadow = true;
       gazGroup.add(post);
+
+      // Festive eaves lantern bulbs around the Gazebo perimeter
+      const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+      bulb.position.set(Math.cos(a + Math.PI / 8) * 6.0, 5.3, Math.sin(a + Math.PI / 8) * 6.0);
+      gazGroup.add(bulb);
     }
 
     const gazRoof = new THREE.Mesh(new THREE.ConeGeometry(7.8, 3.4, 8), shingleMat);
@@ -387,7 +609,7 @@ export class CanopyWorld {
     gazCap.castShadow = true;
     gazGroup.add(gazCap);
 
-    this.scene.add(gazGroup);
+    this._addToScene(gazGroup);
     this._addBox(gazX, 0.5, gazZ, 6.2, 0.5, 6.2, 0);
     this._addBox(gazX, 6.4, gazZ, 5.2, 0.9, 5.2, 0);
     this._addBox(gazX, 7.7, gazZ, 2.6, 0.9, 2.6, 0);
@@ -409,6 +631,7 @@ export class CanopyWorld {
   }
 
   _buildBackyardDecks() {
+    // Keep all 5 backyard decks at exact indices 0..4 for SplineNetwork clotheslines
     const deckConfigs = [
       { x: -64, z: -56, w: 11, d: 8, h: 3.4 },
       { x: -68, z:  16, w: 10, d: 9, h: 3.6 },
@@ -449,79 +672,17 @@ export class CanopyWorld {
       tbar.position.set(0, cfg.h + 4.3, 0);
       g.add(tbar);
 
-      this.scene.add(g);
+      this._addToScene(g);
       this._addBox(cfg.x, cfg.h * 0.5, cfg.z, cfg.w * 0.5, cfg.h * 0.5 + 0.22, cfg.d * 0.5, 0);
       this.decks.push({ x: cfg.x, y: cfg.h + 4.25, z: cfg.z, deckTopY: cfg.h + 0.22 });
     }
   }
 
-  _buildBouncers() {
-    const trampConfigs = [
-      { x: -16, z:  16, r: 3.1, padColor: 0x00b4d8, bounceVel: 25.5 },
-      { x:  22, z: -24, r: 3.1, padColor: 0xff6b35, bounceVel: 26.5 },
-      { x: -50, z: -38, r: 3.1, padColor: 0x9b5de5, bounceVel: 26.0 },
-      { x:  52, z:  42, r: 3.1, padColor: 0x00c2ba, bounceVel: 26.0 }
-    ];
-
+  addBouncer(cfg) {
     const metalMat = this._mat(0xc8d2dc, 0.4, 0.6);
 
-    for (const cfg of trampConfigs) {
-      const root = new THREE.Group();
-      root.position.set(cfg.x, 0, cfg.z);
-
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.1, 6), metalMat);
-        leg.position.set(Math.cos(a) * (cfg.r * 0.86), 0.55, Math.sin(a) * (cfg.r * 0.86));
-        leg.castShadow = true;
-        root.add(leg);
-      }
-
-      const bounceGroup = new THREE.Group();
-      bounceGroup.position.y = 1.15;
-
-      const padMat = this._mat(cfg.padColor, 0.65, 0.02, 0xff5a00);
-      const matBlack = this._mat(0x22272e, 0.85, 0.02, 0xff5a00);
-
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(cfg.r, 0.28, 6, 18), padMat);
-      rim.rotation.x = Math.PI / 2;
-      rim.castShadow = true;
-      bounceGroup.add(rim);
-
-      const bed = new THREE.Mesh(new THREE.CylinderGeometry(cfg.r - 0.15, cfg.r - 0.15, 0.14, 16), matBlack);
-      bed.receiveShadow = true;
-      bounceGroup.add(bed);
-
-      const bullseye = new THREE.Mesh(new THREE.RingGeometry(0.6, 0.95, 16), this._mat(0xffe066, 0.7));
-      bullseye.rotation.x = -Math.PI / 2;
-      bullseye.position.y = 0.08;
-      bounceGroup.add(bullseye);
-
-      root.add(bounceGroup);
-      this.scene.add(root);
-
-      this.bouncers.push({
-        name: 'TRAMPOLINE LAUNCH',
-        x: cfg.x,
-        z: cfg.z,
-        poleRadius: 0,
-        canopyY: 1.32,
-        canopyRadius: cfg.r + 0.15,
-        bounceVel: cfg.bounceVel,
-        bounceGroup,
-        visionMats: [padMat, matBlack],
-        squish: 0,
-        squishVel: 0
-      });
-    }
-
-    const umbrellaConfigs = [
-      { x:  14, z:  16, canopyY: 3.1, canopyRadius: 2.8, colorA: 0xff4f5e, colorB: 0xfff8e7, bounceVel: 24.5 },
-      { x: -14, z: -20, canopyY: 3.1, canopyRadius: 2.8, colorA: 0x00c2ba, colorB: 0xffe066, bounceVel: 25.0 }
-    ];
-
-    const baseMat = this._mat(0x525d69, 0.7, 0.3);
-    for (const cfg of umbrellaConfigs) {
+    if (cfg.kind === 'umbrella') {
+      const baseMat = this._mat(0x525d69, 0.7, 0.3);
       const root = new THREE.Group();
       root.position.set(cfg.x, 0, cfg.z);
 
@@ -553,10 +714,10 @@ export class CanopyWorld {
       }
 
       root.add(canopyGroup);
-      this.scene.add(root);
+      this._addToScene(root);
 
-      this.bouncers.push({
-        name: 'UMBRELLA BOING',
+      const bouncer = {
+        name: cfg.name || 'UMBRELLA BOING',
         x: cfg.x,
         z: cfg.z,
         poleRadius: 0.22,
@@ -567,8 +728,128 @@ export class CanopyWorld {
         visionMats: [matA, matB],
         squish: 0,
         squishVel: 0
-      });
+      };
+      this.bouncers.push(bouncer);
+      return bouncer;
     }
+
+    // Default: Trampoline
+    const root = new THREE.Group();
+    root.position.set(cfg.x, 0, cfg.z);
+
+    const legGeo = new THREE.CylinderGeometry(0.08, 0.08, 1.1, 6);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const leg = new THREE.Mesh(legGeo, metalMat);
+      leg.position.set(Math.cos(a) * (cfg.r * 0.86), 0.55, Math.sin(a) * (cfg.r * 0.86));
+      leg.castShadow = true;
+      root.add(leg);
+    }
+
+    const bounceGroup = new THREE.Group();
+    bounceGroup.position.y = 1.15;
+
+    const padMat = this._mat(cfg.padColor, 0.65, 0.02, 0xff5a00);
+    const matBlack = this._mat(0x22272e, 0.85, 0.02, 0xff5a00);
+
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(cfg.r, 0.28, 6, 18), padMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.castShadow = true;
+    bounceGroup.add(rim);
+
+    const bed = new THREE.Mesh(new THREE.CylinderGeometry(cfg.r - 0.15, cfg.r - 0.15, 0.14, 16), matBlack);
+    bed.receiveShadow = true;
+    bounceGroup.add(bed);
+
+    const bullseye = new THREE.Mesh(new THREE.RingGeometry(0.6, 0.95, 16), this._mat(0xffe066, 0.7));
+    bullseye.rotation.x = -Math.PI / 2;
+    bullseye.position.y = 0.08;
+    bounceGroup.add(bullseye);
+
+    root.add(bounceGroup);
+    this._addToScene(root);
+
+    const bouncer = {
+      name: cfg.name || 'TRAMPOLINE LAUNCH',
+      x: cfg.x,
+      z: cfg.z,
+      poleRadius: 0,
+      canopyY: 1.32,
+      canopyRadius: cfg.r + 0.15,
+      bounceVel: cfg.bounceVel,
+      bounceGroup,
+      visionMats: [padMat, matBlack],
+      squish: 0,
+      squishVel: 0
+    };
+    this.bouncers.push(bouncer);
+    return bouncer;
+  }
+
+  _buildBouncers() {
+    const bouncerConfigs = [
+      // Core park trampolines
+      { kind: 'trampoline', x: -16, z:  16, r: 3.1, padColor: 0x00b4d8, bounceVel: 25.5 },
+      { kind: 'trampoline', x:  22, z: -24, r: 3.1, padColor: 0xff6b35, bounceVel: 26.5 },
+      { kind: 'trampoline', x: -50, z: -38, r: 3.1, padColor: 0x9b5de5, bounceVel: 26.0 },
+      { kind: 'trampoline', x:  52, z:  42, r: 3.1, padColor: 0x00c2ba, bounceVel: 26.0 },
+      // Outer yard bonus bouncers (clear of mower loop r=57.6 & trees)
+      { kind: 'trampoline', x: -68, z: -22, r: 3.1, padColor: 0xff4d8d, bounceVel: 26.5 },
+      { kind: 'umbrella',   x:  68, z: -42, canopyY: 3.1, canopyRadius: 2.8, colorA: 0xffba42, colorB: 0x1982c4, bounceVel: 25.5 },
+      // Core patio umbrellas
+      { kind: 'umbrella',   x:  14, z:  16, canopyY: 3.1, canopyRadius: 2.8, colorA: 0xff4f5e, colorB: 0xfff8e7, bounceVel: 24.5 },
+      { kind: 'umbrella',   x: -14, z: -20, canopyY: 3.1, canopyRadius: 2.8, colorA: 0x00c2ba, colorB: 0xffe066, bounceVel: 25.0 }
+    ];
+
+    for (const cfg of bouncerConfigs) {
+      this.addBouncer(cfg);
+    }
+  }
+
+  addRamp(cfg) {
+    const woodMat = this._mat(0xdba159, 0.85);
+    const trimMat = this._mat(0xffba42, 0.78);
+
+    const group = new THREE.Group();
+    group.position.set(cfg.x, 0, cfg.z);
+    group.rotation.y = cfg.yaw;
+
+    const shape = new THREE.Shape();
+    shape.moveTo(-cfg.length * 0.5, 0);
+    shape.lineTo(cfg.length * 0.5, 0);
+    shape.lineTo(cfg.length * 0.5, cfg.height);
+    shape.closePath();
+
+    const extrudeGeo = new THREE.ExtrudeGeometry(shape, { depth: cfg.width, bevelEnabled: false });
+    extrudeGeo.translate(0, 0, -cfg.width * 0.5);
+    extrudeGeo.rotateY(-Math.PI / 2);
+
+    const mesh = new THREE.Mesh(extrudeGeo, woodMat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+
+    const slopeAngle = Math.atan2(cfg.height, cfg.length);
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(cfg.width + 0.04, 0.08, 0.65), trimMat);
+    lip.position.set(0, cfg.height - 0.16, cfg.length * 0.5 - 0.35);
+    lip.rotation.x = -slopeAngle;
+    group.add(lip);
+
+    this._addToScene(group);
+
+    const ramp = {
+      x: cfg.x,
+      z: cfg.z,
+      width: cfg.width,
+      length: cfg.length,
+      height: cfg.height,
+      yaw: cfg.yaw,
+      cos: Math.cos(cfg.yaw),
+      sin: Math.sin(cfg.yaw),
+      slopeAngle
+    };
+    this.ramps.push(ramp);
+    return ramp;
   }
 
   _buildWallRunFencesAndRamps() {
@@ -601,9 +882,10 @@ export class CanopyWorld {
       group.add(stripe);
 
       const postCount = Math.max(3, Math.round(cfg.length / 2.8) + 1);
+      const postGeo = new THREE.BoxGeometry(cfg.thickness + 0.14, cfg.height + 0.25, 0.28);
       for (let i = 0; i < postCount; i++) {
         const zOff = -cfg.length * 0.5 + (i / (postCount - 1)) * cfg.length;
-        const post = new THREE.Mesh(new THREE.BoxGeometry(cfg.thickness + 0.14, cfg.height + 0.25, 0.28), postMat);
+        const post = new THREE.Mesh(postGeo, postMat);
         post.position.set(0, (cfg.height + 0.25) * 0.5, zOff);
         post.castShadow = true;
         group.add(post);
@@ -614,7 +896,7 @@ export class CanopyWorld {
       topRail.castShadow = true;
       group.add(topRail);
 
-      this.scene.add(group);
+      this._addToScene(group);
 
       const cos = Math.cos(cfg.yaw);
       const sin = Math.sin(cfg.yaw);
@@ -641,51 +923,14 @@ export class CanopyWorld {
       { x:  48, z: -33, width: 4.2, length: 7.0, height: 2.7, yaw: Math.PI },
       { x: -56, z:  16, width: 4.0, length: 6.5, height: 2.5, yaw: -Math.PI * 0.5 },
       { x:  55, z:   6, width: 4.0, length: 6.5, height: 2.5, yaw: Math.PI * 0.5 },
-      { x:  14, z: -38, width: 4.2, length: 6.8, height: 2.6, yaw: 0.35 }
+      { x:  14, z: -38, width: 4.2, length: 6.8, height: 2.6, yaw: 0.35 },
+      // Extra parkour flow kickers in open zones (clear of mower loop & walkways)
+      { x: -16, z: -42, width: 4.0, length: 6.5, height: 2.5, yaw: -0.45 },
+      { x:  15, z:  42, width: 4.0, length: 6.5, height: 2.5, yaw: 0.35 }
     ];
 
-    const woodMat = this._mat(0xdba159, 0.85);
-    const trimMat = this._mat(0xffba42, 0.78);
-
     for (const cfg of rampConfigs) {
-      const group = new THREE.Group();
-      group.position.set(cfg.x, 0, cfg.z);
-      group.rotation.y = cfg.yaw;
-
-      const shape = new THREE.Shape();
-      shape.moveTo(-cfg.length * 0.5, 0);
-      shape.lineTo(cfg.length * 0.5, 0);
-      shape.lineTo(cfg.length * 0.5, cfg.height);
-      shape.closePath();
-
-      const extrudeGeo = new THREE.ExtrudeGeometry(shape, { depth: cfg.width, bevelEnabled: false });
-      extrudeGeo.translate(0, 0, -cfg.width * 0.5);
-      extrudeGeo.rotateY(-Math.PI / 2);
-
-      const mesh = new THREE.Mesh(extrudeGeo, woodMat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      group.add(mesh);
-
-      const slopeAngle = Math.atan2(cfg.height, cfg.length);
-      const lip = new THREE.Mesh(new THREE.BoxGeometry(cfg.width + 0.04, 0.08, 0.65), trimMat);
-      lip.position.set(0, cfg.height - 0.16, cfg.length * 0.5 - 0.35);
-      lip.rotation.x = -slopeAngle;
-      group.add(lip);
-
-      this.scene.add(group);
-
-      this.ramps.push({
-        x: cfg.x,
-        z: cfg.z,
-        width: cfg.width,
-        length: cfg.length,
-        height: cfg.height,
-        yaw: cfg.yaw,
-        cos: Math.cos(cfg.yaw),
-        sin: Math.sin(cfg.yaw),
-        slopeAngle
-      });
+      this.addRamp(cfg);
     }
   }
 
@@ -700,26 +945,29 @@ export class CanopyWorld {
     ];
 
     const ironMat = this._mat(0x2b323a, 0.55, 0.65);
+    const staffGeo = new THREE.CylinderGeometry(0.06, 0.07, 4.6, 6);
+    const arcGeo = new THREE.TorusGeometry(0.55, 0.06, 5, 10, Math.PI);
 
     for (const h of hookSpots) {
       const g = new THREE.Group();
       g.position.set(h.x, 0, h.z);
 
-      const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 4.6, 6), ironMat);
+      const staff = new THREE.Mesh(staffGeo, ironMat);
       staff.position.y = 2.3;
       staff.castShadow = true;
       g.add(staff);
 
-      const arc = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.06, 5, 10, Math.PI), ironMat);
+      const arc = new THREE.Mesh(arcGeo, ironMat);
       arc.position.set(0.55, 4.6, 0);
       g.add(arc);
 
-      this.scene.add(g);
+      this._addToScene(g);
       this.feederHooks.push({ x: h.x + 1.1, y: 4.1, z: h.z });
     }
   }
 
   _buildGiantTrees() {
+    // Preserve exact indices 0..17 for SplineNetwork branches, DramaDirector Duchess perch (trees[2]), & ChaosProps acorns
     const treeConfigs = [
       { type: 'oak',  x: -22, z: -36, radius: 1.25, height: 18.5, canopyRadius: 6.2, leafColor: 0x3eb84c },
       { type: 'oak',  x:  26, z: -38, radius: 1.30, height: 19.5, canopyRadius: 6.4, leafColor: 0x4fd153 },
@@ -745,6 +993,7 @@ export class CanopyWorld {
     const oakBark = this._mat(0x7c5032, 0.95);
     const pineBark = this._mat(0x633b24, 0.95);
     const rootMat = this._mat(0x694228, 0.95);
+    const rootGeo = new THREE.ConeGeometry(0.5, 1.8, 5);
 
     for (const cfg of treeConfigs) {
       const group = new THREE.Group();
@@ -761,7 +1010,7 @@ export class CanopyWorld {
 
       for (let r = 0; r < 5; r++) {
         const ang = (r / 5) * Math.PI * 2;
-        const root = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.8, 5), rootMat);
+        const root = new THREE.Mesh(rootGeo, rootMat);
         root.position.set(Math.cos(ang) * cfg.radius * 0.95, 0.5, Math.sin(ang) * cfg.radius * 0.95);
         root.rotation.z = -Math.cos(ang) * 0.65;
         root.rotation.x = Math.sin(ang) * 0.65;
@@ -805,7 +1054,7 @@ export class CanopyWorld {
         canopyTopY = cfg.height + cfg.canopyRadius * 0.78 * 0.55 + 1.5;
       }
 
-      this.scene.add(group);
+      this._addToScene(group);
       this.trees.push({
         type: cfg.type,
         x: cfg.x,
@@ -816,6 +1065,154 @@ export class CanopyWorld {
         canopyRadius: cfg.canopyRadius * 0.84
       });
     }
+  }
+
+  _buildParkLandmarksAndLife() {
+    // 1. Warm Park Lantern Posts framing the Central Plaza & Walkways
+    const lanternSpots = [
+      { x:  8.8, z:  8.8 },
+      { x: -8.8, z:  8.8 },
+      { x:  8.8, z: -8.8 },
+      { x: -8.8, z: -8.8 },
+      { x: -4.2, z:  30  },
+      { x: -4.2, z: -44  },
+      { x:  38,  z:  4.2 },
+      { x: -36,  z:  4.2 }
+    ];
+
+    const ironMat = this._mat(0x283038, 0.5, 0.65);
+    const lanternGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xfff3b0,
+      emissive: new THREE.Color(0xffba42),
+      emissiveIntensity: 0.95,
+      roughness: 0.25,
+      flatShading: true
+    });
+
+    const poleGeo = new THREE.CylinderGeometry(0.09, 0.14, 4.1, 7);
+    const lampHeadGeo = new THREE.OctahedronGeometry(0.32, 0);
+    const lampCapGeo = new THREE.ConeGeometry(0.42, 0.26, 6);
+
+    for (const s of lanternSpots) {
+      const g = new THREE.Group();
+      g.position.set(s.x, 0, s.z);
+
+      const post = new THREE.Mesh(poleGeo, ironMat);
+      post.position.y = 2.05;
+      post.castShadow = true;
+      g.add(post);
+
+      const glow = new THREE.Mesh(lampHeadGeo, lanternGlowMat);
+      glow.position.y = 4.25;
+      g.add(glow);
+
+      const cap = new THREE.Mesh(lampCapGeo, ironMat);
+      cap.position.y = 4.55;
+      g.add(cap);
+
+      this._addToScene(g);
+    }
+
+    // 2. Instanced Wildflower Blooms scattered across grassy lawns (1 draw call)
+    const flowerCount = WORLD_CONFIG.wildflowerCount;
+    const flowerGeo = new THREE.DodecahedronGeometry(0.22, 0);
+    const flowerMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.82,
+      flatShading: true
+    });
+    const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
+
+    let placed = 0;
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    for (let attempt = 0; attempt < flowerCount * 4 && placed < flowerCount; attempt++) {
+      const fx = (rand() - 0.5) * (this.worldHalf * 1.85);
+      const fz = (rand() - 0.5) * (this.worldHalf * 1.85);
+      const r = Math.hypot(fx, fz);
+
+      // Keep off central plaza, main cross paths, and outer gravel mower ring
+      if (r < 14.8) continue;
+      if (Math.abs(fx) < 3.6 || Math.abs(fz) < 3.6) continue;
+      if (r > 54.5 && r < 63.0) continue;
+
+      const sc = 0.65 + rand() * 0.75;
+      this._dummy.position.set(fx, 0.14 * sc, fz);
+      this._dummy.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
+      this._dummy.scale.set(sc * 1.15, sc * 0.62, sc * 1.15);
+      this._dummy.updateMatrix();
+      flowerInst.setMatrixAt(placed, this._dummy.matrix);
+
+      this._colorScratch.setHex(FLOWER_COLORS[placed % FLOWER_COLORS.length]);
+      flowerInst.setColorAt(placed, this._colorScratch);
+      placed += 1;
+    }
+
+    flowerInst.count = placed;
+    flowerInst.instanceMatrix.needsUpdate = true;
+    if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+    this._addToScene(flowerInst);
+
+    // 3. Ambient Flocking Park Butterflies (two-wing procedural flutter)
+    const wingGeo = new THREE.BoxGeometry(0.22, 0.025, 0.16);
+    const anchors = [
+      { x: 0, z: 0 },
+      { x: -42, z: -18 },
+      { x: 28, z: 26 },
+      { x: 48, z: -44 },
+      { x: -24, z: 26 },
+      { x: 22, z: -24 }
+    ];
+
+    for (let i = 0; i < WORLD_CONFIG.butterflyCount; i++) {
+      const anchor = anchors[i % anchors.length];
+      const bMat = this._mat(BUTTERFLY_COLORS[i % BUTTERFLY_COLORS.length], 0.5);
+
+      const root = new THREE.Group();
+      const wingL = new THREE.Mesh(wingGeo, bMat);
+      wingL.position.x = -0.11;
+      const wingR = new THREE.Mesh(wingGeo, bMat);
+      wingR.position.x = 0.11;
+      root.add(wingL, wingR);
+
+      this._addToScene(root);
+      this.butterflies.push({
+        root,
+        wingL,
+        wingR,
+        ax: anchor.x + (rand() - 0.5) * 14,
+        az: anchor.z + (rand() - 0.5) * 14,
+        baseY: 2.0 + rand() * 3.8,
+        orbitR: 2.4 + rand() * 4.2,
+        speed: 0.75 + rand() * 0.7,
+        phase: rand() * Math.PI * 2,
+        flapSpeed: 16 + rand() * 7
+      });
+    }
+
+    // 4. Drifting Golden Sunlight Canopy Motes
+    const pollenCount = WORLD_CONFIG.pollenCount;
+    const pollenPos = new Float32Array(pollenCount * 3);
+    for (let i = 0; i < pollenCount; i++) {
+      pollenPos[i * 3]     = (rand() - 0.5) * 150;
+      pollenPos[i * 3 + 1] = 2.0 + rand() * 19.0;
+      pollenPos[i * 3 + 2] = (rand() - 0.5) * 150;
+    }
+    const pollenGeo = new THREE.BufferGeometry();
+    pollenGeo.setAttribute('position', new THREE.BufferAttribute(pollenPos, 3));
+    const pollenMat = new THREE.PointsMaterial({
+      color: 0xfff6b8,
+      size: 0.24,
+      transparent: true,
+      opacity: 0.55
+    });
+    this.pollenPoints = new THREE.Points(pollenGeo, pollenMat);
+    this.pollenPoints.frustumCulled = false;
+    this._addToScene(this.pollenPoints);
   }
 
   _buildFloorAndMidAcorns() {
@@ -842,29 +1239,19 @@ export class CanopyWorld {
     const group = new THREE.Group();
     group.position.copy(pos);
 
-    const goldMat = new THREE.MeshStandardMaterial({
-      color: 0xffd700,
-      roughness: 0.25,
-      metalness: 0.65,
-      emissive: new THREE.Color(0xff9900),
-      emissiveIntensity: 0.45,
-      flatShading: true
-    });
-    const capMat = this._mat(0x9c5a21, 0.7);
-
-    const nut = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36, 0), goldMat);
+    const nut = new THREE.Mesh(this._acornNutGeo, this._acornGoldMat);
     nut.scale.set(0.85, 1.15, 0.85);
     group.add(nut);
 
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.4, 0.3, 7), capMat);
+    const cap = new THREE.Mesh(this._acornCapGeo, this._acornCapMat);
     cap.position.y = 0.34;
     group.add(cap);
 
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.2, 5), capMat);
+    const stem = new THREE.Mesh(this._acornStemGeo, this._acornCapMat);
     stem.position.y = 0.54;
     group.add(stem);
 
-    this.scene.add(group);
+    this._addToScene(group);
     this.acorns.push({
       mesh: group,
       baseY: pos.y,
@@ -881,12 +1268,21 @@ export class CanopyWorld {
       a.mesh.visible = true;
       a.mesh.position.y = a.baseY;
     }
+
+    // Clear active transient FX cleanly on fresh runs
+    this._activeParticleCount = 0;
+    this.particleMesh.count = 0;
+    for (let i = 0; i < this.shockwaves.length; i++) {
+      this.shockwaves[i].active = false;
+      this.shockwaves[i].mesh.visible = false;
+    }
   }
 
   collectAcorns(pos, radius = 1.65) {
     let picked = 0;
     const rSq = radius * radius;
-    for (const a of this.acorns) {
+    for (let i = 0; i < this.acorns.length; i++) {
+      const a = this.acorns[i];
       if (a.collected) continue;
       if (a.mesh.position.distanceToSquared(pos) <= rSq) {
         a.collected = true;
@@ -900,125 +1296,228 @@ export class CanopyWorld {
   }
 
   spawnParticles(pos, count, color, speed = 4.5, life = 0.45, scale = 1.0) {
-    const mat = this._getParticleMat(color);
+    const colorHex = color instanceof THREE.Color ? color.getHex() : (Number(color) || 0xffffff);
 
     for (let i = 0; i < count; i++) {
-      if (this.particles.length >= this.maxParticles) {
-        const oldest = this.particles.shift();
-        this.scene.remove(oldest.mesh);
+      let slotIdx;
+      if (this._activeParticleCount < this.maxParticles) {
+        slotIdx = this._activeParticleCount++;
+      } else {
+        slotIdx = this._particleOverflowIdx;
+        this._particleOverflowIdx = (this._particleOverflowIdx + 1) % this.maxParticles;
       }
 
-      const mesh = new THREE.Mesh(this.particleGeo, mat);
-      mesh.position.copy(pos);
-      mesh.scale.setScalar(scale * (0.65 + Math.random() * 0.7));
-      this.scene.add(mesh);
-
+      const p = this.particles[slotIdx];
       const a = Math.random() * Math.PI * 2;
       const up = 0.35 + Math.random() * 0.9;
       const spd = speed * (0.4 + Math.random() * 0.8);
-      this.particles.push({
-        mesh,
-        vel: new THREE.Vector3(Math.cos(a) * spd, up * spd, Math.sin(a) * spd),
-        life,
-        maxLife: life
-      });
+
+      p.x = pos.x;
+      p.y = pos.y;
+      p.z = pos.z;
+      p.vx = Math.cos(a) * spd;
+      p.vy = up * spd;
+      p.vz = Math.sin(a) * spd;
+      p.rx = Math.random() * Math.PI;
+      p.ry = Math.random() * Math.PI;
+      p.life = life;
+      p.maxLife = life;
+      p.baseScale = scale * (0.65 + Math.random() * 0.7);
+      p.colorHex = colorHex;
     }
   }
 
+  _allocShockwave(pos, colorHex, delay, maxAge, speed, baseScale) {
+    const sw = this.shockwaves[this._shockwaveCursor];
+    this._shockwaveCursor = (this._shockwaveCursor + 1) % this.shockwaves.length;
+
+    sw.active = true;
+    sw.age = -delay;
+    sw.maxAge = maxAge;
+    sw.speed = speed;
+    sw.baseScale = baseScale;
+    sw.mat.color.setHex(colorHex);
+    sw.mat.opacity = 0.92;
+    sw.mesh.position.set(pos.x, pos.y + 0.4, pos.z);
+    sw.mesh.scale.set(baseScale, baseScale, baseScale);
+    sw.mesh.visible = delay <= 0;
+  }
+
   spawnShockwave(pos) {
-    const ringGeo = new THREE.TorusGeometry(0.65, 0.1, 6, 22);
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0xfff35c, transparent: true, opacity: 0.95 });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.position.copy(pos);
-    ring.position.y += 0.4;
-    ring.rotation.x = Math.PI / 2;
-    this.scene.add(ring);
-
-    const ring2Geo = new THREE.TorusGeometry(0.5, 0.07, 6, 18);
-    const ring2Mat = new THREE.MeshBasicMaterial({ color: 0xff6b35, transparent: true, opacity: 0.9 });
-    const ring2 = new THREE.Mesh(ring2Geo, ring2Mat);
-    ring2.position.copy(ring.position);
-    ring2.rotation.x = Math.PI / 2;
-    this.scene.add(ring2);
-
-    this.shockwaves.push(
-      { mesh: ring, age: 0, maxAge: 0.58, speed: 20 },
-      { mesh: ring2, age: -0.06, maxAge: 0.58, speed: 16 }
-    );
+    this._allocShockwave(pos, 0xfff35c, 0.0, 0.58, 20, 1.0);
+    this._allocShockwave(pos, 0xff6b35, 0.06, 0.58, 16, 0.78);
   }
 
   triggerBouncerSquish(bouncer) {
     bouncer.squishVel = -11.0;
-    this.spawnParticles(
-      new THREE.Vector3(bouncer.x, bouncer.canopyY + 0.35, bouncer.z),
-      12,
-      0xffe066,
-      7.5,
-      0.55,
-      1.2
-    );
+    this._vecScratch.set(bouncer.x, bouncer.canopyY + 0.35, bouncer.z);
+    this.spawnParticles(this._vecScratch, 12, 0xffe066, 7.5, 0.55, 1.2);
   }
 
   update(dt) {
     this.time += dt;
 
-    for (const c of this.clouds) {
+    // 1. Drifting clouds
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
       c.mesh.position.x += c.speed * dt;
+      c.mesh.position.y = c.baseY + Math.sin(this.time * 0.45 + c.phase) * 0.55;
       if (c.mesh.position.x > 115) c.mesh.position.x = -115;
     }
 
-    for (const r of this.fountainRings) {
+    // 2. Fountain ripples & arching water droplets
+    for (let i = 0; i < this.fountainRings.length; i++) {
+      const r = this.fountainRings[i];
       const p = ((this.time * 1.1 + r.phase) % 2) / 2;
       const sc = 0.5 + p * 1.4;
       r.mesh.scale.set(sc, sc, 1);
       r.mesh.material.opacity = (1 - p) * 0.72;
     }
 
-    for (const a of this.acorns) {
+    for (let i = 0; i < this.fountainDroplets.length; i++) {
+      const d = this.fountainDroplets[i];
+      const t = (this.time * 0.95 + d.phase) % 1;
+      const r = 0.25 + t * d.spread;
+      const arcY = 5.4 + 2.3 * t - 6.6 * t * t;
+      d.mesh.position.set(Math.cos(d.angle) * r, Math.max(1.15, arcY), Math.sin(d.angle) * r);
+      const sc = Math.sin(t * Math.PI) * 1.1;
+      d.mesh.scale.setScalar(Math.max(0.01, sc));
+    }
+
+    // 3. Garden Shed weathervane breeze spin
+    if (this.weathervane) {
+      this.weathervane.rotation.y = Math.sin(this.time * 0.6) * 0.85 + Math.sin(this.time * 1.9) * 0.2;
+    }
+
+    // 4. Flocking park butterflies
+    for (let i = 0; i < this.butterflies.length; i++) {
+      const b = this.butterflies[i];
+      const t = this.time * b.speed + b.phase;
+      const nx = b.ax + Math.cos(t) * b.orbitR;
+      const nz = b.az + Math.sin(t * 1.5) * b.orbitR * 0.75;
+      const ny = b.baseY + Math.sin(t * 2.2) * 0.65;
+
+      const vx = -Math.sin(t) * b.orbitR * b.speed;
+      const vz = Math.cos(t * 1.5) * 1.5 * b.orbitR * 0.75 * b.speed;
+      b.root.position.set(nx, ny, nz);
+      b.root.rotation.y = Math.atan2(vx, vz);
+
+      const flap = Math.sin(this.time * b.flapSpeed + b.phase) * 0.95;
+      b.wingL.rotation.z = flap;
+      b.wingR.rotation.z = -flap;
+    }
+
+    // 5. Drifting golden canopy pollen motes
+    if (this.pollenPoints) {
+      const attr = this.pollenPoints.geometry.attributes.position;
+      const arr = attr.array;
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i] += Math.sin(this.time * 0.7 + i) * 0.45 * dt;
+        arr[i + 1] += 0.28 * dt;
+        if (arr[i + 1] > 21.0) arr[i + 1] = 2.0;
+      }
+      attr.needsUpdate = true;
+    }
+
+    // 6. Spinning Golden Acorns
+    for (let i = 0; i < this.acorns.length; i++) {
+      const a = this.acorns[i];
       if (a.collected) continue;
       a.mesh.rotation.y += 2.2 * dt;
       a.mesh.position.y = a.baseY + Math.sin(this.time * 3.0 + a.phase) * 0.24;
     }
 
-    for (const b of this.bouncers) {
+    // 7. Bouncer squish springs
+    for (let i = 0; i < this.bouncers.length; i++) {
+      const b = this.bouncers[i];
       const acc = -140 * b.squish - 9.5 * b.squishVel;
       b.squishVel += acc * dt;
-      b.squish += b.squishVel * dt;
+      b.squish = THREE.MathUtils.clamp(b.squish + b.squishVel * dt, -0.75, 0.75);
       const sy = Math.max(0.55, 1 + b.squish * 0.5);
       const sxz = 1 - b.squish * 0.28;
       b.bounceGroup.scale.set(sxz, sy, sxz);
     }
 
-    for (let i = this.particles.length - 1; i >= 0; i--) {
+    // 8. Pooled InstancedMesh particles (swap-remove, zero allocations)
+    const prevActive = this._activeParticleCount;
+    for (let i = this._activeParticleCount - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
       if (p.life <= 0) {
-        this.scene.remove(p.mesh);
-        this.particles.splice(i, 1);
+        const lastIdx = this._activeParticleCount - 1;
+        if (i !== lastIdx) {
+          const tmp = this.particles[i];
+          this.particles[i] = this.particles[lastIdx];
+          this.particles[lastIdx] = tmp;
+        }
+        this._activeParticleCount -= 1;
         continue;
       }
-      p.vel.y -= 14 * dt;
-      p.mesh.position.addScaledVector(p.vel, dt);
-      p.mesh.rotation.x += 5 * dt;
-      p.mesh.rotation.y += 4 * dt;
-      p.mesh.scale.setScalar(Math.max(0.01, p.life / p.maxLife));
+
+      p.vy -= 14 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.rx += 5 * dt;
+      p.ry += 4 * dt;
+
+      const s = Math.max(0.01, (p.life / p.maxLife) * p.baseScale);
+      this._dummy.position.set(p.x, p.y, p.z);
+      this._dummy.rotation.set(p.rx, p.ry, 0);
+      this._dummy.scale.set(s, s, s);
+      this._dummy.updateMatrix();
+      this.particleMesh.setMatrixAt(i, this._dummy.matrix);
+
+      this._colorScratch.setHex(p.colorHex);
+      this.particleMesh.setColorAt(i, this._colorScratch);
     }
 
-    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+    this.particleMesh.count = this._activeParticleCount;
+    if (this._activeParticleCount > 0 || prevActive > 0) {
+      this.particleMesh.instanceMatrix.needsUpdate = true;
+      if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+    }
+
+    // 9. Pooled shockwave rings
+    for (let i = 0; i < this.shockwaves.length; i++) {
       const s = this.shockwaves[i];
+      if (!s.active) continue;
+
       s.age += dt;
-      if (s.age < 0) continue;
-      if (s.age >= s.maxAge) {
-        this.scene.remove(s.mesh);
-        s.mesh.geometry.dispose();
-        s.mesh.material.dispose();
-        this.shockwaves.splice(i, 1);
+      if (s.age < 0) {
+        s.mesh.visible = false;
         continue;
       }
+      if (s.age >= s.maxAge) {
+        s.active = false;
+        s.mesh.visible = false;
+        continue;
+      }
+
+      s.mesh.visible = true;
       const t = s.age / s.maxAge;
-      const scale = 1 + t * s.speed;
-      s.mesh.scale.set(scale, scale, 1 + t * 2.5);
-      s.mesh.material.opacity = (1 - t) * 0.92;
+      const sc = s.baseScale * (1 + t * s.speed);
+      s.mesh.scale.set(sc, sc, s.baseScale * (1 + t * 2.5));
+      s.mat.opacity = (1 - t) * 0.92;
     }
+  }
+
+  dispose() {
+    for (let i = 0; i < this._rootObjects.length; i++) {
+      const obj = this._rootObjects[i];
+      this.scene.remove(obj);
+      obj.traverse((child) => {
+        if (child.geometry) child.geometry.dispose();
+        if (child.material) {
+          if (Array.isArray(child.material)) {
+            for (let j = 0; j < child.material.length; j++) child.material[j].dispose();
+          } else {
+            child.material.dispose();
+          }
+        }
+      });
+    }
+    this._rootObjects.length = 0;
+    this._matCache.clear();
   }
 }
