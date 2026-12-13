@@ -3,6 +3,7 @@ import { SoundEngine } from './SoundEngine.js';
 import { HUD } from './HUD.js';
 import { CompassHUD } from './CompassHUD.js';
 import { WardrobeSystem } from './WardrobeSystem.js';
+import { MobileControls } from './MobileControls.js';
 import { CanopyWorld } from './CanopyWorld.js';
 import { SplineNetwork } from './SplineNetwork.js';
 import { ChaosProps } from './ChaosProps.js';
@@ -89,6 +90,7 @@ export class GameEngine {
     this.camFov = 66;
     this.isFirstPerson = false;
     this.pointerLocked = false;
+    this.gameActive = false; // Tracks active gameplay cleanly on both desktop & touch devices!
     this.mouseDragging = false;
 
     this.moodIndex = 0;
@@ -140,9 +142,12 @@ export class GameEngine {
         this.squirrel.setMutators(mutators);
       },
       () => {
-        if (!this.runFinished) this._requestPointerLock();
+        if (!this.runFinished) this._enterPlaySession();
       }
     );
+
+    // Multi-Touch Mobile Controls
+    this.mobile = new MobileControls(this);
 
     this.squirrel.applyCosmetic(this.wardrobe.getEquipped());
     this.squirrel.setMutators(this.wardrobe.getMutators());
@@ -161,6 +166,14 @@ export class GameEngine {
 
     this._bindEvents();
     this._animate();
+  }
+
+  applyLookDelta(dx, dy) {
+    const sensitivity = 0.0023;
+    this.camYaw -= dx * sensitivity;
+    const minPitch = this.isFirstPerson ? -1.1 : -0.55;
+    const maxPitch = this.isFirstPerson ? 1.05 : 1.18;
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * sensitivity, minPitch, maxPitch);
   }
 
   _loadHighScore() {
@@ -240,7 +253,7 @@ export class GameEngine {
     const completedGoals = this.drama.goals.filter((g) => g.done).length;
     this.wardrobe.syncProgress(this.world.collectedAcorns, completedGoals);
     this.wardrobe.toggle();
-    this.hud.setPointerLocked(this.pointerLocked || this.wardrobe.isOpen());
+    this.hud.setPointerLocked(this.gameActive || this.wardrobe.isOpen());
   }
 
   _quickRespawnToPlaza() {
@@ -272,11 +285,12 @@ export class GameEngine {
       this.camPitch = 0.22;
       this.juice.spawnComicText('2:00 GO!!', '#7ee8fa', 50, 40);
     }
-    this._requestPointerLock();
+    this._enterPlaySession();
   }
 
   _finishScoreAttack() {
     this.runFinished = true;
+    this.gameActive = false;
     this.tricks.bankCombo();
     const finalScore = this.tricks.totalScore;
     let isNewRecord = false;
@@ -297,8 +311,16 @@ export class GameEngine {
     this.hud.setMuted(muted);
   }
 
-  _requestPointerLock() {
+  _enterPlaySession() {
     this.sound.unlock();
+    this.gameActive = true;
+
+    // On touch/mobile devices, skip Pointer Lock and immediately enter gameplay!
+    if (this.mobile.enabled) {
+      this.hud.setPointerLocked(true);
+      return;
+    }
+
     if (this.renderer.domElement.requestPointerLock) {
       try {
         const p = this.renderer.domElement.requestPointerLock();
@@ -340,8 +362,8 @@ export class GameEngine {
 
     this.renderer.domElement.addEventListener('click', () => {
       this.sound.unlock();
-      if (!this.pointerLocked && !this.runFinished && !this.wardrobe.isOpen()) {
-        this._requestPointerLock();
+      if (!this.pointerLocked && !this.runFinished && !this.wardrobe.isOpen() && !this.mobile.enabled) {
+        this._enterPlaySession();
       }
     });
 
@@ -349,12 +371,15 @@ export class GameEngine {
 
     document.addEventListener('pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
-      this.hud.setPointerLocked(this.pointerLocked || this.wardrobe.isOpen());
+      if (!this.mobile.enabled) {
+        this.gameActive = this.pointerLocked;
+        this.hud.setPointerLocked(this.pointerLocked || this.wardrobe.isOpen());
+      }
     });
 
     window.addEventListener('mousedown', (e) => {
       if (this.wardrobe.isOpen()) return;
-      if (e.target && e.target.closest && e.target.closest('button, #checklist-panel, #start-overlay, #run-complete-modal, #wardrobe-modal')) {
+      if (e.target && e.target.closest && e.target.closest('button, #checklist-panel, #start-overlay, #run-complete-modal, #wardrobe-modal, #mobile-controls')) {
         return;
       }
       if (this.pointerLocked) {
@@ -372,11 +397,7 @@ export class GameEngine {
     window.addEventListener('mousemove', (e) => {
       if (this.wardrobe.isOpen()) return;
       if (!this.pointerLocked && !this.mouseDragging) return;
-      const sensitivity = 0.0023;
-      this.camYaw -= e.movementX * sensitivity;
-      const minPitch = this.isFirstPerson ? -1.1 : -0.55;
-      const maxPitch = this.isFirstPerson ? 1.05 : 1.18;
-      this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * sensitivity, minPitch, maxPitch);
+      this.applyLookDelta(e.movementX, e.movementY);
     });
 
     window.addEventListener('keydown', (e) => {
@@ -384,7 +405,11 @@ export class GameEngine {
         e.preventDefault();
       }
       if (e.code === 'KeyU' && !e.repeat) { this._toggleWardrobe(); return; }
-      if (e.code === 'Escape' && this.wardrobe.isOpen()) { this.wardrobe.close(false); this.hud.setPointerLocked(false); return; }
+      if (e.code === 'Escape' && this.wardrobe.isOpen()) {
+        this.wardrobe.close(false);
+        this.hud.setPointerLocked(this.gameActive);
+        return;
+      }
       if (this.wardrobe.isOpen()) return;
 
       if (e.code === 'KeyM' && !e.repeat) { this._toggleMute(); return; }
@@ -513,7 +538,7 @@ export class GameEngine {
     const inHitStop = this.juice.consumeHitStop(rawDt);
 
     if (!inHitStop && !this.runFinished && !this.wardrobe.isOpen()) {
-      if (this.scoreAttackMode && this.pointerLocked) {
+      if (this.scoreAttackMode && this.gameActive) {
         this.scoreAttackTime -= rawDt;
         this.hud.updateTimer(this.scoreAttackTime);
         if (this.scoreAttackTime <= 0) {
@@ -544,6 +569,7 @@ export class GameEngine {
     const wallRatio = this.squirrel.state === 'WALLRUN'
       ? 1 - (this.squirrel.wallTimer / this.squirrel.wallMaxTime)
       : 0;
+    const trickState = this.tricks.getHudState();
 
     this.hud.update(
       rawDt,
@@ -551,9 +577,11 @@ export class GameEngine {
       this.squirrel.getSpeedMph(),
       wallRatio,
       this.squirrel.getBalanceInfo(),
-      this.tricks.getHudState(),
+      trickState,
       this.drama.getHeatInfo()
     );
+
+    this.mobile.update(this.squirrel.state, trickState);
 
     this.compass.update(
       this.camYaw,
