@@ -28,11 +28,12 @@ export class DramaDirector {
     this.uiRefreshTimer = 0;
 
     this.goals = [
-      { id: 'picnic',    title: 'Ruin the Picnic',    bonus: 1500, done: false, progressText: 'Knock 8 picnic items in 1 combo (0/8)' },
-      { id: 'barnaby',   title: 'Disrespect Barnaby', bonus: 2000, done: false, progressText: 'Scream (E) at Barnaby & steal his Acorn' },
-      { id: 'lava',      title: 'The Floor Is Lava',  bonus: 2500, done: false, progressText: 'Off grass 20s + 3 grinds (0.0s • 0/3)' },
-      { id: 'fraud',     title: 'Insurance Fraud',    bonus: 2500, done: false, progressText: 'Ragdoll off a high oak branch onto Mittens' },
-      { id: 'powerline', title: 'Powerline Menace',   bonus: 3000, done: false, progressText: 'Grind the full perimeter loop (0%)' }
+      { id: 'picnic',    title: 'Ruin the Picnic',    bonus: 1500,  done: false, progressText: 'Knock 8 picnic items in 1 combo (0/8)' },
+      { id: 'barnaby',   title: 'Disrespect Barnaby', bonus: 2000,  done: false, progressText: 'Scream (E) at Barnaby & steal his Acorn' },
+      { id: 'lava',      title: 'The Floor Is Lava',  bonus: 2500,  done: false, progressText: 'Off grass 20s + 3 grinds (0.0s • 0/3)' },
+      { id: 'fraud',     title: 'Insurance Fraud',    bonus: 2500,  done: false, progressText: 'Ragdoll off a high oak branch onto Mittens' },
+      { id: 'powerline', title: 'Powerline Menace',   bonus: 3000,  done: false, progressText: 'Grind the full perimeter loop (0%)' },
+      { id: 'nuts',      title: 'Collect N-U-T-S',    bonus: 10000, done: false, progressText: 'Spell N-U-T-S across the canopy (0/4)' }
     ];
 
     this.tricks.onComboEnded = () => {
@@ -49,10 +50,6 @@ export class DramaDirector {
   }
 
   _buildFloatingMarker(accentHex, heightOffset = 2.6) {
-    // Diegetic 3D floating marker above each rival:
-    // - Calm: sleek colored territory crown/diamond
-    // - Annoyed: pulsing yellow-orange '!' exclamation mark
-    // - Chasing: rapidly spinning bright pink/gold angry starburst!
     const root = new THREE.Group();
     root.position.y = heightOffset;
 
@@ -76,7 +73,6 @@ export class DramaDirector {
     calmGroup.add(halo);
     root.add(calmGroup);
 
-    // Annoyed '!' indicator
     const annoyedGroup = new THREE.Group();
     const warnMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
     const bar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.78, 0.24), warnMat);
@@ -87,7 +83,6 @@ export class DramaDirector {
     annoyedGroup.visible = false;
     root.add(annoyedGroup);
 
-    // Chasing angry starburst indicator
     const chaseGroup = new THREE.Group();
     const angryMatA = new THREE.MeshBasicMaterial({ color: 0xff2e63 });
     const angryMatB = new THREE.MeshBasicMaterial({ color: 0xfff35c });
@@ -397,7 +392,6 @@ export class DramaDirector {
       s.mesh.position.copy(s.pos);
       this.scene.add(s.mesh);
 
-      // Attach diegetic 3D floating marker in world space (follows rival cleanly without inheriting scale)
       const marker = this._buildFloatingMarker(s.accentHex, s.markerHeight);
       marker.root.position.set(s.pos.x, s.pos.y + s.markerHeight, s.pos.z);
       this.scene.add(marker.root);
@@ -483,6 +477,24 @@ export class DramaDirector {
     this.sound.playGoalFanfare();
     if (this.juice) this.juice.spawnComicText('LEGENDARY!', '#a8ff78');
     this.hud.renderChecklist(this.goals);
+  }
+
+  onNutsProgress(letterState) {
+    const goal = this.goals.find((g) => g.id === 'nuts');
+    if (!goal || goal.done) return false;
+
+    const chars = ['N', 'U', 'T', 'S'];
+    const count = chars.filter((c) => letterState[c]).length;
+    const display = chars.map((c) => (letterState[c] ? c : '_')).join('-');
+    goal.progressText = `Spell N-U-T-S: ${display} (${count}/4)`;
+
+    if (count >= 4) {
+      this._completeGoal('nuts');
+      return true;
+    }
+
+    this.hud.renderChecklist(this.goals);
+    return false;
   }
 
   onPicnicPropKnocked(propId) {
@@ -711,7 +723,6 @@ export class DramaDirector {
       r.mesh.position.copy(r.pos);
       if (r.canFlyChase) r.mesh.position.y += Math.sin(this.time * 4.0) * 0.25;
 
-      // Update Diegetic 3D Floating Marker above this rival!
       this._updateRivalMarker(r, dt, dist);
     }
 
@@ -753,7 +764,6 @@ export class DramaDirector {
     const m = r.marker;
     if (!m) return;
 
-    // Hide cleanly when very close so it never obstructs First-Person or close-up views
     if (dist < 5.5) {
       m.root.visible = false;
       return;
@@ -776,12 +786,10 @@ export class DramaDirector {
     if (isChasing) {
       m.chaseGroup.rotation.y += 7.5 * dt;
       m.chaseGroup.rotation.x += 4.2 * dt;
-      const pulse = 1.0 + Math.sin(this.time * 16) * 0.18;
-      m.chaseGroup.scale.setScalar(pulse);
+      m.chaseGroup.scale.setScalar(1.0 + Math.sin(this.time * 16) * 0.18);
     } else if (isAnnoyed) {
       m.annoyedGroup.rotation.y += 3.2 * dt;
-      const pulse = 1.0 + Math.sin(this.time * 10) * 0.12;
-      m.annoyedGroup.scale.setScalar(pulse);
+      m.annoyedGroup.scale.setScalar(1.0 + Math.sin(this.time * 10) * 0.12);
     } else {
       m.calmGroup.rotation.y += 1.6 * dt;
     }
