@@ -1,0 +1,748 @@
+import * as THREE from 'three';
+
+export class DramaDirector {
+  constructor(scene, world, splines, tricks, sound, hud) {
+    this.scene = scene;
+    this.world = world;
+    this.splines = splines;
+    this.tricks = tricks;
+    this.sound = sound;
+    this.hud = hud;
+
+    this.time = 0;
+    this.rivals = [];
+    this.projectiles = []; // Thrown acorns from angry rivals
+    this.toastCooldown = 0;
+
+    // Barnaby's Giant Golden Acorn Pile at the Gazebo
+    this.barnabyAcorn = null;
+    this.barnabyAcornStolen = false;
+    this.barnabyScreamedAt = false;
+
+    // Objective Progress Trackers
+    this.picnicKnockedThisCombo = new Set();
+    this.lavaTimer = 0;
+    this.lavaGrinds = 0;
+    this.lastLavaSplineId = -1;
+    this.loopProgress = 0;
+    this.mittensSwatCooldown = 0;
+    this.uiRefreshTimer = 0;
+
+    this.goals = [
+      { id: 'picnic',    title: 'Ruin the Picnic',    bonus: 1500, done: false, progressText: 'Knock 8 picnic items in 1 combo (0/8)' },
+      { id: 'barnaby',   title: 'Disrespect Barnaby', bonus: 2000, done: false, progressText: 'Scream (E) at Barnaby & steal his Acorn' },
+      { id: 'lava',      title: 'The Floor Is Lava',  bonus: 2500, done: false, progressText: 'Off grass 20s + 3 grinds (0.0s • 0/3)' },
+      { id: 'fraud',     title: 'Insurance Fraud',    bonus: 2500, done: false, progressText: 'Ragdoll off a high oak branch onto Mittens' },
+      { id: 'powerline', title: 'Powerline Menace',   bonus: 3000, done: false, progressText: 'Grind the full perimeter loop (0%)' }
+    ];
+
+    // Reset single-combo picnic count whenever a combo ends
+    this.tricks.onComboEnded = () => {
+      this.picnicKnockedThisCombo.clear();
+    };
+
+    this._buildRivals();
+    this._buildBarnabyAcornPile();
+    this.hud.renderChecklist(this.goals);
+  }
+
+  _mat(color, roughness = 0.82, metalness = 0.04) {
+    return new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true });
+  }
+
+  _buildSquirrelNPC(furColor, bellyColor, bandanaColor, hasTiara = false, hasMonocle = false, scale = 1.2) {
+    const group = new THREE.Group();
+    const fur = this._mat(furColor, 0.82);
+    const belly = this._mat(bellyColor, 0.85);
+    const band = this._mat(bandanaColor, 0.65);
+    const eyeMat = this._mat(0x111116, 0.15);
+
+    const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 1), fur);
+    torso.position.y = 0.44;
+    torso.scale.set(0.95, 1.1, 1.25);
+    torso.castShadow = true;
+    group.add(torso);
+
+    const bel = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), belly);
+    bel.position.set(0, 0.4, 0.12);
+    group.add(bel);
+
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 1), fur);
+    head.position.set(0, 0.82, 0.18);
+    head.castShadow = true;
+    group.add(head);
+
+    for (const s of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.24, 5), fur);
+      ear.position.set(s * 0.14, 1.05, 0.14);
+      ear.rotation.z = -s * 0.2;
+      group.add(ear);
+
+      const eye = new THREE.Mesh(new THREE.DodecahedronGeometry(0.05, 0), eyeMat);
+      eye.position.set(s * 0.13, 0.86, 0.36);
+      group.add(eye);
+    }
+
+    // Signature colored bandana / scarf
+    const bandana = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.065, 5, 10), band);
+    bandana.rotation.x = Math.PI / 2;
+    bandana.position.set(0, hasTiara ? 0.63 : 0.94, 0.18);
+    group.add(bandana);
+
+    const knot = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.26, 4), band);
+    knot.position.set(0.2, hasTiara ? 0.56 : 0.94, 0.06);
+    knot.rotation.z = -1.1;
+    group.add(knot);
+
+    if (hasTiara) {
+      const tiara = new THREE.Mesh(
+        new THREE.ConeGeometry(0.14, 0.18, 5),
+        new THREE.MeshStandardMaterial({ color: 0xffd700, metalness: 0.7, roughness: 0.25, flatShading: true })
+      );
+      tiara.position.set(0, 1.09, 0.2);
+      group.add(tiara);
+    }
+
+    if (hasMonocle) {
+      const monocle = new THREE.Mesh(
+        new THREE.TorusGeometry(0.075, 0.016, 5, 10),
+        new THREE.MeshStandardMaterial({ color: 0xffd700, metalness: 0.8, roughness: 0.2 })
+      );
+      monocle.position.set(0.13, 0.86, 0.4);
+      group.add(monocle);
+    }
+
+    // Fluffy upright tail
+    const tail = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 1), fur);
+    tail.position.set(0, 0.72, -0.36);
+    tail.scale.set(0.75, 1.45, 0.85);
+    tail.castShadow = true;
+    group.add(tail);
+
+    group.scale.setScalar(scale);
+    return group;
+  }
+
+  _buildGregCrow() {
+    // Slightly oversized, suspiciously calm low-poly crow with cyan bandana
+    const group = new THREE.Group();
+    const black = this._mat(0x1c2128, 0.75);
+    const beakMat = this._mat(0xffbe0b, 0.55);
+    const white = this._mat(0xffffff, 0.2);
+    const pupil = this._mat(0x050508, 0.1);
+    const band = this._mat(0x00d4ff, 0.6);
+
+    const body = new THREE.Mesh(new THREE.DodecahedronGeometry(0.5, 1), black);
+    body.position.y = 0.65;
+    body.scale.set(0.95, 1.05, 1.32);
+    body.castShadow = true;
+    group.add(body);
+
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.34, 1), black);
+    head.position.set(0, 1.18, 0.28);
+    head.castShadow = true;
+    group.add(head);
+
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.45, 5), beakMat);
+    beak.rotation.x = Math.PI / 2;
+    beak.position.set(0, 1.12, 0.68);
+    group.add(beak);
+
+    for (const s of [-1, 1]) {
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 6), white);
+      sclera.position.set(s * 0.16, 1.24, 0.48);
+      group.add(sclera);
+
+      const p = new THREE.Mesh(new THREE.SphereGeometry(0.042, 5, 5), pupil);
+      p.position.set(s * 0.17, 1.24, 0.55);
+      group.add(p);
+
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.5, 0.78), black);
+      wing.position.set(s * 0.48, 0.66, -0.05);
+      wing.rotation.z = s * 0.18;
+      wing.castShadow = true;
+      group.add(wing);
+    }
+
+    const bandana = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.08, 5, 10), band);
+    bandana.rotation.x = Math.PI / 2;
+    bandana.position.set(0, 0.94, 0.22);
+    group.add(bandana);
+
+    return group;
+  }
+
+  _buildMittensCat() {
+    // Chunky orange neighborhood tabby cat with lime bell collar & swatting paws!
+    const group = new THREE.Group();
+    const orange = this._mat(0xf28c28, 0.8);
+    const stripe = this._mat(0xb8530b, 0.85);
+    const cream = this._mat(0xfff1d6, 0.85);
+    const collar = this._mat(0x38b000, 0.5);
+    const bell = new THREE.MeshStandardMaterial({ color: 0xffd700, metalness: 0.7, roughness: 0.2 });
+    const eyeBg = this._mat(0xd9ed92, 0.2);
+    const pupil = this._mat(0x111111, 0.1);
+
+    const body = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75, 1), orange);
+    body.position.set(0, 0.72, 0);
+    body.scale.set(1.05, 0.82, 1.42);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    group.add(body);
+
+    // Tabby back stripes
+    for (const sz of [-0.35, 0.0, 0.35]) {
+      const st = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 0.16), stripe);
+      st.position.set(0, 1.22, sz);
+      group.add(st);
+    }
+
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.48, 1), orange);
+    head.position.set(0, 1.08, 0.92);
+    head.scale.set(1.1, 0.95, 0.95);
+    head.castShadow = true;
+    group.add(head);
+
+    for (const s of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.36, 4), orange);
+      ear.position.set(s * 0.3, 1.54, 0.88);
+      ear.rotation.z = -s * 0.22;
+      group.add(ear);
+
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 6), eyeBg);
+      eye.position.set(s * 0.22, 1.15, 1.32);
+      group.add(eye);
+
+      const pup = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.14, 0.04), pupil);
+      pup.position.set(s * 0.22, 1.15, 1.41);
+      group.add(pup);
+    }
+
+    const col = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.08, 5, 12), collar);
+    col.position.set(0, 0.88, 0.65);
+    col.rotation.x = 0.6;
+    group.add(col);
+
+    const bellMesh = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), bell);
+    bellMesh.position.set(0, 0.62, 1.05);
+    group.add(bellMesh);
+
+    // Chunky paws (front right paw animates on swat!)
+    const paws = [];
+    for (const [px, pz] of [[-0.45, 0.65], [0.45, 0.65], [-0.48, -0.65], [0.48, -0.65]]) {
+      const paw = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.45, 0.32), cream);
+      paw.position.set(px, 0.22, pz);
+      paw.castShadow = true;
+      group.add(paw);
+      paws.push(paw);
+    }
+
+    const tailPivot = new THREE.Group();
+    tailPivot.position.set(0, 0.9, -0.95);
+    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 1.25, 6), orange);
+    tail.position.set(0, 0.55, -0.25);
+    tail.rotation.x = -0.45;
+    tail.castShadow = true;
+    tailPivot.add(tail);
+    group.add(tailPivot);
+
+    group.userData = { swatPaw: paws[1], tailPivot, swatAnim: 0 };
+    return group;
+  }
+
+  _buildRivals() {
+    const eastOak = this.world.trees[2]; // East Oak (x: 44, z: -4)
+    const gregWire = this.splines.splines.find((s) => s.name === 'POWERLINE GRIND') || this.splines.perimeterLoopSpline;
+    const gregPerch = gregWire ? gregWire.curve.getPointAt(0.48).clone() : new THREE.Vector3(0, 11, -10);
+
+    const specs = [
+      {
+        id: 'barnaby',
+        name: 'BARNABY THE HOARDER',
+        role: 'GAZEBO TYRANT',
+        accent: '#e63946',
+        home: new THREE.Vector3(-42, 1.0, -18),
+        turfRadius: 14,
+        mesh: this._buildSquirrelNPC(0x8a4c28, 0xf3d9b1, 0xe63946, false, true, 1.35),
+        canFlyChase: false,
+        canThrow: true,
+        quotes: {
+          turf:  '"WHOA THERE! THIS GAZEBO IS ZONED FOR HOARDING ONLY!"',
+          scream: '"DID YOU JUST SCREAM IN MY FACE?! MY LAWYER WILL HEAR ABOUT THIS!!"',
+          trick: '"YOU THINK YOU CAN TAIL-WHIP IN MY ZIP CODE?!"',
+          steal: '"MY ROYAL GOLDEN ACORN!! STOP THAT RODENT!!"',
+          chase: '"OH IT IS ON!! EAT ARTILLERY ACORNS, PUNK!!"'
+        }
+      },
+      {
+        id: 'duchess',
+        name: 'DUCHESS FLUFFINGTON',
+        role: 'EAST OAK ARISTOCRAT',
+        accent: '#9b5de5',
+        home: new THREE.Vector3(eastOak.x, eastOak.canopyY, eastOak.z),
+        turfRadius: 15,
+        mesh: this._buildSquirrelNPC(0xf2f5fa, 0xffffff, 0x9b5de5, true, false, 1.25),
+        canFlyChase: true,
+        canThrow: true,
+        quotes: {
+          turf:  '"UGH, COMMONERS IN THE EAST OAK? HOW SIMPLY DREADFUL."',
+          scream: '"EXCUSE ME?! DO NOT RAISE YOUR PEASANT VOICE AT ROYALTY!"',
+          trick: '"STUNTS OVER MY TIARA?! SECURITY!!"',
+          chase: '"THAT DOES IT! I AM PERSONALLY REVOKING YOUR CANOPY VISA!!"'
+        }
+      },
+      {
+        id: 'greg',
+        name: 'GREG',
+        role: 'SUSPICIOUSLY CALM CROW',
+        accent: '#00d4ff',
+        home: gregPerch,
+        turfRadius: 13,
+        mesh: this._buildGregCrow(),
+        canFlyChase: true,
+        canThrow: true,
+        quotes: {
+          turf:  '"...hello. this is my wire. please vacate."',
+          scream: '"...fascinating volume. i am reporting you to the HOA."',
+          trick: '"...bold flip for someone within pecking distance."',
+          chase: '"...alright. i am mildly inconvenienced now. initiating pursuit."'
+        }
+      },
+      {
+        id: 'mittens',
+        name: 'MITTENS',
+        role: 'PICNIC ENFORCER',
+        accent: '#f28c28',
+        home: new THREE.Vector3(31, 0, 26),
+        turfRadius: 18,
+        mesh: this._buildMittensCat(),
+        canFlyChase: false,
+        canThrow: false,
+        patrolPoints: [
+          new THREE.Vector3(24, 0, 22),
+          new THREE.Vector3(38, 0, 20),
+          new THREE.Vector3(36, 0, 34),
+          new THREE.Vector3(25, 0, 32)
+        ],
+        quotes: {
+          turf:  '"*LOW GROWL* STEP ONE PAW NEAR MY TUNA SANDWICHES..."',
+          scream: '"*HISS!!* NOBODY YELLS AT MITTENS ON LUNCH BREAK!!"',
+          trick: '"SHOWOFF. COME DOWN HERE SO I CAN SWAT YOU INTO NEXT TUESDAY."',
+          swat:  '"GET LAUNCHED, FUZZBALL!! *MRRROW!!*"',
+          fraud: '"WAIT— YOU JUMPED ONTO ME!! THAT WAS STAGED!!"',
+          chase: '"OH NOW YOU ARE DEFINITELY BECOMING A CAT TOY!!"'
+        }
+      }
+    ];
+
+    for (const s of specs) {
+      s.pos = s.home.clone();
+      s.mesh.position.copy(s.pos);
+      this.scene.add(s.mesh);
+      this.rivals.push({
+        ...s,
+        pettiness: 0,       // 0..1
+        chasing: false,
+        chaseTimer: 0,
+        turfGreeted: false,
+        dialogCooldown: 0,
+        throwCooldown: 1.0,
+        patrolIdx: 0
+      });
+    }
+  }
+
+  _buildBarnabyAcornPile() {
+    // Gleaming pile of golden acorns inside the Gazebo guarded by Barnaby
+    const pile = new THREE.Group();
+    pile.position.set(-42, 1.0, -18);
+
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xffd700,
+      roughness: 0.22,
+      metalness: 0.72,
+      emissive: new THREE.Color(0xff9900),
+      emissiveIntensity: 0.55,
+      flatShading: true
+    });
+    const capMat = this._mat(0x8c4d18, 0.72);
+
+    // Base mound of smaller golden acorns
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const nut = new THREE.Mesh(new THREE.DodecahedronGeometry(0.4, 0), goldMat);
+      nut.position.set(Math.cos(a) * 0.85, 0.32, Math.sin(a) * 0.85);
+      nut.castShadow = true;
+      pile.add(nut);
+    }
+
+    // Centerpiece Giant Royal Golden Acorn (stealable!)
+    const megaGroup = new THREE.Group();
+    megaGroup.position.set(0, 1.05, 0);
+    const megaNut = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75, 1), goldMat);
+    megaNut.scale.set(0.88, 1.2, 0.88);
+    megaNut.castShadow = true;
+    const megaCap = new THREE.Mesh(new THREE.ConeGeometry(0.82, 0.55, 8), capMat);
+    megaCap.position.y = 0.72;
+    megaGroup.add(megaNut, megaCap);
+    pile.add(megaGroup);
+
+    this.scene.add(pile);
+    this.barnabyAcorn = megaGroup;
+    this.barnabyAcornWorldPos = new THREE.Vector3(-42, 2.05, -18);
+  }
+
+  _speak(rival, quoteKey, force = false) {
+    if (!force && (rival.dialogCooldown > 0 || this.toastCooldown > 0)) return;
+    const quote = rival.quotes[quoteKey];
+    if (!quote) return;
+    rival.dialogCooldown = 5.5;
+    this.toastCooldown = 2.6;
+    this.hud.showDramaToast(rival.id, rival.name, rival.role, quote, rival.accent);
+    this.sound.playDramaStinger();
+  }
+
+  _addPettiness(rival, amount) {
+    const wasChasing = rival.chasing;
+    rival.pettiness = Math.min(1, rival.pettiness + amount);
+    if (rival.pettiness >= 1 && !wasChasing) {
+      rival.chasing = true;
+      rival.chaseTimer = 16.0;
+      this._speak(rival, 'chase', true);
+    }
+  }
+
+  _completeGoal(goalId) {
+    const g = this.goals.find((x) => x.id === goalId);
+    if (!g || g.done) return;
+    g.done = true;
+    this.tricks.addBonusScore(g.bonus);
+    this.hud.showGoalComplete(g.title, g.bonus);
+    this.sound.playGoalFanfare();
+    this.hud.renderChecklist(this.goals);
+  }
+
+  /* ---- External Event Hooks ---- */
+  onPicnicPropKnocked(propId) {
+    const goal = this.goals.find((g) => g.id === 'picnic');
+    if (!goal || goal.done) return;
+    this.picnicKnockedThisCombo.add(propId);
+    const count = this.picnicKnockedThisCombo.size;
+    goal.progressText = `Knock 8 picnic items in 1 combo (${count}/8)`;
+
+    // Mittens gets petty whenever you trash the picnic!
+    const mittens = this.rivals.find((r) => r.id === 'mittens');
+    if (mittens) this._addPettiness(mittens, 0.14);
+
+    if (count >= 8) {
+      this._completeGoal('picnic');
+    } else {
+      this.hud.renderChecklist(this.goals);
+    }
+  }
+
+  onPlayerScream(pos) {
+    for (const r of this.rivals) {
+      const d = r.pos.distanceTo(pos);
+      if (d < 13.5) {
+        this._addPettiness(r, 0.55);
+        this._speak(r, 'scream', true);
+        if (r.id === 'barnaby') {
+          this.barnabyScreamedAt = true;
+          this._checkBarnabyGoal();
+        }
+      }
+    }
+  }
+
+  onAirTrick(pos) {
+    for (const r of this.rivals) {
+      const horiz = Math.hypot(pos.x - r.pos.x, pos.z - r.pos.z);
+      const above = pos.y - r.pos.y;
+      if (horiz < 9.5 && above > 1.2 && above < 12.0) {
+        this._addPettiness(r, 0.45);
+        this._speak(r, 'trick', false);
+        this.tricks.addTrick(`DISRESPECTED ${r.name.split(' ')[0]}`, 400, false, false);
+      }
+    }
+  }
+
+  onSplineGrindStart(spline) {
+    if (spline.id !== this.lastLavaSplineId) {
+      this.lastLavaSplineId = spline.id;
+      this.lavaGrinds += 1;
+    }
+  }
+
+  onPerimeterLoopProgress(deltaT) {
+    const goal = this.goals.find((g) => g.id === 'powerline');
+    if (!goal || goal.done) return;
+    this.loopProgress = Math.min(1, this.loopProgress + Math.abs(deltaT));
+    goal.progressText = `Grind the full perimeter loop (${Math.round(this.loopProgress * 100)}%)`;
+    if (this.loopProgress >= 0.98) {
+      this._completeGoal('powerline');
+    }
+  }
+
+  _checkBarnabyGoal() {
+    const goal = this.goals.find((g) => g.id === 'barnaby');
+    if (!goal || goal.done) return;
+    if (this.barnabyScreamedAt && this.barnabyAcornStolen) {
+      this._completeGoal('barnaby');
+    } else if (this.barnabyScreamedAt) {
+      goal.progressText = 'Screamed! Now steal Barnaby\'s Giant Acorn!';
+      this.hud.renderChecklist(this.goals);
+    } else if (this.barnabyAcornStolen) {
+      goal.progressText = 'Acorn stolen! Now scream (E) in Barnaby\'s face!';
+      this.hud.renderChecklist(this.goals);
+    }
+  }
+
+  _spawnRivalAcorn(fromPos, targetPos) {
+    const mesh = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.28, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xff4d6d,
+        emissive: new THREE.Color(0xff2e63),
+        emissiveIntensity: 0.65,
+        flatShading: true
+      })
+    );
+    mesh.position.copy(fromPos);
+    mesh.position.y += 1.1;
+    this.scene.add(mesh);
+
+    const toTarget = targetPos.clone().sub(mesh.position);
+    const flightTime = THREE.MathUtils.clamp(toTarget.length() / 24, 0.45, 1.3);
+    const vel = new THREE.Vector3(
+      toTarget.x / flightTime,
+      (toTarget.y + 0.5 * 22 * flightTime * flightTime) / flightTime,
+      toTarget.z / flightTime
+    );
+
+    this.projectiles.push({ mesh, vel, life: 3.0 });
+  }
+
+  getHeatInfo() {
+    let maxHeat = 0;
+    let hottest = null;
+    let anyChasing = false;
+    for (const r of this.rivals) {
+      if (r.chasing) anyChasing = true;
+      if (r.pettiness > maxHeat) {
+        maxHeat = r.pettiness;
+        hottest = r;
+      }
+    }
+    return {
+      maxHeat,
+      chaseActive: anyChasing,
+      rivalName: hottest ? hottest.name.split(' ')[0] : 'RIVAL'
+    };
+  }
+
+  update(dt, squirrel) {
+    this.time += dt;
+    this.toastCooldown = Math.max(0, this.toastCooldown - dt);
+    this.mittensSwatCooldown = Math.max(0, this.mittensSwatCooldown - dt);
+
+    const sqPos = squirrel.position;
+
+    // 1. Animate & check stealing Barnaby's Giant Golden Acorn
+    if (this.barnabyAcorn && !this.barnabyAcornStolen) {
+      this.barnabyAcorn.rotation.y += 2.6 * dt;
+      this.barnabyAcorn.position.y = 1.05 + Math.sin(this.time * 3.5) * 0.16;
+      if (sqPos.distanceTo(this.barnabyAcornWorldPos) < 2.2) {
+        this.barnabyAcornStolen = true;
+        this.barnabyAcorn.visible = false;
+        this.sound.playAcornPickup();
+        this.world.spawnParticles(this.barnabyAcornWorldPos, 18, 0xffd700, 7.5, 0.6, 1.15);
+        this.tricks.addTrick('BARNABY\'S MEGA ACORN', 600, true, true);
+        const barnaby = this.rivals.find((r) => r.id === 'barnaby');
+        if (barnaby) {
+          this._addPettiness(barnaby, 1.0);
+          this._speak(barnaby, 'steal', true);
+        }
+        this._checkBarnabyGoal();
+      }
+    }
+
+    // 2. Update "The Floor Is Lava" Goal (20s off ground + 3+ grinds)
+    const lavaGoal = this.goals.find((g) => g.id === 'lava');
+    if (lavaGoal && !lavaGoal.done) {
+      const onGrass = squirrel.grounded && sqPos.y < 0.35;
+      if (onGrass) {
+        this.lavaTimer = 0;
+        this.lavaGrinds = 0;
+        this.lastLavaSplineId = -1;
+      } else {
+        this.lavaTimer += dt;
+        if (this.lavaTimer >= 20.0 && this.lavaGrinds >= 3) {
+          this._completeGoal('lava');
+        }
+      }
+      lavaGoal.progressText = `Off grass 20s + 3 grinds (${this.lavaTimer.toFixed(1)}s • ${Math.min(3, this.lavaGrinds)}/3)`;
+    }
+
+    // 3. Update All 4 Rivals (Territory, Pettiness, Chases, Acorn Throws & Mittens Swat!)
+    let anyChasing = false;
+    for (const r of this.rivals) {
+      r.dialogCooldown = Math.max(0, r.dialogCooldown - dt);
+      const dist = r.pos.distanceTo(sqPos);
+
+      // Entering territory triggers soap-opera warning + gentle pettiness rise
+      if (dist < r.turfRadius) {
+        if (!r.turfGreeted) {
+          r.turfGreeted = true;
+          this._speak(r, 'turf', false);
+        }
+        this._addPettiness(r, dt * 0.055);
+      } else if (!r.chasing) {
+        r.pettiness = Math.max(0, r.pettiness - dt * 0.045);
+      }
+
+      if (r.chasing) {
+        anyChasing = true;
+        r.chaseTimer -= dt;
+        r.pettiness = Math.max(0.15, r.chaseTimer / 16.0);
+        if (r.chaseTimer <= 0) {
+          r.chasing = false;
+          r.pettiness = 0;
+        }
+      }
+
+      // Movement AI per rival
+      if (r.id === 'mittens') {
+        this._updateMittens(r, dt, squirrel, dist);
+      } else if (r.chasing) {
+        const chaseSpeed = r.canFlyChase ? 13.5 : 10.5;
+        const target = sqPos.clone();
+        if (r.canFlyChase) target.y = Math.max(target.y + 2.2, 4.5);
+        else target.y = r.home.y;
+
+        const dir = target.sub(r.pos);
+        if (dir.length() > 5.5) {
+          dir.normalize();
+          r.pos.addScaledVector(dir, chaseSpeed * dt);
+        }
+        r.mesh.rotation.y = Math.atan2(sqPos.x - r.pos.x, sqPos.z - r.pos.z);
+
+        // Angry rival chucks acorns at the player!
+        if (r.canThrow) {
+          r.throwCooldown -= dt;
+          if (r.throwCooldown <= 0 && dist < 34) {
+            r.throwCooldown = 2.1;
+            this._spawnRivalAcorn(r.pos, sqPos);
+          }
+        }
+      } else {
+        // Return calmly to territory perch & bob/pace
+        r.pos.lerp(r.home, Math.min(1, dt * 2.2));
+        if (r.id === 'barnaby') {
+          r.pos.x = r.home.x + Math.cos(this.time * 1.4) * 2.8;
+          r.pos.z = r.home.z + Math.sin(this.time * 1.4) * 2.8;
+          r.mesh.rotation.y = -this.time * 1.4;
+        } else {
+          r.mesh.rotation.y = Math.atan2(sqPos.x - r.pos.x, sqPos.z - r.pos.z);
+        }
+      }
+
+      r.mesh.position.copy(r.pos);
+      if (r.canFlyChase) {
+        r.mesh.position.y += Math.sin(this.time * 4.0) * 0.25;
+      }
+    }
+
+    // Toggle 2x DRAMA MULTIPLIER when any rival is actively chasing you!
+    this.tricks.setDramaMultiplier(anyChasing ? 2 : 1);
+
+    // 4. Update Thrown Rival Acorn Projectiles
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+      p.vel.y -= 22.0 * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.mesh.rotation.x += 9 * dt;
+      p.mesh.rotation.z += 7 * dt;
+
+      if (p.mesh.position.distanceTo(sqPos) < 1.15 && squirrel.state !== 'RAGDOLL') {
+        this.sound.playBonk(1.2);
+        this.world.spawnParticles(p.mesh.position, 10, 0xff4d6d, 6.0, 0.4, 0.85);
+        squirrel.velocity.addScaledVector(p.vel.clone().normalize(), 8.0);
+        squirrel.velocity.y = Math.max(squirrel.velocity.y, 6.5);
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      if (p.life <= 0 || p.mesh.position.y < 0.1) {
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+
+    // Periodic checklist UI refresh for live counters
+    this.uiRefreshTimer += dt;
+    if (this.uiRefreshTimer >= 0.2) {
+      this.uiRefreshTimer = 0;
+      this.hud.renderChecklist(this.goals);
+    }
+  }
+
+  _updateMittens(mittens, dt, squirrel, dist) {
+    const ud = mittens.mesh.userData;
+    const sqPos = squirrel.position;
+
+    // Swish cat tail & animate swat paw
+    ud.tailPivot.rotation.z = Math.sin(this.time * 5.2) * 0.4;
+    if (ud.swatAnim > 0) {
+      ud.swatAnim = Math.max(0, ud.swatAnim - dt * 4.5);
+      ud.swatPaw.position.y = 0.22 + Math.sin(ud.swatAnim * Math.PI) * 0.95;
+      ud.swatPaw.position.z = 0.65 + Math.sin(ud.swatAnim * Math.PI) * 0.7;
+    } else {
+      ud.swatPaw.position.set(0.45, 0.22, 0.65);
+    }
+
+    // Patrol picnic floor OR stalk player when agitated / close!
+    const stalking = mittens.chasing || (dist < 14.0 && sqPos.y < 3.5);
+    const goalPt = stalking ? new THREE.Vector3(sqPos.x, 0, sqPos.z) : mittens.patrolPoints[mittens.patrolIdx];
+    const toGoal = goalPt.clone().sub(mittens.pos);
+    toGoal.y = 0;
+
+    if (!stalking && toGoal.length() < 1.2) {
+      mittens.patrolIdx = (mittens.patrolIdx + 1) % mittens.patrolPoints.length;
+    } else if (toGoal.length() > 0.2) {
+      toGoal.normalize();
+      const spd = mittens.chasing ? 11.4 : (stalking ? 8.2 : 4.2);
+      mittens.pos.addScaledVector(toGoal, spd * dt);
+      mittens.mesh.rotation.y = Math.atan2(toGoal.x, toGoal.z);
+    }
+
+    // Direct collision with Mittens!
+    const horizDist = Math.hypot(sqPos.x - mittens.pos.x, sqPos.z - mittens.pos.z);
+    if (horizDist < 2.25 && sqPos.y < 2.4 && this.mittensSwatCooldown <= 0) {
+      this.mittensSwatCooldown = 1.6;
+      ud.swatAnim = 1.0;
+
+      // CHECK OBJECTIVE #4: Ragdoll off a high oak branch directly onto Mittens -> INSURANCE FRAUD!
+      if (squirrel.state === 'RAGDOLL' && squirrel.launchedFromHighBranch) {
+        squirrel.launchedFromHighBranch = false;
+        this.tricks.onRagdollImpact('mittens');
+        this._speak(mittens, 'fraud', true);
+        this.world.spawnParticles(mittens.pos, 26, 0xfff35c, 10.0, 0.75, 1.35);
+        this.world.spawnShockwave(mittens.pos);
+        this._completeGoal('fraud');
+      } else {
+        // Mittens swats you into TURBO-RAGDOLL!
+        const away = new THREE.Vector3(sqPos.x - mittens.pos.x, 0, sqPos.z - mittens.pos.z);
+        if (away.lengthSq() < 0.01) away.set(1, 0, 0);
+        away.normalize();
+        squirrel.launchTurboRagdoll(away, 26.0, 17.5);
+        this.sound.playCatSwat();
+        this._speak(mittens, 'swat', true);
+        this._addPettiness(mittens, 0.5);
+        this.world.spawnParticles(sqPos, 16, 0xffba42, 8.0, 0.5, 1.1);
+      }
+    }
+  }
+}
