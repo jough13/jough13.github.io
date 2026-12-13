@@ -4,6 +4,7 @@ import { HUD } from './HUD.js';
 import { CanopyWorld } from './CanopyWorld.js';
 import { SplineNetwork } from './SplineNetwork.js';
 import { ChaosProps } from './ChaosProps.js';
+import { DramaDirector } from './DramaDirector.js';
 import { TrickEngine } from './TrickEngine.js';
 import { SquirrelController } from './SquirrelController.js';
 
@@ -34,24 +35,25 @@ export class GameEngine {
     this.pointerLocked = false;
     this.mouseDragging = false;
 
-    // Phase 3 Modular Game Systems
+    // Phase 4 Modular Systems
     this.sound = new SoundEngine();
     this.hud = new HUD();
     this.world = new CanopyWorld(this.scene);
     this.splines = new SplineNetwork(this.scene, this.world);
     this.tricks = new TrickEngine(this.sound, this.hud);
-    this.chaosProps = new ChaosProps(this.scene, this.world, this.tricks, this.sound);
+    this.drama = new DramaDirector(this.scene, this.world, this.splines, this.tricks, this.sound, this.hud);
+    this.chaosProps = new ChaosProps(this.scene, this.world, this.tricks, this.sound, this.drama);
     this.squirrel = new SquirrelController(
       this.scene,
       this.world,
       this.splines,
       this.chaosProps,
+      this.drama,
       this.tricks,
       this.sound,
       this.hud
     );
 
-    // Initialize Golden Acorn counter now that both ground & spline acorns are spawned
     this.hud.setAcornCount(0, this.world.acorns.length);
 
     this._bindEvents();
@@ -63,7 +65,6 @@ export class GameEngine {
     hemiLight.position.set(0, 60, 0);
     this.scene.add(hemiLight);
 
-    // Dynamic shadow-tracking sun so 2048x2048 shadows stay crisp across the entire 200x200 world
     this.sunOffset = new THREE.Vector3(36, 56, 28);
     this.sun = new THREE.DirectionalLight(0xfff5dc, 1.85);
     this.sun.position.copy(this.sunOffset);
@@ -98,10 +99,16 @@ export class GameEngine {
   _bindEvents() {
     const overlay = document.getElementById('start-overlay');
     const muteBtn = document.getElementById('mute-btn');
+    const checklistBtn = document.getElementById('checklist-toggle');
 
     muteBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       this._toggleMute();
+    });
+
+    checklistBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.hud.toggleChecklist();
     });
 
     const requestLock = () => {
@@ -132,7 +139,9 @@ export class GameEngine {
     });
 
     window.addEventListener('mousedown', (e) => {
-      if (e.target && e.target.closest && e.target.closest('#mute-btn')) return;
+      if (e.target && e.target.closest && (e.target.closest('#mute-btn') || e.target.closest('#checklist-panel'))) {
+        return;
+      }
       if (this.pointerLocked) {
         if (e.button === 0 || e.button === 2) this.squirrel.onMouseTrick(e.button);
       } else {
@@ -153,11 +162,15 @@ export class GameEngine {
     });
 
     window.addEventListener('keydown', (e) => {
-      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+      if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
       }
       if (e.code === 'KeyM' && !e.repeat) {
         this._toggleMute();
+        return;
+      }
+      if (e.code === 'Tab' && !e.repeat) {
+        this.hud.toggleChecklist();
         return;
       }
       this.squirrel.onKeyDown(e.code);
@@ -212,7 +225,6 @@ export class GameEngine {
     this.camRoll += (this.squirrel.targetCameraRoll - this.camRoll) * (1 - Math.exp(-8.5 * dt));
     this.camera.rotateZ(this.camRoll);
 
-    // Keep shadow frustum centered on the squirrel across the entire 200x200 neighborhood
     this.sun.target.position.set(sqPos.x, 0, sqPos.z);
     this.sun.position.set(sqPos.x + this.sunOffset.x, this.sunOffset.y, sqPos.z + this.sunOffset.z);
   }
@@ -236,7 +248,8 @@ export class GameEngine {
       this.squirrel.getSpeedMph(),
       wallRatio,
       this.squirrel.getBalanceInfo(),
-      this.tricks.getHudState()
+      this.tricks.getHudState(),
+      this.drama.getHeatInfo()
     );
 
     this.renderer.render(this.scene, this.camera);
