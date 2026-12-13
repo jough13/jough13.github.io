@@ -47,16 +47,13 @@ export class SoundEngine {
     const length = sampleRate * seconds;
     const buffer = this.ctx.createBuffer(1, length, sampleRate);
     const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
+    for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
     return buffer;
   }
 
   _initContinuousLoops() {
     const noiseBuffer = this._createWhiteNoiseBuffer(2);
 
-    // 1. Dynamic Wind Loop (bandpass-filtered white noise)
     const windSrc = this.ctx.createBufferSource();
     windSrc.buffer = noiseBuffer;
     windSrc.loop = true;
@@ -72,7 +69,6 @@ export class SoundEngine {
     windSrc.connect(this.windFilter).connect(this.windGain).connect(this.masterGain);
     windSrc.start();
 
-    // 2. Procedural Wood / Metal Grind Loop
     const grindSrc = this.ctx.createBufferSource();
     grindSrc.buffer = noiseBuffer;
     grindSrc.loop = true;
@@ -132,6 +128,77 @@ export class SoundEngine {
       this.grindGain.gain.setTargetAtTime(0, now, 0.04);
       this.grindOscGain.gain.setTargetAtTime(0, now, 0.04);
     }
+  }
+
+  playDramaStinger() {
+    if (!this.initialized) return;
+    const now = this.ctx.currentTime;
+    // Dramatic soap-opera brass chord stab (diminished/dramatic horns + timpani boom!)
+    const brassFreqs = [146.83, 220.0, 277.18, 349.23];
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(420, now);
+    filter.frequency.exponentialRampToValueAtTime(2200, now + 0.08);
+    filter.frequency.exponentialRampToValueAtTime(650, now + 0.62);
+    filter.connect(this.masterGain);
+
+    brassFreqs.forEach((f) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.085, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+      osc.connect(gain).connect(filter);
+      osc.start(now);
+      osc.stop(now + 0.68);
+    });
+
+    // Low dramatic timpani hit
+    const boom = this.ctx.createOscillator();
+    const bGain = this.ctx.createGain();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(115, now);
+    boom.frequency.exponentialRampToValueAtTime(42, now + 0.35);
+    bGain.gain.setValueAtTime(0.24, now);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    boom.connect(bGain).connect(this.masterGain);
+    boom.start(now);
+    boom.stop(now + 0.4);
+  }
+
+  playCatSwat() {
+    if (!this.initialized) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(980, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(340, now + 0.3);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    osc.connect(gain).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.34);
+  }
+
+  playGoalFanfare() {
+    if (!this.initialized) return;
+    const now = this.ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98].forEach((freq, i) => {
+      const t = now + i * 0.06;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+      osc.connect(gain).connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.4);
+    });
   }
 
   playJump(pitch = 1.0) {
@@ -235,7 +302,6 @@ export class SoundEngine {
     if (!this.initialized) return;
     const now = this.ctx.currentTime;
 
-    // 1. Comedic vinyl record-scratch chirp
     const scratch = this.ctx.createOscillator();
     const sGain = this.ctx.createGain();
     scratch.type = 'sawtooth';
@@ -249,7 +315,6 @@ export class SoundEngine {
     scratch.start(now);
     scratch.stop(now + 0.25);
 
-    // 2. Heavy cartoon thud
     const thud = this.ctx.createOscillator();
     const tGain = this.ctx.createGain();
     thud.type = 'sine';
