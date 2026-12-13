@@ -4,16 +4,15 @@ import { createSquirrelRig } from './SquirrelMesh.js';
 const RAINBOW_COLORS = [0xff4d6d, 0xff924c, 0xffe066, 0x4fd153, 0x38e8ff, 0x9b5de5];
 
 export class SquirrelController {
-  constructor(scene, world, splineNetwork, chaosProps, dramaDirector, trickEngine, sound, hud, juice) {
-    this.scene = scene;
-    this.world = world;
-    this.splines = splineNetwork;
-    this.chaosProps = chaosProps;
-    this.drama = dramaDirector;
-    this.tricks = trickEngine;
-    this.sound = sound;
-    this.hud = hud;
-    this.juice = juice;
+  constructor(ctx) {
+    this.bus = ctx.bus;
+    this.scene = ctx.scene;
+    this.world = ctx.world;
+    this.splines = ctx.splines;
+    this.tricks = ctx.tricks;
+    this.sound = ctx.sound;
+    this.hud = ctx.hud;
+    this.juice = ctx.juice;
 
     this.position = new THREE.Vector3(0, 0.5, 22);
     this.velocity = new THREE.Vector3(0, 0, 0);
@@ -93,6 +92,19 @@ export class SquirrelController {
 
     this._v1 = new THREE.Vector3();
     this.lastCameraYaw = 0;
+
+    this._unsubs = [];
+    if (this.bus) {
+      this._unsubs.push(
+        this.bus.on('wardrobe:changed', ({ equipped, mutators }) => {
+          this.applyCosmetic(equipped);
+          this.setMutators(mutators);
+        }),
+        this.bus.on('player:launchRagdoll', ({ dir, horizontalSpeed, upSpeed, reason }) => {
+          this.launchTurboRagdoll(dir, horizontalSpeed, upSpeed, reason);
+        })
+      );
+    }
   }
 
   applyCosmetic(id) {
@@ -130,11 +142,16 @@ export class SquirrelController {
     this.visualYaw = Math.PI;
     this.state = 'IDLE';
     this.grounded = false;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
     this.airDashAvailable = true;
     this.climbTree = null;
     this.wallFence = null;
     this.activeSpline = null;
     this.launchedFromHighBranch = false;
+    this.screamTimer = 0;
+    this.screamCooldown = 0;
+    this.ragdollBonkCooldown = 0;
     this.rig.bodyPivot.quaternion.identity();
     this.rig.trickPivot.rotation.set(0, 0, 0);
   }
@@ -168,17 +185,17 @@ export class SquirrelController {
 
     if (this.state === 'AIRBORNE' || this.state === 'GLIDE') {
       if (code === 'KeyQ' && this.tricks.triggerAirTrick('TAILWHIP')) {
-        this.drama.onAirTrick(this.position);
+        this.bus.emit('player:airTrick', { type: 'TAILWHIP', position: this.position.clone() });
       }
       if (code === 'KeyC' && this.tricks.triggerAirTrick('ACORNTUCK')) {
-        this.drama.onAirTrick(this.position);
+        this.bus.emit('player:airTrick', { type: 'ACORNTUCK', position: this.position.clone() });
       }
       if (code === 'Digit1' && this.tricks.triggerAirTrick('VORTEX900')) {
-        this.drama.onAirTrick(this.position);
+        this.bus.emit('player:airTrick', { type: 'VORTEX900', position: this.position.clone() });
         this.velocity.y = Math.max(this.velocity.y, 6.2);
       }
       if (code === 'Digit2' && this.tricks.triggerAirTrick('SUPERMAN')) {
-        this.drama.onAirTrick(this.position);
+        this.bus.emit('player:airTrick', { type: 'SUPERMAN', position: this.position.clone() });
         this.velocity.y = Math.max(this.velocity.y, 4.5);
       }
     }
@@ -209,9 +226,9 @@ export class SquirrelController {
   onMouseTrick(button) {
     if (this.state !== 'AIRBORNE' && this.state !== 'GLIDE') return;
     if (button === 0 && this.tricks.triggerAirTrick('FRONTFLIP')) {
-      this.drama.onAirTrick(this.position);
+      this.bus.emit('player:airTrick', { type: 'FRONTFLIP', position: this.position.clone() });
     } else if (button === 2 && this.tricks.triggerAirTrick('BARRELROLL')) {
-      this.drama.onAirTrick(this.position);
+      this.bus.emit('player:airTrick', { type: 'BARRELROLL', position: this.position.clone() });
     }
   }
 
@@ -260,8 +277,11 @@ export class SquirrelController {
 
     // GIANT KAIJU SQUIRREL doubles chaos prop blast radius (25.0 vs 12.5)!
     const blastRadius = this.mutators.giantKaiju ? 25.0 : 12.5;
-    this.chaosProps.blastFromScream(this.position, blastRadius);
-    this.drama.onPlayerScream(this.position);
+    this.bus.emit('player:scream', {
+      position: this.position.clone(),
+      radius: blastRadius,
+      isKaiju: this.mutators.giantKaiju
+    });
 
     if (this.tricks.active) this.tricks.addTrick('CHAOS CHATTER', 150, false, false);
     if (this.grounded && this.state !== 'RAGDOLL' && this.state !== 'MANUAL') {
@@ -300,10 +320,15 @@ export class SquirrelController {
       this.ragdollAngVel.set((Math.random() - 0.5) * 14 + 6, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 14);
       this.sound.playBonk(0.8);
     }
+
+    this.bus.emit('player:ragdoll', {
+      intentional: isIntentional,
+      position: this.position.clone()
+    });
   }
 
-  launchTurboRagdoll(dirVec, horizontalSpeed = 26.0, upSpeed = 17.5) {
-    this.tricks.bailCombo('SWATTED BY MITTENS!');
+  launchTurboRagdoll(dirVec, horizontalSpeed = 26.0, upSpeed = 17.5, bailReason = 'SWATTED BY MITTENS!') {
+    this.tricks.bailCombo(bailReason);
     this.enterRagdoll(false);
     this.velocity.set(dirVec.x * horizontalSpeed, upSpeed, dirVec.z * horizontalSpeed);
     this.ragdollAngVel.set(22, 18, -20);
@@ -355,7 +380,7 @@ export class SquirrelController {
     this.balanceVel = (Math.random() < 0.5 ? -1 : 1) * 0.35;
 
     this.tricks.addTrick(hit.spline.name, 300, false, true);
-    this.drama.onSplineGrindStart(hit.spline);
+    this.bus.emit('grind:start', { spline: hit.spline, point: hit.point });
     this.sound.playGrindSnap();
 
     const snapColor = hit.spline.type === 'powerline' ? 0x38e8ff : 0xfff35c;
@@ -375,34 +400,6 @@ export class SquirrelController {
         this.world.spawnParticles(this.position, 11, 0x4fd153, 5.8, 0.65, 1.05);
         this.world.spawnParticles(this.position, 6, 0x8ac926, 4.6, 0.55, 0.85);
         break;
-      }
-    }
-  }
-
-  _kaijuStompProps() {
-    if (!this.mutators.giantKaiju) return;
-    const sqSpeed = this.velocity.length();
-    if (sqSpeed < 1.5) return;
-
-    const kaijuRadius = 1.95;
-    for (const p of this.chaosProps.props) {
-      if (p.hitCooldown > 0) continue;
-      const dx = p.pos.x - this.position.x;
-      const dy = p.pos.y - (this.position.y + 0.7);
-      const dz = p.pos.z - this.position.z;
-      const minD = p.radius + kaijuRadius;
-      const dSq = dx * dx + dy * dy + dz * dz;
-      if (dSq < minD * minD) {
-        const dist = Math.max(0.1, Math.sqrt(dSq));
-        const kick = Math.max(12.5, sqSpeed * 1.45);
-        p.hanging = false;
-        p.awake = true;
-        p.hitCooldown = 0.45;
-        p.vel.set((dx / dist) * kick, 7.5 + Math.random() * 4.5, (dz / dist) * kick);
-        p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 22);
-        this.tricks.addChaosBonus(`KAIJU ${p.label}`, Math.round(p.points * 1.25));
-        this.sound.playChaosPop();
-        if (p.category === 'picnic') this.drama.onPicnicPropKnocked(p.id);
       }
     }
   }
@@ -482,7 +479,6 @@ export class SquirrelController {
 
     this._checkCanopyLeafBurst();
     this._emitSpecialTrickVFX(dt);
-    this._kaijuStompProps();
 
     const pickupRadius = this.mutators.giantKaiju ? 2.8 : 1.7;
     const picked = this.world.collectAcorns(this.position, pickupRadius);
@@ -490,14 +486,19 @@ export class SquirrelController {
       this.sound.playAcornPickup();
       this.tricks.addTrick('GOLDEN ACORN', 200 * picked, false, false);
       this.hud.setAcornCount(this.world.collectedAcorns, this.world.acorns.length);
+      this.bus.emit('acorn:collected', {
+        count: picked,
+        collected: this.world.collectedAcorns,
+        total: this.world.acorns.length,
+        position: this.position.clone()
+      });
     }
+  }
 
-    this.chaosProps.update(dt, this.position, this.velocity, this.state);
-    this.drama.update(dt, this);
-    this.tricks.update(dt, this.state, this.grounded);
-    this.splines.update(dt, this.position, this.velocity.length(), this.state);
-    this.sound.updateContinuous(dt, this.velocity.length(), this.state, this.activeSpline ? this.activeSpline.type : null);
-
+  /**
+   * Sync visual rig pose after physics + expansion interactions have finished for this frame.
+   */
+  syncVisuals(dt) {
     this._updateVisuals(dt);
   }
 
@@ -516,7 +517,7 @@ export class SquirrelController {
     this.splineT += dtParam;
 
     if (spline === this.splines.perimeterLoopSpline) {
-      this.drama.onPerimeterLoopProgress(dtParam);
+      this.bus.emit('grind:loopProgress', { spline, deltaT: dtParam });
     }
 
     if (spline.closed) {
@@ -788,6 +789,11 @@ export class SquirrelController {
       } else {
         this.world.spawnParticles(this.position, 4, 0xb8e0a0, 2.5, 0.25, 0.65);
       }
+
+      this.bus.emit('player:landed', {
+        position: this.position.clone(),
+        impactVy
+      });
     }
 
     if (this.state !== 'CLIMB' && this.state !== 'WALLRUN' && this.state !== 'GRIND') {
