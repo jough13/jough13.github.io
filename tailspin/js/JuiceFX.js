@@ -1,46 +1,119 @@
 import * as THREE from 'three';
 
+const JUICE_CONFIG = {
+  hitStopCooldown: 0.14,
+  maxShake: 0.85,
+  shakeDecay: 15.0,
+  comicMaxActive: 8,
+  comicLifetime: 0.88,
+  comicAutoCooldown: 0.45,
+  speedLineCount: 44,
+  speedLineStartMph: 33,
+  speedLineFullSpan: 17,
+  speedLineTurboMph: 42,
+  maxCanvasDpr: 1.5,
+  stormCount: 260,
+  stormBoxX: 60,
+  stormBoxY: 34,
+  stormBoxZ: 60,
+  stormWindX: 18.0,
+  stormWindY: -26.0,
+  stormWindZ: 7.0,
+  stormStreakLen: 0.042
+};
+
+const DEFAULT_COMIC_WORDS = [
+  'WHOA!',
+  'SCANDALOUS!',
+  'NUTS!',
+  'SPICY!',
+  'UNHINGED!',
+  'CLEAN!',
+  'ACORN-Y!',
+  'FERAL!',
+  'STYLISH!'
+];
+
 export class JuiceFX {
   constructor(scene, camera) {
     this.scene = scene;
     this.camera = camera;
 
-    // 1. Hit-Stop (40ms freeze) & Micro Screen-Shake
+    // Respect user OS reduced-motion preference automatically
+    this._motionQuery = window.matchMedia
+      ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      : null;
+    this.reducedMotion = Boolean(this._motionQuery && this._motionQuery.matches);
+    this._onMotionChange = (e) => {
+      this.reducedMotion = Boolean(e.matches);
+    };
+    if (this._motionQuery && typeof this._motionQuery.addEventListener === 'function') {
+      this._motionQuery.addEventListener('change', this._onMotionChange);
+    }
+
+    // 1. Hit-Stop (40ms freeze) & Smooth Multi-Frequency Screen-Shake
     this.hitStopTimer = 0;
+    this._hitStopCooldown = 0;
     this.shakeIntensity = 0;
+    this._shakeSeed = Math.random() * 100;
     this.shakeOffset = new THREE.Vector3();
 
-    // 2. Floating Comic Text Layer
+    // Subtle radial impact vignette flash (drawn on speed-lines canvas)
+    this._flashAlpha = 0;
+    this._flashColor = '255, 243, 92';
+
+    // 2. Floating Comic Text Layer (frame-tracked lifecycle, zero setTimeout leaks)
     this.comicLayer = document.getElementById('comic-layer');
     this.comicCooldown = 0;
-    this.comicWords = ['WHOA!', 'SCANDALOUS!', 'NUTS!', 'SPICY!', 'UNHINGED!', 'CLEAN!', 'ACORN-Y!'];
+    this.comicWords = DEFAULT_COMIC_WORDS.slice();
+    this._lastComicWordIdx = -1;
+    this._lastComicSide = 1;
+    this._activeComics = [];
 
     // 3. Radial Anime / Mirror's Edge Speed-Lines 2D Canvas
     this.speedCanvas = document.getElementById('speed-lines-canvas');
-    this.speedCtx = this.speedCanvas.getContext('2d');
+    this.speedCtx = this.speedCanvas ? this.speedCanvas.getContext('2d') : null;
+    this._canvasW = window.innerWidth;
+    this._canvasH = window.innerHeight;
+    this._canvasDpr = 1;
+    this._canvasDirty = false;
+
     this.speedLines = [];
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < JUICE_CONFIG.speedLineCount; i++) {
       this.speedLines.push({
-        angle: (i / 42) * Math.PI * 2 + Math.random() * 0.12,
+        angle: (i / JUICE_CONFIG.speedLineCount) * Math.PI * 2 + Math.random() * 0.12,
         len: 0.18 + Math.random() * 0.22,
         width: 1.2 + Math.random() * 2.4,
-        phase: Math.random() * Math.PI * 2
+        phase: Math.random() * Math.PI * 2,
+        accent: i % 3
       });
     }
     this.resize();
 
-    // 4. First-Person Mirror's Edge Squirrel Paws Rig (attached directly to camera!)
+    // 4. First-Person Mirror's Edge Squirrel Paws Rig (attached to camera)
     this.fpRig = this._buildFirstPersonPaws();
     this.fpRig.visible = false;
     this.camera.add(this.fpRig);
-    this.scene.add(this.camera);
+    if (!this.camera.parent) {
+      this.scene.add(this.camera);
+    }
     this.fpPhase = 0;
 
-    // 5. Dramatic Storm Drifting Wind / Rain Streak Particles
+    // Pre-allocated scratch vectors for zero-GC paw animation
+    this._vPosL = new THREE.Vector3();
+    this._vPosR = new THREE.Vector3();
+    this._vRotL = new THREE.Vector3();
+    this._vRotR = new THREE.Vector3();
+
+    // 5. Dramatic Storm World-Anchored Slanted Rain Streaks (1 draw call)
     this.stormActive = false;
+    this._stormInit = false;
+    this._prevSqPos = new THREE.Vector3();
+    this._stormData = null;
     this.stormGroup = this._buildStormStreaks();
     this.stormGroup.visible = false;
     this.scene.add(this.stormGroup);
+
     this.time = 0;
   }
 
@@ -49,23 +122,27 @@ export class JuiceFX {
     const furMain = new THREE.MeshStandardMaterial({ color: 0xd96428, roughness: 0.82, flatShading: true });
     const furDark = new THREE.MeshStandardMaterial({ color: 0xa84318, roughness: 0.85, flatShading: true });
     const pawCream = new THREE.MeshStandardMaterial({ color: 0xfff1d6, roughness: 0.85, flatShading: true });
+    const noseMat = new THREE.MeshStandardMaterial({ color: 0x2a1b16, roughness: 0.4, flatShading: true });
+
+    const forearmGeo = new THREE.BoxGeometry(0.11, 0.1, 0.34);
+    const pawGeo = new THREE.DodecahedronGeometry(0.085, 0);
+    const clawGeo = new THREE.ConeGeometry(0.014, 0.055, 4);
 
     const makeArm = (side) => {
       const pivot = new THREE.Group();
       pivot.position.set(side * 0.34, -0.34, -0.52);
 
-      const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.1, 0.34), furMain);
+      const forearm = new THREE.Mesh(forearmGeo, furMain);
       forearm.position.set(0, -0.02, 0.08);
       pivot.add(forearm);
 
-      const paw = new THREE.Mesh(new THREE.DodecahedronGeometry(0.085, 0), pawCream);
+      const paw = new THREE.Mesh(pawGeo, pawCream);
       paw.scale.set(1.1, 0.65, 1.35);
       paw.position.set(0, 0.01, -0.11);
       pivot.add(paw);
 
-      // Cute tiny claws
       for (const cx of [-0.045, 0, 0.045]) {
-        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.055, 4), furDark);
+        const claw = new THREE.Mesh(clawGeo, furDark);
         claw.rotation.x = -Math.PI / 2;
         claw.position.set(cx, 0.0, -0.2);
         pivot.add(claw);
@@ -78,12 +155,18 @@ export class JuiceFX {
     const leftArm = makeArm(-1);
     const rightArm = makeArm(1);
 
-    // Subtle tiny nose tip & whiskers at very bottom center for unmistakable Squirrel Cam charm!
+    // Subtle tiny nose tip & whiskers at bottom center for Squirrel Cam charm
+    const nose = new THREE.Mesh(new THREE.DodecahedronGeometry(0.026, 0), noseMat);
+    nose.position.set(0, -0.285, -0.37);
+    nose.scale.set(1.2, 0.8, 0.8);
+    group.add(nose);
+
+    const whiskerGeo = new THREE.BoxGeometry(0.16, 0.006, 0.006);
     const whiskerMat = new THREE.MeshBasicMaterial({ color: 0x261812 });
     for (const side of [-1, 1]) {
       for (const ang of [-0.14, 0.08]) {
-        const w = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.006, 0.006), whiskerMat);
-        w.position.set(side * 0.14, -0.27 + ang * 0.1, -0.38);
+        const w = new THREE.Mesh(whiskerGeo, whiskerMat);
+        w.position.set(side * 0.13, -0.275 + ang * 0.1, -0.38);
         w.rotation.z = side * ang;
         group.add(w);
       }
@@ -94,67 +177,153 @@ export class JuiceFX {
   }
 
   _buildStormStreaks() {
-    const count = 260;
-    const positions = new Float32Array(count * 3);
+    const count = JUICE_CONFIG.stormCount;
+    const basePos = new Float32Array(count * 3);
+    const speedScale = new Float32Array(count);
+    const linePos = new Float32Array(count * 6);
+
+    const bx = JUICE_CONFIG.stormBoxX;
+    const by = JUICE_CONFIG.stormBoxY;
+    const bz = JUICE_CONFIG.stormBoxZ;
+
     for (let i = 0; i < count; i++) {
-      positions[i * 3]     = (Math.random() - 0.5) * 60;
-      positions[i * 3 + 1] = Math.random() * 34;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 60;
+      basePos[i * 3]     = (Math.random() - 0.5) * bx;
+      basePos[i * 3 + 1] = Math.random() * by;
+      basePos[i * 3 + 2] = (Math.random() - 0.5) * bz;
+      speedScale[i] = 0.8 + Math.random() * 0.45;
     }
+
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.PointsMaterial({
+    const posAttr = new THREE.BufferAttribute(linePos, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
+
+    const mat = new THREE.LineBasicMaterial({
       color: 0xd8eeff,
-      size: 0.24,
       transparent: true,
-      opacity: 0.65
+      opacity: 0.48
     });
-    const pts = new THREE.Points(geo, mat);
-    pts.frustumCulled = false;
-    return pts;
+
+    const lines = new THREE.LineSegments(geo, mat);
+    lines.frustumCulled = false;
+
+    this._stormData = { basePos, speedScale, posAttr, linePos };
+    return lines;
   }
 
   resize() {
-    this.speedCanvas.width = window.innerWidth;
-    this.speedCanvas.height = window.innerHeight;
+    if (!this.speedCanvas || !this.speedCtx) return;
+    this._canvasW = window.innerWidth;
+    this._canvasH = window.innerHeight;
+    this._canvasDpr = Math.min(window.devicePixelRatio || 1, JUICE_CONFIG.maxCanvasDpr);
+
+    this.speedCanvas.width = Math.max(1, Math.floor(this._canvasW * this._canvasDpr));
+    this.speedCanvas.height = Math.max(1, Math.floor(this._canvasH * this._canvasDpr));
+    this.speedCtx.setTransform(this._canvasDpr, 0, 0, this._canvasDpr, 0, 0);
+    this._canvasDirty = true;
+  }
+
+  setReducedMotion(flag) {
+    this.reducedMotion = Boolean(flag);
   }
 
   setStormMode(active) {
-    this.stormActive = active;
-    this.stormGroup.visible = active;
+    this.stormActive = Boolean(active);
+    this.stormGroup.visible = this.stormActive;
+    if (this.stormActive) this._stormInit = false;
   }
 
   setFirstPersonVisible(visible) {
-    this.fpRig.visible = visible;
+    this.fpRig.visible = Boolean(visible);
+  }
+
+  registerComicWords(words) {
+    if (!Array.isArray(words)) return;
+    for (let i = 0; i < words.length; i++) {
+      const w = String(words[i] || '').trim();
+      if (w && this.comicWords.indexOf(w) === -1) {
+        this.comicWords.push(w);
+      }
+    }
+  }
+
+  triggerImpactFlash(rgbColor = '255, 243, 92', intensity = 0.24) {
+    if (this.reducedMotion) return;
+    this._flashColor = rgbColor;
+    this._flashAlpha = Math.min(0.38, Math.max(this._flashAlpha, intensity));
   }
 
   triggerHitStop(duration = 0.04) {
-    this.hitStopTimer = Math.max(this.hitStopTimer, duration);
+    if (this._hitStopCooldown > 0) return;
+    const clamped = Math.max(0, Math.min(0.12, Number(duration) || 0.04));
+    this.hitStopTimer = Math.max(this.hitStopTimer, clamped);
+    this._hitStopCooldown = clamped + JUICE_CONFIG.hitStopCooldown;
+    this.triggerImpactFlash('255, 243, 92', 0.18);
   }
 
   addScreenShake(amount = 0.25) {
-    this.shakeIntensity = Math.min(0.85, Math.max(this.shakeIntensity, amount));
+    const raw = Math.max(0, Number(amount) || 0);
+    const scaled = this.reducedMotion ? raw * 0.25 : raw;
+    this.shakeIntensity = Math.min(JUICE_CONFIG.maxShake, Math.max(this.shakeIntensity, scaled));
+    if (raw >= 0.42) {
+      this.triggerImpactFlash('255, 77, 109', 0.24);
+    }
   }
 
   spawnComicText(text = null, color = '#fff35c', xPct = null, yPct = null) {
+    if (!this.comicLayer) return;
     if (this.comicCooldown > 0 && !text) return;
-    if (!text) this.comicCooldown = 0.45;
+    if (!text) this.comicCooldown = JUICE_CONFIG.comicAutoCooldown;
+
+    // Cap simultaneous active comic pops to prevent clutter
+    while (this._activeComics.length >= JUICE_CONFIG.comicMaxActive) {
+      const oldest = this._activeComics.shift();
+      if (oldest && oldest.el && oldest.el.parentNode) {
+        oldest.el.parentNode.removeChild(oldest.el);
+      }
+    }
+
+    let label = text;
+    if (!label) {
+      let idx = Math.floor(Math.random() * this.comicWords.length);
+      if (this.comicWords.length > 1 && idx === this._lastComicWordIdx) {
+        idx = (idx + 1) % this.comicWords.length;
+      }
+      this._lastComicWordIdx = idx;
+      label = this.comicWords[idx];
+    }
+
+    let px = xPct;
+    let py = yPct;
+    if (px === null) {
+      // Alternate left/right of center so back-to-back pops don't stack on top of each other
+      this._lastComicSide = -this._lastComicSide;
+      px = 50 + this._lastComicSide * (8 + Math.random() * 12);
+    }
+    if (py === null) {
+      py = 31 + Math.random() * 18;
+    }
 
     const el = document.createElement('div');
     el.className = 'comic-pop';
-    el.textContent = text || this.comicWords[Math.floor(Math.random() * this.comicWords.length)];
+    el.textContent = label;
     el.style.color = color;
-    const px = xPct !== null ? xPct : (34 + Math.random() * 32);
-    const py = yPct !== null ? yPct : (32 + Math.random() * 20);
-    el.style.left = `${px}%`;
-    el.style.top = `${py}%`;
-    el.style.setProperty('--rot', `${(Math.random() - 0.5) * 20}deg`);
+    el.style.left = `${px.toFixed(1)}%`;
+    el.style.top = `${py.toFixed(1)}%`;
+    el.style.setProperty('--rot', `${((Math.random() - 0.5) * 18).toFixed(1)}deg`);
     this.comicLayer.appendChild(el);
 
-    setTimeout(() => el.remove(), 880);
+    this._activeComics.push({
+      el,
+      age: 0,
+      maxAge: JUICE_CONFIG.comicLifetime
+    });
   }
 
   consumeHitStop(rawDt) {
+    if (this._hitStopCooldown > 0) {
+      this._hitStopCooldown = Math.max(0, this._hitStopCooldown - rawDt);
+    }
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
       return true;
@@ -165,114 +334,289 @@ export class JuiceFX {
   updateFirstPersonPaws(dt, state, speed, balance) {
     if (!this.fpRig.visible) return;
     const { leftArm, rightArm } = this.fpRig.userData;
+    const smooth = Math.min(1, dt * 14);
 
     if (state === 'GLIDE') {
-      // Paws stretched wide out to the sides!
-      leftArm.position.lerp(new THREE.Vector3(-0.46, -0.22, -0.48), Math.min(1, dt * 12));
-      rightArm.position.lerp(new THREE.Vector3(0.46, -0.22, -0.48), Math.min(1, dt * 12));
-      leftArm.rotation.set(0.15, 0.25, 0.65);
-      rightArm.rotation.set(0.15, -0.25, -0.65);
+      this._vPosL.set(-0.46, -0.22, -0.48);
+      this._vPosR.set(0.46, -0.22, -0.48);
+      this._vRotL.set(0.15, 0.25, 0.65);
+      this._vRotR.set(0.15, -0.25, -0.65);
     } else if (state === 'GRIND' || state === 'MANUAL') {
       const tilt = balance * 0.14;
-      leftArm.position.lerp(new THREE.Vector3(-0.44, -0.26 - tilt, -0.5), Math.min(1, dt * 12));
-      rightArm.position.lerp(new THREE.Vector3(0.44, -0.26 + tilt, -0.5), Math.min(1, dt * 12));
-      leftArm.rotation.set(0.1, 0.15, 0.45);
-      rightArm.rotation.set(0.1, -0.15, -0.45);
+      this._vPosL.set(-0.44, -0.26 - tilt, -0.5);
+      this._vPosR.set(0.44, -0.26 + tilt, -0.5);
+      this._vRotL.set(0.1, 0.15, 0.45);
+      this._vRotR.set(0.1, -0.15, -0.45);
     } else if (state === 'CLIMB') {
-      // Rapid alternating bark-climbing paw scramble!
       this.fpPhase += dt * (8 + speed * 1.4);
       const s = Math.sin(this.fpPhase);
-      leftArm.position.set(-0.28, -0.24 + s * 0.14, -0.46 - Math.max(0, s) * 0.08);
-      rightArm.position.set(0.28, -0.24 - s * 0.14, -0.46 - Math.max(0, -s) * 0.08);
-      leftArm.rotation.set(0.55, 0, 0.12);
-      rightArm.rotation.set(0.55, 0, -0.12);
-    } else if (state === 'SCURRY' || state === 'SPRINT' || state === 'WALLRUN') {
-      // Pumping little paws at the bottom of the screen!
-      const pace = state === 'SPRINT' || state === 'WALLRUN' ? 18 : 13;
+      this._vPosL.set(-0.28, -0.24 + s * 0.14, -0.46 - Math.max(0, s) * 0.08);
+      this._vPosR.set(0.28, -0.24 - s * 0.14, -0.46 - Math.max(0, -s) * 0.08);
+      this._vRotL.set(0.55, 0, 0.12);
+      this._vRotR.set(0.55, 0, -0.12);
+    } else if (state === 'WALLRUN') {
+      this.fpPhase += dt * 18;
+      const pump = Math.sin(this.fpPhase);
+      this._vPosL.set(-0.36, -0.29 + pump * 0.11, -0.47 - pump * 0.09);
+      this._vPosR.set(0.36, -0.29 - pump * 0.11, -0.47 + pump * 0.09);
+      this._vRotL.set(-0.1 + pump * 0.32, 0.14, 0.26);
+      this._vRotR.set(-0.1 - pump * 0.32, -0.14, -0.26);
+    } else if (state === 'SCURRY' || state === 'SPRINT') {
+      const pace = state === 'SPRINT' ? 18 : 13;
       this.fpPhase += dt * pace;
       const pump = Math.sin(this.fpPhase);
       const lift = state === 'SPRINT' ? 0.12 : 0.075;
-      leftArm.position.set(-0.32, -0.32 + pump * lift, -0.48 - pump * 0.09);
-      rightArm.position.set(0.32, -0.32 - pump * lift, -0.48 + pump * 0.09);
-      leftArm.rotation.set(-0.15 + pump * 0.35, 0.08, 0.1);
-      rightArm.rotation.set(-0.15 - pump * 0.35, -0.08, -0.1);
+      this._vPosL.set(-0.32, -0.32 + pump * lift, -0.48 - pump * 0.09);
+      this._vPosR.set(0.32, -0.32 - pump * lift, -0.48 + pump * 0.09);
+      this._vRotL.set(-0.15 + pump * 0.35, 0.08, 0.1);
+      this._vRotR.set(-0.15 - pump * 0.35, -0.08, -0.1);
+    } else if (state === 'AIRBORNE') {
+      this.fpPhase += dt * 6.5;
+      const flutter = Math.sin(this.fpPhase) * 0.035;
+      this._vPosL.set(-0.36, -0.28 + flutter, -0.52);
+      this._vPosR.set(0.36, -0.28 - flutter, -0.52);
+      this._vRotL.set(0.28, 0.12, 0.28);
+      this._vRotR.set(0.28, -0.12, -0.28);
+    } else if (state === 'RAGDOLL') {
+      this.fpPhase += dt * 24;
+      const flail = Math.sin(this.fpPhase);
+      this._vPosL.set(-0.34 + flail * 0.09, -0.24 + Math.cos(this.fpPhase) * 0.12, -0.46);
+      this._vPosR.set(0.34 - flail * 0.09, -0.24 - Math.cos(this.fpPhase) * 0.12, -0.46);
+      this._vRotL.set(flail * 0.8, 0.2, 0.65);
+      this._vRotR.set(-flail * 0.8, -0.2, -0.65);
     } else {
-      // Gentle breathing bob
       this.fpPhase += dt * 3.0;
       const b = Math.sin(this.fpPhase) * 0.015;
-      leftArm.position.lerp(new THREE.Vector3(-0.34, -0.36 + b, -0.52), Math.min(1, dt * 10));
-      rightArm.position.lerp(new THREE.Vector3(0.34, -0.36 + b, -0.52), Math.min(1, dt * 10));
-      leftArm.rotation.set(0, 0, 0.1);
-      rightArm.rotation.set(0, 0, -0.1);
+      this._vPosL.set(-0.34, -0.36 + b, -0.52);
+      this._vPosR.set(0.34, -0.36 + b, -0.52);
+      this._vRotL.set(0, 0, 0.1);
+      this._vRotR.set(0, 0, -0.1);
     }
+
+    leftArm.position.lerp(this._vPosL, smooth);
+    rightArm.position.lerp(this._vPosR, smooth);
+
+    leftArm.rotation.x += (this._vRotL.x - leftArm.rotation.x) * smooth;
+    leftArm.rotation.y += (this._vRotL.y - leftArm.rotation.y) * smooth;
+    leftArm.rotation.z += (this._vRotL.z - leftArm.rotation.z) * smooth;
+
+    rightArm.rotation.x += (this._vRotR.x - rightArm.rotation.x) * smooth;
+    rightArm.rotation.y += (this._vRotR.y - rightArm.rotation.y) * smooth;
+    rightArm.rotation.z += (this._vRotR.z - rightArm.rotation.z) * smooth;
+  }
+
+  _updateComics(dt) {
+    for (let i = this._activeComics.length - 1; i >= 0; i--) {
+      const item = this._activeComics[i];
+      item.age += dt;
+      if (item.age >= item.maxAge) {
+        if (item.el && item.el.parentNode) {
+          item.el.parentNode.removeChild(item.el);
+        }
+        this._activeComics.splice(i, 1);
+      }
+    }
+  }
+
+  _updateStormStreaks(dt, sqPos) {
+    if (!this.stormActive || !this._stormData) return;
+
+    const { basePos, speedScale, posAttr, linePos } = this._stormData;
+    const bx = JUICE_CONFIG.stormBoxX;
+    const by = JUICE_CONFIG.stormBoxY;
+    const bz = JUICE_CONFIG.stormBoxZ;
+    const halfX = bx * 0.5;
+    const halfZ = bz * 0.5;
+
+    const baseAnchorY = Math.max(0, sqPos.y - 6);
+    let shiftX = 0;
+    let shiftY = 0;
+    let shiftZ = 0;
+
+    if (this._stormInit) {
+      shiftX = sqPos.x - this._prevSqPos.x;
+      shiftY = baseAnchorY - this._prevSqPos.y;
+      shiftZ = sqPos.z - this._prevSqPos.z;
+    } else {
+      this._stormInit = true;
+    }
+    this._prevSqPos.set(sqPos.x, baseAnchorY, sqPos.z);
+
+    const wx = JUICE_CONFIG.stormWindX;
+    const wy = JUICE_CONFIG.stormWindY;
+    const wz = JUICE_CONFIG.stormWindZ;
+    const tailLen = JUICE_CONFIG.stormStreakLen;
+    const count = speedScale.length;
+
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const i6 = i * 6;
+      const sp = speedScale[i];
+
+      let x = basePos[i3] + wx * sp * dt - shiftX;
+      let y = basePos[i3 + 1] + wy * sp * dt - shiftY;
+      let z = basePos[i3 + 2] + wz * sp * dt - shiftZ;
+
+      while (x > halfX) x -= bx;
+      while (x < -halfX) x += bx;
+      while (y < 0) y += by;
+      while (y > by) y -= by;
+      while (z > halfZ) z -= bz;
+      while (z < -halfZ) z += bz;
+
+      basePos[i3] = x;
+      basePos[i3 + 1] = y;
+      basePos[i3 + 2] = z;
+
+      linePos[i6]     = x;
+      linePos[i6 + 1] = y;
+      linePos[i6 + 2] = z;
+      linePos[i6 + 3] = x - wx * tailLen * sp;
+      linePos[i6 + 4] = y - wy * tailLen * sp;
+      linePos[i6 + 5] = z - wz * tailLen * sp;
+    }
+
+    posAttr.needsUpdate = true;
+    this.stormGroup.position.set(sqPos.x, baseAnchorY, sqPos.z);
   }
 
   update(dt, sqPos, speedMph) {
     this.time += dt;
     this.comicCooldown = Math.max(0, this.comicCooldown - dt);
 
-    // Decay micro screen-shake
+    // 1. Update active comic text pop lifetimes
+    if (this._activeComics.length > 0) {
+      this._updateComics(dt);
+    }
+
+    // 2. Smooth frame-rate-independent screen shake
     if (this.shakeIntensity > 0.002) {
+      const t = this.time * 54 + this._shakeSeed;
+      const mag = this.shakeIntensity * 0.55;
       this.shakeOffset.set(
-        (Math.random() - 0.5) * this.shakeIntensity,
-        (Math.random() - 0.5) * this.shakeIntensity,
-        (Math.random() - 0.5) * this.shakeIntensity * 0.5
+        (Math.sin(t) * 0.65 + Math.cos(t * 2.13) * 0.35) * mag,
+        (Math.cos(t * 1.17) * 0.65 + Math.sin(t * 2.41) * 0.35) * mag,
+        Math.sin(t * 1.63) * mag * 0.45
       );
-      this.shakeIntensity *= Math.exp(-16 * dt);
+      this.shakeIntensity *= Math.exp(-JUICE_CONFIG.shakeDecay * dt);
     } else {
       this.shakeIntensity = 0;
       this.shakeOffset.set(0, 0, 0);
     }
 
-    // Update radial anime / Mirror's Edge speed lines when exceeding high speed (> 33 mph)
-    this._drawSpeedLines(speedMph);
+    // 3. Decay radial impact vignette flash
+    if (this._flashAlpha > 0.004) {
+      this._flashAlpha *= Math.exp(-11.5 * dt);
+    } else {
+      this._flashAlpha = 0;
+    }
 
-    // Update storm drifting wind particles around the squirrel
-    if (this.stormActive) {
-      const posAttr = this.stormGroup.geometry.attributes.position;
-      const arr = posAttr.array;
-      for (let i = 0; i < arr.length; i += 3) {
-        arr[i] += 22.0 * dt;
-        arr[i + 1] -= 15.0 * dt;
-        arr[i + 2] += 8.0 * dt;
-        if (arr[i] > 30) arr[i] -= 60;
-        if (arr[i + 1] < 0) arr[i + 1] += 34;
-        if (arr[i + 2] > 30) arr[i + 2] -= 60;
-      }
-      posAttr.needsUpdate = true;
-      this.stormGroup.position.set(sqPos.x, Math.max(0, sqPos.y - 6), sqPos.z);
+    // 4. Draw 2D speed lines & impact flash (skips entirely when idle!)
+    this._drawOverlayCanvas(speedMph);
+
+    // 5. Update world-anchored storm rain streaks
+    if (this.stormActive && sqPos) {
+      this._updateStormStreaks(dt, sqPos);
     }
   }
 
-  _drawSpeedLines(speedMph) {
+  _drawOverlayCanvas(speedMph) {
     const ctx = this.speedCtx;
-    const w = this.speedCanvas.width;
-    const h = this.speedCanvas.height;
-    ctx.clearRect(0, 0, w, h);
+    if (!ctx) return;
 
-    const intensity = THREE.MathUtils.clamp((speedMph - 33) / 17, 0, 1);
-    if (intensity <= 0.02) return;
+    const rawIntensity = THREE.MathUtils.clamp(
+      (speedMph - JUICE_CONFIG.speedLineStartMph) / JUICE_CONFIG.speedLineFullSpan,
+      0,
+      1
+    );
+    const intensity = this.reducedMotion ? rawIntensity * 0.35 : rawIntensity;
+    const hasFlash = this._flashAlpha > 0.004;
 
+    if (intensity <= 0.02 && !hasFlash) {
+      if (this._canvasDirty) {
+        ctx.clearRect(0, 0, this._canvasW, this._canvasH);
+        this._canvasDirty = false;
+      }
+      return;
+    }
+
+    const w = this._canvasW;
+    const h = this._canvasH;
     const cx = w * 0.5;
     const cy = h * 0.5;
     const maxR = Math.hypot(cx, cy);
 
-    ctx.save();
-    for (const line of this.speedLines) {
-      const pulse = 0.55 + 0.45 * Math.sin(this.time * 28 + line.phase);
-      const outerR = maxR * 1.04;
-      const innerR = maxR * (1.0 - line.len * intensity * (0.75 + 0.5 * pulse));
+    ctx.clearRect(0, 0, w, h);
+    this._canvasDirty = true;
 
-      const cos = Math.cos(line.angle);
-      const sin = Math.sin(line.angle);
-
-      ctx.beginPath();
-      ctx.moveTo(cx + cos * innerR, cy + sin * innerR);
-      ctx.lineTo(cx + cos * outerR, cy + sin * outerR);
-      ctx.strokeStyle = `rgba(255, 255, 255, ${(intensity * 0.48 * pulse).toFixed(3)})`;
-      ctx.lineWidth = line.width * (0.7 + intensity * 0.7);
-      ctx.stroke();
+    // Subtle radial corner flash on heavy impacts / hit-stops
+    if (hasFlash) {
+      const grad = ctx.createRadialGradient(cx, cy, maxR * 0.48, cx, cy, maxR * 1.02);
+      grad.addColorStop(0, `rgba(${this._flashColor}, 0)`);
+      grad.addColorStop(1, `rgba(${this._flashColor}, ${this._flashAlpha.toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
     }
-    ctx.restore();
+
+    // Radial anime / Mirror's Edge speed lines above 33 MPH
+    if (intensity > 0.02) {
+      const turboBlend = THREE.MathUtils.clamp((speedMph - JUICE_CONFIG.speedLineTurboMph) / 10, 0, 1);
+
+      ctx.save();
+      for (let i = 0; i < this.speedLines.length; i++) {
+        const line = this.speedLines[i];
+        const pulse = 0.55 + 0.45 * Math.sin(this.time * 28 + line.phase);
+        const outerR = maxR * 1.04;
+        const innerR = maxR * (1.0 - line.len * intensity * (0.75 + 0.5 * pulse));
+
+        const cos = Math.cos(line.angle);
+        const sin = Math.sin(line.angle);
+        const alpha = (intensity * 0.48 * pulse).toFixed(3);
+
+        let rgb = '255, 255, 255';
+        if (turboBlend > 0.15) {
+          if (line.accent === 1) rgb = '126, 232, 250';
+          else if (line.accent === 2) rgb = '255, 243, 92';
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(cx + cos * innerR, cy + sin * innerR);
+        ctx.lineTo(cx + cos * outerR, cy + sin * outerR);
+        ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
+        ctx.lineWidth = line.width * (0.7 + intensity * 0.7);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  dispose() {
+    if (this._motionQuery && typeof this._motionQuery.removeEventListener === 'function') {
+      this._motionQuery.removeEventListener('change', this._onMotionChange);
+    }
+
+    for (let i = 0; i < this._activeComics.length; i++) {
+      const el = this._activeComics[i].el;
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    }
+    this._activeComics.length = 0;
+
+    if (this.speedCtx) {
+      this.speedCtx.clearRect(0, 0, this._canvasW, this._canvasH);
+    }
+
+    if (this.fpRig) {
+      this.camera.remove(this.fpRig);
+      this.fpRig.traverse((child) => {
+        if (child.geometry) child.geometry.dispose();
+        if (child.material) child.material.dispose();
+      });
+    }
+
+    if (this.stormGroup) {
+      this.scene.remove(this.stormGroup);
+      if (this.stormGroup.geometry) this.stormGroup.geometry.dispose();
+      if (this.stormGroup.material) this.stormGroup.material.dispose();
+    }
   }
 }
