@@ -1,4 +1,4 @@
-mport * as THREE from 'three';
+import * as THREE from 'three';
 import { createSquirrelRig } from './SquirrelMesh.js';
 
 const RAINBOW_COLORS = [0xff4d6d, 0xff924c, 0xffe066, 0x4fd153, 0x38e8ff, 0x9b5de5];
