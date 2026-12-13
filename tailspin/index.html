@@ -3,7 +3,27 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="description" content="TAILSPIN — 3D open-world squirrel parkour, trick combos, and backyard canopy chaos built with Three.js." />
+  <meta name="theme-color" content="#67c5ff" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>TAILSPIN — Definitive Edition</title>
+
+  <!-- Inline procedural SVG Acorn Favicon (avoids wasted /favicon.ico 404 request) -->
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23101a24'/%3E%3Cpath d='M32 10c2 0 4 2 4 5h-8c0-3 2-5 4-5z' fill='%238c4d18'/%3E%3Cellipse cx='32' cy='24' rx='19' ry='10' fill='%239c5a21'/%3E%3Cpath d='M16 26h32c0 16-7 27-16 30-9-3-16-14-16-30z' fill='%23ffd700'/%3E%3Cpath d='M23 30c1 9 4 16 9 20-3-1-9-8-11-20z' fill='%23fff8b8' opacity='0.65'/%3E%3C/svg%3E"
+  />
+
+  <!-- Parallel CDN & ES Module Preloading -->
+  <link rel="dns-prefetch" href="https://unpkg.com" />
+  <link rel="preconnect" href="https://unpkg.com" crossorigin />
+  <link rel="modulepreload" href="https://unpkg.com/three@0.170.0/build/three.module.js" crossorigin />
+  <link rel="modulepreload" href="js/main.js" />
+  <link rel="modulepreload" href="js/GameEngine.js" />
+
   <link rel="stylesheet" href="style.css" />
 
   <script type="importmap">
@@ -15,27 +35,36 @@
   </script>
 </head>
 <body>
-  <div id="canvas-container"></div>
-  <canvas id="speed-lines-canvas"></canvas>
-  <div id="comic-layer"></div>
-  <div id="reticle"></div>
+  <noscript>
+    <div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#101a24;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:24px;z-index:999;">
+      <div style="max-width:420px;border:2px solid #ffba42;border-radius:16px;padding:24px;background:#182636;">
+        <h1 style="color:#ffba42;margin-bottom:10px;letter-spacing:2px;">TAILSPIN</h1>
+        <p style="line-height:1.5;color:#dbe9f6;">JavaScript and WebGL are required to run TAILSPIN. Please enable JavaScript and reload the page.</p>
+      </div>
+    </div>
+  </noscript>
+
+  <div id="canvas-container" role="application" aria-label="TAILSPIN 3D Parkour Viewport"></div>
+  <canvas id="speed-lines-canvas" aria-hidden="true"></canvas>
+  <div id="comic-layer" aria-hidden="true"></div>
+  <div id="reticle" aria-hidden="true"></div>
 
   <!-- 2-Minute Classic Score Attack Timer -->
-  <div id="timer-pill">
+  <div id="timer-pill" role="timer" aria-live="off">
     <span class="timer-label">SCORE ATTACK</span>
     <span id="timer-value">02:00</span>
   </div>
 
   <!-- Mirror's Edge Top-Center Compass Bar -->
-  <div id="compass-bar">
+  <div id="compass-bar" aria-hidden="true">
     <div id="compass-ticks"></div>
     <div id="compass-markers"></div>
     <div class="compass-center-pin"></div>
   </div>
 
   <!-- Soap-Opera Rival Dialogue Toast -->
-  <div id="drama-toast">
-    <div id="drama-portrait"></div>
+  <div id="drama-toast" role="status" aria-live="polite">
+    <div id="drama-portrait" aria-hidden="true"></div>
     <div class="drama-toast-body">
       <div class="drama-toast-header">
         <span id="drama-speaker">BARNABY THE HOARDER</span>
@@ -46,8 +75,8 @@
   </div>
 
   <!-- Center Pop Notifications -->
-  <div id="chatter-pop">CHKK-CHKK!!</div>
-  <div id="drama-banner">
+  <div id="chatter-pop" aria-hidden="true">CHKK-CHKK!!</div>
+  <div id="drama-banner" role="status" aria-live="polite">
     <div id="drama-tag" class="drama-tag">DRAMA BAIL CONVERSION</div>
     <div id="drama-title">INSURANCE FRAUD!</div>
     <div id="drama-sub">+2,500 PTS — "MY SPINE!!"</div>
@@ -73,14 +102,14 @@
               <span id="best-score">0</span>
             </div>
           </div>
-          <div class="acorn-block">
-            <span class="acorn-icon">🌰</span>
+          <div class="acorn-block" aria-label="Golden Acorns Collected">
+            <span class="acorn-icon" aria-hidden="true">🌰</span>
             <span id="acorn-count">0</span>
             <span id="acorn-total">/ 0</span>
           </div>
         </div>
 
-        <div id="heat-panel">
+        <div id="heat-panel" role="status" aria-live="polite">
           <div class="heat-header">
             <span id="heat-rival">PETTINESS HEAT</span>
             <span id="drama-mult-badge">2× DRAMA</span>
@@ -91,11 +120,11 @@
         </div>
 
         <div id="checklist-panel">
-          <button id="checklist-toggle" type="button" title="Toggle Objectives (Tab)">
+          <button id="checklist-toggle" type="button" title="Toggle Objectives (Tab)" aria-controls="checklist-items">
             <span class="cl-title">📋 CANOPY DRAMA GOALS</span>
             <span class="cl-right">
               <span id="cl-progress">0/6</span>
-              <span id="cl-caret">▼</span>
+              <span id="cl-caret" aria-hidden="true">▼</span>
             </span>
           </button>
           <ul id="checklist-items"></ul>
@@ -104,7 +133,7 @@
 
       <div class="top-right-stack">
         <div class="quick-pills">
-          <button id="wardrobe-btn" class="hud-pill wardrobe-pill" type="button" title="Acorn Wardrobe & Mutators (U)">
+          <button id="wardrobe-btn" class="hud-pill wardrobe-pill" type="button" title="Acorn Wardrobe &amp; Mutators (U)">
             <span>🎩 WARDROBE</span>
             <span class="kbd">U</span>
           </button>
@@ -121,7 +150,7 @@
             <span class="kbd">V</span>
           </button>
           <button id="mute-btn" class="hud-pill" type="button" title="Toggle Audio (M)">
-            <span id="mute-icon">🔊</span>
+            <span id="mute-icon" aria-hidden="true">🔊</span>
             <span id="mute-label">ON</span>
             <span class="kbd">M</span>
           </button>
@@ -136,6 +165,7 @@
           <div class="ctrl-row"><span class="kbd">1 / 2 (SPECIAL)</span><span class="ctrl-desc">900 Vortex / Superman T-Pose</span></div>
           <div class="ctrl-row"><span class="kbd">R / E</span><span class="ctrl-desc">Ragdoll / Scream Shockwave</span></div>
           <div class="ctrl-row"><span class="kbd">U / V / L</span><span class="ctrl-desc">Wardrobe / Squirrel Cam / Mood</span></div>
+          <div class="ctrl-row"><span class="kbd">TAB / G / M</span><span class="ctrl-desc">Goals / Score Attack / Audio</span></div>
           <div class="ctrl-row"><span class="kbd">BACKSPACE</span><span class="ctrl-desc">Quick Respawn to Plaza</span></div>
         </div>
       </div>
@@ -146,13 +176,13 @@
       <div class="state-panel">
         <div id="wallrun-bar-wrap"><div id="wallrun-bar"></div></div>
         <div id="state-badge">
-          <span id="state-dot"></span>
+          <span id="state-dot" aria-hidden="true"></span>
           <span id="state-text">IDLE</span>
         </div>
       </div>
 
       <div class="combo-center">
-        <div id="balance-wrap">
+        <div id="balance-wrap" aria-hidden="true">
           <svg id="balance-svg" viewBox="0 0 220 74" width="220" height="74">
             <defs>
               <linearGradient id="balGrad" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -185,7 +215,7 @@
           <div id="link-bar-wrap"><div id="link-bar"></div></div>
         </div>
 
-        <div id="combo-flash"></div>
+        <div id="combo-flash" aria-live="polite"></div>
       </div>
 
       <div class="speed-panel">
@@ -201,12 +231,12 @@
   </div>
 
   <!-- Acorn Wardrobe & Mutators Dark-Glass Modal -->
-  <div id="wardrobe-modal">
+  <div id="wardrobe-modal" role="dialog" aria-modal="true" aria-labelledby="wardrobe-modal-title">
     <div class="wardrobe-card-shell">
       <div class="wardrobe-top">
         <div>
           <div class="wardrobe-kicker">LIVE CUSTOMIZATION &amp; CHAOS PHYSICS</div>
-          <h2>🎩 ACORN WARDROBE &amp; MUTATORS</h2>
+          <h2 id="wardrobe-modal-title">🎩 ACORN WARDROBE &amp; MUTATORS</h2>
           <div id="wardrobe-stats" class="wardrobe-stats">BEST ACORNS: 🌰 0 • GOALS CLEARED: 📋 0/6</div>
         </div>
         <button id="sandbox-unlock-btn" class="sandbox-btn" type="button">🔒 SANDBOX UNLOCK ALL: OFF</button>
@@ -225,14 +255,14 @@
   </div>
 
   <!-- Start / Pause Overlay -->
-  <div id="start-overlay">
+  <div id="start-overlay" role="dialog" aria-modal="true" aria-labelledby="start-title">
     <div class="start-card">
       <div class="start-badge">DEFINITIVE EDITION</div>
-      <h1>TAILSPIN</h1>
+      <h1 id="start-title">TAILSPIN</h1>
       <p>
         Vault the patrolling <strong>HOA Lawnmower</strong>, ride <strong>Leaf-Blower Updrafts</strong>,
-        hunt down <strong>N-U-T-S</strong> across the canopy, unlock hats &amp; mutators in the
-        <strong>Wardrobe</strong> — now playable on both Desktop &amp; Mobile!
+        hunt down <strong>N-U-T-S</strong> across the canopy, charge <strong>Going Nuts</strong> specials,
+        and unlock hats &amp; chaos mutators in the <strong>Wardrobe</strong> — on Desktop &amp; Mobile!
       </p>
       <div class="start-actions">
         <button id="btn-play-freeroam" class="play-btn" type="button">FREE-ROAM DRAMA</button>
@@ -245,10 +275,10 @@
   </div>
 
   <!-- Score Attack Finish Modal -->
-  <div id="run-complete-modal">
+  <div id="run-complete-modal" role="dialog" aria-modal="true" aria-labelledby="run-complete-title">
     <div class="start-card">
       <div id="run-badge" class="start-badge">TIME'S UP!</div>
-      <h1>RUN COMPLETE</h1>
+      <h1 id="run-complete-title">RUN COMPLETE</h1>
       <div class="run-score-box">
         <div class="run-stat">
           <span class="run-stat-label">FINAL SCORE</span>
