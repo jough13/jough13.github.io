@@ -67,7 +67,8 @@ export class SquirrelController {
       left: false,
       right: false,
       sprint: false,
-      jump: false
+      jump: false,
+      manual: false // Dedicated ground Nose-Manual key ('C')
     };
 
     this.tailPhase = 0;
@@ -103,6 +104,7 @@ export class SquirrelController {
     if (code === 'KeyA' || code === 'ArrowLeft')  this.keys.left = true;
     if (code === 'KeyD' || code === 'ArrowRight') this.keys.right = true;
     if (code === 'ShiftLeft' || code === 'ShiftRight') this.keys.sprint = true;
+    if (code === 'KeyC') this.keys.manual = true;
 
     if (code === 'Space') {
       if (!this.keys.jump) {
@@ -140,6 +142,7 @@ export class SquirrelController {
     if (code === 'KeyA' || code === 'ArrowLeft')  this.keys.left = false;
     if (code === 'KeyD' || code === 'ArrowRight') this.keys.right = false;
     if (code === 'ShiftLeft' || code === 'ShiftRight') this.keys.sprint = false;
+    if (code === 'KeyC') this.keys.manual = false;
     if (code === 'Space') {
       this.keys.jump = false;
       this.jumpHeld = false;
@@ -379,7 +382,6 @@ export class SquirrelController {
 
     this.targetCameraRoll = THREE.MathUtils.clamp(-this.balance * 0.16, -0.18, 0.18);
 
-    // Electric blue sparks on powerlines, warm wood chips on oak branches & rails!
     this.sparkTimer -= dt;
     if (this.sparkTimer <= 0) {
       if (spline.type === 'powerline') {
@@ -421,7 +423,9 @@ export class SquirrelController {
   }
 
   _updateManual(dt, steerX) {
-    if (!(this.keys.sprint && this.keys.backward)) {
+    // Stay in Nose-Manual while holding dedicated 'C' OR holding Shift+S during an active combo
+    const holdingManual = this.keys.manual || (this.keys.sprint && this.keys.backward && this.tricks.active);
+    if (!holdingManual) {
       this.state = 'SCURRY';
       return;
     }
@@ -475,7 +479,14 @@ export class SquirrelController {
     const horizVel = new THREE.Vector3(this.velocity.x, 0, this.velocity.z);
     const horizSpeed = horizVel.length();
 
-    if (this.grounded && this.keys.sprint && this.keys.backward && (horizSpeed > 2.5 || this.tricks.active)) {
+    // Prevent accidental manuals when braking:
+    // - Dedicated 'C' enters manual anytime while moving on the ground.
+    // - 'Shift + S' only enters manual when linking an active combo!
+    const wantsManual =
+      this.grounded &&
+      ((this.keys.manual && horizSpeed > 3.5) || (this.keys.sprint && this.keys.backward && this.tricks.active));
+
+    if (wantsManual) {
       this.state = 'MANUAL';
       this.balance = 0;
       this.balanceVel = (Math.random() < 0.5 ? -1 : 1) * 0.25;
@@ -585,7 +596,6 @@ export class SquirrelController {
     this.grounded = false;
     this._resolveWorldCollisions(moveDir, hasInput);
 
-    // Hard-landing dust puffs, micro screen-shake & 40ms hit-stop on huge drops!
     if (!wasGrounded && this.grounded) {
       if (impactVy < -17.5) {
         this.world.spawnParticles(this.position, 18, 0xe8d4ad, 6.8, 0.55, 1.15);
@@ -1067,24 +1077,38 @@ export class SquirrelController {
       }
     }
 
+    // Oriented Bounding Box (OBB) collisions for rotated Picnic Tables & park structures!
     for (const b of this.world.boxes) {
       const dx = this.position.x - b.x;
       const dz = this.position.z - b.z;
+      const cos = b.cos !== undefined ? b.cos : 1;
+      const sin = b.sin !== undefined ? b.sin : 0;
+
+      // Transform squirrel offset into box's rotated local space
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+
       const rx = b.hx + radius;
       const rz = b.hz + radius;
       const topY = b.y + b.hy;
       const botY = b.y - b.hy;
 
-      if (Math.abs(dx) < rx && Math.abs(dz) < rz) {
+      if (Math.abs(lx) < rx && Math.abs(lz) < rz) {
         if (this.position.y >= topY - 0.55 && this.position.y <= topY + 0.45 && this.velocity.y <= 0.5) {
           this.position.y = topY;
           this.velocity.y = 0;
           this.grounded = true;
         } else if (this.position.y < topY - 0.4 && this.position.y > botY - 0.3) {
-          const penX = rx - Math.abs(dx);
-          const penZ = rz - Math.abs(dz);
-          if (penX < penZ) this.position.x = b.x + (dx >= 0 ? 1 : -1) * rx;
-          else this.position.z = b.z + (dz >= 0 ? 1 : -1) * rz;
+          const penX = rx - Math.abs(lx);
+          const penZ = rz - Math.abs(lz);
+          let nlx = lx;
+          let nlz = lz;
+          if (penX < penZ) nlx = (lx >= 0 ? 1 : -1) * rx;
+          else nlz = (lz >= 0 ? 1 : -1) * rz;
+
+          // Transform pushed-out position cleanly back to world space
+          this.position.x = b.x + nlx * cos + nlz * sin;
+          this.position.z = b.z - nlx * sin + nlz * cos;
         }
       }
     }
