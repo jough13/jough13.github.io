@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 
 export class ChaosProps {
-  constructor(scene, world, tricks, sound, drama = null) {
+  constructor(scene, world, tricks, sound, drama = null, juice = null) {
     this.scene = scene;
     this.world = world;
     this.tricks = tricks;
     this.sound = sound;
     this.drama = drama;
+    this.juice = juice;
     this.props = [];
 
     this._spawnPicnicChaos();
@@ -199,6 +200,11 @@ export class ChaosProps {
     if (blasted > 0) {
       this.tricks.addChaosBonus(`SCREAM CHAOS ×${blasted}`, Math.min(600, blasted * 90));
       this.sound.playChaosPop();
+      if (this.juice && blasted >= 3) {
+        this.juice.triggerHitStop(0.04);
+        this.juice.addScreenShake(0.32);
+        this.juice.spawnComicText('SCANDALOUS!', '#fff35c');
+      }
     }
   }
 
@@ -235,6 +241,15 @@ export class ChaosProps {
         this.tricks.addChaosBonus(p.label, p.points);
         this.sound.playChaosPop();
         this.world.spawnParticles(p.pos, 5, 0xfff35c, 4.5, 0.35, 0.7);
+
+        // 40ms Hit-Stop + Micro Screen-Shake on high-speed prop smashes!
+        if (this.juice && (sqSpeed > 13.5 || sqState === 'RAGDOLL' || p.category === 'gnome' || p.category === 'feeder')) {
+          this.juice.triggerHitStop(0.04);
+          this.juice.addScreenShake(0.26);
+          if (p.category === 'gnome' || p.category === 'feeder') {
+            this.juice.spawnComicText('NUTS!', '#ffba42');
+          }
+        }
 
         if (p.category === 'picnic' && this.drama) {
           this.drama.onPicnicPropKnocked(p.id);
