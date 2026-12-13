@@ -3,22 +3,47 @@ import * as THREE from 'three';
 const CONFETTI_COLORS = [0xff4d6d, 0xffbe0b, 0x48e5c2, 0x38e8ff, 0xc77dff, 0xa8ff78, 0xff6b35];
 
 export class BackyardEvents {
-  constructor(scene, world, splines, chaosProps, drama, tricks, sound, hud, juice) {
-    this.scene = scene;
-    this.world = world;
-    this.splines = splines;
-    this.chaosProps = chaosProps;
-    this.drama = drama;
-    this.tricks = tricks;
-    this.sound = sound;
-    this.hud = hud;
-    this.juice = juice;
+  constructor() {
+    this.id = 'backyardEvents';
+    this.ctx = null;
+    this.bus = null;
+    this.scene = null;
+    this.world = null;
+    this.splines = null;
+    this.tricks = null;
+    this.sound = null;
+    this.hud = null;
+    this.juice = null;
 
     this.time = 0;
     this.mower = null;
     this.updrafts = [];
     this.letters = [];
     this.letterState = { N: false, U: false, T: false, S: false };
+
+    this.nutsGoal = this._createFreshNutsGoal();
+  }
+
+  _createFreshNutsGoal() {
+    return {
+      id: 'nuts',
+      title: 'Collect N-U-T-S',
+      bonus: 10000,
+      done: false,
+      progressText: 'Spell N-U-T-S across the canopy (0/4)'
+    };
+  }
+
+  init(ctx) {
+    this.ctx = ctx;
+    this.bus = ctx.bus;
+    this.scene = ctx.scene;
+    this.world = ctx.world;
+    this.splines = ctx.splines;
+    this.tricks = ctx.tricks;
+    this.sound = ctx.sound;
+    this.hud = ctx.hud;
+    this.juice = ctx.juice || null;
 
     this._buildHOAMower();
     this._buildLeafBlowerUpdrafts();
@@ -201,6 +226,7 @@ export class BackyardEvents {
 
       this.scene.add(root);
       this.updrafts.push({
+        root,
         x: s.x,
         z: s.z,
         radius: 4.3,
@@ -307,10 +333,15 @@ export class BackyardEvents {
     }
   }
 
+  getGoals() {
+    return [this.nutsGoal];
+  }
+
   /* =========================================================================
    * PER-FRAME SIMULATION
    * ========================================================================= */
-  update(dt, squirrel) {
+  update(dt, ctx) {
+    const squirrel = ctx.squirrel;
     this.time += dt;
     this._updateMower(dt, squirrel);
     this._updateUpdrafts(dt, squirrel);
@@ -389,18 +420,27 @@ export class BackyardEvents {
           this.juice.spawnComicText('MOWER VAULT!!', '#ffe066');
         }
 
-        // Send nearby lawn gnomes & props flying!
-        this._blastNearbyGnomes(m.pos, 18.0);
+        // Send nearby lawn gnomes & props flying via GameBus!
+        this.bus.emit('chaos:blast', {
+          origin: m.pos.clone(),
+          radius: 18.0,
+          power: 16.0,
+          upPower: 11.5,
+          filter: 'mowerVault',
+          awardBonus: false
+        });
       } else if (sqPos.y < 0.95 && squirrel.state !== 'RAGDOLL') {
         // BUMPED FROM FRONT/SIDE ON FOOT -> HOA VIOLATION RAGDOLL!
         m.hitCooldown = 1.25;
         const pushDir = new THREE.Vector3(moveX, 0, moveZ).normalize();
         pushDir.add(new THREE.Vector3(dx, 0, dz).normalize().multiplyScalar(0.6)).normalize();
 
-        this.tricks.bailCombo('HOA VIOLATION!');
-        squirrel.enterRagdoll(false);
-        squirrel.velocity.set(pushDir.x * 23.0, 13.8, pushDir.z * 23.0);
-        squirrel.ragdollAngVel.set(18, 16, -20);
+        this.bus.emit('player:launchRagdoll', {
+          dir: pushDir,
+          horizontalSpeed: 23.0,
+          upSpeed: 13.8,
+          reason: 'HOA VIOLATION!'
+        });
 
         this.sound.playBonk(1.5);
         this.world.spawnParticles(sqPos, 14, 0xff4d6d, 7.5, 0.5, 1.0);
@@ -409,23 +449,6 @@ export class BackyardEvents {
           this.juice.addScreenShake(0.5);
           this.juice.spawnComicText('HOA VIOLATION!', '#ff4d6d');
         }
-      }
-    }
-  }
-
-  _blastNearbyGnomes(origin, radius) {
-    const rSq = radius * radius;
-    for (const p of this.chaosProps.props) {
-      if (p.category !== 'gnome' && p.pos.distanceToSquared(origin) > 64) continue;
-      const dx = p.pos.x - origin.x;
-      const dz = p.pos.z - origin.z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < rSq) {
-        const dist = Math.max(0.5, Math.sqrt(dSq));
-        p.hanging = false;
-        p.awake = true;
-        p.vel.set((dx / dist) * 16.0, 11.5 + Math.random() * 5.0, (dz / dist) * 16.0);
-        p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 22);
       }
     }
   }
@@ -506,9 +529,23 @@ export class BackyardEvents {
           this.juice.spawnComicText(`GOT "${l.char}"!`, '#ffd700');
         }
 
-        const allCollected = this.drama.onNutsProgress(this.letterState);
-        if (allCollected) {
-          // Celebratory rainbow confetti burst for completing N-U-T-S (+10,000 bonus handled by goal)!
+        const chars = ['N', 'U', 'T', 'S'];
+        const count = chars.filter((c) => this.letterState[c]).length;
+        const display = chars.map((c) => (this.letterState[c] ? c : '_')).join('-');
+        this.nutsGoal.progressText = `Spell N-U-T-S: ${display} (${count}/4)`;
+
+        if (count >= 4 && !this.nutsGoal.done) {
+          this.nutsGoal.done = true;
+          this.tricks.addBonusScore(this.nutsGoal.bonus);
+          this.hud.showGoalComplete(this.nutsGoal.title, this.nutsGoal.bonus);
+          this.sound.playGoalFanfare();
+          this.bus.emit('goal:completed', {
+            id: this.nutsGoal.id,
+            title: this.nutsGoal.title,
+            bonus: this.nutsGoal.bonus
+          });
+
+          // Celebratory rainbow confetti burst for completing N-U-T-S!
           for (const col of CONFETTI_COLORS) {
             this.world.spawnParticles(sqPos.clone().add(new THREE.Vector3(0, 1.0, 0)), 9, col, 10.5, 1.15, 1.15);
           }
@@ -517,8 +554,52 @@ export class BackyardEvents {
             this.juice.addScreenShake(0.42);
             this.juice.spawnComicText('N-U-T-S! +10,000!!', '#ffd700', 50, 28);
           }
+        } else {
+          this.bus.emit('goals:dirty', {});
         }
       }
     }
+  }
+
+  onReset() {
+    if (this.mower) {
+      this.mower.angle = 0;
+      this.mower.pos.set(this.mower.orbitRadius, 0, 0);
+      this.mower.root.position.copy(this.mower.pos);
+      this.mower.root.rotation.y = 0;
+      this.mower.hitCooldown = 0;
+      this.mower.squish = 0;
+      this.mower.squishVel = 0;
+      this.mower.shellGroup.scale.set(1, 1, 1);
+    }
+
+    for (const u of this.updrafts) {
+      u.boostCooldown = 0;
+    }
+
+    this.letterState = { N: false, U: false, T: false, S: false };
+    for (const l of this.letters) {
+      l.collected = false;
+      l.mesh.visible = true;
+      l.mesh.position.y = l.baseY;
+    }
+
+    this.nutsGoal = this._createFreshNutsGoal();
+    this.hud.setNutsLetters(this.letterState);
+  }
+
+  dispose() {
+    if (this.mower && this.mower.root) {
+      this.scene.remove(this.mower.root);
+      this.mower = null;
+    }
+    for (const u of this.updrafts) {
+      if (u.root) this.scene.remove(u.root);
+    }
+    this.updrafts.length = 0;
+    for (const l of this.letters) {
+      this.scene.remove(l.mesh);
+    }
+    this.letters.length = 0;
   }
 }
