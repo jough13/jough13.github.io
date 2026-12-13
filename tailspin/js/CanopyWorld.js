@@ -873,6 +873,16 @@ export class CanopyWorld {
     });
   }
 
+  resetAcorns() {
+    this.collectedAcorns = 0;
+    for (let i = 0; i < this.acorns.length; i++) {
+      const a = this.acorns[i];
+      a.collected = false;
+      a.mesh.visible = true;
+      a.mesh.position.y = a.baseY;
+    }
+  }
+
   collectAcorns(pos, radius = 1.65) {
     let picked = 0;
     const rSq = radius * radius;
