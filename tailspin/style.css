@@ -197,6 +197,69 @@ html, body {
 #acorn-count { font-size: 18px; font-weight: 900; color: #ffe066; font-variant-numeric: tabular-nums; }
 #acorn-total { font-size: 11px; font-weight: 800; color: rgba(255, 255, 255, 0.65); }
 
+/* Compact Tony Hawk N-U-T-S Letter Hunt Tracker */
+#nuts-tracker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: rgba(16, 26, 36, 0.78);
+  backdrop-filter: blur(8px);
+  border: 2px solid rgba(255, 215, 0, 0.38);
+  border-radius: 12px;
+  padding: 6px 11px;
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+#nuts-tracker.complete {
+  border-color: #ffd700;
+  box-shadow: 0 0 18px rgba(255, 215, 0, 0.45);
+}
+
+.nuts-label {
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 1.4px;
+  color: #7ee8fa;
+}
+
+.nuts-tiles {
+  display: flex;
+  gap: 5px;
+}
+
+.nuts-tile {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 900;
+  color: rgba(255, 255, 255, 0.42);
+  transition: transform 0.2s cubic-bezier(0.2, 1.5, 0.4, 1), background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.nuts-tile.collected {
+  background: linear-gradient(135deg, #ffd700, #ff8800);
+  border-color: #fff35c;
+  color: #151e28;
+  transform: scale(1.1);
+  box-shadow: 0 0 10px rgba(255, 215, 0, 0.75);
+}
+
+#nuts-reward {
+  font-size: 10px;
+  font-weight: 900;
+  color: #ffe066;
+  letter-spacing: 0.6px;
+}
+
 #heat-panel {
   background: rgba(20, 18, 32, 0.84);
   backdrop-filter: blur(8px);
@@ -373,7 +436,7 @@ html, body {
 #reticle { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255, 255, 255, 0.72); box-shadow: 0 0 6px rgba(0, 0, 0, 0.45); pointer-events: none; opacity: 0; transition: opacity 0.2s ease; z-index: 9; }
 #reticle.visible { opacity: 1; }
 
-/* Dark-Glass Modals (Start, Run Complete, Acorn Wardrobe) */
+/* Dark-Glass Modals */
 #start-overlay, #run-complete-modal, #wardrobe-modal {
   position: fixed;
   inset: 0;
@@ -406,36 +469,12 @@ html, body {
 .wardrobe-top h2 { font-size: 24px; font-weight: 900; letter-spacing: 1px; color: #ffe066; margin-top: 2px; }
 .wardrobe-stats { font-size: 11.5px; font-weight: 800; color: rgba(230, 242, 255, 0.8); margin-top: 4px; }
 
-.sandbox-btn {
-  cursor: pointer;
-  background: rgba(255, 255, 255, 0.08);
-  border: 2px solid rgba(255, 255, 255, 0.26);
-  border-radius: 10px;
-  padding: 8px 13px;
-  color: #f0f6fc;
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.9px;
-  transition: all 0.15s ease;
-}
-
+.sandbox-btn { cursor: pointer; background: rgba(255, 255, 255, 0.08); border: 2px solid rgba(255, 255, 255, 0.26); border-radius: 10px; padding: 8px 13px; color: #f0f6fc; font-size: 11px; font-weight: 900; letter-spacing: 0.9px; transition: all 0.15s ease; }
 .sandbox-btn:hover { background: rgba(255, 255, 255, 0.15); }
 .sandbox-btn.active { border-color: #48e5c2; background: rgba(72, 229, 194, 0.2); color: #a8ff78; }
 
-.wardrobe-section-title {
-  margin-top: 18px;
-  margin-bottom: 10px;
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 1.6px;
-  color: #c77dff;
-}
-
-.wardrobe-grid {
-  display: grid;
-  gap: 10px;
-}
-
+.wardrobe-section-title { margin-top: 18px; margin-bottom: 10px; font-size: 11px; font-weight: 900; letter-spacing: 1.6px; color: #c77dff; }
+.wardrobe-grid { display: grid; gap: 10px; }
 .wardrobe-grid.hats { grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); }
 .wardrobe-grid.mutators { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 
@@ -465,7 +504,6 @@ html, body {
 .wc-tag { margin-top: 3px; font-size: 9.5px; font-weight: 900; letter-spacing: 0.9px; padding: 2px 8px; border-radius: 99px; background: rgba(0, 0, 0, 0.35); color: #ffe066; }
 .wardrobe-card.mutator.active .wc-tag { background: #48e5c2; color: #0e1e26; }
 .wardrobe-card:not(.mutator).active .wc-tag { background: #ffd700; color: #151e28; }
-
 .wardrobe-footer { margin-top: 20px; display: flex; justify-content: center; }
 
 .start-card { text-align: center; background: rgba(18, 30, 42, 0.92); border: 3px solid #ffba42; border-radius: 22px; padding: 30px 38px; max-width: 560px; color: #fff; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.48); }
