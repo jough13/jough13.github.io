@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 
 const AIR_TRICKS = {
-  TAILWHIP:   { name: 'TAIL-WHIP 360',   points: 350, duration: 0.42 },
-  ACORNTUCK:  { name: 'ACORN TUCK GRAB', points: 300, duration: 0.40 },
-  FRONTFLIP:  { name: 'FRONTFLIP',       points: 450, duration: 0.46 },
-  BARRELROLL: { name: 'BARREL ROLL',     points: 400, duration: 0.42 }
+  TAILWHIP:   { name: 'TAIL-WHIP 360',         points: 350,  duration: 0.42, special: false },
+  ACORNTUCK:  { name: 'ACORN TUCK GRAB',       points: 300,  duration: 0.40, special: false },
+  FRONTFLIP:  { name: 'FRONTFLIP',             points: 450,  duration: 0.46, special: false },
+  BARRELROLL: { name: 'BARREL ROLL',           points: 400,  duration: 0.42, special: false },
+  VORTEX900:  { name: 'THE 900 ACORN VORTEX',  points: 1500, duration: 0.78, special: true },
+  SUPERMAN:   { name: 'SUPERMAN GLIDE T-POSE', points: 1200, duration: 0.72, special: true }
 };
 
 export class TrickEngine {
@@ -20,7 +22,13 @@ export class TrickEngine {
     this.dramaMultiplier = 1;
     this.chain = [];
     this.lastTrickName = '';
-    this.comboTrickCounts = new Map(); // Tracks repeats within current combo for anti-spam diminishing returns
+    this.comboTrickCounts = new Map(); // Stale-trick decay tracker per combo
+
+    // "GOING NUTS" Tony Hawk Special Meter (0..100)
+    this.specialMeter = 0;
+    this.specialActive = false;
+    this.specialTimer = 0;
+    this.specialDuration = 12.0;
 
     this.graceWindow = 1.5;
     this.graceTimer = 0;
@@ -46,10 +54,31 @@ export class TrickEngine {
   resetRun() {
     this.totalScore = 0;
     this.dramaMultiplier = 1;
+    this.specialMeter = 0;
+    this.specialActive = false;
+    this.specialTimer = 0;
     this.dramaEligible = false;
     this.dramaPendingPoints = 0;
     this.activeTrick = null;
     this._clearCombo();
+  }
+
+  isSpecialActive() {
+    return this.specialActive;
+  }
+
+  _addSpecialMeter(amount) {
+    if (this.specialActive || amount <= 0) return;
+    this.specialMeter = Math.min(100, this.specialMeter + amount);
+    if (this.specialMeter >= 100) {
+      this.specialActive = true;
+      this.specialTimer = this.specialDuration;
+      this.sound.playGoalFanfare();
+      if (this.juice) {
+        this.juice.addScreenShake(0.26);
+        this.juice.spawnComicText('GOING NUTS!!', '#ffd700', 50, 34);
+      }
+    }
   }
 
   setDramaMultiplier(mult) {
@@ -73,20 +102,42 @@ export class TrickEngine {
 
     this.graceTimer = this.graceWindow;
 
-    // Tony Hawk-style diminishing returns when repeating the same trick in one combo
+    // Avoid duplicate re-entry spam for non-repeatable continuous triggers
+    if (!allowRepeatMultiplier && name === this.lastTrickName) {
+      this.basePoints += Math.round(points * 0.25);
+      return;
+    }
+
+    // Stale-Trick Decay:
+    // 1st time: 100% pts + 1x mult
+    // 2nd time: 60% pts + 1x mult
+    // 3rd+ time: 25% pts, NO multiplier gain, append "(STALE)"
     const prevUses = this.comboTrickCounts.get(name) || 0;
-    const decayTable = [1.0, 0.65, 0.4, 0.2];
-    const decay = decayTable[Math.min(prevUses, decayTable.length - 1)];
-    const awardedPoints = Math.round(points * decay);
     this.comboTrickCounts.set(name, prevUses + 1);
 
-    this.basePoints += awardedPoints;
+    let decay = 1.0;
+    let grantMult = true;
+    let chainLabel = name;
+    let meterGain = 11;
 
-    const isBackToBackRepeat = name === this.lastTrickName;
-    if (!isBackToBackRepeat && (allowRepeatMultiplier || prevUses === 0)) {
+    if (prevUses === 1) {
+      decay = 0.6;
+      grantMult = true;
+      meterGain = 6.5;
+    } else if (prevUses >= 2) {
+      decay = 0.25;
+      grantMult = false;
+      chainLabel = `${name} (STALE)`;
+      meterGain = 2.0;
+    }
+
+    this.basePoints += Math.round(points * decay);
+    this.chain.push(chainLabel);
+    this.lastTrickName = name;
+    this._addSpecialMeter(meterGain);
+
+    if (grantMult) {
       this.multiplier += 1;
-      this.chain.push(name);
-      this.lastTrickName = name;
       this.hud.pulseCombo();
       if (playChime) {
         this.sound.playComboChime(this.multiplier);
@@ -105,6 +156,8 @@ export class TrickEngine {
     if (!this.active) return;
     this.basePoints += pts;
     this.graceTimer = this.graceWindow;
+    // Grinds, wall-runs & manuals steadily charge the Going Nuts Special Meter
+    this._addSpecialMeter(pts * 0.045);
   }
 
   triggerAirTrick(type) {
@@ -112,15 +165,28 @@ export class TrickEngine {
     const def = AIR_TRICKS[type];
     if (!def) return false;
 
+    if (def.special && !this.specialActive) return false;
+
     this.activeTrick = {
       type,
       name: def.name,
       elapsed: 0,
-      duration: def.duration
+      duration: def.duration,
+      special: def.special
     };
-    // Cooldown matches flip animation duration; prevents back-to-back button-mash farming!
-    this.trickCooldown = 0.38;
+
+    this.trickCooldown = def.special ? 0.62 : 0.36;
     this.addTrick(def.name, def.points, true, true);
+
+    if (def.special && this.juice) {
+      this.juice.triggerHitStop(0.04);
+      this.juice.addScreenShake(0.3);
+      this.juice.spawnComicText(
+        type === 'VORTEX900' ? '900 VORTEX!!' : 'T-POSE GLIDE!!',
+        type === 'VORTEX900' ? '#ffd700' : '#7ee8fa'
+      );
+    }
+
     return true;
   }
 
@@ -157,6 +223,18 @@ export class TrickEngine {
   }
 
   bailCombo(reason = 'BAIL!') {
+    // Bailing drains 40% of the Special Meter!
+    if (this.specialActive) {
+      this.specialTimer = Math.max(0, this.specialTimer - this.specialDuration * 0.4);
+      this.specialMeter = (this.specialTimer / this.specialDuration) * 100;
+      if (this.specialTimer <= 0) {
+        this.specialActive = false;
+        this.specialMeter = 0;
+      }
+    } else {
+      this.specialMeter = Math.max(0, this.specialMeter - 40);
+    }
+
     if (this.active) {
       this._clearCombo();
       this.hud.showBailFlash(reason);
@@ -174,6 +252,8 @@ export class TrickEngine {
       this.totalScore += payout;
       this.hud.showBankFlash(payout);
       this.sound.playBank(payout);
+      // Clean landing/banking gives a juicy Special Meter bump!
+      this._addSpecialMeter(Math.min(28, 6 + this.multiplier * 3.5));
       if (this.juice && payout >= 1800) {
         this.juice.spawnComicText(payout >= 4000 ? 'NUTS!!' : 'WHOA!', '#a8ff78');
       }
@@ -195,6 +275,17 @@ export class TrickEngine {
 
   update(dt, state, grounded) {
     this.trickCooldown = Math.max(0, this.trickCooldown - dt);
+
+    // Drain active "GOING NUTS" Special Meter over 12 seconds
+    if (this.specialActive) {
+      this.specialTimer -= dt;
+      this.specialMeter = Math.max(0, (this.specialTimer / this.specialDuration) * 100);
+      if (this.specialTimer <= 0) {
+        this.specialActive = false;
+        this.specialTimer = 0;
+        this.specialMeter = 0;
+      }
+    }
 
     if (this.activeTrick) {
       this.activeTrick.elapsed += dt;
@@ -241,7 +332,10 @@ export class TrickEngine {
       multiplier: Math.max(1, this.multiplier),
       dramaMultiplier: this.dramaMultiplier,
       chain: this.chain,
-      graceRatio: this.active ? THREE.MathUtils.clamp(this.graceTimer / this.graceWindow, 0, 1) : 0
+      graceRatio: this.active ? THREE.MathUtils.clamp(this.graceTimer / this.graceWindow, 0, 1) : 0,
+      specialMeter: this.specialMeter,
+      specialActive: this.specialActive,
+      specialTimeLeft: this.specialTimer
     };
   }
 }
