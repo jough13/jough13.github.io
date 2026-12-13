@@ -104,6 +104,10 @@
 
       <div class="top-right-stack">
         <div class="quick-pills">
+          <button id="wardrobe-btn" class="hud-pill wardrobe-pill" type="button" title="Acorn Wardrobe & Mutators (U)">
+            <span>🎩 WARDROBE</span>
+            <span class="kbd">U</span>
+          </button>
           <button id="mode-btn" class="hud-pill" type="button" title="Toggle Game Mode (G)">
             <span id="mode-label">FREE-ROAM</span>
             <span class="kbd">G</span>
@@ -131,7 +135,7 @@
           <div class="ctrl-row"><span class="kbd">Q / C / LMB / RMB</span><span class="ctrl-desc">Whip / Tuck / Flip / Roll</span></div>
           <div class="ctrl-row"><span class="kbd">1 / 2 (SPECIAL)</span><span class="ctrl-desc">900 Vortex / Superman T-Pose</span></div>
           <div class="ctrl-row"><span class="kbd">R / E</span><span class="ctrl-desc">Ragdoll / Scream Shockwave</span></div>
-          <div class="ctrl-row"><span class="kbd">V / L / G</span><span class="ctrl-desc">Squirrel Cam / Mood / 2-Min Mode</span></div>
+          <div class="ctrl-row"><span class="kbd">U / V / L</span><span class="ctrl-desc">Wardrobe / Squirrel Cam / Mood</span></div>
           <div class="ctrl-row"><span class="kbd">BACKSPACE</span><span class="ctrl-desc">Quick Respawn to Plaza</span></div>
         </div>
       </div>
@@ -196,22 +200,47 @@
     </div>
   </div>
 
+  <!-- Acorn Wardrobe & Mutators Dark-Glass Modal -->
+  <div id="wardrobe-modal">
+    <div class="wardrobe-card-shell">
+      <div class="wardrobe-top">
+        <div>
+          <div class="wardrobe-kicker">LIVE CUSTOMIZATION &amp; CHAOS PHYSICS</div>
+          <h2>🎩 ACORN WARDROBE &amp; MUTATORS</h2>
+          <div id="wardrobe-stats" class="wardrobe-stats">BEST ACORNS: 🌰 0 • GOALS CLEARED: 📋 0/5</div>
+        </div>
+        <button id="sandbox-unlock-btn" class="sandbox-btn" type="button">🔒 SANDBOX UNLOCK ALL: OFF</button>
+      </div>
+
+      <div class="wardrobe-section-title">COSMETICS (UNLOCK VIA GOLDEN ACORNS)</div>
+      <div id="wardrobe-hats-grid" class="wardrobe-grid hats"></div>
+
+      <div class="wardrobe-section-title">GOAT SIMULATOR MUTATORS (UNLOCK VIA CHAOS GOALS)</div>
+      <div id="wardrobe-mutators-grid" class="wardrobe-grid mutators"></div>
+
+      <div class="wardrobe-footer">
+        <button id="wardrobe-close" class="play-btn" type="button">BACK TO PARK [U]</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Start / Pause Overlay -->
   <div id="start-overlay">
     <div class="start-card">
       <div class="start-badge">DEFINITIVE EDITION</div>
       <h1>TAILSPIN</h1>
       <p>
-        Use the <strong>Compass Bar</strong> to hunt down rivals and Golden Acorns, fill your
-        <strong>GOING NUTS</strong> Special Meter to unlock signature tricks (<strong>1 / 2</strong>),
-        switch to <strong>First-Person Squirrel Cam (V)</strong>, or press <strong>Backspace</strong> anytime to relocate to the plaza!
+        Collect Golden Acorns to unlock <strong>Hats &amp; Capes</strong>, clear Chaos Goals to toggle
+        <strong>Goat Simulator Mutators</strong> in the <strong>Wardrobe (U)</strong>, and fill your
+        <strong>GOING NUTS</strong> Special Meter for signature tricks!
       </p>
       <div class="start-actions">
         <button id="btn-play-freeroam" class="play-btn" type="button">FREE-ROAM DRAMA</button>
         <button id="btn-play-attack" class="play-btn alt" type="button">⏱ 2-MIN SCORE ATTACK</button>
+        <button id="btn-open-wardrobe" class="play-btn wardrobe-cta" type="button">🎩 WARDROBE</button>
       </div>
       <div id="start-best-line" class="start-best">ALL-TIME HIGH SCORE: 0</div>
-      <div class="start-hint">Web Audio + Mouse Lock • V: Squirrel Cam • L: Lighting • Backspace: Respawn</div>
+      <div class="start-hint">Web Audio + Mouse Lock • U: Wardrobe • V: Squirrel Cam • Backspace: Respawn</div>
     </div>
   </div>
 
