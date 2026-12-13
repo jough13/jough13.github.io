@@ -9,7 +9,7 @@ export class CanopyWorld {
     this.fences = [];         // Wall-run wooden parkour fences
     this.ramps = [];          // Sloped launch ramps
     this.bouncers = [];       // Trampolines, patio umbrellas, and fountain water jet
-    this.boxes = [];          // Solid platforms: picnic tables, shed, gazebo, backyard decks, fountain
+    this.boxes = [];          // Solid OBB platforms: picnic tables, shed, gazebo, decks, fountain
     this.decks = [];          // Deck anchors for mid-layer clotheslines
     this.picnicTables = [];   // Spawn points for picnic chaos props
     this.feederHooks = [];    // Shepherd's hooks holding hanging bird feeders
@@ -20,6 +20,8 @@ export class CanopyWorld {
     this.clouds = [];
     this.fountainRings = [];
     this.particles = [];
+    this.maxParticles = 260;
+    this.particleMaterials = new Map(); // Cached shared materials by hex color (prevents WebGL leaks!)
     this.shockwaves = [];
     this.particleGeo = new THREE.DodecahedronGeometry(0.14, 0);
     this.time = 0;
@@ -43,6 +45,29 @@ export class CanopyWorld {
       opts.emissiveIntensity = 0;
     }
     return new THREE.MeshStandardMaterial(opts);
+  }
+
+  _getParticleMat(color) {
+    let mat = this.particleMaterials.get(color);
+    if (!mat) {
+      mat = this._mat(color, 0.9);
+      this.particleMaterials.set(color, mat);
+    }
+    return mat;
+  }
+
+  _addBox(x, y, z, hx, hy, hz, yaw = 0) {
+    this.boxes.push({
+      x,
+      y,
+      z,
+      hx,
+      hy,
+      hz,
+      yaw,
+      cos: Math.cos(yaw),
+      sin: Math.sin(yaw)
+    });
   }
 
   _buildTerrainAndPicketPerimeter() {
@@ -172,7 +197,6 @@ export class CanopyWorld {
       this.scene.add(hedge);
     }
 
-    // Drifting clouds high above the canopy
     const cloudMat = this._mat(0xffffff, 1.0);
     for (let i = 0; i < 16; i++) {
       const group = new THREE.Group();
@@ -233,7 +257,7 @@ export class CanopyWorld {
     }
 
     this.scene.add(group);
-    this.boxes.push({ x: 0, y: 0.55, z: 0, hx: 4.9, hy: 0.55, hz: 4.9 });
+    this._addBox(0, 0.55, 0, 4.9, 0.55, 4.9, 0);
 
     this.bouncers.push({
       name: 'FOUNTAIN GEYSER',
@@ -297,13 +321,13 @@ export class CanopyWorld {
       }
 
       this.scene.add(g);
-      this.boxes.push({ x: cfg.x, y: 0.62, z: cfg.z, hx: 1.95, hy: 0.63, hz: 1.35 });
-      this.picnicTables.push({ x: cfg.x, y: 1.25, z: cfg.z });
+      // True Oriented Bounding Box (OBB) matching each picnic table's exact rotation!
+      this._addBox(cfg.x, 0.62, cfg.z, 1.92, 0.63, 1.02, cfg.rot);
+      this.picnicTables.push({ x: cfg.x, y: 1.25, z: cfg.z, rot: cfg.rot });
     }
   }
 
   _buildGardenShedAndGazebo() {
-    // Garden Shed (NE Yard)
     const shedX = 48;
     const shedZ = -44;
     const shedGroup = new THREE.Group();
@@ -330,10 +354,9 @@ export class CanopyWorld {
     shedGroup.add(shedRoof);
 
     this.scene.add(shedGroup);
-    this.boxes.push({ x: shedX, y: 2.8, z: shedZ, hx: 4.85, hy: 2.8, hz: 3.85 });
-    this.boxes.push({ x: shedX, y: 6.1, z: shedZ, hx: 3.6, hy: 0.9, hz: 2.9 });
+    this._addBox(shedX, 2.8, shedZ, 4.85, 2.8, 3.85, 0);
+    this._addBox(shedX, 6.1, shedZ, 3.6, 0.9, 2.9, 0);
 
-    // Park Gazebo (West Clearing)
     const gazX = -42;
     const gazZ = -18;
     const gazGroup = new THREE.Group();
@@ -368,9 +391,9 @@ export class CanopyWorld {
     gazGroup.add(gazCap);
 
     this.scene.add(gazGroup);
-    this.boxes.push({ x: gazX, y: 0.5, z: gazZ, hx: 6.2, hy: 0.5, hz: 6.2 });
-    this.boxes.push({ x: gazX, y: 6.4, z: gazZ, hx: 5.2, hy: 0.9, hz: 5.2 });
-    this.boxes.push({ x: gazX, y: 7.7, z: gazZ, hx: 2.6, hy: 0.9, hz: 2.6 });
+    this._addBox(gazX, 0.5, gazZ, 6.2, 0.5, 6.2, 0);
+    this._addBox(gazX, 6.4, gazZ, 5.2, 0.9, 5.2, 0);
+    this._addBox(gazX, 7.7, gazZ, 2.6, 0.9, 2.6, 0);
 
     this.gnomeSpots.push(
       { x: shedX - 7, z: shedZ + 4 },
@@ -430,13 +453,12 @@ export class CanopyWorld {
       g.add(tbar);
 
       this.scene.add(g);
-      this.boxes.push({ x: cfg.x, y: cfg.h * 0.5, z: cfg.z, hx: cfg.w * 0.5, hy: cfg.h * 0.5 + 0.22, hz: cfg.d * 0.5 });
+      this._addBox(cfg.x, cfg.h * 0.5, cfg.z, cfg.w * 0.5, cfg.h * 0.5 + 0.22, cfg.d * 0.5, 0);
       this.decks.push({ x: cfg.x, y: cfg.h + 4.25, z: cfg.z, deckTopY: cfg.h + 0.22 });
     }
   }
 
   _buildBouncers() {
-    // 4 Backyard Trampolines
     const trampConfigs = [
       { x: -16, z:  16, r: 3.1, padColor: 0x00b4d8, bounceVel: 25.5 },
       { x:  22, z: -24, r: 3.1, padColor: 0xff6b35, bounceVel: 26.5 },
@@ -496,7 +518,6 @@ export class CanopyWorld {
       });
     }
 
-    // 2 Bouncy Patio Umbrellas
     const umbrellaConfigs = [
       { x:  14, z:  16, canopyY: 3.1, canopyRadius: 2.8, colorA: 0xff4f5e, colorB: 0xfff8e7, bounceVel: 24.5 },
       { x: -14, z: -20, canopyY: 3.1, canopyRadius: 2.8, colorA: 0x00c2ba, colorB: 0xffe066, bounceVel: 25.0 }
@@ -702,7 +723,6 @@ export class CanopyWorld {
   }
 
   _buildGiantTrees() {
-    // 18 Giant Procedural Oak & Pine Trees
     const treeConfigs = [
       { type: 'oak',  x: -22, z: -36, radius: 1.25, height: 18.5, canopyRadius: 6.2, leafColor: 0x3eb84c },
       { type: 'oak',  x:  26, z: -38, radius: 1.30, height: 19.5, canopyRadius: 6.4, leafColor: 0x4fd153 },
@@ -873,8 +893,16 @@ export class CanopyWorld {
   }
 
   spawnParticles(pos, count, color, speed = 4.5, life = 0.45, scale = 1.0) {
-    const mat = this._mat(color, 0.9);
+    // Reuse cached material per color so zero MeshStandardMaterials are leaked!
+    const mat = this._getParticleMat(color);
+
     for (let i = 0; i < count; i++) {
+      // Enforce particle cap by evicting oldest particle cleanly
+      if (this.particles.length >= this.maxParticles) {
+        const oldest = this.particles.shift();
+        this.scene.remove(oldest.mesh);
+      }
+
       const mesh = new THREE.Mesh(this.particleGeo, mat);
       mesh.position.copy(pos);
       mesh.scale.setScalar(scale * (0.65 + Math.random() * 0.7));
