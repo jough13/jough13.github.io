@@ -1,25 +1,24 @@
 import * as THREE from 'three';
 
 export class DramaDirector {
-  constructor(scene, world, splines, tricks, sound, hud) {
+  constructor(scene, world, splines, tricks, sound, hud, juice = null) {
     this.scene = scene;
     this.world = world;
     this.splines = splines;
     this.tricks = tricks;
     this.sound = sound;
     this.hud = hud;
+    this.juice = juice;
 
     this.time = 0;
     this.rivals = [];
-    this.projectiles = []; // Thrown acorns from angry rivals
+    this.projectiles = [];
     this.toastCooldown = 0;
 
-    // Barnaby's Giant Golden Acorn Pile at the Gazebo
     this.barnabyAcorn = null;
     this.barnabyAcornStolen = false;
     this.barnabyScreamedAt = false;
 
-    // Objective Progress Trackers
     this.picnicKnockedThisCombo = new Set();
     this.lavaTimer = 0;
     this.lavaGrinds = 0;
@@ -36,7 +35,6 @@ export class DramaDirector {
       { id: 'powerline', title: 'Powerline Menace',   bonus: 3000, done: false, progressText: 'Grind the full perimeter loop (0%)' }
     ];
 
-    // Reset single-combo picnic count whenever a combo ends
     this.tricks.onComboEnded = () => {
       this.picnicKnockedThisCombo.clear();
     };
@@ -83,7 +81,6 @@ export class DramaDirector {
       group.add(eye);
     }
 
-    // Signature colored bandana / scarf
     const bandana = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.065, 5, 10), band);
     bandana.rotation.x = Math.PI / 2;
     bandana.position.set(0, hasTiara ? 0.63 : 0.94, 0.18);
@@ -112,7 +109,6 @@ export class DramaDirector {
       group.add(monocle);
     }
 
-    // Fluffy upright tail
     const tail = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 1), fur);
     tail.position.set(0, 0.72, -0.36);
     tail.scale.set(0.75, 1.45, 0.85);
@@ -124,7 +120,6 @@ export class DramaDirector {
   }
 
   _buildGregCrow() {
-    // Slightly oversized, suspiciously calm low-poly crow with cyan bandana
     const group = new THREE.Group();
     const black = this._mat(0x1c2128, 0.75);
     const beakMat = this._mat(0xffbe0b, 0.55);
@@ -173,7 +168,6 @@ export class DramaDirector {
   }
 
   _buildMittensCat() {
-    // Chunky orange neighborhood tabby cat with lime bell collar & swatting paws!
     const group = new THREE.Group();
     const orange = this._mat(0xf28c28, 0.8);
     const stripe = this._mat(0xb8530b, 0.85);
@@ -190,7 +184,6 @@ export class DramaDirector {
     body.receiveShadow = true;
     group.add(body);
 
-    // Tabby back stripes
     for (const sz of [-0.35, 0.0, 0.35]) {
       const st = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 0.16), stripe);
       st.position.set(0, 1.22, sz);
@@ -227,7 +220,6 @@ export class DramaDirector {
     bellMesh.position.set(0, 0.62, 1.05);
     group.add(bellMesh);
 
-    // Chunky paws (front right paw animates on swat!)
     const paws = [];
     for (const [px, pz] of [[-0.45, 0.65], [0.45, 0.65], [-0.48, -0.65], [0.48, -0.65]]) {
       const paw = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.45, 0.32), cream);
@@ -251,7 +243,7 @@ export class DramaDirector {
   }
 
   _buildRivals() {
-    const eastOak = this.world.trees[2]; // East Oak (x: 44, z: -4)
+    const eastOak = this.world.trees[2];
     const gregWire = this.splines.splines.find((s) => s.name === 'POWERLINE GRIND') || this.splines.perimeterLoopSpline;
     const gregPerch = gregWire ? gregWire.curve.getPointAt(0.48).clone() : new THREE.Vector3(0, 11, -10);
 
@@ -341,7 +333,7 @@ export class DramaDirector {
       this.scene.add(s.mesh);
       this.rivals.push({
         ...s,
-        pettiness: 0,       // 0..1
+        pettiness: 0,
         chasing: false,
         chaseTimer: 0,
         turfGreeted: false,
@@ -353,7 +345,6 @@ export class DramaDirector {
   }
 
   _buildBarnabyAcornPile() {
-    // Gleaming pile of golden acorns inside the Gazebo guarded by Barnaby
     const pile = new THREE.Group();
     pile.position.set(-42, 1.0, -18);
 
@@ -367,7 +358,6 @@ export class DramaDirector {
     });
     const capMat = this._mat(0x8c4d18, 0.72);
 
-    // Base mound of smaller golden acorns
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       const nut = new THREE.Mesh(new THREE.DodecahedronGeometry(0.4, 0), goldMat);
@@ -376,7 +366,6 @@ export class DramaDirector {
       pile.add(nut);
     }
 
-    // Centerpiece Giant Royal Golden Acorn (stealable!)
     const megaGroup = new THREE.Group();
     megaGroup.position.set(0, 1.05, 0);
     const megaNut = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75, 1), goldMat);
@@ -409,6 +398,7 @@ export class DramaDirector {
       rival.chasing = true;
       rival.chaseTimer = 16.0;
       this._speak(rival, 'chase', true);
+      if (this.juice) this.juice.spawnComicText('2× DRAMA!!', '#ff4d8d');
     }
   }
 
@@ -419,10 +409,10 @@ export class DramaDirector {
     this.tricks.addBonusScore(g.bonus);
     this.hud.showGoalComplete(g.title, g.bonus);
     this.sound.playGoalFanfare();
+    if (this.juice) this.juice.spawnComicText('LEGENDARY!', '#a8ff78');
     this.hud.renderChecklist(this.goals);
   }
 
-  /* ---- External Event Hooks ---- */
   onPicnicPropKnocked(propId) {
     const goal = this.goals.find((g) => g.id === 'picnic');
     if (!goal || goal.done) return;
@@ -430,21 +420,16 @@ export class DramaDirector {
     const count = this.picnicKnockedThisCombo.size;
     goal.progressText = `Knock 8 picnic items in 1 combo (${count}/8)`;
 
-    // Mittens gets petty whenever you trash the picnic!
     const mittens = this.rivals.find((r) => r.id === 'mittens');
     if (mittens) this._addPettiness(mittens, 0.14);
 
-    if (count >= 8) {
-      this._completeGoal('picnic');
-    } else {
-      this.hud.renderChecklist(this.goals);
-    }
+    if (count >= 8) this._completeGoal('picnic');
+    else this.hud.renderChecklist(this.goals);
   }
 
   onPlayerScream(pos) {
     for (const r of this.rivals) {
-      const d = r.pos.distanceTo(pos);
-      if (d < 13.5) {
+      if (r.pos.distanceTo(pos) < 13.5) {
         this._addPettiness(r, 0.55);
         this._speak(r, 'scream', true);
         if (r.id === 'barnaby') {
@@ -463,6 +448,7 @@ export class DramaDirector {
         this._addPettiness(r, 0.45);
         this._speak(r, 'trick', false);
         this.tricks.addTrick(`DISRESPECTED ${r.name.split(' ')[0]}`, 400, false, false);
+        if (this.juice) this.juice.spawnComicText('SCANDALOUS!', '#7ee8fa');
       }
     }
   }
@@ -479,9 +465,7 @@ export class DramaDirector {
     if (!goal || goal.done) return;
     this.loopProgress = Math.min(1, this.loopProgress + Math.abs(deltaT));
     goal.progressText = `Grind the full perimeter loop (${Math.round(this.loopProgress * 100)}%)`;
-    if (this.loopProgress >= 0.98) {
-      this._completeGoal('powerline');
-    }
+    if (this.loopProgress >= 0.98) this._completeGoal('powerline');
   }
 
   _checkBarnabyGoal() {
@@ -548,7 +532,6 @@ export class DramaDirector {
 
     const sqPos = squirrel.position;
 
-    // 1. Animate & check stealing Barnaby's Giant Golden Acorn
     if (this.barnabyAcorn && !this.barnabyAcornStolen) {
       this.barnabyAcorn.rotation.y += 2.6 * dt;
       this.barnabyAcorn.position.y = 1.05 + Math.sin(this.time * 3.5) * 0.16;
@@ -558,6 +541,7 @@ export class DramaDirector {
         this.sound.playAcornPickup();
         this.world.spawnParticles(this.barnabyAcornWorldPos, 18, 0xffd700, 7.5, 0.6, 1.15);
         this.tricks.addTrick('BARNABY\'S MEGA ACORN', 600, true, true);
+        if (this.juice) this.juice.spawnComicText('HEIST!!', '#ffe066');
         const barnaby = this.rivals.find((r) => r.id === 'barnaby');
         if (barnaby) {
           this._addPettiness(barnaby, 1.0);
@@ -567,7 +551,6 @@ export class DramaDirector {
       }
     }
 
-    // 2. Update "The Floor Is Lava" Goal (20s off ground + 3+ grinds)
     const lavaGoal = this.goals.find((g) => g.id === 'lava');
     if (lavaGoal && !lavaGoal.done) {
       const onGrass = squirrel.grounded && sqPos.y < 0.35;
@@ -584,13 +567,11 @@ export class DramaDirector {
       lavaGoal.progressText = `Off grass 20s + 3 grinds (${this.lavaTimer.toFixed(1)}s • ${Math.min(3, this.lavaGrinds)}/3)`;
     }
 
-    // 3. Update All 4 Rivals (Territory, Pettiness, Chases, Acorn Throws & Mittens Swat!)
     let anyChasing = false;
     for (const r of this.rivals) {
       r.dialogCooldown = Math.max(0, r.dialogCooldown - dt);
       const dist = r.pos.distanceTo(sqPos);
 
-      // Entering territory triggers soap-opera warning + gentle pettiness rise
       if (dist < r.turfRadius) {
         if (!r.turfGreeted) {
           r.turfGreeted = true;
@@ -611,7 +592,6 @@ export class DramaDirector {
         }
       }
 
-      // Movement AI per rival
       if (r.id === 'mittens') {
         this._updateMittens(r, dt, squirrel, dist);
       } else if (r.chasing) {
@@ -627,7 +607,6 @@ export class DramaDirector {
         }
         r.mesh.rotation.y = Math.atan2(sqPos.x - r.pos.x, sqPos.z - r.pos.z);
 
-        // Angry rival chucks acorns at the player!
         if (r.canThrow) {
           r.throwCooldown -= dt;
           if (r.throwCooldown <= 0 && dist < 34) {
@@ -636,7 +615,6 @@ export class DramaDirector {
           }
         }
       } else {
-        // Return calmly to territory perch & bob/pace
         r.pos.lerp(r.home, Math.min(1, dt * 2.2));
         if (r.id === 'barnaby') {
           r.pos.x = r.home.x + Math.cos(this.time * 1.4) * 2.8;
@@ -648,15 +626,11 @@ export class DramaDirector {
       }
 
       r.mesh.position.copy(r.pos);
-      if (r.canFlyChase) {
-        r.mesh.position.y += Math.sin(this.time * 4.0) * 0.25;
-      }
+      if (r.canFlyChase) r.mesh.position.y += Math.sin(this.time * 4.0) * 0.25;
     }
 
-    // Toggle 2x DRAMA MULTIPLIER when any rival is actively chasing you!
     this.tricks.setDramaMultiplier(anyChasing ? 2 : 1);
 
-    // 4. Update Thrown Rival Acorn Projectiles
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= dt;
@@ -668,6 +642,7 @@ export class DramaDirector {
       if (p.mesh.position.distanceTo(sqPos) < 1.15 && squirrel.state !== 'RAGDOLL') {
         this.sound.playBonk(1.2);
         this.world.spawnParticles(p.mesh.position, 10, 0xff4d6d, 6.0, 0.4, 0.85);
+        if (this.juice) this.juice.addScreenShake(0.3);
         squirrel.velocity.addScaledVector(p.vel.clone().normalize(), 8.0);
         squirrel.velocity.y = Math.max(squirrel.velocity.y, 6.5);
         this.scene.remove(p.mesh);
@@ -681,7 +656,6 @@ export class DramaDirector {
       }
     }
 
-    // Periodic checklist UI refresh for live counters
     this.uiRefreshTimer += dt;
     if (this.uiRefreshTimer >= 0.2) {
       this.uiRefreshTimer = 0;
@@ -693,7 +667,6 @@ export class DramaDirector {
     const ud = mittens.mesh.userData;
     const sqPos = squirrel.position;
 
-    // Swish cat tail & animate swat paw
     ud.tailPivot.rotation.z = Math.sin(this.time * 5.2) * 0.4;
     if (ud.swatAnim > 0) {
       ud.swatAnim = Math.max(0, ud.swatAnim - dt * 4.5);
@@ -703,7 +676,6 @@ export class DramaDirector {
       ud.swatPaw.position.set(0.45, 0.22, 0.65);
     }
 
-    // Patrol picnic floor OR stalk player when agitated / close!
     const stalking = mittens.chasing || (dist < 14.0 && sqPos.y < 3.5);
     const goalPt = stalking ? new THREE.Vector3(sqPos.x, 0, sqPos.z) : mittens.patrolPoints[mittens.patrolIdx];
     const toGoal = goalPt.clone().sub(mittens.pos);
@@ -718,13 +690,11 @@ export class DramaDirector {
       mittens.mesh.rotation.y = Math.atan2(toGoal.x, toGoal.z);
     }
 
-    // Direct collision with Mittens!
     const horizDist = Math.hypot(sqPos.x - mittens.pos.x, sqPos.z - mittens.pos.z);
     if (horizDist < 2.25 && sqPos.y < 2.4 && this.mittensSwatCooldown <= 0) {
       this.mittensSwatCooldown = 1.6;
       ud.swatAnim = 1.0;
 
-      // CHECK OBJECTIVE #4: Ragdoll off a high oak branch directly onto Mittens -> INSURANCE FRAUD!
       if (squirrel.state === 'RAGDOLL' && squirrel.launchedFromHighBranch) {
         squirrel.launchedFromHighBranch = false;
         this.tricks.onRagdollImpact('mittens');
@@ -733,7 +703,6 @@ export class DramaDirector {
         this.world.spawnShockwave(mittens.pos);
         this._completeGoal('fraud');
       } else {
-        // Mittens swats you into TURBO-RAGDOLL!
         const away = new THREE.Vector3(sqPos.x - mittens.pos.x, 0, sqPos.z - mittens.pos.z);
         if (away.lengthSq() < 0.01) away.set(1, 0, 0);
         away.normalize();
@@ -742,6 +711,11 @@ export class DramaDirector {
         this._speak(mittens, 'swat', true);
         this._addPettiness(mittens, 0.5);
         this.world.spawnParticles(sqPos, 16, 0xffba42, 8.0, 0.5, 1.1);
+        if (this.juice) {
+          this.juice.triggerHitStop(0.04);
+          this.juice.addScreenShake(0.6);
+          this.juice.spawnComicText('SWATTED!!', '#ff4d6d');
+        }
       }
     }
   }
