@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SoundEngine } from './SoundEngine.js';
 import { HUD } from './HUD.js';
 import { CompassHUD } from './CompassHUD.js';
+import { WardrobeSystem } from './WardrobeSystem.js';
 import { CanopyWorld } from './CanopyWorld.js';
 import { SplineNetwork } from './SplineNetwork.js';
 import { ChaosProps } from './ChaosProps.js';
@@ -95,6 +96,7 @@ export class GameEngine {
     this.scoreAttackTime = 120.0;
     this.runFinished = false;
     this.highScore = this._loadHighScore();
+    this.progressSyncTimer = 0;
 
     this._setupLighting();
 
@@ -119,6 +121,21 @@ export class GameEngine {
       this.hud,
       this.juice
     );
+
+    // Acorn Wardrobe & Mutators Drawer
+    this.wardrobe = new WardrobeSystem(
+      (equipped, mutators) => {
+        this.squirrel.applyCosmetic(equipped);
+        this.squirrel.setMutators(mutators);
+      },
+      () => {
+        if (!this.runFinished) this._requestPointerLock();
+      }
+    );
+
+    // Apply any saved cosmetic & mutators immediately on boot
+    this.squirrel.applyCosmetic(this.wardrobe.getEquipped());
+    this.squirrel.setMutators(this.wardrobe.getMutators());
 
     this.tricks.onScoreChanged = (score) => {
       if (score > this.highScore) {
@@ -208,8 +225,15 @@ export class GameEngine {
     this.camPitch = THREE.MathUtils.clamp(this.camPitch, -0.45, 0.65);
   }
 
+  _toggleWardrobe() {
+    this.sound.unlock();
+    const completedGoals = this.drama.goals.filter((g) => g.done).length;
+    this.wardrobe.syncProgress(this.world.collectedAcorns, completedGoals);
+    this.wardrobe.toggle();
+    this.hud.setPointerLocked(this.pointerLocked || this.wardrobe.isOpen());
+  }
+
   _quickRespawnToPlaza() {
-    // Smoothly drop back onto the sunlit central fountain plaza if stuck!
     this.squirrel.resetPosition();
     this.squirrel.position.set(0, 2.2, 12.2);
     this.squirrel.velocity.set(0, -1.5, 0);
@@ -223,6 +247,7 @@ export class GameEngine {
   }
 
   _startMode(isScoreAttack) {
+    this.wardrobe.close(false);
     this.scoreAttackMode = isScoreAttack;
     this.runFinished = false;
     this.hud.hideRunComplete();
@@ -281,6 +306,8 @@ export class GameEngine {
     const camBtn = document.getElementById('cam-btn');
     const lightBtn = document.getElementById('light-btn');
     const modeBtn = document.getElementById('mode-btn');
+    const wardrobeBtn = document.getElementById('wardrobe-btn');
+    const startWardrobeBtn = document.getElementById('btn-open-wardrobe');
     const checklistBtn = document.getElementById('checklist-toggle');
 
     const btnPlayFree = document.getElementById('btn-play-freeroam');
@@ -292,6 +319,8 @@ export class GameEngine {
     camBtn.addEventListener('click', (e) => { e.stopPropagation(); this._toggleFirstPerson(); });
     lightBtn.addEventListener('click', (e) => { e.stopPropagation(); this._applyLightingMood(this.moodIndex + 1); });
     modeBtn.addEventListener('click', (e) => { e.stopPropagation(); this._startMode(!this.scoreAttackMode); });
+    wardrobeBtn.addEventListener('click', (e) => { e.stopPropagation(); this._toggleWardrobe(); });
+    startWardrobeBtn.addEventListener('click', (e) => { e.stopPropagation(); this._toggleWardrobe(); });
     checklistBtn.addEventListener('click', (e) => { e.stopPropagation(); this.hud.toggleChecklist(); });
 
     btnPlayFree.addEventListener('click', (e) => { e.stopPropagation(); this._startMode(false); });
@@ -301,18 +330,21 @@ export class GameEngine {
 
     this.renderer.domElement.addEventListener('click', () => {
       this.sound.unlock();
-      if (!this.pointerLocked && !this.runFinished) this._requestPointerLock();
+      if (!this.pointerLocked && !this.runFinished && !this.wardrobe.isOpen()) {
+        this._requestPointerLock();
+      }
     });
 
     window.addEventListener('contextmenu', (e) => e.preventDefault());
 
     document.addEventListener('pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
-      this.hud.setPointerLocked(this.pointerLocked);
+      this.hud.setPointerLocked(this.pointerLocked || this.wardrobe.isOpen());
     });
 
     window.addEventListener('mousedown', (e) => {
-      if (e.target && e.target.closest && e.target.closest('button, #checklist-panel, #start-overlay, #run-complete-modal')) {
+      if (this.wardrobe.isOpen()) return;
+      if (e.target && e.target.closest && e.target.closest('button, #checklist-panel, #start-overlay, #run-complete-modal, #wardrobe-modal')) {
         return;
       }
       if (this.pointerLocked) {
@@ -328,6 +360,7 @@ export class GameEngine {
     });
 
     window.addEventListener('mousemove', (e) => {
+      if (this.wardrobe.isOpen()) return;
       if (!this.pointerLocked && !this.mouseDragging) return;
       const sensitivity = 0.0023;
       this.camYaw -= e.movementX * sensitivity;
@@ -340,6 +373,10 @@ export class GameEngine {
       if (['Space', 'Tab', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
       }
+      if (e.code === 'KeyU' && !e.repeat) { this._toggleWardrobe(); return; }
+      if (e.code === 'Escape' && this.wardrobe.isOpen()) { this.wardrobe.close(false); this.hud.setPointerLocked(false); return; }
+      if (this.wardrobe.isOpen()) return;
+
       if (e.code === 'KeyM' && !e.repeat) { this._toggleMute(); return; }
       if (e.code === 'KeyV' && !e.repeat) { this._toggleFirstPerson(); return; }
       if (e.code === 'KeyL' && !e.repeat) { this._applyLightingMood(this.moodIndex + 1); return; }
@@ -370,6 +407,7 @@ export class GameEngine {
   _updateFlowCamera(dt) {
     const sqPos = this.squirrel.position;
     const speed = this.squirrel.velocity.length();
+    const kaijuScale = this.squirrel.getKaijuScale();
 
     const baseFov = this.isFirstPerson ? 80 : 65;
     const maxFov = this.isFirstPerson ? 108 : 95;
@@ -391,7 +429,7 @@ export class GameEngine {
 
       this.camera.position.set(
         sqPos.x + this.juice.shakeOffset.x * 0.5,
-        sqPos.y + 0.68 + bob + this.juice.shakeOffset.y * 0.5,
+        sqPos.y + 0.68 * kaijuScale + bob + this.juice.shakeOffset.y * 0.5,
         sqPos.z + this.juice.shakeOffset.z * 0.5
       );
 
@@ -417,12 +455,13 @@ export class GameEngine {
 
       this.juice.updateFirstPersonPaws(dt, this.squirrel.state, speed, this.squirrel.balance);
     } else {
-      const baseDist = this.squirrel.state === 'GLIDE'
+      const baseDist = (this.squirrel.state === 'GLIDE'
         ? 7.2
-        : (this.squirrel.state === 'GRIND' ? 6.5 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8));
+        : (this.squirrel.state === 'GRIND' ? 6.5 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8)))
+        * (kaijuScale > 1 ? 1.42 : 1.0);
       const armDist = baseDist + Math.min(1.8, speed * 0.065);
 
-      const anchor = new THREE.Vector3(sqPos.x, sqPos.y + 1.15, sqPos.z);
+      const anchor = new THREE.Vector3(sqPos.x, sqPos.y + 1.15 * kaijuScale, sqPos.z);
       anchor.addScaledVector(this.squirrel.velocity, 0.032);
 
       const cosP = Math.cos(this.camPitch);
@@ -463,7 +502,7 @@ export class GameEngine {
     const rawDt = Math.min(this.clock.getDelta(), 0.05);
     const inHitStop = this.juice.consumeHitStop(rawDt);
 
-    if (!inHitStop && !this.runFinished) {
+    if (!inHitStop && !this.runFinished && !this.wardrobe.isOpen()) {
       if (this.scoreAttackMode && this.pointerLocked) {
         this.scoreAttackTime -= rawDt;
         this.hud.updateTimer(this.scoreAttackTime);
@@ -476,6 +515,17 @@ export class GameEngine {
 
       this.squirrel.update(rawDt, this.camYaw);
       this.world.update(rawDt);
+
+      // Sync Wardrobe milestones every 0.4s for live hat & mutator unlocks
+      this.progressSyncTimer += rawDt;
+      if (this.progressSyncTimer >= 0.4) {
+        this.progressSyncTimer = 0;
+        const completedGoals = this.drama.goals.filter((g) => g.done).length;
+        this.wardrobe.syncProgress(this.world.collectedAcorns, completedGoals, (msg) => {
+          this.juice.spawnComicText(msg, '#ffd700', 50, 26);
+          this.sound.playGoalFanfare();
+        });
+      }
     }
 
     this.juice.update(rawDt, this.squirrel.position, this.squirrel.getSpeedMph());
@@ -495,7 +545,6 @@ export class GameEngine {
       this.drama.getHeatInfo()
     );
 
-    // Update Mirror's Edge Top-Center Compass Bar
     this.compass.update(
       this.camYaw,
       this.squirrel.position,
