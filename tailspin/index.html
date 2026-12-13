@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TAILSPIN — Phase 4: Canopy Drama</title>
+  <title>TAILSPIN — Phase 5: Definitive Edition</title>
   <link rel="stylesheet" href="style.css" />
 
   <script type="importmap">
@@ -16,7 +16,15 @@
 </head>
 <body>
   <div id="canvas-container"></div>
+  <canvas id="speed-lines-canvas"></canvas>
+  <div id="comic-layer"></div>
   <div id="reticle"></div>
+
+  <!-- 2-Minute Classic Score Attack Timer -->
+  <div id="timer-pill">
+    <span class="timer-label">SCORE ATTACK</span>
+    <span id="timer-value">02:00</span>
+  </div>
 
   <!-- Soap-Opera Rival Dialogue Toast (Top-Center) -->
   <div id="drama-toast">
@@ -41,17 +49,23 @@
   <div id="hud">
     <!-- Top Row -->
     <div class="hud-top">
-      <!-- Top-Left: Brand, Score, Acorns, Pettiness Heat & Collapsible Chaos Checklist -->
+      <!-- Top-Left: Brand, Score/Best, Acorns, Pettiness Heat & Collapsible Chaos Checklist -->
       <div class="brand-stack">
         <div class="brand-block">
           <div class="brand-title">TAILSPIN</div>
-          <div class="brand-sub">PHASE 4 // CANOPY DRAMA</div>
+          <div class="brand-sub">PHASE 5 // CANOPY DRAMA EDITION</div>
         </div>
 
         <div class="stats-row">
           <div class="score-block">
-            <span class="score-label">SCORE</span>
-            <span id="total-score">0</span>
+            <div class="score-col">
+              <span class="score-label">SCORE</span>
+              <span id="total-score">0</span>
+            </div>
+            <div class="best-col">
+              <span class="best-label">BEST</span>
+              <span id="best-score">0</span>
+            </div>
           </div>
           <div class="acorn-block">
             <span class="acorn-icon">🌰</span>
@@ -71,7 +85,7 @@
           </div>
         </div>
 
-        <!-- Collapsible Goat Simulator-Style Chaos Checklist -->
+        <!-- Collapsible Chaos Checklist -->
         <div id="checklist-panel">
           <button id="checklist-toggle" type="button" title="Toggle Objectives (Tab)">
             <span class="cl-title">📋 CANOPY DRAMA GOALS</span>
@@ -84,32 +98,43 @@
         </div>
       </div>
 
-      <!-- Top-Right: Mute + Controls -->
+      <!-- Top-Right: Quick Toggles (Mode / Lighting / Cam / Mute) + Controls -->
       <div class="top-right-stack">
-        <button id="mute-btn" type="button" title="Toggle Audio (M)">
-          <span id="mute-icon">🔊</span>
-          <span id="mute-label">SOUND ON</span>
-          <span class="kbd">M</span>
-        </button>
+        <div class="quick-pills">
+          <button id="mode-btn" class="hud-pill" type="button" title="Toggle Game Mode (G)">
+            <span id="mode-label">FREE-ROAM</span>
+            <span class="kbd">G</span>
+          </button>
+          <button id="light-btn" class="hud-pill" type="button" title="Cycle Lighting Mood (L)">
+            <span id="light-label">☀️ MORNING</span>
+            <span class="kbd">L</span>
+          </button>
+          <button id="cam-btn" class="hud-pill" type="button" title="Toggle Squirrel Cam (V)">
+            <span id="cam-label">🎥 3RD CAM</span>
+            <span class="kbd">V</span>
+          </button>
+          <button id="mute-btn" class="hud-pill" type="button" title="Toggle Audio (M)">
+            <span id="mute-icon">🔊</span>
+            <span id="mute-label">ON</span>
+            <span class="kbd">M</span>
+          </button>
+        </div>
 
         <div class="controls-card">
-          <div class="controls-title">Parkour, Tricks &amp; Drama</div>
+          <div class="controls-title">Controls</div>
           <div class="ctrl-row"><span class="kbd">W A S D</span><span class="ctrl-desc">Scurry / Climb / Balance</span></div>
-          <div class="ctrl-row"><span class="kbd">SHIFT</span><span class="ctrl-desc">Sprint / Runner's Vision</span></div>
-          <div class="ctrl-row"><span class="kbd">SPACE</span><span class="ctrl-desc">Jump / Wall-Kick / Hold Glide</span></div>
-          <div class="ctrl-row"><span class="kbd">F / LAND</span><span class="ctrl-desc">Grind Branches / Wires / Lines</span></div>
-          <div class="ctrl-row"><span class="kbd">SHIFT + S</span><span class="ctrl-desc">Nose-Manual (Link Combos)</span></div>
-          <div class="ctrl-row"><span class="kbd">Q / C</span><span class="ctrl-desc">Tail-Whip 360 / Acorn Tuck</span></div>
-          <div class="ctrl-row"><span class="kbd">LMB / RMB</span><span class="ctrl-desc">Frontflip / Barrel Roll</span></div>
+          <div class="ctrl-row"><span class="kbd">SHIFT / SPACE</span><span class="ctrl-desc">Sprint / Jump &amp; Hold Glide</span></div>
+          <div class="ctrl-row"><span class="kbd">F / SHIFT+S</span><span class="ctrl-desc">Spline Grind / Nose-Manual</span></div>
+          <div class="ctrl-row"><span class="kbd">Q / C / LMB / RMB</span><span class="ctrl-desc">Whip / Tuck / Flip / Roll</span></div>
           <div class="ctrl-row"><span class="kbd">R / E</span><span class="ctrl-desc">Ragdoll / Scream Shockwave</span></div>
-          <div class="ctrl-row"><span class="kbd">TAB</span><span class="ctrl-desc">Toggle Drama Checklist</span></div>
+          <div class="ctrl-row"><span class="kbd">V / L / G</span><span class="ctrl-desc">1st-Person / Mood / 2-Min Mode</span></div>
+          <div class="ctrl-row"><span class="kbd">TAB / M</span><span class="ctrl-desc">Goals Checklist / Mute</span></div>
         </div>
       </div>
     </div>
 
     <!-- Bottom Row -->
     <div class="hud-bottom">
-      <!-- Left: Movement State -->
       <div class="state-panel">
         <div id="wallrun-bar-wrap"><div id="wallrun-bar"></div></div>
         <div id="state-badge">
@@ -118,7 +143,6 @@
         </div>
       </div>
 
-      <!-- Center: Curved Balance Gauge + Tony Hawk Combo Ticker -->
       <div class="combo-center">
         <div id="balance-wrap">
           <svg id="balance-svg" viewBox="0 0 220 74" width="220" height="74">
@@ -156,7 +180,6 @@
         <div id="combo-flash"></div>
       </div>
 
-      <!-- Right: Speedometer -->
       <div class="speed-panel">
         <div class="speed-readout">
           <span id="speed-value">0</span>
@@ -172,15 +195,41 @@
   <!-- Start / Pause Overlay -->
   <div id="start-overlay">
     <div class="start-card">
-      <div class="start-badge">PHASE 4 // CANOPY DRAMA</div>
+      <div class="start-badge">PHASE 5 // DEFINITIVE EDITION</div>
       <h1>TAILSPIN</h1>
       <p>
-        Invade <strong>Barnaby's Gazebo</strong>, disrespect <strong>Duchess Fluffington</strong> in the East Oak,
-        mess with <strong>Greg</strong> on the powerlines, dodge (or ragdoll onto!) <strong>Mittens the Cat</strong>,
-        and trigger <strong>2× Drama Chases</strong> while checking off chaotic park objectives!
+        Switch to <strong>First-Person Squirrel Cam (V)</strong> with pumping paws, cycle lighting moods
+        (<strong>L</strong>) from Morning to Sunset to Storm, and compete in <strong>2-Minute Classic Score Attack</strong>
+        or chaotic <strong>Free-Roam Drama</strong>!
       </p>
-      <div class="play-btn">CLICK TO PLAY</div>
-      <div class="start-hint">Web Audio + Mouse Lock • M to Mute • TAB to toggle Goals • ESC to Pause</div>
+      <div class="start-actions">
+        <button id="btn-play-freeroam" class="play-btn" type="button">FREE-ROAM DRAMA</button>
+        <button id="btn-play-attack" class="play-btn alt" type="button">⏱ 2-MIN SCORE ATTACK</button>
+      </div>
+      <div id="start-best-line" class="start-best">ALL-TIME HIGH SCORE: 0</div>
+      <div class="start-hint">Web Audio + Mouse Lock • V: Squirrel Cam • L: Lighting • ESC: Pause</div>
+    </div>
+  </div>
+
+  <!-- Score Attack Finish Modal -->
+  <div id="run-complete-modal">
+    <div class="start-card">
+      <div id="run-badge" class="start-badge">TIME'S UP!</div>
+      <h1>RUN COMPLETE</h1>
+      <div class="run-score-box">
+        <div class="run-stat">
+          <span class="run-stat-label">FINAL SCORE</span>
+          <span id="run-final-score" class="run-stat-val">0</span>
+        </div>
+        <div class="run-stat">
+          <span class="run-stat-label">HIGH SCORE</span>
+          <span id="run-high-score" class="run-stat-val gold">0</span>
+        </div>
+      </div>
+      <div class="start-actions">
+        <button id="btn-run-again" class="play-btn" type="button">PLAY AGAIN (2:00)</button>
+        <button id="btn-run-freeroam" class="play-btn alt" type="button">FREE-ROAM DRAMA</button>
+      </div>
     </div>
   </div>
 
