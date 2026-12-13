@@ -20,6 +20,7 @@ export class TrickEngine {
     this.dramaMultiplier = 1;
     this.chain = [];
     this.lastTrickName = '';
+    this.comboTrickCounts = new Map(); // Tracks repeats within current combo for anti-spam diminishing returns
 
     this.graceWindow = 1.5;
     this.graceTimer = 0;
@@ -67,12 +68,22 @@ export class TrickEngine {
       this.multiplier = 0;
       this.chain = [];
       this.lastTrickName = '';
+      this.comboTrickCounts.clear();
     }
 
     this.graceTimer = this.graceWindow;
-    this.basePoints += points;
 
-    if (allowRepeatMultiplier || name !== this.lastTrickName) {
+    // Tony Hawk-style diminishing returns when repeating the same trick in one combo
+    const prevUses = this.comboTrickCounts.get(name) || 0;
+    const decayTable = [1.0, 0.65, 0.4, 0.2];
+    const decay = decayTable[Math.min(prevUses, decayTable.length - 1)];
+    const awardedPoints = Math.round(points * decay);
+    this.comboTrickCounts.set(name, prevUses + 1);
+
+    this.basePoints += awardedPoints;
+
+    const isBackToBackRepeat = name === this.lastTrickName;
+    if (!isBackToBackRepeat && (allowRepeatMultiplier || prevUses === 0)) {
       this.multiplier += 1;
       this.chain.push(name);
       this.lastTrickName = name;
@@ -107,7 +118,8 @@ export class TrickEngine {
       elapsed: 0,
       duration: def.duration
     };
-    this.trickCooldown = 0.28;
+    // Cooldown matches flip animation duration; prevents back-to-back button-mash farming!
+    this.trickCooldown = 0.38;
     this.addTrick(def.name, def.points, true, true);
     return true;
   }
@@ -176,6 +188,7 @@ export class TrickEngine {
     this.multiplier = 0;
     this.chain = [];
     this.lastTrickName = '';
+    this.comboTrickCounts.clear();
     this.graceTimer = 0;
     if (this.onComboEnded) this.onComboEnded();
   }
