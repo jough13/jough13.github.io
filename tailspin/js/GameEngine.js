@@ -15,7 +15,8 @@ import { TrickEngine } from './TrickEngine.js';
 import { SquirrelController } from './SquirrelController.js';
 import { JuiceFX } from './JuiceFX.js';
 
-const HIGHSCORE_KEY = 'tailspin_highscore_v1';
+const HIGHSCORE_FREE_KEY = 'tailspin_highscore_v1';
+const HIGHSCORE_ATTACK_KEY = 'tailspin_highscore_attack_v1';
 
 const ENGINE_CONFIG = {
   scoreAttackDuration: 120.0,
@@ -149,7 +150,9 @@ export class GameEngine {
     this.scoreAttackMode = false;
     this.scoreAttackTime = ENGINE_CONFIG.scoreAttackDuration;
     this.runFinished = false;
-    this.highScore = this._loadHighScore();
+    this.freeRoamHighScore = this._loadHighScore(HIGHSCORE_FREE_KEY);
+    this.attackHighScore = this._loadHighScore(HIGHSCORE_ATTACK_KEY);
+    this._runPrevAttackHigh = this.attackHighScore;
     this.progressSyncTimer = 0;
 
     // Rolling FPS diagnostics
@@ -229,15 +232,22 @@ export class GameEngine {
     });
 
     this._unsubScore = this.bus.on('score:changed', ({ totalScore }) => {
-      if (totalScore > this.highScore) {
-        this.highScore = Math.round(totalScore);
-        this._saveHighScore(this.highScore);
-        this.hud.setHighScore(this.highScore);
+      const rounded = Math.round(totalScore);
+      if (this.scoreAttackMode) {
+        if (rounded > this.attackHighScore) {
+          this.attackHighScore = rounded;
+          this._saveHighScore(HIGHSCORE_ATTACK_KEY, this.attackHighScore);
+          this.hud.setHighScore(this.attackHighScore);
+        }
+      } else if (rounded > this.freeRoamHighScore) {
+        this.freeRoamHighScore = rounded;
+        this._saveHighScore(HIGHSCORE_FREE_KEY, this.freeRoamHighScore);
+        this.hud.setHighScore(this.freeRoamHighScore);
       }
     });
 
     this.hud.setAcornCount(0, this.world.acorns.length);
-    this.hud.setHighScore(this.highScore);
+    this.hud.setHighScore(this.getActiveHighScore());
     this._applyLightingMood(0);
 
     // Pose the squirrel cleanly on frame 0 for the scenic title diorama
@@ -312,17 +322,21 @@ export class GameEngine {
     this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * sensitivity, minPitch, maxPitch);
   }
 
-  _loadHighScore() {
+  getActiveHighScore() {
+    return this.scoreAttackMode ? this.attackHighScore : this.freeRoamHighScore;
+  }
+
+  _loadHighScore(key) {
     try {
-      return Number(localStorage.getItem(HIGHSCORE_KEY)) || 0;
+      return Number(localStorage.getItem(key)) || 0;
     } catch {
       return 0;
     }
   }
 
-  _saveHighScore(val) {
+  _saveHighScore(key, val) {
     try {
-      localStorage.setItem(HIGHSCORE_KEY, String(Math.round(val)));
+      localStorage.setItem(key, String(Math.round(val)));
     } catch {
       // Ignore storage errors
     }
@@ -454,8 +468,10 @@ export class GameEngine {
     this.runFinished = false;
     this.hud.hideRunComplete();
     this.hud.setGameMode(isScoreAttack);
+    this.hud.setHighScore(this.getActiveHighScore());
 
     if (isScoreAttack) {
+      this._runPrevAttackHigh = this.attackHighScore;
       this.scoreAttackTime = ENGINE_CONFIG.scoreAttackDuration;
       this.hud.updateTimer(this.scoreAttackTime);
       this.tricks.resetRun();
@@ -485,17 +501,18 @@ export class GameEngine {
     this.runFinished = true;
     this.gameActive = false;
     this.tricks.bankCombo();
-    const finalScore = this.tricks.totalScore;
-    let isNewRecord = false;
-    if (finalScore > this.highScore) {
-      this.highScore = Math.round(finalScore);
-      this._saveHighScore(this.highScore);
-      this.hud.setHighScore(this.highScore);
-      isNewRecord = true;
+
+    const finalScore = Math.round(this.tricks.totalScore);
+    const isNewRecord = finalScore > 0 && finalScore > this._runPrevAttackHigh;
+    if (finalScore > this.attackHighScore) {
+      this.attackHighScore = finalScore;
+      this._saveHighScore(HIGHSCORE_ATTACK_KEY, this.attackHighScore);
+      this.hud.setHighScore(this.attackHighScore);
     }
+
     if (document.pointerLockElement) document.exitPointerLock();
     this.sound.playGoalFanfare();
-    this.hud.showRunComplete(finalScore, this.highScore, isNewRecord);
+    this.hud.showRunComplete(finalScore, this.attackHighScore, isNewRecord);
   }
 
   _toggleMute() {
