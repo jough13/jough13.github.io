@@ -400,7 +400,38 @@ export class BackyardEvents {
     const horizDist = Math.hypot(dx, dz);
 
     if (horizDist < 2.35 && m.hitCooldown <= 0) {
-      if (sqPos.y >= 0.85 && sqPos.y <= 2.45 && squirrel.velocity.y <= 3.5) {
+      if (squirrel.state === 'RAGDOLL' && sqPos.y <= 2.45) {
+        // RAGDOLLING INTO/ONTO THE MOWER -> BOUNCE + INSURANCE FRAUD!
+        m.hitCooldown = 0.65;
+        m.squishVel = -9.5;
+
+        const out = new THREE.Vector3(dx, 0, dz);
+        if (out.lengthSq() < 0.01) out.set(moveX, 0, moveZ);
+        out.normalize();
+
+        squirrel.position.x = m.pos.x + out.x * 2.45;
+        squirrel.position.z = m.pos.z + out.z * 2.45;
+        squirrel.position.y = Math.max(squirrel.position.y, 1.1);
+        squirrel.velocity.set(out.x * 16.5, Math.max(squirrel.velocity.y, 11.5), out.z * 16.5);
+        squirrel.ragdollAngVel.set(18, 14, -18);
+
+        const fraudTriggered = this.tricks.onRagdollImpact('mower');
+        if (fraudTriggered) {
+          this.world.spawnParticles(m.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), 22, 0xfff35c, 9.0, 0.7, 1.3);
+          this.world.spawnShockwave(m.pos);
+          this.hud.showDramaToast(
+            'hoa',
+            'HOA MOWER 9000',
+            'LAWN ENFORCER',
+            '"WAIT— MY DASHCAM SAW YOU THROW YOURSELF ONTO MY BUMPER!!"',
+            '#d62828'
+          );
+        } else {
+          this.sound.playBonk(1.3);
+          this.world.spawnParticles(sqPos, 10, 0xffba42, 6.5, 0.45, 0.9);
+          if (this.juice) this.juice.addScreenShake(0.32);
+        }
+      } else if (sqPos.y >= 0.85 && sqPos.y <= 2.45 && squirrel.velocity.y <= 3.5) {
         // LANDING ON TOP -> MOWER VAULT (+500 pts) + LAUNCH NEARBY LAWN GNOMES!
         m.hitCooldown = 0.45;
         m.squishVel = -12.0;
@@ -429,7 +460,7 @@ export class BackyardEvents {
           filter: 'mowerVault',
           awardBonus: false
         });
-      } else if (sqPos.y < 0.95 && squirrel.state !== 'RAGDOLL') {
+      } else if (sqPos.y < 0.95) {
         // BUMPED FROM FRONT/SIDE ON FOOT -> HOA VIOLATION RAGDOLL!
         m.hitCooldown = 1.25;
         const pushDir = new THREE.Vector3(moveX, 0, moveZ).normalize();
@@ -444,6 +475,13 @@ export class BackyardEvents {
 
         this.sound.playBonk(1.5);
         this.world.spawnParticles(sqPos, 14, 0xff4d6d, 7.5, 0.5, 1.0);
+        this.hud.showDramaToast(
+          'hoa',
+          'HOA MOWER 9000',
+          'LAWN ENFORCER',
+          '"CITATION ISSUED! KEEP ALL RODENTS OFF THE TRIMMED GRAVEL LOOP!"',
+          '#d62828'
+        );
         if (this.juice) {
           this.juice.triggerHitStop(0.04);
           this.juice.addScreenShake(0.5);
