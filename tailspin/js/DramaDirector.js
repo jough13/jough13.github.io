@@ -77,7 +77,14 @@ export class DramaDirector {
     if (this.bus) {
       this._unsubs.push(
         this.bus.on('combo:ended', () => {
-          this.picnicKnockedThisCombo.clear();
+          if (this.picnicKnockedThisCombo.size > 0) {
+            this.picnicKnockedThisCombo.clear();
+            const goal = this.goals.find((g) => g.id === 'picnic');
+            if (goal && !goal.done) {
+              goal.progressText = 'Knock 8 picnic items in 1 combo (0/8)';
+              if (this.bus) this.bus.emit('goals:dirty', {});
+            }
+          }
         }),
         this.bus.on('prop:smashed', ({ id, category }) => {
           if (category === 'picnic') this.onPicnicPropKnocked(id);
@@ -727,16 +734,24 @@ export class DramaDirector {
         this._updateMittens(r, dt, squirrel, dist);
       } else if (r.chasing) {
         const chaseSpeed = r.canFlyChase ? 13.5 : 10.5;
-        const target = sqPos.clone();
-        if (r.canFlyChase) target.y = Math.max(target.y + 2.2, 4.5);
-        else target.y = r.home.y;
-
-        const dir = target.sub(r.pos);
-        if (dir.length() > 5.5) {
-          dir.normalize();
-          r.pos.addScaledVector(dir, chaseSpeed * dt);
+        let targetY;
+        if (r.canFlyChase) {
+          targetY = Math.max(sqPos.y + 2.2, 4.5);
+        } else {
+          // Stay at gazebo deck height (1.0) on the gazebo, drop to lawn (0) outside it
+          const distFromGazebo = Math.hypot(r.pos.x - r.home.x, r.pos.z - r.home.z);
+          targetY = distFromGazebo <= 6.8 ? r.home.y : 0;
         }
-        r.mesh.rotation.y = Math.atan2(sqPos.x - r.pos.x, sqPos.z - r.pos.z);
+
+        const dx = sqPos.x - r.pos.x;
+        const dz = sqPos.z - r.pos.z;
+        const horizDist = Math.hypot(dx, dz);
+        if (horizDist > 5.5) {
+          r.pos.x += (dx / horizDist) * chaseSpeed * dt;
+          r.pos.z += (dz / horizDist) * chaseSpeed * dt;
+        }
+        r.pos.y += (targetY - r.pos.y) * Math.min(1, dt * 8.0);
+        r.mesh.rotation.y = Math.atan2(dx, dz);
 
         if (r.canThrow) {
           r.throwCooldown -= dt;
