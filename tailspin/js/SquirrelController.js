@@ -469,6 +469,7 @@ export class SquirrelController {
 
     if (withHop) {
       if (isTechRecovery) {
+        this.tricks.cancelPendingDrama(true);
         const horizSpeed = Math.max(13.5, Math.hypot(this.velocity.x, this.velocity.z) * 0.95);
         this.velocity.x = Math.sin(this.facingYaw) * horizSpeed;
         this.velocity.z = Math.cos(this.facingYaw) * horizSpeed;
