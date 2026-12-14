@@ -814,6 +814,8 @@ export class SquirrelController {
     this.grounded = false;
     this._resolveWorldCollisions(fwdDir, true);
 
+    if (this.state !== 'MANUAL') return;
+
     if (!this.grounded) {
       this.coyoteTimer = TUNING.coyoteTime;
       this.state = 'AIRBORNE';
@@ -1360,6 +1362,94 @@ export class SquirrelController {
           this.position.x = f.x + clampedX * f.cos + lz * f.sin;
           this.position.z = f.z - clampedX * f.sin + lz * f.cos;
           bounce(f.normalPosX.x * side, 0, f.normalPosX.z * side, 0.72, 'fence');
+        }
+      }
+    }
+
+    const ragR = 0.38 * Math.min(1.55, this.getKaijuScale());
+
+    // Solid OBB boxes (Garden Shed, Gazebo, Central Fountain, Picnic Tables, Decks)
+    const boxes = this.world.boxes;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      const dx = this.position.x - b.x;
+      const dy = this.position.y - b.y;
+      const dz = this.position.z - b.z;
+      const cos = b.cos !== undefined ? b.cos : 1;
+      const sin = b.sin !== undefined ? b.sin : 0;
+
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+      const rx = b.hx + ragR;
+      const ry = b.hy + ragR;
+      const rz = b.hz + ragR;
+
+      if (Math.abs(lx) < rx && Math.abs(dy) < ry && Math.abs(lz) < rz) {
+        const penX = rx - Math.abs(lx);
+        const penY = ry - Math.abs(dy);
+        const penZ = rz - Math.abs(lz);
+
+        if (penY <= penX && penY <= penZ) {
+          const sideY = dy >= 0 ? 1 : -1;
+          this.position.y = b.y + sideY * ry;
+          bounce(0, sideY, 0, sideY > 0 ? 0.62 : 0.72, sideY > 0 ? 'ground' : 'fence');
+          if (sideY > 0) {
+            const drag = this.mutators.ragdollCannon ? 0.55 : 1.1;
+            const damp = Math.exp(-drag * dt);
+            this.velocity.x *= damp;
+            this.velocity.z *= damp;
+          }
+        } else if (penX <= penZ) {
+          const sideX = lx >= 0 ? 1 : -1;
+          const nlx = sideX * rx;
+          this.position.x = b.x + nlx * cos + lz * sin;
+          this.position.z = b.z - nlx * sin + lz * cos;
+          bounce(sideX * cos, 0, -sideX * sin, 0.72, 'fence');
+        } else {
+          const sideZ = lz >= 0 ? 1 : -1;
+          const nlz = sideZ * rz;
+          this.position.x = b.x + lx * cos + nlz * sin;
+          this.position.z = b.z - lx * sin + nlz * cos;
+          bounce(sideZ * sin, 0, sideZ * cos, 0.72, 'fence');
+        }
+      }
+    }
+
+    // Wedge Ramps (angled top slope + solid sides & back)
+    const ramps = this.world.ramps;
+    for (let i = 0; i < ramps.length; i++) {
+      const r = ramps[i];
+      const dx = this.position.x - r.x;
+      const dz = this.position.z - r.z;
+      const lx = dx * r.cos - dz * r.sin;
+      const lz = dx * r.sin + dz * r.cos;
+      const halfW = r.width * 0.5;
+      const halfL = r.length * 0.5;
+
+      if (Math.abs(lx) < halfW + ragR && lz >= -halfL - ragR && lz <= halfL + ragR) {
+        const frac = THREE.MathUtils.clamp((lz + halfL) / r.length, 0, 1);
+        const surfY = frac * r.height;
+
+        if (this.position.y < surfY + ragR && this.position.y >= surfY - 0.75) {
+          this.position.y = surfY + ragR;
+          const cosA = Math.cos(r.slopeAngle);
+          const sinA = Math.sin(r.slopeAngle);
+          bounce(-sinA * r.sin, cosA, -sinA * r.cos, 0.68, 'ground');
+        } else if (this.position.y < surfY - 0.75) {
+          const penX = (halfW + ragR) - Math.abs(lx);
+          const penBack = (halfL + ragR) - lz;
+          if (penX < penBack) {
+            const sideX = lx >= 0 ? 1 : -1;
+            const nlx = sideX * (halfW + ragR);
+            this.position.x = r.x + nlx * r.cos + lz * r.sin;
+            this.position.z = r.z - nlx * r.sin + lz * r.cos;
+            bounce(sideX * r.cos, 0, -sideX * r.sin, 0.72, 'fence');
+          } else if (lz > 0) {
+            const nlz = halfL + ragR;
+            this.position.x = r.x + lx * r.cos + nlz * r.sin;
+            this.position.z = r.z - lx * r.sin + nlz * r.cos;
+            bounce(r.sin, 0, r.cos, 0.72, 'fence');
+          }
         }
       }
     }
