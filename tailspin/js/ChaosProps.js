@@ -75,24 +75,35 @@ export class ChaosProps {
     const meatMat = this._mat(0x8d3b2d, 0.85);
 
     for (const tbl of this.world.picnicTables) {
+      const rot = tbl.rot || 0;
+      const cos = Math.cos(rot);
+      const sin = Math.sin(rot);
+      const toWorld = (lx, y, lz) => new THREE.Vector3(
+        tbl.x + lx * cos + lz * sin,
+        y,
+        tbl.z - lx * sin + lz * cos
+      );
+
       for (let i = 0; i < 3; i++) {
         const cup = new THREE.Mesh(
           new THREE.CylinderGeometry(0.16, 0.11, 0.36, 7),
           i % 2 === 0 ? cupRed : cupBlue
         );
         cup.castShadow = true;
-        const pos = new THREE.Vector3(tbl.x + (i - 1) * 1.15, tbl.y + 0.18, tbl.z + (i % 2 ? 0.45 : -0.45));
+        const pos = toWorld((i - 1) * 1.15, tbl.y + 0.18, i % 2 ? 0.45 : -0.45);
         this._registerProp(cup, pos, 0.22, 'CUP FLIP CHAOS', 110, 'picnic');
       }
 
       for (let j = 0; j < 2; j++) {
+        const lx = j === 0 ? -0.65 : 0.65;
+        const lz = j === 0 ? -0.15 : 0.2;
+
         const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.25, 0.06, 8), plateMat);
         plate.castShadow = true;
-        const px = tbl.x + (j === 0 ? -0.65 : 0.65);
-        const pz = tbl.z + (j === 0 ? -0.15 : 0.2);
-        this._registerProp(plate, new THREE.Vector3(px, tbl.y + 0.05, pz), 0.3, 'PLATE SMASH', 120, 'picnic');
+        this._registerProp(plate, toWorld(lx, tbl.y + 0.05, lz), 0.3, 'PLATE SMASH', 120, 'picnic');
 
         const sGroup = new THREE.Group();
+        sGroup.rotation.y = rot;
         const bot = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.07, 0.38), breadMat);
         const mid = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.07, 0.36), meatMat);
         mid.position.y = 0.06;
@@ -103,7 +114,7 @@ export class ChaosProps {
         top.castShadow = true;
         sGroup.add(bot, mid, letc, top);
 
-        this._registerProp(sGroup, new THREE.Vector3(px, tbl.y + 0.15, pz), 0.26, 'PICNIC RUINED', 150, 'picnic');
+        this._registerProp(sGroup, toWorld(lx, tbl.y + 0.15, lz), 0.26, 'PICNIC RUINED', 150, 'picnic');
       }
     }
   }
