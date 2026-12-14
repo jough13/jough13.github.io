@@ -442,6 +442,17 @@ export class TrickEngine {
     }
   }
 
+  cancelPendingDrama(silent = false) {
+    if (!this.dramaEligible) return;
+    this.dramaEligible = false;
+    this.dramaPendingPoints = 0;
+    this.dramaTimer = 0;
+    if (!silent) {
+      if (this.hud) this.hud.showBailFlash('COMBO DROPPED!');
+      if (this.sound) this.sound.playBail();
+    }
+  }
+
   _pickFraudQuip() {
     if (this.fraudQuips.length === 0) return 'MY SPINE!!';
     let idx = Math.floor(Math.random() * this.fraudQuips.length);
