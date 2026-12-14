@@ -256,6 +256,20 @@ export class SquirrelController {
     this._unsubs.length = 0;
     if (this.rig && this.rig.root && this.scene) {
       this.scene.remove(this.rig.root);
+      const geos = new Set();
+      const mats = new Set();
+      this.rig.root.traverse((child) => {
+        if (child.geometry) geos.add(child.geometry);
+        if (child.material) {
+          if (Array.isArray(child.material)) {
+            for (let i = 0; i < child.material.length; i++) mats.add(child.material[i]);
+          } else {
+            mats.add(child.material);
+          }
+        }
+      });
+      for (const g of geos) g.dispose();
+      for (const m of mats) m.dispose();
     }
   }
 
@@ -469,7 +483,10 @@ export class SquirrelController {
 
     if (withHop) {
       if (isTechRecovery) {
-        this.tricks.cancelPendingDrama(true);
+        // Cancel pending fraud silently so Tech Recovery isn't stomped by a bail flash/scratch
+        if (typeof this.tricks.cancelPendingDrama === 'function') {
+          this.tricks.cancelPendingDrama(true);
+        }
         const horizSpeed = Math.max(13.5, Math.hypot(this.velocity.x, this.velocity.z) * 0.95);
         this.velocity.x = Math.sin(this.facingYaw) * horizSpeed;
         this.velocity.z = Math.cos(this.facingYaw) * horizSpeed;
@@ -809,12 +826,14 @@ export class SquirrelController {
     this.velocity.z = Math.cos(this.facingYaw) * manualSpeed;
     this.velocity.y -= TUNING.gravity * this.getGravityScale() * dt;
 
+    const prevY = this.position.y;
     this.position.addScaledVector(this.velocity, dt);
 
     const fwdDir = this._v1.set(Math.sin(this.facingYaw), 0, Math.cos(this.facingYaw));
     this.grounded = false;
-    this._resolveWorldCollisions(fwdDir, true);
+    this._resolveWorldCollisions(fwdDir, true, prevY);
 
+    // Bail out if collision transitioned us to CLIMB / WALLRUN / etc.
     if (this.state !== 'MANUAL') return;
 
     if (!this.grounded) {
@@ -1031,6 +1050,7 @@ export class SquirrelController {
       this.velocity.y -= grav * dt;
     }
 
+    const prevY = this.position.y;
     const impactVy = this.velocity.y;
     this.position.addScaledVector(this.velocity, dt);
 
@@ -1048,7 +1068,7 @@ export class SquirrelController {
 
     const wasGrounded = this.grounded;
     this.grounded = false;
-    this._resolveWorldCollisions(moveDir, hasInput);
+    this._resolveWorldCollisions(moveDir, hasInput, prevY);
 
     if (!wasGrounded && this.grounded) {
       if (impactVy < -14.0) {
@@ -1462,7 +1482,7 @@ export class SquirrelController {
     else if (this.position.z < -H) { this.position.z = -H; bounce(0, 0, 1, 0.75, 'fence'); }
   }
 
-  _resolveWorldCollisions(moveDir, hasInput) {
+  _resolveWorldCollisions(moveDir, hasInput, prevY = this.position.y) {
     const radius = 0.34 * (this.mutators.giantKaiju ? 1.55 : 1.0);
 
     if (this.position.y <= 0) {
@@ -1485,7 +1505,10 @@ export class SquirrelController {
         const frac = THREE.MathUtils.clamp((lz + halfL) / r.length, 0, 1);
         const surfY = frac * r.height;
 
-        if (this.position.y <= surfY + 0.38 && this.position.y >= surfY - 1.1 && this.velocity.y <= 9.0) {
+        const crossedRamp = prevY >= surfY - 0.55 && this.position.y <= surfY + 0.38;
+        const insideRampSlab = this.position.y <= surfY + 0.38 && this.position.y >= surfY - 1.1;
+
+        if ((crossedRamp || insideRampSlab) && this.velocity.y <= 9.0) {
           this.position.y = surfY;
           this.grounded = true;
           const fwdLocalZ = this.velocity.x * r.sin + this.velocity.z * r.cos;
@@ -1528,7 +1551,9 @@ export class SquirrelController {
 
       if (distXZ < b.canopyRadius + 0.15) {
         const surf = b.canopyY + 0.2 * (1 - distXZ / b.canopyRadius);
-        if (this.position.y <= surf + 0.55 && this.position.y >= surf - 0.85 && this.velocity.y <= 3.0) {
+        const crossedBouncer = prevY >= surf - 0.45 && this.position.y <= surf + 0.55;
+        const insideBouncerSlab = this.position.y <= surf + 0.55 && this.position.y >= surf - 0.85;
+        if ((crossedBouncer || insideBouncerSlab) && this.velocity.y <= 3.0) {
           this.position.y = surf + 0.25;
           this.velocity.y = b.bounceVel;
           this.grounded = false;
@@ -1580,7 +1605,9 @@ export class SquirrelController {
 
       if (distXZ < t.canopyRadius) {
         const crownY = t.canopyY - (distXZ / t.canopyRadius) * 0.95;
-        if (this.position.y <= crownY + 0.5 && this.position.y >= crownY - 0.75 && this.velocity.y <= 0.5) {
+        const crossedCrown = prevY >= crownY - 0.45 && this.position.y <= crownY + 0.5;
+        const insideCrownSlab = this.position.y <= crownY + 0.5 && this.position.y >= crownY - 0.75;
+        if ((crossedCrown || insideCrownSlab) && this.velocity.y <= 0.5) {
           this.position.y = crownY;
           this.velocity.y = 0;
           this.grounded = true;
@@ -1622,12 +1649,10 @@ export class SquirrelController {
       const rz = f.halfZ + radius;
 
       if (Math.abs(lx) < rx + 0.35 && Math.abs(lz) < rz) {
-        if (
-          Math.abs(lx) < rx &&
-          this.position.y >= f.height - 0.25 &&
-          this.position.y <= f.height + 0.42 &&
-          this.velocity.y <= 0.5
-        ) {
+        const crossedFenceTop = prevY >= f.height - 0.25 && this.position.y <= f.height + 0.42;
+        const insideFenceTop = this.position.y >= f.height - 0.25 && this.position.y <= f.height + 0.42;
+
+        if (Math.abs(lx) < rx && (crossedFenceTop || insideFenceTop) && this.velocity.y <= 0.5) {
           this.position.y = f.height + 0.16;
           this.velocity.y = 0;
           this.grounded = true;
@@ -1706,7 +1731,10 @@ export class SquirrelController {
       const botY = b.y - b.hy;
 
       if (Math.abs(lx) < rx && Math.abs(lz) < rz) {
-        if (this.position.y >= topY - 0.55 && this.position.y <= topY + 0.45 && this.velocity.y <= 0.5) {
+        const crossedTop = prevY >= topY - 0.35 && this.position.y <= topY + 0.45;
+        const insideTopSlab = this.position.y >= topY - 0.55 && this.position.y <= topY + 0.45;
+
+        if ((crossedTop || insideTopSlab) && this.velocity.y <= 0.5) {
           this.position.y = topY;
           this.velocity.y = 0;
           this.grounded = true;
