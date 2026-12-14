@@ -197,8 +197,6 @@ export class CanopyWorld {
   }
 
   _buildTerrainAndPicketPerimeter() {
-    this.scene.background = new THREE.Color(0x76ceff);
-    this.scene.fog = new THREE.FogExp2(0xa4e0ff, 0.0026);
 
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(260, 260),
