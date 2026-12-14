@@ -39,6 +39,9 @@ export class DramaDirector {
     this.loopProgress = 0;
     this.mittensSwatCooldown = 0;
 
+    this._projGeo = null;
+    this._projMat = null;
+
     this.goals = this._createFreshGoals();
     this._unsubs = [];
   }
@@ -60,6 +63,16 @@ export class DramaDirector {
 
     this._buildRivals();
     this._buildBarnabyAcornPile();
+
+    this._projGeo = new THREE.DodecahedronGeometry(0.28, 0);
+    this._projMat = new THREE.MeshStandardMaterial({
+      color: 0xff4d6d,
+      emissive: new THREE.Color(0xff2e63),
+      emissiveIntensity: 0.65,
+      flatShading: true
+    });
+
+  
 
     if (this.bus) {
       this._unsubs.push(
@@ -592,15 +605,7 @@ export class DramaDirector {
   }
 
   _spawnRivalAcorn(fromPos, targetPos) {
-    const mesh = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.28, 0),
-      new THREE.MeshStandardMaterial({
-        color: 0xff4d6d,
-        emissive: new THREE.Color(0xff2e63),
-        emissiveIntensity: 0.65,
-        flatShading: true
-      })
-    );
+    const mesh = new THREE.Mesh(this._projGeo, this._projMat);
     mesh.position.copy(fromPos);
     mesh.position.y += 1.1;
     this.scene.add(mesh);
@@ -932,6 +937,15 @@ export class DramaDirector {
     if (this.barnabyPile) {
       this.scene.remove(this.barnabyPile);
       this.barnabyPile = null;
+    }
+
+    if (this._projGeo) {
+      this._projGeo.dispose();
+      this._projGeo = null;
+    }
+    if (this._projMat) {
+      this._projMat.dispose();
+      this._projMat = null;
     }
 
     for (const p of this.projectiles) {
