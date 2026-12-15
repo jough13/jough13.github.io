@@ -11,6 +11,9 @@ import { SplineNetwork } from './SplineNetwork.js';
 import { ChaosProps } from './ChaosProps.js';
 import { DramaDirector } from './DramaDirector.js';
 import { BackyardEvents } from './BackyardEvents.js';
+import { ChristmasWorld } from './ChristmasWorld.js';
+import { ChristmasSplines } from './ChristmasSplines.js';
+import { ChristmasTownEvents } from './ChristmasTownEvents.js';
 import { TrickEngine } from './TrickEngine.js';
 import { SquirrelController } from './SquirrelController.js';
 import { JuiceFX } from './JuiceFX.js';
@@ -100,6 +103,77 @@ const DEFAULT_LIGHTING_MOODS = [
   }
 ];
 
+const CHRISTMAS_LIGHTING_MOODS = [
+  {
+    id: 'xmas_eve',
+    name: '🎄 XMAS EVE',
+    sky: 0x0d1736,
+    fog: 0x16254a,
+    fogDensity: 0.0029,
+    hemiSky: 0x6f8fe8,
+    hemiGround: 0x2d3b59,
+    hemiInt: 0.92,
+    sunColor: 0xdceeff,
+    sunInt: 1.45,
+    sunOffset: new THREE.Vector3(-38, 52, -32),
+    sunDiscColor: 0xf6f9ff,
+    sunDiscPos: new THREE.Vector3(-120, 122, -95),
+    exposure: 1.18,
+    storm: false
+  },
+  {
+    id: 'aurora',
+    name: '🌌 AURORA',
+    sky: 0x0c2838,
+    fog: 0x194252,
+    fogDensity: 0.0032,
+    hemiSky: 0x52f2c8,
+    hemiGround: 0x3b2c5c,
+    hemiInt: 0.95,
+    sunColor: 0xa8ffe6,
+    sunInt: 1.4,
+    sunOffset: new THREE.Vector3(44, 48, -36),
+    sunDiscColor: 0xc8ffef,
+    sunDiscPos: new THREE.Vector3(120, 118, -95),
+    exposure: 1.18,
+    storm: false
+  },
+  {
+    id: 'blizzard',
+    name: '❄️ BLIZZARD',
+    sky: 0x223348,
+    fog: 0x354b66,
+    fogDensity: 0.0048,
+    hemiSky: 0x99bddb,
+    hemiGround: 0x4b627a,
+    hemiInt: 0.85,
+    sunColor: 0xdceeff,
+    sunInt: 1.1,
+    sunOffset: new THREE.Vector3(-28, 48, 30),
+    sunDiscColor: 0xb5cee6,
+    sunDiscPos: new THREE.Vector3(-85, 115, 95),
+    exposure: 1.02,
+    storm: true
+  },
+  {
+    id: 'snow_day',
+    name: '⛄ SNOW DAY',
+    sky: 0x86ccff,
+    fog: 0xc2e6ff,
+    fogDensity: 0.0023,
+    hemiSky: 0xdff5ff,
+    hemiGround: 0x99b8d4,
+    hemiInt: 1.05,
+    sunColor: 0xfff8e6,
+    sunInt: 1.9,
+    sunOffset: new THREE.Vector3(38, 54, 28),
+    sunDiscColor: 0xfff6bd,
+    sunDiscPos: new THREE.Vector3(110, 130, 85),
+    exposure: 1.1,
+    storm: false
+  }
+];
+
 export class GameEngine {
   constructor() {
     this.container = document.getElementById('canvas-container');
@@ -120,7 +194,7 @@ export class GameEngine {
     if (this.container) this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(66, window.innerWidth / window.innerHeight, 0.08, 360);
+    this.camera = new THREE.PerspectiveCamera(66, window.innerWidth / window.innerHeight, 0.08, 380);
     this.camYaw = 0;
     this.camPitch = 0.25;
     this.camZoomOffset = 0;
@@ -137,6 +211,9 @@ export class GameEngine {
     this._hasStartedOnce = false;
     this._manualLookIdleTime = 0;
 
+    // Active Park ('backyard' | 'christmas')
+    this.currentPark = 'backyard';
+
     // Extensible lighting mood presets & storm flash state
     this.lightingMoods = DEFAULT_LIGHTING_MOODS.map((m) => ({
       ...m,
@@ -147,6 +224,7 @@ export class GameEngine {
     this.lightningTimer = 4.0;
     this._lightningFlash = 0;
 
+    // Separate Free-Roam & 2-Minute Score Attack high scores
     this.scoreAttackMode = false;
     this.scoreAttackTime = ENGINE_CONFIG.scoreAttackDuration;
     this.runFinished = false;
@@ -248,6 +326,9 @@ export class GameEngine {
 
     this.hud.setAcornCount(0, this.world.acorns.length);
     this.hud.setHighScore(this.getActiveHighScore());
+    if (typeof this.hud.setParkTheme === 'function') {
+      this.hud.setParkTheme(false);
+    }
     this._applyLightingMood(0);
 
     // Pose the squirrel cleanly on frame 0 for the scenic title diorama
@@ -300,6 +381,97 @@ export class GameEngine {
       const len = this.lightingMoods.length;
       this._applyLightingMood(((Math.floor(indexOrId) % len) + len) % len);
     }
+  }
+
+  /**
+   * Live-swap between 'backyard' (Sunny Canopy Park) and 'christmas' (Winter Wonderland Christmas Town).
+   */
+  switchPark(parkId = 'christmas') {
+    const targetPark = parkId === 'christmas' ? 'christmas' : 'backyard';
+    if (this.currentPark === targetPark) return;
+
+    this._exitPhotoModeIfActive();
+    this.currentPark = targetPark;
+    const isXmas = targetPark === 'christmas';
+
+    // 1. Unregister & dispose current park expansions without killing ExpansionManager's bus listeners
+    const activeIds = this.expansions._entries.map((e) => e.id);
+    for (let i = 0; i < activeIds.length; i++) {
+      this.expansions.unregister(activeIds[i]);
+    }
+
+    // 2. Dispose old splines & world geometry/materials cleanly
+    if (this.splines && typeof this.splines.dispose === 'function') this.splines.dispose();
+    if (this.world && typeof this.world.dispose === 'function') this.world.dispose();
+
+    // 3. Build new park world & grind spline network
+    if (isXmas) {
+      this.world = new ChristmasWorld(this.scene);
+      this.splines = new ChristmasSplines(this.scene, this.world);
+    } else {
+      this.world = new CanopyWorld(this.scene);
+      this.splines = new SplineNetwork(this.scene, this.world);
+    }
+
+    // Re-bind scene sky/fog references so lighting moods always stay attached
+    this.scene.background = this._skyColor;
+    this.scene.fog = this._sceneFog;
+
+    // 4. Update shared references on ctx & squirrel
+    this.ctx.world = this.world;
+    this.ctx.splines = this.splines;
+    this.squirrel.world = this.world;
+    this.squirrel.splines = this.splines;
+
+    // 5. Register theme-appropriate expansions
+    if (isXmas) {
+      this.chaosProps = null;
+      this.drama = null;
+      this.backyardEvents = null;
+      this.christmasEvents = this.expansions.register('christmasEvents', new ChristmasTownEvents());
+    } else {
+      this.christmasEvents = null;
+      if (typeof this.hud.setHuntWord === 'function') {
+        this.hud.setHuntWord('NUTS');
+      }
+      this.chaosProps = this.expansions.register('chaosProps', new ChaosProps());
+      this.drama = this.expansions.register('drama', new DramaDirector());
+      this.backyardEvents = this.expansions.register('backyardEvents', new BackyardEvents());
+    }
+
+    // 6. Switch lighting presets (Christmas Town defaults to crisp Christmas Eve twilight!)
+    const sourceMoods = isXmas ? CHRISTMAS_LIGHTING_MOODS : DEFAULT_LIGHTING_MOODS;
+    this.lightingMoods = sourceMoods.map((m) => ({
+      ...m,
+      sunOffset: m.sunOffset.clone(),
+      sunDiscPos: m.sunDiscPos.clone()
+    }));
+    this._applyLightingMood(0);
+
+    // 7. Reset run, timer (if in Score Attack), squirrel, & scenic entrance camera
+    this.tricks.resetRun();
+    if (this.scoreAttackMode) {
+      this._runPrevAttackHigh = this.attackHighScore;
+      this.scoreAttackTime = ENGINE_CONFIG.scoreAttackDuration;
+      this.hud.updateTimer(this.scoreAttackTime);
+    }
+
+    this.squirrel.resetPosition();
+    this.squirrel.syncVisuals(0);
+
+    this.camYaw = 0;
+    this.camPitch = 0.24;
+    this.camRoll = 0;
+    this.camCurrentPos.set(0, 5.5, 29.5);
+    this.camLookTarget.set(0, 2.0, 20);
+
+    this.hud.setAcornCount(0, this.world.acorns.length);
+    this.hud.setHighScore(this.getActiveHighScore());
+    if (typeof this.hud.setParkTheme === 'function') {
+      this.hud.setParkTheme(isXmas);
+    }
+
+    this.juice.spawnComicText(isXmas ? '🎄 CHRISTMAS TOWN!!' : '☀️ BACKYARD PARK!', '#7ee8fa', 50, 34);
   }
 
   getPerformanceStats() {
@@ -543,6 +715,7 @@ export class GameEngine {
   }
 
   _bindEvents() {
+    const parkBtn = document.getElementById('park-btn');
     const muteBtn = document.getElementById('mute-btn');
     const camBtn = document.getElementById('cam-btn');
     const lightBtn = document.getElementById('light-btn');
@@ -552,10 +725,15 @@ export class GameEngine {
     const checklistBtn = document.getElementById('checklist-toggle');
 
     const btnPlayFree = document.getElementById('btn-play-freeroam');
+    const btnPlayChristmas = document.getElementById('btn-play-christmas');
     const btnPlayAttack = document.getElementById('btn-play-attack');
     const btnRunAgain = document.getElementById('btn-run-again');
     const btnRunFree = document.getElementById('btn-run-freeroam');
 
+    this._on(parkBtn, 'click', (e) => {
+      e.stopPropagation();
+      this.switchPark(this.currentPark === 'christmas' ? 'backyard' : 'christmas');
+    });
     this._on(muteBtn, 'click', (e) => { e.stopPropagation(); this._toggleMute(); });
     this._on(camBtn, 'click', (e) => { e.stopPropagation(); this._toggleFirstPerson(); });
     this._on(lightBtn, 'click', (e) => { e.stopPropagation(); this._applyLightingMood(this.moodIndex + 1); });
@@ -564,7 +742,16 @@ export class GameEngine {
     this._on(startWardrobeBtn, 'click', (e) => { e.stopPropagation(); this._toggleWardrobe(); });
     this._on(checklistBtn, 'click', (e) => { e.stopPropagation(); this.hud.toggleChecklist(); });
 
-    this._on(btnPlayFree, 'click', (e) => { e.stopPropagation(); this._startMode(false); });
+    this._on(btnPlayFree, 'click', (e) => {
+      e.stopPropagation();
+      this.switchPark('backyard');
+      this._startMode(false);
+    });
+    this._on(btnPlayChristmas, 'click', (e) => {
+      e.stopPropagation();
+      this.switchPark('christmas');
+      this._startMode(false);
+    });
     this._on(btnPlayAttack, 'click', (e) => { e.stopPropagation(); this._startMode(true); });
     this._on(btnRunAgain, 'click', (e) => { e.stopPropagation(); this._startMode(true); });
     this._on(btnRunFree, 'click', (e) => { e.stopPropagation(); this._startMode(false); });
@@ -654,6 +841,10 @@ export class GameEngine {
       if (e.code === 'KeyM' && !e.repeat) { this._toggleMute(); return; }
       if (e.code === 'KeyL' && !e.repeat) { this._applyLightingMood(this.moodIndex + 1); return; }
       if (e.code === 'KeyG' && !e.repeat) { this._startMode(!this.scoreAttackMode); return; }
+      if (e.code === 'KeyT' && !e.repeat) {
+        this.switchPark(this.currentPark === 'christmas' ? 'backyard' : 'christmas');
+        return;
+      }
       if (e.code === 'Tab' && !e.repeat)  { this.hud.toggleChecklist(); return; }
       if (e.code === 'KeyP' && !e.repeat) { this.togglePhotoMode(); return; }
 
@@ -683,13 +874,13 @@ export class GameEngine {
   }
 
   _clampThirdPersonCamera(desiredPos, anchor) {
-    // Keep camera cleanly inside the perimeter picket fence
+    // Keep camera cleanly inside the perimeter fence
     const camBound = this.world.worldHalf - 1.4;
     desiredPos.x = THREE.MathUtils.clamp(desiredPos.x, -camBound, camBound);
     desiredPos.z = THREE.MathUtils.clamp(desiredPos.z, -camBound, camBound);
     if (desiredPos.y < 0.7) desiredPos.y = 0.7;
 
-    // Prevent clipping inside large solid boxes (shed, gazebo, elevated decks, fountain)
+    // Prevent clipping inside large solid boxes (shed, gazebo, chalets, workshop, fountain)
     const boxes = this.world.boxes;
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
@@ -705,7 +896,6 @@ export class GameEngine {
       const botY = b.y - b.hy;
 
       if (Math.abs(lx) < rx && Math.abs(lz) < rz && desiredPos.y < topY + 0.45 && desiredPos.y > botY - 0.2) {
-        // Lift smoothly over low roofs/decks or pull gently toward player anchor
         if (topY - desiredPos.y < 1.8) {
           desiredPos.y = topY + 0.55;
         } else {
@@ -827,7 +1017,7 @@ export class GameEngine {
     this.sun.target.position.set(snapX, 0, snapZ);
     this.sun.position.set(snapX + this.sunOffset.x, this.sunOffset.y, snapZ + this.sunOffset.z);
 
-    // Storm lightning illumination & sky pulse
+    // Storm / Blizzard lightning illumination & sky pulse
     const mood = this.lightingMoods[this.moodIndex];
     if (mood && mood.storm) {
       this.lightningTimer -= dt;
@@ -879,7 +1069,7 @@ export class GameEngine {
 
       // Deterministic frame simulation pipeline:
       // 1. Squirrel kinematics & collisions
-      // 2. Modular expansions (ChaosProps, DramaDirector, BackyardEvents, future expansions)
+      // 2. Modular expansions (Backyard OR Christmas Town!)
       // 3. Trick engine, Runner's Vision splines, continuous audio, rig visuals & world FX
       this.squirrel.update(rawDt, this.camYaw);
       this.expansions.update(rawDt);
