@@ -1,33 +1,42 @@
 /**
  * Lightweight, zero-allocation Pub/Sub Event Bus for discrete TAILSPIN gameplay events.
  * Keep 60 FPS kinematic loops direct; use GameBus for cross-system triggers:
- *  - player:scream        { position, radius, isKaiju }
- *  - player:airTrick      { type, position }
- *  - player:landed        { position, impactVy }
- *  - player:ragdoll       { intentional, position }
- *  - player:launchRagdoll { dir, horizontalSpeed, upSpeed, reason }
- *  - grind:start          { spline, point }
- *  - grind:loopProgress   { spline, deltaT }
- *  - prop:smashed         { id, category, label, points, position }
- *  - chaos:blast          { origin, radius, power, upPower, filter, awardBonus }
- *  - combo:ended          {}
- *  - combo:banked         { payout, totalScore }
- *  - combo:bailed         { reason }
- *  - trick:insuranceFraud { targetType, bonus }
- *  - score:changed        { totalScore }
- *  - acorn:collected      { count, collected, total, position }
- *  - goal:completed       { id, title, bonus }
- *  - goals:dirty          {}
- *  - wardrobe:changed     { equipped, mutators }
- *  - run:reset            { mode }
+ *  - player:scream         { position, radius, isKaiju }
+ *  - player:airTrick       { type, position }
+ *  - player:landed         { position, impactVy }
+ *  - player:ragdoll        { intentional, position }
+ *  - player:launchRagdoll  { dir, horizontalSpeed, upSpeed, reason }
+ *  - grind:start           { spline, point }
+ *  - grind:loopProgress    { spline, deltaT }
+ *  - prop:smashed          { id, category, label, points, position }
+ *  - chaos:blast           { origin, radius, power, upPower, filter, awardBonus }
+ *  - combo:ended           {}
+ *  - combo:banked          { payout, totalScore, uniqueTricks }
+ *  - combo:bailed          { reason }
+ *  - trick:insuranceFraud  { targetType, bonus }
+ *  - score:changed         { totalScore }
+ *  - acorn:collected       { count, collected, total, position }
+ *  - goal:completed        { id, title, bonus }
+ *  - goals:dirty           {}
+ *  - wardrobe:changed      { equipped, mutators }
+ *  - expansion:registered  { id, module }
+ *  - expansion:unregistered { id }
+ *  - run:reset             { mode }
  */
+const MAX_EMIT_DEPTH = 12;
+
 export class GameBus {
   constructor() {
     this._listeners = new Map();
     this._emitting = new Map();
     this._any = [];
     this._anyEmitting = 0;
+    this._prefixes = [];
+    this._prefixEmitting = 0;
+
     this.debug = false;
+    this._maxHistory = 0;
+    this._history = [];
   }
 
   _ensureWritable(event) {
@@ -57,10 +66,14 @@ export class GameBus {
       this._listeners.set(event, list);
     }
 
-    if (list.indexOf(fn) === -1) {
-      list.push(fn);
+    const original = fn._original || fn;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] === fn || list[i] === original || list[i]._original === original) {
+        return () => this.off(event, fn);
+      }
     }
 
+    list.push(fn);
     return () => this.off(event, fn);
   }
 
@@ -93,14 +106,51 @@ export class GameBus {
     const list = this._ensureWritable(event);
     if (!list) return;
 
+    const target = fn._original || fn;
     for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i] === fn || list[i]._original === fn) {
+      if (list[i] === fn || list[i] === target || list[i]._original === target) {
         list.splice(i, 1);
       }
     }
 
     if (list.length === 0) {
       this._listeners.delete(event);
+    }
+  }
+
+  /**
+   * Subscribe to all events matching a namespace prefix (e.g., `'player:'`, `'combo:'`).
+   * Invoked as `fn(event, payload)`. Returns an unsubscribe function.
+   * @param {string} prefix
+   * @param {Function} fn
+   * @returns {Function}
+   */
+  onPrefix(prefix, fn) {
+    if (typeof prefix !== 'string' || !prefix || typeof fn !== 'function') {
+      return () => {};
+    }
+    if (this._prefixEmitting > 0) this._prefixes = this._prefixes.slice();
+    for (let i = 0; i < this._prefixes.length; i++) {
+      if (this._prefixes[i].prefix === prefix && this._prefixes[i].fn === fn) {
+        return () => this.offPrefix(prefix, fn);
+      }
+    }
+    this._prefixes.push({ prefix, fn });
+    return () => this.offPrefix(prefix, fn);
+  }
+
+  /**
+   * Unsubscribe a namespace prefix listener.
+   * @param {string} prefix
+   * @param {Function} fn
+   */
+  offPrefix(prefix, fn) {
+    if (typeof prefix !== 'string' || typeof fn !== 'function' || this._prefixes.length === 0) return;
+    if (this._prefixEmitting > 0) this._prefixes = this._prefixes.slice();
+    for (let i = this._prefixes.length - 1; i >= 0; i--) {
+      if (this._prefixes[i].prefix === prefix && this._prefixes[i].fn === fn) {
+        this._prefixes.splice(i, 1);
+      }
     }
   }
 
@@ -131,22 +181,78 @@ export class GameBus {
   }
 
   /**
+   * Promise helper that resolves on the next firing of `event` (with optional timeout).
+   * @param {string} event
+   * @param {number} [timeoutMs=0]
+   * @returns {Promise<*>}
+   */
+  waitFor(event, timeoutMs = 0) {
+    return new Promise((resolve, reject) => {
+      let timerId = 0;
+      const unsub = this.once(event, (payload) => {
+        if (timerId) clearTimeout(timerId);
+        resolve(payload);
+      });
+
+      if (timeoutMs > 0) {
+        timerId = setTimeout(() => {
+          unsub();
+          reject(new Error(`[GameBus] Timed out waiting for "${event}" after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }
+    });
+  }
+
+  /**
+   * Enable (or disable with 0) an event history ring buffer for DevTools debugging.
+   * @param {number} [maxEntries=50]
+   */
+  enableHistory(maxEntries = 50) {
+    this._maxHistory = Math.max(0, Math.floor(Number(maxEntries) || 0));
+    if (this._maxHistory === 0) {
+      this._history.length = 0;
+    } else if (this._history.length > this._maxHistory) {
+      this._history.splice(0, this._history.length - this._maxHistory);
+    }
+  }
+
+  getHistory() {
+    return this._history.slice();
+  }
+
+  clearHistory() {
+    this._history.length = 0;
+  }
+
+  /**
    * Emit a discrete gameplay event to all current subscribers.
-   * Zero allocations on the hot path; isolates errors per subscriber.
+   * Zero allocations on the hot path; isolates errors & guards against infinite recursion.
    * @param {string} event
    * @param {*} payload
    */
   emit(event, payload) {
     if (typeof event !== 'string' || !event) return;
 
+    const currentDepth = this._emitting.get(event) || 0;
+    if (currentDepth >= MAX_EMIT_DEPTH) {
+      console.warn(`[GameBus] Max recursion depth (${MAX_EMIT_DEPTH}) reached for "${event}". Skipping emit.`);
+      return;
+    }
+
     if (this.debug) {
       console.debug(`[GameBus] ${event}`, payload);
     }
 
+    if (this._maxHistory > 0) {
+      this._history.push({ time: performance.now(), event, payload });
+      if (this._history.length > this._maxHistory) {
+        this._history.shift();
+      }
+    }
+
     const list = this._listeners.get(event);
     if (list && list.length > 0) {
-      const depth = (this._emitting.get(event) || 0) + 1;
-      this._emitting.set(event, depth);
+      this._emitting.set(event, currentDepth + 1);
       try {
         for (let i = 0; i < list.length; i++) {
           try {
@@ -156,8 +262,26 @@ export class GameBus {
           }
         }
       } finally {
-        if (depth <= 1) this._emitting.delete(event);
-        else this._emitting.set(event, depth - 1);
+        this._emitting.set(event, currentDepth);
+      }
+    }
+
+    const prefixes = this._prefixes;
+    if (prefixes.length > 0) {
+      this._prefixEmitting += 1;
+      try {
+        for (let i = 0; i < prefixes.length; i++) {
+          const entry = prefixes[i];
+          if (event.startsWith(entry.prefix)) {
+            try {
+              entry.fn(event, payload);
+            } catch (err) {
+              console.error(`[GameBus] Error in prefix("${entry.prefix}") listener for "${event}":`, err);
+            }
+          }
+        }
+      } finally {
+        this._prefixEmitting -= 1;
       }
     }
 
@@ -180,7 +304,7 @@ export class GameBus {
 
   /**
    * Create a scoped subscription helper that tracks listeners for one-call cleanup.
-   * @returns {{ on: Function, once: Function, onAny: Function, dispose: Function }}
+   * @returns {{ on: Function, once: Function, onPrefix: Function, onAny: Function, dispose: Function }}
    */
   createScope() {
     const unsubs = [];
@@ -192,6 +316,11 @@ export class GameBus {
       },
       once: (event, fn) => {
         const u = this.once(event, fn);
+        unsubs.push(u);
+        return u;
+      },
+      onPrefix: (prefix, fn) => {
+        const u = this.onPrefix(prefix, fn);
         unsubs.push(u);
         return u;
       },
@@ -217,7 +346,7 @@ export class GameBus {
       const list = this._listeners.get(event);
       return list ? list.length : 0;
     }
-    let total = this._any.length;
+    let total = this._any.length + this._prefixes.length;
     for (const list of this._listeners.values()) total += list.length;
     return total;
   }
@@ -237,9 +366,13 @@ export class GameBus {
   clear(event) {
     if (event !== undefined) {
       this._listeners.delete(event);
+      this._emitting.delete(event);
     } else {
       this._listeners.clear();
+      this._emitting.clear();
+      this._prefixes = [];
       this._any = [];
+      this._history.length = 0;
     }
   }
 }
