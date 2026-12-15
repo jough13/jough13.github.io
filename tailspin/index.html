@@ -29,7 +29,8 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "https://unpkg.com/three@0.170.0/build/three.module.js"
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
       }
     }
   </script>
@@ -137,6 +138,10 @@
             <span id="park-label">☀️ BACKYARD</span>
             <span class="kbd">T</span>
           </button>
+          <button id="style-btn" class="hud-pill" type="button" title="Cycle Borderlands Graphics Quality (K)">
+            <span id="style-label">🎨 INK+BLOOM</span>
+            <span class="kbd">K</span>
+          </button>
           <button id="wardrobe-btn" class="hud-pill wardrobe-pill" type="button" title="Acorn Wardrobe &amp; Mutators (U)">
             <span>🎩 WARDROBE</span>
             <span class="kbd">U</span>
@@ -168,7 +173,7 @@
           <div class="ctrl-row"><span class="kbd">Q / C / LMB / RMB</span><span class="ctrl-desc">Whip / Tuck / Flip / Roll</span></div>
           <div class="ctrl-row"><span class="kbd">1 / 2 (SPECIAL)</span><span class="ctrl-desc">900 Vortex / Superman T-Pose</span></div>
           <div class="ctrl-row"><span class="kbd">R / E</span><span class="ctrl-desc">Ragdoll / Scream Shockwave</span></div>
-          <div class="ctrl-row"><span class="kbd">T / U / V / L</span><span class="ctrl-desc">Park / Wardrobe / Cam / Mood</span></div>
+          <div class="ctrl-row"><span class="kbd">T / K / U / V / L</span><span class="ctrl-desc">Park / Ink / Wardrobe / Cam / Mood</span></div>
           <div class="ctrl-row"><span class="kbd">TAB / G / M</span><span class="ctrl-desc">Goals / Score Attack / Audio</span></div>
           <div class="ctrl-row"><span class="kbd">BACKSPACE</span><span class="ctrl-desc">Quick Respawn to Plaza</span></div>
         </div>
@@ -276,7 +281,7 @@
         <button id="btn-open-wardrobe" class="play-btn wardrobe-cta" type="button">🎩 WARDROBE</button>
       </div>
       <div id="start-best-line" class="start-best">ALL-TIME HIGH SCORE: 0</div>
-      <div class="start-hint">Desktop: Mouse + WASD (Press T to Swap Parks) • Mobile: Thumbstick + Drag Look</div>
+      <div class="start-hint">Desktop: Mouse + WASD (T = Swap Park • K = Ink Quality) • Mobile: Thumbstick + Drag Look</div>
     </div>
   </div>
 
