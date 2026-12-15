@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createSquirrelRig } from './SquirrelMesh.js';
 
 const RAINBOW_COLORS = [0xff4d6d, 0xff924c, 0xffe066, 0x4fd153, 0x38e8ff, 0x9b5de5];
+const TRAIL_SEGMENTS = 16;
 
 const TUNING = {
   spawnPos: { x: 0, y: 0.5, z: 22 },
@@ -141,6 +142,24 @@ export class SquirrelController {
     this.rig = createSquirrelRig();
     this.scene.add(this.rig.root);
 
+    // 1. Crisp Mario/Tony-Hawk Aerial Contact Drop-Shadow (projects onto roofs, bouncers & snow!)
+    this.dropShadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.48, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0x090e18,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false
+      })
+    );
+    this.dropShadow.rotation.x = -Math.PI / 2;
+    this.dropShadow.position.y = 0.06;
+    this.dropShadow.userData.isInkOutline = true;
+    this.scene.add(this.dropShadow);
+
+    // 2. 1-Draw-Call Kinetic Speed / Glide Trail Ribbon
+    this._initTrailRibbon();
+
     // Pre-allocated scratch math objects (zero-GC hot path)
     this._v1 = new THREE.Vector3();
     this._v2 = new THREE.Vector3();
@@ -170,6 +189,48 @@ export class SquirrelController {
         })
       );
     }
+  }
+
+  _initTrailRibbon() {
+    this._trailPoints = [];
+    for (let i = 0; i < TRAIL_SEGMENTS; i++) {
+      this._trailPoints.push(this.position.clone());
+    }
+    this._trailInitialized = false;
+    this._trailSampleTimer = 0;
+    this._trailOpacity = 0;
+    this._trailColorTarget = new THREE.Color(0x38e8ff);
+
+    const positions = new Float32Array(TRAIL_SEGMENTS * 2 * 3);
+    const indices = [];
+    for (let i = 0; i < TRAIL_SEGMENTS - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    const posAttr = new THREE.BufferAttribute(positions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
+    geo.setIndex(indices);
+
+    this.trailMat = new THREE.MeshBasicMaterial({
+      color: 0x38e8ff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+
+    this.trailMesh = new THREE.Mesh(geo, this.trailMat);
+    this.trailMesh.frustumCulled = false;
+    this.trailMesh.visible = false;
+    this.trailMesh.userData.isInkOutline = true;
+    this.scene.add(this.trailMesh);
   }
 
   _isSprinting() {
@@ -247,6 +308,14 @@ export class SquirrelController {
     this.squashVel = 0;
     this.rig.bodyPivot.quaternion.identity();
     this.rig.trickPivot.rotation.set(0, 0, 0);
+
+    // Reset speed trail cleanly so park swaps / respawns never stretch a ribbon across the map
+    this._trailInitialized = false;
+    this._trailOpacity = 0;
+    if (this.trailMesh) this.trailMesh.visible = false;
+    for (let i = 0; i < this._trailPoints.length; i++) {
+      this._trailPoints[i].copy(this.position);
+    }
   }
 
   dispose() {
@@ -254,6 +323,19 @@ export class SquirrelController {
       this._unsubs[i]();
     }
     this._unsubs.length = 0;
+
+    if (this.dropShadow) {
+      this.scene.remove(this.dropShadow);
+      this.dropShadow.geometry.dispose();
+      this.dropShadow.material.dispose();
+    }
+
+    if (this.trailMesh) {
+      this.scene.remove(this.trailMesh);
+      this.trailMesh.geometry.dispose();
+      this.trailMat.dispose();
+    }
+
     if (this.rig && this.rig.root && this.scene) {
       this.scene.remove(this.rig.root);
       const geos = new Set();
@@ -302,7 +384,6 @@ export class SquirrelController {
         if (this.state === 'RAGDOLL') {
           this.exitRagdoll(true);
         } else if (!this.grounded && this.state === 'AIRBORNE' && this.velocity.y < 3.5) {
-          // Pressing Space mid-air near/past apex immediately unfurls glide flaps
           this.canGlide = true;
         }
       }
@@ -585,8 +666,9 @@ export class SquirrelController {
       const distXZ = Math.hypot(this.position.x - t.x, this.position.z - t.z);
       if (distXZ < t.canopyRadius + 0.6 && this.position.y > t.height - 4.0 && this.position.y < t.canopyY + 1.5) {
         this.leafBurstCooldown = 0.28;
-        this.world.spawnParticles(this.position, 11, 0x4fd153, 5.8, 0.65, 1.05);
-        this.world.spawnParticles(this.position, 6, 0x8ac926, 4.6, 0.55, 0.85);
+        const isXmas = this.world.theme === 'christmas';
+        this.world.spawnParticles(this.position, 11, isXmas ? 0xeef6ff : 0x4fd153, 5.8, 0.65, 1.05);
+        this.world.spawnParticles(this.position, 6, isXmas ? 0x1f7a44 : 0x8ac926, 4.6, 0.55, 0.85);
         break;
       }
     }
@@ -919,7 +1001,7 @@ export class SquirrelController {
           this.dustTimer -= dt;
           if (this.dustTimer <= 0) {
             this.dustTimer = 0.06;
-            this.world.spawnParticles(this.position, 2, 0xe0c89a, 2.8, 0.32, 0.75);
+            this.world.spawnParticles(this.position, 2, this.world.theme === 'christmas' ? 0xeef6ff : 0xe0c89a, 2.8, 0.32, 0.75);
           }
         }
 
@@ -949,7 +1031,6 @@ export class SquirrelController {
           this.swoopCooldown <= 0 &&
           (this.keys.backward || !this.keys.forward)
         ) {
-          // Pull-Up Swoop Boost: convert dive energy into speed + lift!
           const power = 0.5 + 0.5 * this.diveEnergy;
           const boostSpeed = Math.min(TUNING.diveMaxSpeed * specialBoost, horizSpeed + 4.8 * power);
           const fx = Math.sin(this.facingYaw);
@@ -1028,7 +1109,7 @@ export class SquirrelController {
         }
         this._triggerSquash(5.4);
         this.sound.playJump(1.0);
-        this.world.spawnParticles(this.position, 6, 0xd8efc8, 3.2, 0.3, 0.8);
+        this.world.spawnParticles(this.position, 6, this.world.theme === 'christmas' ? 0xeef6ff : 0xd8efc8, 3.2, 0.3, 0.8);
       }
     }
 
@@ -1075,9 +1156,10 @@ export class SquirrelController {
         this.techRollWindow = TUNING.techRollWindow;
       }
 
+      const landDust = this.world.theme === 'christmas' ? 0xeef6ff : 0xe8d4ad;
       if (impactVy < -17.5) {
         this._triggerSquash(-10.5);
-        this.world.spawnParticles(this.position, 18, 0xe8d4ad, 6.8, 0.55, 1.15);
+        this.world.spawnParticles(this.position, 18, landDust, 6.8, 0.55, 1.15);
         this.sound.playBonk(1.1);
         if (this.juice) {
           this.juice.triggerHitStop(0.04);
@@ -1086,11 +1168,11 @@ export class SquirrelController {
         }
       } else if (impactVy < -9.5) {
         this._triggerSquash(-7.0);
-        this.world.spawnParticles(this.position, 10, 0xd8c9a8, 4.4, 0.4, 0.85);
+        this.world.spawnParticles(this.position, 10, landDust, 4.4, 0.4, 0.85);
         if (this.juice) this.juice.addScreenShake(0.14);
       } else {
         this._triggerSquash(-4.0);
-        this.world.spawnParticles(this.position, 4, 0xb8e0a0, 2.5, 0.25, 0.65);
+        this.world.spawnParticles(this.position, 4, landDust, 2.5, 0.25, 0.65);
       }
 
       this.bus.emit('player:landed', {
@@ -1162,7 +1244,7 @@ export class SquirrelController {
       this._triggerSquash(6.0);
       this.tricks.addTrick('CANOPY LAUNCH', 300, false, true);
       this.sound.playJump(1.3);
-      this.world.spawnParticles(this.position, 18, 0x57cc47, 6.5, 0.6, 1.15);
+      this.world.spawnParticles(this.position, 18, this.world.theme === 'christmas' ? 0xeef6ff : 0x57cc47, 6.5, 0.6, 1.15);
       return;
     }
 
@@ -1389,7 +1471,7 @@ export class SquirrelController {
 
     const ragR = 0.38 * Math.min(1.55, this.getKaijuScale());
 
-    // Solid OBB boxes (Garden Shed, Gazebo, Central Fountain, Picnic Tables, Decks)
+    // Solid OBB boxes (Garden Shed, Gazebo, Chalets, Workshop, Fountain, Tables, Decks)
     const boxes = this.world.boxes;
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
@@ -1759,6 +1841,134 @@ export class SquirrelController {
     else if (this.position.z < -H) { this.position.z = -H; if (this.velocity.z < 0) this.velocity.z = 0; }
   }
 
+  _updateDropShadow() {
+    if (!this.dropShadow) return;
+    if (!this.rig.root.visible) {
+      this.dropShadow.visible = false;
+      return;
+    }
+
+    let groundY = 0;
+    const px = this.position.x;
+    const pz = this.position.z;
+    const py = this.position.y + 0.15;
+
+    const boxes = this.world.boxes;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      const topY = b.y + b.hy;
+      if (topY <= py && topY > groundY) {
+        const dx = px - b.x;
+        const dz = pz - b.z;
+        const cos = b.cos !== undefined ? b.cos : 1;
+        const sin = b.sin !== undefined ? b.sin : 0;
+        const lx = dx * cos - dz * sin;
+        const lz = dx * sin + dz * cos;
+        if (Math.abs(lx) < b.hx && Math.abs(lz) < b.hz) {
+          groundY = topY;
+        }
+      }
+    }
+
+    const bouncers = this.world.bouncers;
+    for (let i = 0; i < bouncers.length; i++) {
+      const b = bouncers[i];
+      if (b.canopyY <= py && b.canopyY > groundY && Math.hypot(px - b.x, pz - b.z) < b.canopyRadius) {
+        groundY = b.canopyY;
+      }
+    }
+
+    const h = Math.max(0, this.position.y - groundY);
+    if (h > 18) {
+      this.dropShadow.visible = false;
+      return;
+    }
+
+    const scale = Math.max(0.35, (1 - h * 0.045) * this.getKaijuScale());
+    this.dropShadow.visible = true;
+    this.dropShadow.position.set(px, groundY + 0.07, pz);
+    this.dropShadow.scale.setScalar(scale);
+    this.dropShadow.material.opacity = Math.max(0.08, 0.44 - h * 0.024);
+  }
+
+  _updateTrailRibbon(dt, speed) {
+    if (!this.trailMesh) return;
+
+    const isSpecial = this.tricks.isSpecialActive();
+    const highSpeed = speed > 13.0 || this.state === 'GLIDE' || this.state === 'GRIND' || this.state === 'WALLRUN';
+    const wantTrail = this.rig.root.visible && this.state !== 'RAGDOLL' && (highSpeed || (isSpecial && speed > 6.5));
+    const targetOp = wantTrail ? (isSpecial ? 0.72 : (this.state === 'GLIDE' || this.state === 'GRIND' ? 0.56 : 0.42)) : 0;
+
+    this._trailOpacity += (targetOp - this._trailOpacity) * Math.min(1, dt * 10);
+    if (this._trailOpacity < 0.015) {
+      this.trailMesh.visible = false;
+      this._trailInitialized = false;
+      return;
+    }
+
+    // Dynamic kinetic trail tint (Gold for Special, Ice-Cyan for Glide/Coaster, Amber for Sprint/Wall-Run)
+    if (isSpecial) this._trailColorTarget.setHex(0xffd700);
+    else if (this.state === 'GLIDE' || (this.state === 'GRIND' && this.activeSpline && this.activeSpline.type === 'powerline')) {
+      this._trailColorTarget.setHex(0x38e8ff);
+    } else {
+      this._trailColorTarget.setHex(0xffba42);
+    }
+    this.trailMat.color.lerp(this._trailColorTarget, Math.min(1, dt * 10));
+    this.trailMat.opacity = this._trailOpacity;
+
+    const kaiju = this.getKaijuScale();
+    const headPos = this._v1.set(this.position.x, this.position.y + 0.42 * kaiju, this.position.z);
+
+    if (!this._trailInitialized || headPos.distanceToSquared(this._trailPoints[0]) > 64) {
+      for (let i = 0; i < TRAIL_SEGMENTS; i++) this._trailPoints[i].copy(headPos);
+      this._trailInitialized = true;
+      this._trailSampleTimer = 0;
+    } else {
+      this._trailSampleTimer -= dt;
+      if (this._trailSampleTimer <= 0) {
+        this._trailSampleTimer = 0.018;
+        for (let i = TRAIL_SEGMENTS - 1; i > 0; i--) {
+          this._trailPoints[i].copy(this._trailPoints[i - 1]);
+        }
+      }
+      this._trailPoints[0].copy(headPos);
+    }
+
+    const posAttr = this.trailMesh.geometry.attributes.position;
+    const arr = posAttr.array;
+    const baseHalfW = 0.24 * kaiju;
+
+    for (let i = 0; i < TRAIL_SEGMENTS; i++) {
+      const p = this._trailPoints[i];
+      const next = i < TRAIL_SEGMENTS - 1 ? this._trailPoints[i + 1] : p;
+      const prev = i > 0 ? this._trailPoints[i - 1] : p;
+
+      let tx = prev.x - next.x;
+      let tz = prev.z - next.z;
+      const len = Math.hypot(tx, tz);
+      let rx, rz;
+      if (len > 0.001) {
+        rx = -tz / len;
+        rz = tx / len;
+      } else {
+        rx = Math.cos(this.facingYaw);
+        rz = -Math.sin(this.facingYaw);
+      }
+
+      const taper = (1 - i / (TRAIL_SEGMENTS - 1)) * baseHalfW;
+      const vIdx = i * 6;
+      arr[vIdx]     = p.x + rx * taper;
+      arr[vIdx + 1] = p.y;
+      arr[vIdx + 2] = p.z + rz * taper;
+      arr[vIdx + 3] = p.x - rx * taper;
+      arr[vIdx + 4] = p.y;
+      arr[vIdx + 5] = p.z - rz * taper;
+    }
+
+    posAttr.needsUpdate = true;
+    this.trailMesh.visible = true;
+  }
+
   _updateVisuals(dt) {
     const rig = this.rig;
     rig.root.position.copy(this.position);
@@ -1885,6 +2095,8 @@ export class SquirrelController {
     }
 
     this._animateTail(dt, speed, puffAmt, trick);
+    this._updateDropShadow();
+    this._updateTrailRibbon(dt, speed);
   }
 
   _animateLimbs(dt, isGliding, tuckAmt, supermanAmt, horizSpeed) {
