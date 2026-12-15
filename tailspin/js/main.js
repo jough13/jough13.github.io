@@ -3,10 +3,14 @@ import { GameEngine } from './GameEngine.js';
 function hasWebGLSupport() {
   try {
     const testCanvas = document.createElement('canvas');
-    return Boolean(
-      window.WebGLRenderingContext &&
-      (testCanvas.getContext('webgl2') || testCanvas.getContext('webgl'))
-    );
+    const gl = window.WebGLRenderingContext &&
+      (testCanvas.getContext('webgl2') || testCanvas.getContext('webgl'));
+    if (!gl) return false;
+
+    // Immediately release the temporary probe context so we don't hold a GPU slot
+    const loseExt = gl.getExtension('WEBGL_lose_context');
+    if (loseExt) loseExt.loseContext();
+    return true;
   } catch {
     return false;
   }
@@ -33,20 +37,87 @@ function showBootError(title, message) {
     'text-align:center'
   ].join(';');
 
-  overlay.innerHTML = `
-    <div style="max-width:460px;background:rgba(18,30,42,0.96);border:3px solid #ff4d6d;border-radius:20px;padding:26px 28px;box-shadow:0 20px 60px rgba(0,0,0,0.55);">
-      <div style="display:inline-block;background:#ff2e63;color:#fff;font-size:11px;font-weight:900;letter-spacing:1.6px;padding:4px 12px;border-radius:99px;margin-bottom:12px;">
-        BOOT DIAGNOSTIC
-      </div>
-      <h1 style="font-size:26px;font-weight:900;letter-spacing:1.5px;color:#ffba42;margin:0 0 10px;">${title}</h1>
-      <p style="font-size:14px;line-height:1.55;color:#dbe9f6;margin:0 0 20px;">${message}</p>
-      <button type="button" onclick="location.reload()" style="cursor:pointer;border:none;background:linear-gradient(135deg,#ffba42,#ff6b35);color:#151e28;font-size:13px;font-weight:900;letter-spacing:1px;padding:11px 22px;border-radius:11px;">
-        RELOAD PARK
-      </button>
-    </div>
-  `;
+  const card = document.createElement('div');
+  card.style.cssText = [
+    'max-width:460px',
+    'background:rgba(18,30,42,0.96)',
+    'border:3px solid #ff4d6d',
+    'border-radius:20px',
+    'padding:26px 28px',
+    'box-shadow:0 20px 60px rgba(0,0,0,0.55)'
+  ].join(';');
 
+  const badge = document.createElement('div');
+  badge.textContent = 'BOOT DIAGNOSTIC';
+  badge.style.cssText = [
+    'display:inline-block',
+    'background:#ff2e63',
+    'color:#fff',
+    'font-size:11px',
+    'font-weight:900',
+    'letter-spacing:1.6px',
+    'padding:4px 12px',
+    'border-radius:99px',
+    'margin-bottom:12px'
+  ].join(';');
+
+  const heading = document.createElement('h1');
+  heading.textContent = String(title || 'STARTUP ERROR');
+  heading.style.cssText = 'font-size:26px;font-weight:900;letter-spacing:1.5px;color:#ffba42;margin:0 0 10px;';
+
+  const body = document.createElement('p');
+  body.textContent = String(message || 'An unexpected error occurred.');
+  body.style.cssText = 'font-size:14px;line-height:1.55;color:#dbe9f6;margin:0 0 20px;';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = 'RELOAD PARK';
+  btn.style.cssText = [
+    'cursor:pointer',
+    'border:none',
+    'background:linear-gradient(135deg,#ffba42,#ff6b35)',
+    'color:#151e28',
+    'font-size:13px',
+    'font-weight:900',
+    'letter-spacing:1px',
+    'padding:11px 22px',
+    'border-radius:11px'
+  ].join(';');
+  btn.addEventListener('click', () => window.location.reload());
+
+  card.append(badge, heading, body, btn);
+  overlay.appendChild(card);
   document.body.appendChild(overlay);
+}
+
+function setContextLostBanner(visible) {
+  let banner = document.getElementById('tailspin-gpu-restore');
+  if (!visible) {
+    if (banner) banner.remove();
+    return;
+  }
+  if (banner) return;
+
+  banner = document.createElement('div');
+  banner.id = 'tailspin-gpu-restore';
+  banner.setAttribute('role', 'status');
+  banner.textContent = '⚡ RESTORING WEBGL GRAPHICS CONTEXT...';
+  banner.style.cssText = [
+    'position:fixed',
+    'top:50%',
+    'left:50%',
+    'transform:translate(-50%,-50%)',
+    'z-index:950',
+    'background:rgba(16,26,36,0.95)',
+    'border:2.5px solid #ffba42',
+    'border-radius:14px',
+    'padding:14px 22px',
+    'color:#fff35c',
+    'font:900 13px/1.2 system-ui,sans-serif',
+    'letter-spacing:1.4px',
+    'box-shadow:0 12px 36px rgba(0,0,0,0.5)'
+  ].join(';');
+  document.body.appendChild(banner);
 }
 
 function releaseHeldInputs(engine) {
@@ -56,6 +127,7 @@ function releaseHeldInputs(engine) {
   const sq = engine.squirrel;
   if (sq) {
     sq.jumpHeld = false;
+    sq.doubleTapSprint = false;
     if (sq.keys) {
       sq.keys.forward = false;
       sq.keys.backward = false;
@@ -66,62 +138,250 @@ function releaseHeldInputs(engine) {
       sq.keys.manual = false;
     }
   }
+
+  if (engine.mobile && typeof engine.mobile._releaseAllInputs === 'function') {
+    engine.mobile._releaseAllInputs();
+  }
 }
 
-function attachRuntimeGuards(engine) {
-  // Prevent stuck movement keys on Alt-Tab / window blur / tab switches
-  window.addEventListener('blur', () => releaseHeldInputs(engine));
+/* =========================================================================
+ * LIGHTWEIGHT 4-HZ PERFORMANCE TELEMETRY OVERLAY (Toggle with F3 or ?perf=1)
+ * ========================================================================= */
+function createPerfOverlay(engine) {
+  const el = document.createElement('div');
+  el.id = 'tailspin-perf-hud';
+  el.style.cssText = [
+    'position:fixed',
+    'left:14px',
+    'top:50%',
+    'transform:translateY(-50%)',
+    'z-index:28',
+    'pointer-events:none',
+    'display:none',
+    'background:rgba(12,18,28,0.86)',
+    'border:1.5px solid rgba(126,232,250,0.5)',
+    'border-radius:10px',
+    'padding:7px 11px',
+    'color:#7ee8fa',
+    'font:700 11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace',
+    'white-space:pre',
+    'box-shadow:0 6px 20px rgba(0,0,0,0.35)'
+  ].join(';');
+  document.body.appendChild(el);
 
-  document.addEventListener('visibilitychange', () => {
+  let visible = false;
+  let timerId = 0;
+
+  const refresh = () => {
+    if (!visible || !engine || engine._disposed) return;
+    if (typeof engine.getPerformanceStats !== 'function') return;
+    const s = engine.getPerformanceStats();
+    const park = engine.currentPark === 'christmas' ? 'XMAS TOWN' : 'BACKYARD';
+    const ink = engine.composer && typeof engine.composer.getQualityMode === 'function'
+      ? engine.composer.getQualityMode().id.toUpperCase()
+      : 'STD';
+    el.textContent =
+      `FPS:  ${s.fps}\n` +
+      `CALL: ${s.calls}\n` +
+      `TRIS: ${s.triangles.toLocaleString()}\n` +
+      `GEOS: ${s.geometries}\n` +
+      `PARK: ${park}\n` +
+      `GFX:  ${ink} [F3]`;
+  };
+
+  const setVisible = (flag) => {
+    visible = Boolean(flag);
+    el.style.display = visible ? 'block' : 'none';
+    if (timerId) {
+      clearInterval(timerId);
+      timerId = 0;
+    }
+    if (visible) {
+      refresh();
+      timerId = window.setInterval(refresh, 250);
+    }
+  };
+
+  return {
+    toggle: () => setVisible(!visible),
+    setVisible,
+    dispose: () => {
+      setVisible(false);
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }
+  };
+}
+
+function applyUrlLaunchOptions(engine, perfOverlay) {
+  let params;
+  try {
+    params = new URLSearchParams(window.location.search);
+  } catch {
+    return;
+  }
+
+  const park = (params.get('park') || '').toLowerCase();
+  if ((park === 'christmas' || park === 'xmas' || park === 'winter') && typeof engine.switchPark === 'function') {
+    engine.switchPark('christmas');
+  }
+
+  const mood = params.get('mood');
+  if (mood && typeof engine.setLightingMood === 'function') {
+    engine.setLightingMood(mood);
+  }
+
+  if (params.get('perf') === '1' || params.get('perf') === 'true') {
+    perfOverlay.setVisible(true);
+  }
+}
+
+function runQueuedPlugins(engine) {
+  const queue = window.TAILSPIN_PLUGINS;
+  if (!Array.isArray(queue) || queue.length === 0) return;
+
+  for (let i = 0; i < queue.length; i++) {
+    const plugin = queue[i];
+    try {
+      if (typeof plugin === 'function') {
+        plugin(engine);
+      } else if (plugin && typeof plugin.install === 'function') {
+        plugin.install(engine);
+      }
+    } catch (err) {
+      console.error(`[TAILSPIN] Plugin #${i} failed to initialize:`, err);
+    }
+  }
+}
+
+function attachRuntimeGuards(engine, perfOverlay) {
+  const cleanups = [];
+  const on = (target, type, fn, opts) => {
+    if (!target) return;
+    target.addEventListener(type, fn, opts);
+    cleanups.push(() => target.removeEventListener(type, fn, opts));
+  };
+
+  // Prevent stuck movement keys on Alt-Tab / window blur / tab switches
+  on(window, 'blur', () => releaseHeldInputs(engine));
+
+  on(document, 'visibilitychange', () => {
     if (document.hidden) {
       releaseHeldInputs(engine);
     } else if (engine.clock && typeof engine.clock.getDelta === 'function') {
-      // Flush elapsed background time so returning to the tab stays smooth
       engine.clock.getDelta();
     }
   });
 
-  // Guard WebGL context loss/restoration (common on GPU sleep or mobile tab switching)
+  // F3 toggles the lightweight Performance Diagnostics HUD
+  on(window, 'keydown', (e) => {
+    if (e.code === 'F3' && !e.repeat) {
+      e.preventDefault();
+      perfOverlay.toggle();
+    }
+  });
+
+  // Guard WebGL context loss & restoration (GPU sleep or mobile tab switching)
   const canvas = engine.renderer && engine.renderer.domElement;
   if (canvas) {
-    canvas.addEventListener('webglcontextlost', (e) => {
+    on(canvas, 'webglcontextlost', (e) => {
       e.preventDefault();
       releaseHeldInputs(engine);
+      setContextLostBanner(true);
       console.warn('[TAILSPIN] WebGL context lost — waiting for GPU restore.');
     });
 
-    canvas.addEventListener('webglcontextrestored', () => {
+    on(canvas, 'webglcontextrestored', () => {
+      setContextLostBanner(false);
+      if (engine.renderer) {
+        engine.renderer.setSize(window.innerWidth, window.innerHeight);
+      }
+      if (engine.composer && typeof engine.composer.resize === 'function') {
+        engine.composer.resize(window.innerWidth, window.innerHeight);
+      }
       if (engine.clock && typeof engine.clock.getDelta === 'function') {
         engine.clock.getDelta();
       }
       console.info('[TAILSPIN] WebGL context restored.');
     });
   }
+
+  return () => {
+    for (let i = 0; i < cleanups.length; i++) cleanups[i]();
+    cleanups.length = 0;
+  };
 }
 
+let activePerfOverlay = null;
+let detachGuards = null;
+
 function bootTailspin() {
-  if (window.__TAILSPIN__) return;
+  if (window.__TAILSPIN__) return window.__TAILSPIN__;
 
   if (!hasWebGLSupport()) {
     showBootError(
       'WEBGL REQUIRED',
       'Your browser or device currently has WebGL disabled. Enable hardware acceleration or try a modern WebGL-capable browser to play TAILSPIN.'
     );
-    return;
+    return null;
   }
 
   try {
     const engine = new GameEngine();
     window.__TAILSPIN__ = engine;
-    attachRuntimeGuards(engine);
+
+    activePerfOverlay = createPerfOverlay(engine);
+    detachGuards = attachRuntimeGuards(engine, activePerfOverlay);
+
+    applyUrlLaunchOptions(engine, activePerfOverlay);
+    runQueuedPlugins(engine);
+
+    return engine;
   } catch (err) {
     console.error('[TAILSPIN] Failed to initialize GameEngine:', err);
     showBootError(
       'PARK FAILED TO LOAD',
       `An unexpected error interrupted startup (${err && err.message ? err.message : 'Unknown error'}). Try reloading the page.`
     );
+    return null;
   }
 }
+
+function rebootTailspin() {
+  if (detachGuards) {
+    detachGuards();
+    detachGuards = null;
+  }
+  if (activePerfOverlay) {
+    activePerfOverlay.dispose();
+    activePerfOverlay = null;
+  }
+  if (window.__TAILSPIN__ && typeof window.__TAILSPIN__.dispose === 'function') {
+    window.__TAILSPIN__.dispose();
+  }
+  window.__TAILSPIN__ = null;
+  return bootTailspin();
+}
+
+// Public runtime helper API for future plugins & developer tools
+window.__TAILSPIN_API__ = {
+  boot: bootTailspin,
+  reboot: rebootTailspin,
+  releaseInputs: () => releaseHeldInputs(window.__TAILSPIN__),
+  togglePerfOverlay: () => activePerfOverlay && activePerfOverlay.toggle(),
+  registerPlugin: (plugin) => {
+    if (!Array.isArray(window.TAILSPIN_PLUGINS)) window.TAILSPIN_PLUGINS = [];
+    window.TAILSPIN_PLUGINS.push(plugin);
+    const eng = window.__TAILSPIN__;
+    if (eng) {
+      try {
+        if (typeof plugin === 'function') plugin(eng);
+        else if (plugin && typeof plugin.install === 'function') plugin.install(eng);
+      } catch (err) {
+        console.error('[TAILSPIN] Live plugin failed:', err);
+      }
+    }
+  }
+};
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', bootTailspin, { once: true });
