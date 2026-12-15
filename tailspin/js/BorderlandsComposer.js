@@ -4,6 +4,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
+const MAX_POSTFX_DPR = 1.35;
+
 const BORDERLANDS_INK_SHADER = {
   uniforms: {
     tDiffuse:       { value: null },
@@ -131,7 +133,7 @@ export class BorderlandsComposer {
 
     this._width = window.innerWidth;
     this._height = window.innerHeight;
-    this._dpr = renderer.getPixelRatio();
+    this._dpr = Math.min(renderer.getPixelRatio(), MAX_POSTFX_DPR);
 
     const supportsHalfFloat =
       renderer.capabilities.isWebGL2 &&
@@ -212,7 +214,7 @@ export class BorderlandsComposer {
   resize(width, height) {
     this._width = width;
     this._height = height;
-    this._dpr = this.renderer.getPixelRatio();
+    this._dpr = Math.min(this.renderer.getPixelRatio(), MAX_POSTFX_DPR);
 
     const rtW = Math.max(1, Math.floor(width * this._dpr));
     const rtH = Math.max(1, Math.floor(height * this._dpr));
