@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="description" content="TAILSPIN — 3D open-world squirrel parkour, trick combos, and backyard canopy chaos built with Three.js." />
+  <meta name="description" content="TAILSPIN — 3D open-world squirrel parkour, trick combos, backyard chaos, and Christmas Town Winter Wonderland built with Three.js." />
   <meta name="theme-color" content="#67c5ff" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -133,6 +133,10 @@
 
       <div class="top-right-stack">
         <div class="quick-pills">
+          <button id="park-btn" class="hud-pill" type="button" title="Switch Park: Backyard / Christmas Town (T)">
+            <span id="park-label">☀️ BACKYARD</span>
+            <span class="kbd">T</span>
+          </button>
           <button id="wardrobe-btn" class="hud-pill wardrobe-pill" type="button" title="Acorn Wardrobe &amp; Mutators (U)">
             <span>🎩 WARDROBE</span>
             <span class="kbd">U</span>
@@ -164,7 +168,7 @@
           <div class="ctrl-row"><span class="kbd">Q / C / LMB / RMB</span><span class="ctrl-desc">Whip / Tuck / Flip / Roll</span></div>
           <div class="ctrl-row"><span class="kbd">1 / 2 (SPECIAL)</span><span class="ctrl-desc">900 Vortex / Superman T-Pose</span></div>
           <div class="ctrl-row"><span class="kbd">R / E</span><span class="ctrl-desc">Ragdoll / Scream Shockwave</span></div>
-          <div class="ctrl-row"><span class="kbd">U / V / L</span><span class="ctrl-desc">Wardrobe / Squirrel Cam / Mood</span></div>
+          <div class="ctrl-row"><span class="kbd">T / U / V / L</span><span class="ctrl-desc">Park / Wardrobe / Cam / Mood</span></div>
           <div class="ctrl-row"><span class="kbd">TAB / G / M</span><span class="ctrl-desc">Goals / Score Attack / Audio</span></div>
           <div class="ctrl-row"><span class="kbd">BACKSPACE</span><span class="ctrl-desc">Quick Respawn to Plaza</span></div>
         </div>
@@ -257,20 +261,22 @@
   <!-- Start / Pause Overlay -->
   <div id="start-overlay" role="dialog" aria-modal="true" aria-labelledby="start-title">
     <div class="start-card">
-      <div class="start-badge">DEFINITIVE EDITION</div>
+      <div class="start-badge">DEFINITIVE EDITION • 2 PARKS</div>
       <h1 id="start-title">TAILSPIN</h1>
       <p>
-        Vault the patrolling <strong>HOA Lawnmower</strong>, ride <strong>Leaf-Blower Updrafts</strong>,
-        hunt down <strong>N-U-T-S</strong> across the canopy, charge <strong>Going Nuts</strong> specials,
-        and unlock hats &amp; chaos mutators in the <strong>Wardrobe</strong> — on Desktop &amp; Mobile!
+        Shred the sunny <strong>Backyard Park</strong> or explore the snowy twilight magic of
+        <strong>🎄 Christmas Town</strong> — grind the <strong>Alpen-Blitz Coaster</strong> &amp;
+        <strong>Skyride Gondolas</strong>, vault the <strong>Holiday Express Train</strong>,
+        and get put on <strong>Santa's Naughty List</strong>!
       </p>
       <div class="start-actions">
-        <button id="btn-play-freeroam" class="play-btn" type="button">FREE-ROAM DRAMA</button>
-        <button id="btn-play-attack" class="play-btn alt" type="button">⏱ 2-MIN SCORE ATTACK</button>
+        <button id="btn-play-freeroam" class="play-btn" type="button">☀️ BACKYARD PARK</button>
+        <button id="btn-play-christmas" class="play-btn alt" type="button">🎄 CHRISTMAS TOWN</button>
+        <button id="btn-play-attack" class="play-btn" type="button">⏱ 2-MIN SCORE ATTACK</button>
         <button id="btn-open-wardrobe" class="play-btn wardrobe-cta" type="button">🎩 WARDROBE</button>
       </div>
       <div id="start-best-line" class="start-best">ALL-TIME HIGH SCORE: 0</div>
-      <div class="start-hint">Desktop: Mouse + WASD • Mobile: Thumbstick + Drag Look + Action Arc</div>
+      <div class="start-hint">Desktop: Mouse + WASD (Press T to Swap Parks) • Mobile: Thumbstick + Drag Look</div>
     </div>
   </div>
 
