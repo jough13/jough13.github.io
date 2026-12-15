@@ -7,6 +7,23 @@ export class SoundSynth {
     this.volume = 0.85;
     this._activeVoices = 0;
     this.maxVoices = 24;
+
+    this._customSounds = new Map();
+    this._chimeScale = [1.0, 1.122, 1.26, 1.498, 1.682, 2.0, 2.245, 2.52, 2.997, 3.364];
+
+    this._onVisibilityChange = this._handleVisibilityChange.bind(this);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this._onVisibilityChange);
+    }
+  }
+
+  _handleVisibilityChange() {
+    if (!this.ctx || this.ctx.state === 'closed') return;
+    if (document.hidden) {
+      if (this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
+    } else if (!this.muted && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
   }
 
   unlock() {
@@ -51,6 +68,54 @@ export class SoundSynth {
     return Math.max(0.25, Math.min(4.0, n));
   }
 
+  _jitter(amount = 0.03) {
+    return 1 + (Math.random() * 2 - 1) * amount;
+  }
+
+  /* =========================================================================
+   * EXTENSIBILITY API (Custom Procedural SFX Registry & Sequence Builder)
+   * ========================================================================= */
+  registerSound(name, fn) {
+    if (typeof name === 'string' && name && typeof fn === 'function') {
+      this._customSounds.set(name, fn);
+    }
+  }
+
+  play(name, ...args) {
+    const custom = this._customSounds.get(name);
+    if (custom) return custom(this, ...args);
+    const method = this[name];
+    if (typeof method === 'function') return method.apply(this, args);
+    return null;
+  }
+
+  playSequence(freqs, {
+    type = 'triangle',
+    duration = 0.2,
+    volume = 0.12,
+    step = 0.055,
+    filterFreq = null
+  } = {}) {
+    if (!Array.isArray(freqs) || !this._isReady()) return;
+    for (let i = 0; i < freqs.length; i++) {
+      this._spawnVoice({
+        type,
+        freqStart: freqs[i],
+        duration,
+        volume,
+        delay: i * step,
+        filterFreq
+      });
+    }
+  }
+
+  /**
+   * Public alias for click-free, auto-disconnecting voice synthesis.
+   */
+  spawnVoice(opts) {
+    return this._spawnVoice(opts || {});
+  }
+
   /**
    * Internal click-free, auto-disconnecting voice builder.
    */
@@ -62,7 +127,9 @@ export class SoundSynth {
     duration = 0.14,
     volume = 0.12,
     delay = 0,
-    filterFreq = null
+    filterType = 'lowpass',
+    filterFreq = null,
+    filterQ = 1.0
   }) {
     if (!this._isReady()) return null;
 
@@ -83,16 +150,17 @@ export class SoundSynth {
       osc.frequency.exponentialRampToValueAtTime(f1, rampEnd);
     }
 
-    // 5ms soft attack prevents DC click artifacts
+    // Soft attack prevents DC click artifacts
     const attack = Math.min(0.006, dur * 0.2);
-    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.setValueAtTime(0.0005, now);
     gain.gain.linearRampToValueAtTime(peak, now + attack);
     gain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
 
     if (filterFreq !== null) {
       filter = this.ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(Math.max(120, filterFreq), now);
+      filter.type = filterType;
+      filter.frequency.setValueAtTime(Math.max(80, filterFreq), now);
+      filter.Q.value = filterQ;
       osc.connect(filter).connect(gain).connect(this.masterGain);
     } else {
       osc.connect(gain).connect(this.masterGain);
@@ -117,21 +185,31 @@ export class SoundSynth {
 
   toggleMute() {
     this.muted = !this.muted;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.02);
+    if (this.masterGain && this.ctx && this.ctx.state !== 'closed') {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volume, now, 0.02);
     }
     return this.muted;
   }
 
   setVolume(vol) {
     this.volume = Math.max(0, Math.min(1, Number(vol) || 0));
-    if (this.masterGain && this.ctx && !this.muted) {
-      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.02);
+    if (this.masterGain && this.ctx && this.ctx.state !== 'closed' && !this.muted) {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(this.volume, now, 0.02);
     }
   }
 
+  // No-op stub for full SoundEngine drop-in interface parity
+  updateContinuous() {}
+
+  /* =========================================================================
+   * PROCEDURAL SFX SUITE
+   * ========================================================================= */
   playJump(pitch = 1.0) {
-    const p = this._clampPitch(pitch);
+    const p = this._clampPitch(pitch) * this._jitter(0.03);
     this._spawnVoice({
       type: 'triangle',
       freqStart: 240 * p,
@@ -143,7 +221,7 @@ export class SoundSynth {
   }
 
   playTrick(pitch = 1.0) {
-    const p = this._clampPitch(pitch);
+    const p = this._clampPitch(pitch) * this._jitter(0.03);
     this._spawnVoice({
       type: 'sine',
       freqStart: 420 * p,
@@ -154,11 +232,20 @@ export class SoundSynth {
     });
   }
 
+  playComboChime(multiplier = 1) {
+    if (!this._isReady()) return;
+    const idx = Math.min(this._chimeScale.length - 1, Math.max(0, Math.floor(multiplier) - 1));
+    const base = 392 * this._chimeScale[idx];
+    this._spawnVoice({ type: 'triangle', freqStart: base, freqEnd: base * 1.03, duration: 0.2, volume: 0.11 });
+    this._spawnVoice({ type: 'sine', freqStart: base * 2, duration: 0.18, volume: 0.06 });
+  }
+
   playGrindSnap() {
+    const j = this._jitter(0.04);
     this._spawnVoice({
       type: 'sawtooth',
-      freqStart: 620,
-      freqEnd: 980,
+      freqStart: 620 * j,
+      freqEnd: 980 * j,
       freqRampTime: 0.07,
       duration: 0.095,
       volume: 0.11,
@@ -166,31 +253,54 @@ export class SoundSynth {
     });
   }
 
-  playBank() {
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    for (let i = 0; i < notes.length; i++) {
-      this._spawnVoice({
-        type: 'triangle',
-        freqStart: notes[i],
-        duration: 0.16,
-        volume: 0.13,
-        delay: i * 0.055
-      });
-    }
+  playBank(payout = 500) {
+    const big = payout >= 2000;
+    const notes = big
+      ? [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98]
+      : [523.25, 659.25, 783.99, 1046.5];
+    this.playSequence(notes, { type: 'triangle', duration: big ? 0.3 : 0.16, volume: 0.13, step: 0.05 });
+  }
+
+  playGoalFanfare() {
+    this.playSequence([523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98], {
+      type: 'triangle',
+      duration: 0.34,
+      volume: 0.13,
+      step: 0.055
+    });
+  }
+
+  playDramaStinger() {
+    this.playSequence([146.83, 220.0, 277.18, 349.23], {
+      type: 'sawtooth',
+      duration: 0.45,
+      volume: 0.075,
+      step: 0,
+      filterFreq: 1600
+    });
+    this._spawnVoice({ type: 'sine', freqStart: 115, freqEnd: 42, duration: 0.34, volume: 0.22 });
+  }
+
+  playCatSwat() {
+    this._spawnVoice({
+      type: 'sawtooth',
+      freqStart: 540,
+      freqEnd: 960,
+      freqRampTime: 0.09,
+      duration: 0.24,
+      volume: 0.14,
+      filterFreq: 2400
+    });
   }
 
   playFraudJackpot() {
-    const notes = [587.33, 880, 1174.66, 1760];
-    for (let i = 0; i < notes.length; i++) {
-      this._spawnVoice({
-        type: 'square',
-        freqStart: notes[i],
-        duration: 0.22,
-        volume: 0.085,
-        delay: i * 0.06,
-        filterFreq: 3200
-      });
-    }
+    this.playSequence([587.33, 880, 1174.66, 1760], {
+      type: 'square',
+      duration: 0.22,
+      volume: 0.085,
+      step: 0.06,
+      filterFreq: 3200
+    });
   }
 
   playBail() {
@@ -218,7 +328,7 @@ export class SoundSynth {
     osc.frequency.exponentialRampToValueAtTime(340 * p, now + 0.28);
     osc.frequency.exponentialRampToValueAtTime(620 * p, now + 0.36);
 
-    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.setValueAtTime(0.0005, now);
     gain.gain.linearRampToValueAtTime(0.22, now + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.38);
 
@@ -260,7 +370,7 @@ export class SoundSynth {
       filter.frequency.setValueAtTime(base * 1.15, t);
       filter.Q.value = 1.6;
 
-      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.setValueAtTime(0.0005, t);
       gain.gain.linearRampToValueAtTime(0.11, t + 0.004);
       gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.058);
 
@@ -313,8 +423,15 @@ export class SoundSynth {
   }
 
   dispose() {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    }
+    this._customSounds.clear();
+
     if (this.ctx) {
-      this.ctx.close().catch(() => {});
+      if (this.ctx.state !== 'closed') {
+        this.ctx.close().catch(() => {});
+      }
       this.ctx = null;
       this.masterGain = null;
       this.compressor = null;
