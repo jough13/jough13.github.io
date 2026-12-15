@@ -332,18 +332,50 @@ export class HUD {
     });
   }
 
+setHuntWord(word = 'NUTS') {
+    if (!this.nutsTracker) return;
+    const chars = String(word).toUpperCase().split('').slice(0, 4);
+    const tileEls = this.nutsTracker.querySelectorAll('.nuts-tile');
+    this.nutsTiles = {};
+    tileEls.forEach((el, idx) => {
+      const ch = chars[idx] || '';
+      el.dataset.letter = ch;
+      el.textContent = ch;
+      el.classList.remove('collected');
+      if (ch) this.nutsTiles[ch] = el;
+    });
+    this.nutsTracker.classList.remove('complete');
+  }
+
   setNutsLetters(letterState) {
     if (!this.nutsTiles || !letterState) return;
-    let allDone = true;
-    for (const ch of ['N', 'U', 'T', 'S']) {
+    const keys = Object.keys(this.nutsTiles);
+    let allDone = keys.length > 0;
+    for (let i = 0; i < keys.length; i++) {
+      const ch = keys[i];
       const got = Boolean(letterState[ch]);
       if (!got) allDone = false;
-      if (this.nutsTiles[ch]) {
-        this.nutsTiles[ch].classList.toggle('collected', got);
-      }
+      this.nutsTiles[ch].classList.toggle('collected', got);
     }
     if (this.nutsTracker) {
       this.nutsTracker.classList.toggle('complete', allDone);
+    }
+  }
+
+  setParkTheme(isChristmas) {
+    const sub = document.querySelector('.brand-sub');
+    if (sub) {
+      sub.textContent = isChristmas
+        ? 'WINTER WONDERLAND // CHRISTMAS TOWN'
+        : 'DEFINITIVE // CANOPY DRAMA';
+    }
+    const parkLabel = document.getElementById('park-label');
+    if (parkLabel) {
+      parkLabel.textContent = isChristmas ? '🎄 XMAS TOWN' : '☀️ BACKYARD';
+    }
+    const parkBtn = document.getElementById('park-btn');
+    if (parkBtn) {
+      parkBtn.classList.toggle('active', Boolean(isChristmas));
     }
   }
 
