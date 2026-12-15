@@ -1,0 +1,1913 @@
+import * as THREE from 'three';
+
+const WINTER_CONFIG = {
+  worldHalf: 110, // Huge 220x220 Busch Gardens-style Christmas Town park!
+  maxParticles: 360,
+  shockwavePoolSize: 16,
+  snowCount: 520,
+  twinkleCount: 280,
+  luminariaCount: 44
+};
+
+const LIGHT_COLORS = [0xffd166, 0xff4d6d, 0x38e8ff, 0x4fd153, 0xff924c, 0xc77dff];
+const GIFT_COLORS = [0xe63946, 0x2a9d8f, 0x457b9d, 0x9b5de5, 0xffba08];
+
+export class ChristmasWorld {
+  constructor(scene) {
+    this.scene = scene;
+    this.worldHalf = WINTER_CONFIG.worldHalf;
+    this.theme = 'christmas';
+
+    this.trees = [];
+    this.fences = [];
+    this.ramps = [];
+    this.bouncers = [];
+    this.boxes = [];
+    this.decks = [];
+    this.picnicTables = [];
+    this.feederHooks = [];
+    this.gnomeSpots = [];
+
+    this.acorns = [];
+    this.collectedAcorns = 0;
+
+    // Animated ride & winter atmosphere handles
+    this.tannenbaumRings = [];
+    this.tannenbaumStar = null;
+    this.carouselTurntable = null;
+    this.carouselHorses = [];
+    this.ferrisRotor = null;
+    this.ferrisCabins = [];
+    this.dropCarriage = null;
+    this.dropBouncer = null;
+    this.clockHands = { hour: null, minute: null };
+    this.chimneySmokeTimer = 0;
+    this.snowPoints = null;
+    this.twinkleInst = null;
+    this.twinkleMeta = [];
+    this.clouds = [];
+
+    // Named landmark anchors for ChristmasSplines & ChristmasTownEvents
+    this.landmarks = {
+      treeCenter: new THREE.Vector3(0, 0, 0),
+      workshop: new THREE.Vector3(0, 0, -56),
+      carousel: new THREE.Vector3(34, 0, 24),
+      ferrisWheel: new THREE.Vector3(-48, 0, -40),
+      bavaria: new THREE.Vector3(-44, 0, 22),
+      clocktower: new THREE.Vector3(52, 0, -38),
+      coasterStation: new THREE.Vector3(58, 0, -10),
+      dropTower: new THREE.Vector3(50, 0, 56)
+    };
+
+    this.time = 0;
+    this._rootObjects = [];
+    this._matCache = new Map();
+
+    // Shared scratch math objects (zero per-frame allocations)
+    this._dummy = new THREE.Object3D();
+    this._colorScratch = new THREE.Color();
+    this._vecScratch = new THREE.Vector3();
+
+    // Shared Frosted Golden Ornament-Acorn collectible assets
+    this._acornNutGeo = new THREE.DodecahedronGeometry(0.38, 0);
+    this._acornCapGeo = new THREE.ConeGeometry(0.4, 0.28, 7);
+    this._acornStemGeo = new THREE.TorusGeometry(0.14, 0.035, 5, 10);
+    this._acornGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xffd700,
+      roughness: 0.2,
+      metalness: 0.72,
+      emissive: new THREE.Color(0xff9900),
+      emissiveIntensity: 0.58,
+      flatShading: true
+    });
+    this._acornCapMat = this._mat(0xd62828, 0.55, 0.15);
+
+    // Pooled InstancedMesh particles & shockwave rings
+    this.maxParticles = WINTER_CONFIG.maxParticles;
+    this.particleGeo = new THREE.DodecahedronGeometry(0.14, 0);
+    this._initParticlePool();
+    this._shockwaveGeo = new THREE.TorusGeometry(0.65, 0.095, 6, 22);
+    this._initShockwavePool();
+
+    // Build Christmas Town!
+    this._buildSnowTerrainAndPerimeter();
+    this._buildOTannenbaumPlaza();
+    this._buildSantasWorkshopVillage();
+    this._buildGrandCarousel();
+    this._buildHolidayFerrisWheel();
+    this._buildBavariaVillage();
+    this._buildClocktowerAndCoasterStation();
+    this._buildFrostbiteDropTower();
+    this._buildMarketTablesAndOrnamentHooks();
+    this._buildHolidayBouncers();
+    this._buildCandyCaneFencesAndSkiRamps();
+    this._buildSnowyAlpinePines();
+    this._buildTwinklingLightsAndSnowfall();
+    this._buildFloorAndMidAcorns();
+  }
+
+  _addToScene(obj) {
+    this.scene.add(obj);
+    this._rootObjects.push(obj);
+    return obj;
+  }
+
+  _mat(color, roughness = 0.84, metalness = 0.04, emissiveColor = null, emissiveInt = 0) {
+    if (emissiveColor !== null) {
+      return new THREE.MeshStandardMaterial({
+        color,
+        roughness,
+        metalness,
+        flatShading: true,
+        emissive: new THREE.Color(emissiveColor),
+        emissiveIntensity: emissiveInt
+      });
+    }
+
+    const colorHex = color instanceof THREE.Color ? color.getHex() : color;
+    const key = `${colorHex}_${roughness}_${metalness}`;
+    let mat = this._matCache.get(key);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        roughness,
+        metalness,
+        flatShading: true
+      });
+      this._matCache.set(key, mat);
+    }
+    return mat;
+  }
+
+  _glowMat(color, intensity = 1.0) {
+    const key = `glow_${color}_${intensity}`;
+    let mat = this._matCache.get(key);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color,
+        emissive: new THREE.Color(color),
+        emissiveIntensity: intensity,
+        roughness: 0.25,
+        metalness: 0.1,
+        flatShading: true
+      });
+      this._matCache.set(key, mat);
+    }
+    return mat;
+  }
+
+  _initParticlePool() {
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.78,
+      metalness: 0.05,
+      flatShading: true
+    });
+
+    this.particleMesh = new THREE.InstancedMesh(this.particleGeo, mat, this.maxParticles);
+    this.particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.particleMesh.frustumCulled = false;
+
+    this.particles = [];
+    this._activeParticleCount = 0;
+    this._particleOverflowIdx = 0;
+
+    this._dummy.scale.set(0, 0, 0);
+    this._dummy.updateMatrix();
+    this._colorScratch.setHex(0xffffff);
+
+    for (let i = 0; i < this.maxParticles; i++) {
+      this.particleMesh.setMatrixAt(i, this._dummy.matrix);
+      this.particleMesh.setColorAt(i, this._colorScratch);
+      this.particles.push({
+        x: 0, y: 0, z: 0,
+        vx: 0, vy: 0, vz: 0,
+        rx: 0, ry: 0,
+        life: 0, maxLife: 1,
+        baseScale: 1,
+        colorHex: 0xffffff
+      });
+    }
+
+    this.particleMesh.count = 0;
+    this.particleMesh.instanceMatrix.needsUpdate = true;
+    if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+    this._addToScene(this.particleMesh);
+  }
+
+  _initShockwavePool() {
+    this.shockwaves = [];
+    this._shockwaveCursor = 0;
+
+    for (let i = 0; i < WINTER_CONFIG.shockwavePoolSize; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x7ee8fa,
+        transparent: true,
+        opacity: 0
+      });
+      const mesh = new THREE.Mesh(this._shockwaveGeo, mat);
+      mesh.rotation.x = Math.PI / 2;
+      mesh.visible = false;
+      this._addToScene(mesh);
+
+      this.shockwaves.push({
+        mesh,
+        mat,
+        active: false,
+        age: 0,
+        maxAge: 0.58,
+        speed: 20,
+        baseScale: 1
+      });
+    }
+  }
+
+  _addBox(x, y, z, hx, hy, hz, yaw = 0) {
+    this.boxes.push({
+      x, y, z, hx, hy, hz, yaw,
+      cos: Math.cos(yaw),
+      sin: Math.sin(yaw)
+    });
+  }
+
+  /* =========================================================================
+   * 1. SNOW-BLANKETED TERRAIN, COBBLESTONE PLAZAS & IRON PARK PERIMETER
+   * ========================================================================= */
+  _buildSnowTerrainAndPerimeter() {
+    // Crisp winter snow ground
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(300, 300),
+      this._mat(0xe6f2ff, 0.92)
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    this._addToScene(ground);
+
+    const cobbleMat = this._mat(0x6d7c8f, 0.9);
+    const iceMat = this._mat(0x9be7ff, 0.22, 0.15, 0x38e8ff, 0.12);
+    const snowDriftMat = this._mat(0xf5fbff, 0.95);
+
+    // Central O' Tannenbaum Grand Plaza
+    const plaza = new THREE.Mesh(new THREE.CylinderGeometry(16, 16.6, 0.08, 24), cobbleMat);
+    plaza.position.y = 0.02;
+    plaza.receiveShadow = true;
+    this._addToScene(plaza);
+
+    // Subtle frosted ice skating ring around central plaza edge
+    const iceRing = new THREE.Mesh(new THREE.RingGeometry(11.5, 15.2, 32), iceMat);
+    iceRing.rotation.x = -Math.PI / 2;
+    iceRing.position.y = 0.065;
+    iceRing.receiveShadow = true;
+    this._addToScene(iceRing);
+
+    // Main European Village Cobblestone Boulevards + Outer Train / Promenade Loop
+    const walkNS = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.05, 210), cobbleMat);
+    walkNS.position.y = 0.02;
+    walkNS.receiveShadow = true;
+    this._addToScene(walkNS);
+
+    const walkEW = new THREE.Mesh(new THREE.BoxGeometry(210, 0.05, 6.5), cobbleMat);
+    walkEW.position.y = 0.02;
+    walkEW.receiveShadow = true;
+    this._addToScene(walkEW);
+
+    const outerLoop = new THREE.Mesh(new THREE.RingGeometry(68, 74.5, 56), cobbleMat);
+    outerLoop.rotation.x = -Math.PI / 2;
+    outerLoop.position.y = 0.03;
+    outerLoop.receiveShadow = true;
+    this._addToScene(outerLoop);
+
+    // Soft rolling low-poly snow drifts across the park grounds (InstancedMesh)
+    const driftGeo = new THREE.DodecahedronGeometry(4.2, 0);
+    const driftInst = new THREE.InstancedMesh(driftGeo, snowDriftMat, 30);
+    driftInst.receiveShadow = true;
+    for (let i = 0; i < 30; i++) {
+      const a = (i / 30) * Math.PI * 2;
+      const dist = 24 + (i % 5) * 18;
+      this._dummy.position.set(Math.cos(a) * dist, -1.65, Math.sin(a) * dist);
+      this._dummy.rotation.set(0, a * 1.7, 0);
+      this._dummy.scale.set(1.5, 0.45, 1.2);
+      this._dummy.updateMatrix();
+      driftInst.setMatrixAt(i, this._dummy.matrix);
+    }
+    driftInst.instanceMatrix.needsUpdate = true;
+    this._addToScene(driftInst);
+
+    // Decorative Snow-Capped Stone & Wrought-Iron Amusement Park Perimeter Wall
+    const H = this.worldHalf;
+    const stoneMat = this._mat(0x5b6778, 0.9);
+    const ironMat = this._mat(0x1f252e, 0.5, 0.65);
+    const lanternGlow = this._glowMat(0xffe194, 1.3);
+
+    const buildPerimeterSide = (isZ, sign) => {
+      const len = H * 2;
+      // Low stone base + snow cap
+      const wall = new THREE.Mesh(
+        new THREE.BoxGeometry(isZ ? len : 0.7, 1.2, isZ ? 0.7 : len),
+        stoneMat
+      );
+      wall.position.set(isZ ? 0 : sign * H, 0.6, isZ ? sign * H : 0);
+      wall.receiveShadow = true;
+      this._addToScene(wall);
+
+      const snowCap = new THREE.Mesh(
+        new THREE.BoxGeometry(isZ ? len : 0.82, 0.22, isZ ? 0.82 : len),
+        snowDriftMat
+      );
+      snowCap.position.set(isZ ? 0 : sign * H, 1.26, isZ ? sign * H : 0);
+      this._addToScene(snowCap);
+
+      // Wrought-iron top rail
+      const topRail = new THREE.Mesh(
+        new THREE.BoxGeometry(isZ ? len : 0.14, 0.14, isZ ? 0.14 : len),
+        ironMat
+      );
+      topRail.position.set(isZ ? 0 : sign * H, 2.55, isZ ? sign * H : 0);
+      this._addToScene(topRail);
+
+      // Stone pillars with warm glowing lanterns every 14m
+      const step = 14;
+      const count = Math.floor(len / step) + 1;
+      const pillarGeo = new THREE.BoxGeometry(1.1, 2.9, 1.1);
+      const lampGeo = new THREE.OctahedronGeometry(0.32, 0);
+      const pillarInst = new THREE.InstancedMesh(pillarGeo, stoneMat, count);
+      const lampInst = new THREE.InstancedMesh(lampGeo, lanternGlow, count);
+
+      for (let i = 0; i < count; i++) {
+        const offset = -H + i * step;
+        const px = isZ ? offset : sign * H;
+        const pz = isZ ? sign * H : offset;
+
+        this._dummy.position.set(px, 1.45, pz);
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.set(1, 1, 1);
+        this._dummy.updateMatrix();
+        pillarInst.setMatrixAt(i, this._dummy.matrix);
+
+        this._dummy.position.set(px, 3.25, pz);
+        this._dummy.updateMatrix();
+        lampInst.setMatrixAt(i, this._dummy.matrix);
+      }
+      pillarInst.instanceMatrix.needsUpdate = true;
+      lampInst.instanceMatrix.needsUpdate = true;
+      this._addToScene(pillarInst);
+      this._addToScene(lampInst);
+    };
+
+    buildPerimeterSide(true, -1);
+    buildPerimeterSide(true, 1);
+    buildPerimeterSide(false, -1);
+    buildPerimeterSide(false, 1);
+
+    // Distant Snowy Mountain & Evergreen Forest Horizon Backdrop
+    const mtnMat = this._mat(0x3a4e6c, 0.92);
+    const mtnPeakMat = this._mat(0xdceeff, 0.92);
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const dist = 146 + (i % 3) * 14;
+      const h = 34 + (i % 4) * 12;
+      const r = 24 + (i % 3) * 6;
+
+      const mtn = new THREE.Group();
+      mtn.position.set(Math.cos(a) * dist, 0, Math.sin(a) * dist);
+      const base = new THREE.Mesh(new THREE.ConeGeometry(r, h, 6), mtnMat);
+      base.position.y = h * 0.5;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.42, h * 0.42, 6), mtnPeakMat);
+      cap.position.y = h * 0.8;
+      mtn.add(base, cap);
+      this._addToScene(mtn);
+    }
+
+    // Soft Moonlit Evening Winter Clouds
+    const cloudMat = this._mat(0x526487, 1.0);
+    const puffGeo = new THREE.DodecahedronGeometry(4.4, 0);
+    for (let i = 0; i < 14; i++) {
+      const group = new THREE.Group();
+      for (let j = 0; j < 4; j++) {
+        const puff = new THREE.Mesh(puffGeo, cloudMat);
+        puff.position.set((j - 1.5) * 3.1, (j % 2) * 0.9, (j % 2) * 1.1);
+        puff.scale.set(1.4, 0.65, 1.0);
+        group.add(puff);
+      }
+      group.position.set((Math.random() - 0.5) * 240, 52 + Math.random() * 18, (Math.random() - 0.5) * 240);
+      this._addToScene(group);
+      this.clouds.push({
+        mesh: group,
+        speed: 0.65 + Math.random() * 0.75,
+        baseY: group.position.y,
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+  }
+
+  /* =========================================================================
+   * 2. CENTERPIECE 26M "O' TANNENBAUM" LIGHT-SHOW CHRISTMAS TREE
+   * ========================================================================= */
+  _buildOTannenbaumPlaza() {
+    const group = new THREE.Group();
+
+    // Raised festive stone-and-snow octagonal planter stage
+    const stage = new THREE.Mesh(
+      new THREE.CylinderGeometry(7.2, 7.8, 1.1, 12),
+      this._mat(0x8d2b2b, 0.82)
+    );
+    stage.position.y = 0.55;
+    stage.castShadow = true;
+    stage.receiveShadow = true;
+    group.add(stage);
+
+    const stageRim = new THREE.Mesh(
+      new THREE.TorusGeometry(7.35, 0.22, 6, 20),
+      this._glowMat(0xffd166, 0.85)
+    );
+    stageRim.rotation.x = Math.PI / 2;
+    stageRim.position.y = 1.12;
+    group.add(stageRim);
+
+    // Massive climbable central trunk!
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.4, 2.0, 22, 10),
+      this._mat(0x5c361e, 0.95)
+    );
+    trunk.position.y = 11.5;
+    trunk.castShadow = true;
+    group.add(trunk);
+
+    // 6 lush snow-frosted pine bough tiers with animated light-show rings
+    const pineDark = this._mat(0x165b33, 0.85);
+    const pineBright = this._mat(0x1f7a44, 0.85);
+    const snowMat = this._mat(0xf2f8ff, 0.9);
+
+    for (let i = 0; i < 6; i++) {
+      const t = i / 5;
+      const tierY = 5.4 + i * 3.55;
+      const tierR = 7.4 * (1 - t * 0.72);
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(tierR, 5.2 - t * 1.4, 10),
+        i % 2 === 0 ? pineDark : pineBright
+      );
+      cone.position.y = tierY;
+      cone.castShadow = true;
+      cone.receiveShadow = true;
+      group.add(cone);
+
+      // Snow frost trim ring
+      const snowTrim = new THREE.Mesh(
+        new THREE.TorusGeometry(tierR * 0.78, 0.24, 5, 14),
+        snowMat
+      );
+      snowTrim.rotation.x = Math.PI / 2;
+      snowTrim.position.y = tierY - 1.5;
+      group.add(snowTrim);
+
+      // Animated RGB/Gold light-show garland ring!
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: LIGHT_COLORS[i % LIGHT_COLORS.length],
+        emissive: new THREE.Color(LIGHT_COLORS[i % LIGHT_COLORS.length]),
+        emissiveIntensity: 1.3,
+        roughness: 0.2,
+        flatShading: true
+      });
+      const lightRing = new THREE.Mesh(
+        new THREE.TorusGeometry(tierR * 0.86, 0.16, 6, 20),
+        ringMat
+      );
+      lightRing.rotation.x = Math.PI / 2;
+      lightRing.position.y = tierY - 1.1;
+      group.add(lightRing);
+      this.tannenbaumRings.push({ mesh: lightRing, mat: ringMat, idx: i });
+
+      // Giant glowing ornaments tucked around each tier
+      const ornCount = Math.max(4, 10 - i);
+      const ornGeo = new THREE.DodecahedronGeometry(0.45, 0);
+      for (let k = 0; k < ornCount; k++) {
+        const a = (k / ornCount) * Math.PI * 2 + i * 0.5;
+        const orn = new THREE.Mesh(
+          ornGeo,
+          this._glowMat(LIGHT_COLORS[(k + i) % LIGHT_COLORS.length], 0.7)
+        );
+        orn.position.set(
+          Math.cos(a) * (tierR * 0.85),
+          tierY - 1.35,
+          Math.sin(a) * (tierR * 0.85)
+        );
+        group.add(orn);
+      }
+    }
+
+    // Giant spinning Golden Star topper at y = 26.8!
+    const starGroup = new THREE.Group();
+    starGroup.position.y = 26.8;
+    const starMat = this._glowMat(0xfff35c, 1.8);
+    const sA = new THREE.Mesh(new THREE.OctahedronGeometry(1.75, 0), starMat);
+    const sB = new THREE.Mesh(new THREE.OctahedronGeometry(1.75, 0), starMat);
+    sB.rotation.set(Math.PI / 4, Math.PI / 4, Math.PI / 4);
+    starGroup.add(sA, sB);
+    group.add(starGroup);
+    this.tannenbaumStar = starGroup;
+
+    // Stacked decorative giant gift boxes around the base stage
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.3;
+      const g = this._createGiftBox(1.4, 1.2 + (i % 2) * 0.4, 1.4, GIFT_COLORS[i % GIFT_COLORS.length]);
+      g.position.set(Math.cos(a) * 5.2, 1.1, Math.sin(a) * 5.2);
+      g.rotation.y = a;
+      group.add(g);
+    }
+
+    this._addToScene(group);
+
+    // Stage collision + Climbable O' Tannenbaum trunk!
+    this._addBox(0, 0.55, 0, 6.8, 0.55, 6.8, 0);
+    this.trees.push({
+      type: 'tannenbaum',
+      x: 0,
+      z: 0,
+      radius: 1.85,
+      height: 23.5,
+      canopyY: 25.2,
+      canopyRadius: 5.5
+    });
+  }
+
+  _createGiftBox(w, h, d, colorHex) {
+    const g = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this._mat(colorHex, 0.55, 0.08));
+    box.position.y = h * 0.5;
+    box.castShadow = true;
+    box.receiveShadow = true;
+    g.add(box);
+
+    const ribbonMat = this._glowMat(0xffd700, 0.35);
+    const ribA = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, h + 0.06, d * 0.2), ribbonMat);
+    ribA.position.y = h * 0.5;
+    const ribB = new THREE.Mesh(new THREE.BoxGeometry(w * 0.2, h + 0.06, d + 0.08), ribbonMat);
+    ribB.position.y = h * 0.5;
+    const bow = new THREE.Mesh(new THREE.TorusGeometry(Math.min(w, d) * 0.26, 0.09, 5, 10), ribbonMat);
+    bow.position.y = h + 0.14;
+    bow.rotation.x = Math.PI / 2;
+    g.add(ribA, ribB, bow);
+    return g;
+  }
+
+  /* =========================================================================
+   * 3. NORTH POLE PLAZA — SANTA'S WORKSHOP & GIANT CANDY-CANE ARCHWAY
+   * ========================================================================= */
+  _buildSantasWorkshopVillage() {
+    const wx = 0;
+    const wz = -56;
+    const group = new THREE.Group();
+    group.position.set(wx, 0, wz);
+
+    const logWall = this._mat(0x8d4a2b, 0.88);
+    const redTrim = this._mat(0xc1121f, 0.72);
+    const snowRoofMat = this._mat(0xf2f8ff, 0.9);
+    const winGlow = this._glowMat(0xffdd80, 1.35);
+    const goldMat = this._glowMat(0xffd700, 0.65);
+
+    // Main cozy timber workshop building
+    const body = new THREE.Mesh(new THREE.BoxGeometry(15, 6.2, 10), logWall);
+    body.position.y = 3.1;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    group.add(body);
+
+    // Festive red corner beams & gingerbread eaves trim
+    for (const sx of [-7.55, 7.55]) {
+      for (const sz of [-5.05, 5.05]) {
+        const beam = new THREE.Mesh(new THREE.BoxGeometry(0.55, 6.4, 0.55), redTrim);
+        beam.position.set(sx, 3.2, sz);
+        group.add(beam);
+      }
+    }
+
+    // Thick snow-blanketed pitched roof
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(11.4, 4.4, 4), snowRoofMat);
+    roof.position.y = 8.4;
+    roof.rotation.y = Math.PI / 4;
+    roof.scale.set(1.25, 1.0, 0.88);
+    roof.castShadow = true;
+    roof.receiveShadow = true;
+    group.add(roof);
+
+    // Glowing multi-pane workshop windows + festive wreath over front door
+    const winGeo = new THREE.BoxGeometry(2.4, 2.2, 0.22);
+    for (const xOff of [-4.4, 4.4]) {
+      const win = new THREE.Mesh(winGeo, winGlow);
+      win.position.set(xOff, 3.4, 5.05);
+      group.add(win);
+    }
+
+    const door = new THREE.Mesh(new THREE.BoxGeometry(3.0, 4.2, 0.28), redTrim);
+    door.position.set(0, 2.1, 5.05);
+    group.add(door);
+
+    const wreath = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.26, 6, 12), this._mat(0x1f7a44, 0.8));
+    wreath.position.set(0, 4.9, 5.25);
+    group.add(wreath);
+
+    const wreathBow = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), goldMat);
+    wreathBow.position.set(0, 4.0, 5.38);
+    group.add(wreathBow);
+
+    // Tall brick chimney on east roof side (emits snow/smoke puffs!)
+    const chimney = new THREE.Mesh(new THREE.BoxGeometry(1.8, 5.5, 1.8), this._mat(0x9e3434, 0.88));
+    chimney.position.set(4.5, 8.2, -1.8);
+    chimney.castShadow = true;
+    group.add(chimney);
+
+    // Giant Illuminated Candy-Cane Entrance Archway south of Workshop
+    const archGroup = new THREE.Group();
+    archGroup.position.set(0, 0, 14);
+    const whiteMat = this._mat(0xffffff, 0.65);
+    for (const side of [-1, 1]) {
+      for (let seg = 0; seg < 6; seg++) {
+        const post = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.45, 0.45, 1.2, 8),
+          seg % 2 === 0 ? redTrim : whiteMat
+        );
+        post.position.set(side * 5.6, 0.6 + seg * 1.2, 0);
+        post.castShadow = true;
+        archGroup.add(post);
+      }
+    }
+    const archTop = new THREE.Mesh(
+      new THREE.TorusGeometry(5.6, 0.45, 7, 18, Math.PI),
+      this._glowMat(0xff4d6d, 0.55)
+    );
+    archTop.position.set(0, 7.2, 0);
+    archGroup.add(archTop);
+
+    const archSign = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.2, 0.4), goldMat);
+    archSign.position.set(0, 12.6, 0);
+    archGroup.add(archSign);
+    group.add(archGroup);
+
+    this._addToScene(group);
+
+    // Workshop walkable solid boxes & overhead light deck anchor
+    this._addBox(wx, 3.1, wz, 7.6, 3.1, 5.1, 0);
+    this._addBox(wx, 7.1, wz, 5.8, 1.1, 3.8, 0);
+    this.decks.push({ x: wx, y: 9.8, z: wz + 5.2, deckTopY: 8.2 });
+  }
+
+  /* =========================================================================
+   * 4. FESTA ITALIA — SPINNING GRAND CAROUSEL (BOUNCY ILLUMINATED ROOF!)
+   * ========================================================================= */
+  _buildGrandCarousel() {
+    const cx = 34;
+    const cz = 24;
+    const root = new THREE.Group();
+    root.position.set(cx, 0, cz);
+
+    const goldMat = this._glowMat(0xffd166, 0.55);
+    const creamMat = this._mat(0xfff5e4, 0.78);
+    const redMat = this._mat(0xd62828, 0.65, 0.05, 0xff5a00, 0);
+    const tealMat = this._mat(0x1982c4, 0.65, 0.05, 0xff5a00, 0);
+
+    // Stationary circular platform base
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(7.6, 8.2, 0.9, 18), creamMat);
+    base.position.y = 0.45;
+    base.castShadow = true;
+    base.receiveShadow = true;
+    root.add(base);
+
+    // Rotating carousel turntable + central mirrored column + 8 bobbing horses!
+    const turntable = new THREE.Group();
+    turntable.position.y = 0.9;
+    root.add(turntable);
+    this.carouselTurntable = turntable;
+
+    const centerCol = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.8, 5.0, 10), goldMat);
+    centerCol.position.y = 2.5;
+    centerCol.castShadow = true;
+    turntable.add(centerCol);
+
+    const horseColors = [0xffffff, 0xffd166, 0xff99c8, 0x7ee8fa];
+    const poleGeo = new THREE.CylinderGeometry(0.08, 0.08, 4.9, 6);
+    const horseBodyGeo = new THREE.BoxGeometry(0.55, 0.52, 1.35);
+    const horseNeckGeo = new THREE.BoxGeometry(0.32, 0.72, 0.36);
+
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const hx = Math.cos(a) * 5.2;
+      const hz = Math.sin(a) * 5.2;
+
+      const pole = new THREE.Mesh(poleGeo, goldMat);
+      pole.position.set(hx, 2.45, hz);
+      turntable.add(pole);
+
+      const horseGroup = new THREE.Group();
+      horseGroup.position.set(hx, 1.5, hz);
+      horseGroup.rotation.y = -a;
+
+      const hMat = this._mat(horseColors[i % horseColors.length], 0.5, 0.15);
+      const hBody = new THREE.Mesh(horseBodyGeo, hMat);
+      hBody.castShadow = true;
+      const hNeck = new THREE.Mesh(horseNeckGeo, hMat);
+      hNeck.position.set(0, 0.42, 0.5);
+      hNeck.rotation.x = 0.25;
+      const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.18, 0.52), redMat);
+      saddle.position.y = 0.26;
+      horseGroup.add(hBody, hNeck, saddle);
+
+      turntable.add(horseGroup);
+      this.carouselHorses.push({ mesh: horseGroup, phase: i * (Math.PI / 2) });
+    }
+
+    // Bouncy Striped Festive Carousel Canopy Roof (bouncer!)
+    const canopyGroup = new THREE.Group();
+    canopyGroup.position.y = 5.8;
+    const slices = 12;
+    const sliceAngle = (Math.PI * 2) / slices;
+    for (let i = 0; i < slices; i++) {
+      const slice = new THREE.Mesh(
+        new THREE.ConeGeometry(8.2, 3.2, 2, 1, false, i * sliceAngle, sliceAngle + 0.015),
+        i % 2 === 0 ? redMat : tealMat
+      );
+      slice.position.y = 1.4;
+      slice.castShadow = true;
+      canopyGroup.add(slice);
+    }
+
+    // Glowing marquee rim around the carousel roof
+    const marquee = new THREE.Mesh(
+      new THREE.TorusGeometry(8.1, 0.28, 6, 24),
+      this._glowMat(0xffe066, 1.2)
+    );
+    marquee.rotation.x = Math.PI / 2;
+    marquee.position.y = -0.1;
+    canopyGroup.add(marquee);
+
+    const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.85, 0), this._glowMat(0xfff35c, 1.5));
+    finial.position.y = 3.35;
+    canopyGroup.add(finial);
+
+    root.add(canopyGroup);
+    this._addToScene(root);
+
+    // Base platform collision + Bouncy Carousel Roof!
+    this._addBox(cx, 0.45, cz, 6.8, 0.45, 6.8, 0);
+    this.bouncers.push({
+      name: 'CAROUSEL CANOPY BOING',
+      x: cx,
+      z: cz,
+      poleRadius: 1.85,
+      canopyY: 7.4,
+      canopyRadius: 8.1,
+      bounceVel: 27.0,
+      bounceGroup: canopyGroup,
+      visionMats: [redMat, tealMat],
+      squish: 0,
+      squishVel: 0
+    });
+  }
+
+  /* =========================================================================
+   * 5. ALPINE RIDE ZONE — 26M GLOWING HOLIDAY FERRIS WHEEL
+   * ========================================================================= */
+  _buildHolidayFerrisWheel() {
+    const fx = -48;
+    const fz = -40;
+    const root = new THREE.Group();
+    root.position.set(fx, 0, fz);
+    root.rotation.y = 0.52;
+
+    const steelMat = this._mat(0xdce6f0, 0.4, 0.65);
+    const redGlow = this._glowMat(0xff4d6d, 1.0);
+    const cyanGlow = this._glowMat(0x38e8ff, 1.0);
+    const goldGlow = this._glowMat(0xffd700, 1.15);
+
+    const hubY = 15.2;
+    const wheelR = 11.4;
+
+    // A-frame support legs
+    const legGeo = new THREE.CylinderGeometry(0.32, 0.48, 16.5, 7);
+    for (const sz of [-2.4, 2.4]) {
+      for (const sx of [-1, 1]) {
+        const leg = new THREE.Mesh(legGeo, steelMat);
+        leg.position.set(sx * 3.8, hubY * 0.48, sz);
+        leg.rotation.z = sx * 0.25;
+        leg.castShadow = true;
+        root.add(leg);
+      }
+    }
+
+    // Boarding platform deck
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(10.5, 1.4, 6.2), this._mat(0x7c4e28, 0.88));
+    deck.position.y = 0.7;
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    root.add(deck);
+
+    // Spinning illuminated wheel rotor
+    const rotor = new THREE.Group();
+    rotor.position.set(0, hubY, 0);
+    root.add(rotor);
+    this.ferrisRotor = rotor;
+
+    for (const sz of [-1.25, 1.25]) {
+      const outerRim = new THREE.Mesh(new THREE.TorusGeometry(wheelR, 0.24, 6, 32), cyanGlow);
+      outerRim.position.z = sz;
+      rotor.add(outerRim);
+
+      const innerRim = new THREE.Mesh(new THREE.TorusGeometry(wheelR * 0.56, 0.16, 5, 24), goldGlow);
+      innerRim.position.z = sz;
+      rotor.add(innerRim);
+    }
+
+    const hubStar = new THREE.Mesh(new THREE.OctahedronGeometry(1.6, 0), redGlow);
+    rotor.add(hubStar);
+
+    // 12 spokes + 12 upright glowing holiday gondolas
+    const spokeGeo = new THREE.CylinderGeometry(0.11, 0.11, wheelR * 2, 5);
+    const cabinGeo = new THREE.BoxGeometry(1.5, 1.45, 2.1);
+    const roofGeo = new THREE.ConeGeometry(1.3, 0.7, 4);
+
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI;
+      for (const sz of [-1.25, 1.25]) {
+        const spoke = new THREE.Mesh(spokeGeo, steelMat);
+        spoke.position.z = sz;
+        spoke.rotation.z = ang;
+        rotor.add(spoke);
+      }
+    }
+
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const cabinPivot = new THREE.Group();
+      cabinPivot.position.set(Math.cos(a) * wheelR, Math.sin(a) * wheelR, 0);
+
+      const col = LIGHT_COLORS[i % LIGHT_COLORS.length];
+      const cabinBody = new THREE.Mesh(cabinGeo, this._glowMat(col, 0.72));
+      cabinBody.position.y = -0.85;
+      cabinBody.castShadow = true;
+
+      const cabinRoof = new THREE.Mesh(roofGeo, this._mat(0xf2f8ff, 0.85));
+      cabinRoof.position.y = 0.22;
+      cabinRoof.rotation.y = Math.PI / 4;
+
+      cabinPivot.add(cabinBody, cabinRoof);
+      rotor.add(cabinPivot);
+      this.ferrisCabins.push(cabinPivot);
+    }
+
+    this._addToScene(root);
+    this._addBox(fx, 0.7, fz, 5.2, 0.7, 3.2, 0.52);
+    this.decks.push({ x: fx + 8, y: 12.2, z: fz + 8, deckTopY: 1.4 });
+  }
+
+  /* =========================================================================
+   * 6. BAVARIA / OKTOBERFEST VILLAGE (HALF-TIMBERED SNOWY CHALETS)
+   * ========================================================================= */
+  _buildBavariaVillage() {
+    const chalets = [
+      { x: -46, z:  14, w: 10.5, h: 5.4, d: 8.2, wallCol: 0xfff1d6, yaw:  0.18 },
+      { x: -56, z:  32, w: 11.2, h: 5.8, d: 8.5, wallCol: 0xf7d6e0, yaw:  0.42 },
+      { x: -34, z:  46, w: 10.0, h: 5.2, d: 8.0, wallCol: 0xd8f3dc, yaw: -0.22 }
+    ];
+
+    const timberMat = this._mat(0x5c361e, 0.9);
+    const snowRoofMat = this._mat(0xf2f8ff, 0.9);
+    const winGlow = this._glowMat(0xffe082, 1.35);
+    const eaveLightMat = this._glowMat(0xffba42, 1.2);
+
+    for (const c of chalets) {
+      const g = new THREE.Group();
+      g.position.set(c.x, 0, c.z);
+      g.rotation.y = c.yaw;
+
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(c.w, c.h, c.d), this._mat(c.wallCol, 0.85));
+      wall.position.y = c.h * 0.5;
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      g.add(wall);
+
+      // Bavarian half-timbered cross-beams
+      const midBeam = new THREE.Mesh(new THREE.BoxGeometry(c.w + 0.16, 0.28, c.d + 0.16), timberMat);
+      midBeam.position.y = c.h * 0.55;
+      g.add(midBeam);
+
+      // Snowy roof + glowing icicle lights along eaves
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(c.w, c.d) * 0.78, 3.6, 4), snowRoofMat);
+      roof.position.y = c.h + 1.8;
+      roof.rotation.y = Math.PI / 4;
+      roof.castShadow = true;
+      g.add(roof);
+
+      const eaveTrim = new THREE.Mesh(new THREE.BoxGeometry(c.w + 0.45, 0.22, c.d + 0.45), eaveLightMat);
+      eaveTrim.position.y = c.h + 0.08;
+      g.add(eaveTrim);
+
+      // Glowing front windows
+      for (const wx of [-c.w * 0.26, c.w * 0.26]) {
+        const win = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.8, 0.22), winGlow);
+        win.position.set(wx, c.h * 0.55, c.d * 0.5 + 0.06);
+        g.add(win);
+      }
+
+      this._addToScene(g);
+      this._addBox(c.x, c.h * 0.5, c.z, c.w * 0.5 + 0.1, c.h * 0.5, c.d * 0.5 + 0.1, c.yaw);
+      this._addBox(c.x, c.h + 1.0, c.z, c.w * 0.36, 0.85, c.d * 0.36, c.yaw);
+      this.decks.push({ x: c.x, y: c.h + 3.4, z: c.z, deckTopY: c.h + 1.8 });
+    }
+  }
+
+  /* =========================================================================
+   * 7. CLOCKTOWER & ALPINE COASTER BOARDING STATION
+   * ========================================================================= */
+  _buildClocktowerAndCoasterStation() {
+    // 1. Illuminated European Clocktower (Festa Italia / England homage)
+    const tx = 52;
+    const tz = -38;
+    const tower = new THREE.Group();
+    tower.position.set(tx, 0, tz);
+
+    const stoneMat = this._mat(0xc9ced6, 0.86);
+    const slateMat = this._mat(0x2b3e57, 0.82);
+    const snowMat = this._mat(0xf2f8ff, 0.9);
+    const faceGlow = this._glowMat(0xfff5cc, 1.3);
+    const handMat = this._mat(0x1b2028, 0.4);
+
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(6.2, 14.5, 6.2), stoneMat);
+    shaft.position.y = 7.25;
+    shaft.castShadow = true;
+    shaft.receiveShadow = true;
+    tower.add(shaft);
+
+    // Balcony ledge at y = 14.5 (great grind/glide landing!)
+    const ledge = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.65, 7.6), snowMat);
+    ledge.position.y = 14.5;
+    ledge.castShadow = true;
+    tower.add(ledge);
+
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(4.6, 6.2, 4), slateMat);
+    spire.position.y = 17.9;
+    spire.rotation.y = Math.PI / 4;
+    spire.castShadow = true;
+    tower.add(spire);
+
+    // Illuminated clock faces on all 4 sides + moving hands on front face
+    const faceGeo = new THREE.CylinderGeometry(1.75, 1.75, 0.16, 12);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const face = new THREE.Mesh(faceGeo, faceGlow);
+      face.position.set(Math.sin(a) * 3.12, 11.4, Math.cos(a) * 3.12);
+      face.rotation.x = Math.PI / 2;
+      face.rotation.z = -a;
+      tower.add(face);
+    }
+
+    const hourPivot = new THREE.Group();
+    hourPivot.position.set(0, 11.4, 3.24);
+    const hourHand = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.0, 0.08), handMat);
+    hourHand.position.y = 0.45;
+    hourPivot.add(hourHand);
+
+    const minPivot = new THREE.Group();
+    minPivot.position.set(0, 11.4, 3.28);
+    const minHand = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.4, 0.08), handMat);
+    minHand.position.y = 0.65;
+    minPivot.add(minHand);
+
+    tower.add(hourPivot, minPivot);
+    this.clockHands = { hour: hourPivot, minute: minPivot };
+
+    this._addToScene(tower);
+    this._addBox(tx, 7.25, tz, 3.3, 7.25, 3.3, 0);
+    this._addBox(tx, 14.5, tz, 3.85, 0.35, 3.85, 0);
+    this.decks.push({ x: tx, y: 15.2, z: tz, deckTopY: 14.85 });
+
+    // 2. Alpine Coaster Boarding Station (east side)
+    const sx = 58;
+    const sz = -10;
+    const stGroup = new THREE.Group();
+    stGroup.position.set(sx, 0, sz);
+
+    const stBase = new THREE.Mesh(new THREE.BoxGeometry(10, 4.2, 14), this._mat(0x6e473b, 0.88));
+    stBase.position.y = 2.1;
+    stBase.castShadow = true;
+    stBase.receiveShadow = true;
+    stGroup.add(stBase);
+
+    const stRoof = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.7, 15.2), snowMat);
+    stRoof.position.y = 4.55;
+    stRoof.castShadow = true;
+    stGroup.add(stRoof);
+
+    const stNeon = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.85, 9.5), this._glowMat(0x38e8ff, 1.4));
+    stNeon.position.set(-5.2, 4.9, 0);
+    stGroup.add(stNeon);
+
+    this._addToScene(stGroup);
+    this._addBox(sx, 2.45, sz, 5.4, 2.45, 7.3, 0);
+    this.decks.push({ x: sx, y: 6.4, z: sz, deckTopY: 4.9 });
+  }
+
+  /* =========================================================================
+   * 8. "FROSTBITE DROP" TOWER (ANIMATED BOUNCY PASSENGER CARRIAGE!)
+   * ========================================================================= */
+  _buildFrostbiteDropTower() {
+    const dx = 50;
+    const dz = 56;
+    const root = new THREE.Group();
+    root.position.set(dx, 0, dz);
+
+    const redMat = this._mat(0xd62828, 0.55);
+    const whiteMat = this._mat(0xf2f8ff, 0.6);
+    const cyanGlow = this._glowMat(0x38e8ff, 1.3);
+
+    // 26m candy-cane striped steel tower column
+    for (let i = 0; i < 13; i++) {
+      const seg = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.15, 1.2, 2.0, 8),
+        i % 2 === 0 ? redMat : whiteMat
+      );
+      seg.position.y = 1.0 + i * 2.0;
+      seg.castShadow = true;
+      root.add(seg);
+    }
+
+    // Glowing snowflake beacon crown at top
+    const crown = new THREE.Mesh(new THREE.OctahedronGeometry(2.1, 0), cyanGlow);
+    crown.position.y = 27.6;
+    root.add(crown);
+
+    // Animated rising & dropping bouncy passenger ring!
+    const carriage = new THREE.Group();
+    carriage.position.y = 3.2;
+    const ringMat = this._mat(0xffba08, 0.45, 0.25, 0xff5a00, 0);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.55, 7, 16), ringMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.castShadow = true;
+    carriage.add(ring);
+
+    const deckRing = new THREE.Mesh(new THREE.CylinderGeometry(2.75, 2.75, 0.35, 14), cyanGlow);
+    carriage.add(deckRing);
+
+    root.add(carriage);
+    this._addToScene(root);
+
+    this.dropCarriage = carriage;
+    this.dropBouncer = {
+      name: 'FROSTBITE DROP LAUNCH',
+      x: dx,
+      z: dz,
+      poleRadius: 1.25,
+      canopyY: 3.6,
+      canopyRadius: 3.1,
+      bounceVel: 29.5,
+      bounceGroup: carriage,
+      visionMats: [ringMat],
+      squish: 0,
+      squishVel: 0
+    };
+    this.bouncers.push(this.dropBouncer);
+  }
+
+  /* =========================================================================
+   * 9. WINTER MARKET COCOA TABLES, HANGING WREATHS & SNOWMAN SPOTS
+   * ========================================================================= */
+  _buildMarketTablesAndOrnamentHooks() {
+    const tableConfigs = [
+      { x: -24, z:  22, rot:  0.2 },
+      { x: -32, z:  28, rot: -0.15 },
+      { x:  18, z:  30, rot:  0.3 },
+      { x:  26, z:  38, rot: -0.25 },
+      { x: -16, z: -32, rot:  0.12 },
+      { x:  22, z: -32, rot: -0.2 }
+    ];
+
+    const woodMat = this._mat(0x8d562d, 0.88);
+    const clothMat = this._mat(0xc1121f, 0.78);
+    const snowMat = this._mat(0xf2f8ff, 0.92);
+    const topGeo = new THREE.BoxGeometry(3.8, 0.24, 1.9);
+    const legGeo = new THREE.BoxGeometry(0.2, 1.15, 0.2);
+
+    for (const cfg of tableConfigs) {
+      const g = new THREE.Group();
+      g.position.set(cfg.x, 0, cfg.z);
+      g.rotation.y = cfg.rot;
+
+      const top = new THREE.Mesh(topGeo, clothMat);
+      top.position.y = 1.15;
+      top.castShadow = true;
+      top.receiveShadow = true;
+      g.add(top);
+
+      const runner = new THREE.Mesh(new THREE.BoxGeometry(3.86, 0.05, 0.6), snowMat);
+      runner.position.y = 1.28;
+      g.add(runner);
+
+      for (const lx of [-1.5, 1.5]) {
+        for (const lz of [-0.65, 0.65]) {
+          const leg = new THREE.Mesh(legGeo, woodMat);
+          leg.position.set(lx, 0.58, lz);
+          leg.castShadow = true;
+          g.add(leg);
+        }
+      }
+
+      this._addToScene(g);
+      this._addBox(cfg.x, 0.62, cfg.z, 1.92, 0.65, 0.98, cfg.rot);
+      this.picnicTables.push({ x: cfg.x, y: 1.3, z: cfg.z, rot: cfg.rot });
+    }
+
+    // Hanging Wreath / Lantern Posts (compatible with ChaosProps hanging feeders)
+    const hookSpots = [
+      { x: -18, z:  -8 },
+      { x:  18, z:   8 },
+      { x: -34, z: -20 },
+      { x:  38, z: -22 },
+      { x:  36, z:  46 },
+      { x: -26, z:  54 }
+    ];
+
+    const ironMat = this._mat(0x222933, 0.5, 0.65);
+    const staffGeo = new THREE.CylinderGeometry(0.08, 0.1, 4.6, 6);
+    const arcGeo = new THREE.TorusGeometry(0.55, 0.07, 5, 10, Math.PI);
+
+    for (const h of hookSpots) {
+      const g = new THREE.Group();
+      g.position.set(h.x, 0, h.z);
+      const staff = new THREE.Mesh(staffGeo, ironMat);
+      staff.position.y = 2.3;
+      staff.castShadow = true;
+      const arc = new THREE.Mesh(arcGeo, ironMat);
+      arc.position.set(0.55, 4.6, 0);
+      g.add(staff, arc);
+      this._addToScene(g);
+      this.feederHooks.push({ x: h.x + 1.1, y: 4.1, z: h.z });
+    }
+
+    // Snowman & Nutcracker spots scattered around villages & plazas
+    this.gnomeSpots.push(
+      { x: -10, z: -44 }, { x:  10, z: -44 },
+      { x: -14, z:  14 }, { x:  14, z:  14 },
+      { x: -36, z:  16 }, { x: -42, z:  36 },
+      { x:  42, z:  12 }, { x:  44, z: -26 },
+      { x: -24, z: -50 }, { x:  28, z: -52 },
+      { x:  12, z:  48 }, { x: -12, z:  56 }
+    );
+  }
+
+  /* =========================================================================
+   * 10. FESTIVE HOLIDAY BOUNCERS (GIANT ORNAMENTS & WRAPPED GIFT PADS)
+   * ========================================================================= */
+  addBouncer(cfg) {
+    const root = new THREE.Group();
+    root.position.set(cfg.x, 0, cfg.z);
+
+    if (cfg.kind === 'ornament') {
+      // Giant Glowing Christmas Ornament Trampoline!
+      const bounceGroup = new THREE.Group();
+      bounceGroup.position.y = 1.65;
+
+      const ballMat = this._mat(cfg.colorA, 0.25, 0.55, 0xff5a00, 0);
+      const stripeMat = this._mat(cfg.colorB, 0.35, 0.35, 0xff5a00, 0);
+
+      const orb = new THREE.Mesh(new THREE.DodecahedronGeometry(cfg.r, 1), ballMat);
+      orb.scale.set(1.05, 0.62, 1.05);
+      orb.castShadow = true;
+      bounceGroup.add(orb);
+
+      const band = new THREE.Mesh(new THREE.TorusGeometry(cfg.r * 0.96, 0.22, 6, 18), stripeMat);
+      band.rotation.x = Math.PI / 2;
+      bounceGroup.add(band);
+
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.82, 0.36, 8), this._glowMat(0xffd700, 0.5));
+      cap.position.y = cfg.r * 0.58;
+      bounceGroup.add(cap);
+
+      root.add(bounceGroup);
+      this._addToScene(root);
+
+      const bouncer = {
+        name: cfg.name || 'GIANT ORNAMENT BOING',
+        x: cfg.x,
+        z: cfg.z,
+        poleRadius: 0,
+        canopyY: 1.65 + cfg.r * 0.62,
+        canopyRadius: cfg.r + 0.2,
+        bounceVel: cfg.bounceVel,
+        bounceGroup,
+        visionMats: [ballMat, stripeMat],
+        squish: 0,
+        squishVel: 0
+      };
+      this.bouncers.push(bouncer);
+      return bouncer;
+    }
+
+    // Default: Giant Wrapped Present Trampoline Pad!
+    const bounceGroup = new THREE.Group();
+    bounceGroup.position.y = 1.0;
+
+    const wrapMat = this._mat(cfg.padColor, 0.52, 0.1, 0xff5a00, 0);
+    const ribbonMat = this._mat(0xffd700, 0.3, 0.6, 0xff5a00, 0);
+
+    const box = new THREE.Mesh(new THREE.BoxGeometry(cfg.r * 1.75, 1.6, cfg.r * 1.75), wrapMat);
+    box.castShadow = true;
+    box.receiveShadow = true;
+    bounceGroup.add(box);
+
+    const ribA = new THREE.Mesh(new THREE.BoxGeometry(cfg.r * 1.82, 1.66, 0.65), ribbonMat);
+    const ribB = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.66, cfg.r * 1.82), ribbonMat);
+    const bow = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.22, 6, 12), ribbonMat);
+    bow.rotation.x = Math.PI / 2;
+    bow.position.y = 0.92;
+    bounceGroup.add(ribA, ribB, bow);
+
+    root.add(bounceGroup);
+    this._addToScene(root);
+
+    const bouncer = {
+      name: cfg.name || 'GIFT BOX LAUNCH',
+      x: cfg.x,
+      z: cfg.z,
+      poleRadius: 0,
+      canopyY: 1.95,
+      canopyRadius: cfg.r + 0.15,
+      bounceVel: cfg.bounceVel,
+      bounceGroup,
+      visionMats: [wrapMat, ribbonMat],
+      squish: 0,
+      squishVel: 0
+    };
+    this.bouncers.push(bouncer);
+    return bouncer;
+  }
+
+  _buildHolidayBouncers() {
+    const configs = [
+      { kind: 'gift',     x: -16, z:  16, r: 3.1, padColor: 0xe63946, bounceVel: 26.0 },
+      { kind: 'ornament', x:  16, z:  14, r: 2.9, colorA: 0x38e8ff, colorB: 0xffffff, bounceVel: 25.5 },
+      { kind: 'gift',     x:  22, z: -24, r: 3.1, padColor: 0x2a9d8f, bounceVel: 27.0 },
+      { kind: 'ornament', x: -20, z: -22, r: 2.9, colorA: 0xff4d6d, colorB: 0xffd700, bounceVel: 26.0 },
+      { kind: 'gift',     x: -36, z: -36, r: 3.2, padColor: 0x9b5de5, bounceVel: 28.0 }, // Launches right up to the Ferris Wheel!
+      { kind: 'ornament', x:  44, z: -26, r: 3.0, colorA: 0xffba08, colorB: 0xd62828, bounceVel: 27.5 }, // Launches to Clocktower & Coaster!
+      { kind: 'gift',     x: -60, z:  -6, r: 3.1, padColor: 0x1982c4, bounceVel: 26.5 }
+    ];
+
+    for (const cfg of configs) this.addBouncer(cfg);
+  }
+
+  /* =========================================================================
+   * 11. CANDY-CANE WALL-RUN BOARDS & ICY SKI-JUMP KICKER RAMPS
+   * ========================================================================= */
+  addRamp(cfg) {
+    const iceMat = this._mat(0xb8eeff, 0.3, 0.15);
+    const snowMat = this._mat(0xf2f8ff, 0.9);
+    const lipMat = this._glowMat(0xff4d6d, 0.75);
+
+    const group = new THREE.Group();
+    group.position.set(cfg.x, 0, cfg.z);
+    group.rotation.y = cfg.yaw;
+
+    const shape = new THREE.Shape();
+    shape.moveTo(-cfg.length * 0.5, 0);
+    shape.lineTo(cfg.length * 0.5, 0);
+    shape.lineTo(cfg.length * 0.5, cfg.height);
+    shape.closePath();
+
+    const extrudeGeo = new THREE.ExtrudeGeometry(shape, { depth: cfg.width, bevelEnabled: false });
+    extrudeGeo.translate(0, 0, -cfg.width * 0.5);
+    extrudeGeo.rotateY(-Math.PI / 2);
+
+    const mesh = new THREE.Mesh(extrudeGeo, snowMat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+
+    // Icy center ski-run inlay & glowing red kicker lip
+    const slopeAngle = Math.atan2(cfg.height, cfg.length);
+    const slopeLen = Math.hypot(cfg.length, cfg.height);
+    const inlay = new THREE.Mesh(new THREE.BoxGeometry(cfg.width * 0.72, 0.06, slopeLen - 0.5), iceMat);
+    inlay.position.set(0, cfg.height * 0.5 + 0.03, 0);
+    inlay.rotation.x = -slopeAngle;
+    group.add(inlay);
+
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(cfg.width + 0.06, 0.1, 0.65), lipMat);
+    lip.position.set(0, cfg.height - 0.14, cfg.length * 0.5 - 0.35);
+    lip.rotation.x = -slopeAngle;
+    group.add(lip);
+
+    this._addToScene(group);
+
+    const ramp = {
+      x: cfg.x,
+      z: cfg.z,
+      width: cfg.width,
+      length: cfg.length,
+      height: cfg.height,
+      yaw: cfg.yaw,
+      cos: Math.cos(cfg.yaw),
+      sin: Math.sin(cfg.yaw),
+      slopeAngle
+    };
+    this.ramps.push(ramp);
+    return ramp;
+  }
+
+  _buildCandyCaneFencesAndSkiRamps() {
+    const fenceConfigs = [
+      { x:   0, z: -26, length: 16, height: 3.6, thickness: 0.48, yaw: 0.05 },
+      { x:  28, z:  -4, length: 16, height: 3.6, thickness: 0.48, yaw: Math.PI * 0.48 },
+      { x: -24, z:   4, length: 16, height: 3.6, thickness: 0.48, yaw: -Math.PI * 0.45 },
+      { x:   6, z:  42, length: 16, height: 3.6, thickness: 0.48, yaw: -0.22 },
+      { x: -48, z:  44, length: 15, height: 3.6, thickness: 0.48, yaw: 0.38 },
+      { x:  52, z: -24, length: 15, height: 3.6, thickness: 0.48, yaw: -0.3 }
+    ];
+
+    const timberMat = this._mat(0x6e3f23, 0.88);
+    const snowMat = this._mat(0xf2f8ff, 0.9);
+    const candyRed = this._mat(0xd62828, 0.65);
+
+    for (const cfg of fenceConfigs) {
+      const group = new THREE.Group();
+      group.position.set(cfg.x, 0, cfg.z);
+      group.rotation.y = cfg.yaw;
+
+      const mainBody = new THREE.Mesh(new THREE.BoxGeometry(cfg.thickness, cfg.height, cfg.length), timberMat);
+      mainBody.position.y = cfg.height * 0.5;
+      mainBody.castShadow = true;
+      mainBody.receiveShadow = true;
+      group.add(mainBody);
+
+      // Glowing peppermint Runner's Vision stripe!
+      const visionMat = this._mat(0xff4d6d, 0.55, 0.05, 0xff5a00, 0);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(cfg.thickness + 0.06, 0.46, cfg.length - 0.3), visionMat);
+      stripe.position.y = cfg.height * 0.62;
+      group.add(stripe);
+
+      // Candy-cane posts
+      const postCount = Math.max(3, Math.round(cfg.length / 2.8) + 1);
+      const postGeo = new THREE.CylinderGeometry(0.18, 0.18, cfg.height + 0.3, 7);
+      for (let i = 0; i < postCount; i++) {
+        const zOff = -cfg.length * 0.5 + (i / (postCount - 1)) * cfg.length;
+        const post = new THREE.Mesh(postGeo, i % 2 === 0 ? candyRed : snowMat);
+        post.position.set(0, (cfg.height + 0.3) * 0.5, zOff);
+        post.castShadow = true;
+        group.add(post);
+      }
+
+      // Snow-blanketed grindable top rail
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(cfg.thickness + 0.2, 0.24, cfg.length + 0.2), snowMat);
+      topRail.position.y = cfg.height + 0.08;
+      topRail.castShadow = true;
+      group.add(topRail);
+
+      this._addToScene(group);
+
+      const cos = Math.cos(cfg.yaw);
+      const sin = Math.sin(cfg.yaw);
+      this.fences.push({
+        id: this.fences.length,
+        x: cfg.x,
+        z: cfg.z,
+        halfX: cfg.thickness * 0.5,
+        halfY: cfg.height * 0.5,
+        height: cfg.height,
+        halfZ: cfg.length * 0.5,
+        yaw: cfg.yaw,
+        cos,
+        sin,
+        normalPosX: new THREE.Vector3(cos, 0, -sin),
+        tangentPosZ: new THREE.Vector3(sin, 0, cos),
+        visionMat
+      });
+    }
+
+    const rampConfigs = [
+      { x:   0, z:  16, width: 4.6, length: 6.8, height: 2.5, yaw: Math.PI },
+      { x: -28, z: -16, width: 4.2, length: 6.8, height: 2.6, yaw: -Math.PI * 0.5 },
+      { x:  44, z: -34, width: 4.2, length: 7.0, height: 2.8, yaw: Math.PI * 0.85 },
+      { x: -58, z:  10, width: 4.2, length: 6.5, height: 2.6, yaw: -Math.PI * 0.5 },
+      { x:  50, z:   8, width: 4.2, length: 6.5, height: 2.6, yaw: Math.PI * 0.5 },
+      { x:  14, z: -40, width: 4.2, length: 6.8, height: 2.6, yaw: 0.35 },
+      { x: -16, z: -44, width: 4.0, length: 6.5, height: 2.5, yaw: -0.4 },
+      { x:  18, z:  46, width: 4.2, length: 6.8, height: 2.7, yaw: 0.42 }
+    ];
+
+    for (const cfg of rampConfigs) this.addRamp(cfg);
+  }
+
+  /* =========================================================================
+   * 12. 18 CLIMBABLE SNOW-FROSTED ALPINE EVERGREENS (WITH FAIRY LIGHTS!)
+   * ========================================================================= */
+  _buildSnowyAlpinePines() {
+    const treeConfigs = [
+      // Inner scenic ring around O' Tannenbaum Plaza
+      { x: -24, z: -36, radius: 1.15, height: 20.0, canopyRadius: 5.4, leafColor: 0x1b6b3a },
+      { x:  26, z: -38, radius: 1.20, height: 21.5, canopyRadius: 5.6, leafColor: 0x175c32 },
+      { x:  44, z:   2, radius: 1.15, height: 19.5, canopyRadius: 5.2, leafColor: 0x1f7a44 },
+      { x:  24, z:  52, radius: 1.20, height: 21.0, canopyRadius: 5.5, leafColor: 0x1a6838 },
+      { x: -24, z:  50, radius: 1.15, height: 20.5, canopyRadius: 5.3, leafColor: 0x165b33 },
+      { x: -46, z:  -4, radius: 1.20, height: 22.0, canopyRadius: 5.6, leafColor: 0x207d45 },
+
+      // Lush outer Alpine woodland framing the park rides
+      { x: -82, z: -80, radius: 1.25, height: 25.0, canopyRadius: 6.0, leafColor: 0x165830 },
+      { x: -28, z: -84, radius: 1.25, height: 24.0, canopyRadius: 5.9, leafColor: 0x1c6e3c },
+      { x:  32, z: -84, radius: 1.20, height: 26.0, canopyRadius: 5.8, leafColor: 0x15522d },
+      { x:  84, z: -72, radius: 1.25, height: 24.5, canopyRadius: 6.0, leafColor: 0x1f7641 },
+      { x:  86, z: -20, radius: 1.20, height: 24.0, canopyRadius: 5.7, leafColor: 0x175e34 },
+      { x:  84, z:  34, radius: 1.25, height: 25.0, canopyRadius: 5.9, leafColor: 0x1b6b3a },
+      { x:  78, z:  82, radius: 1.25, height: 26.0, canopyRadius: 6.0, leafColor: 0x144f2b },
+      { x:  18, z:  86, radius: 1.25, height: 24.0, canopyRadius: 5.8, leafColor: 0x1c6e3c },
+      { x: -42, z:  84, radius: 1.20, height: 25.0, canopyRadius: 5.8, leafColor: 0x165830 },
+      { x: -84, z:  62, radius: 1.25, height: 24.5, canopyRadius: 6.0, leafColor: 0x1e7540 },
+      { x: -86, z: -12, radius: 1.20, height: 25.5, canopyRadius: 5.7, leafColor: 0x15522d }
+    ];
+
+    const barkMat = this._mat(0x54321c, 0.95);
+    const snowMat = this._mat(0xeef6ff, 0.9);
+    const rootGeo = new THREE.ConeGeometry(0.48, 1.7, 5);
+
+    for (let idx = 0; idx < treeConfigs.length; idx++) {
+      const cfg = treeConfigs[idx];
+      const group = new THREE.Group();
+      group.position.set(cfg.x, 0, cfg.z);
+
+      const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(cfg.radius * 0.78, cfg.radius * 1.15, cfg.height, 9),
+        barkMat
+      );
+      trunk.position.y = cfg.height * 0.5;
+      trunk.castShadow = true;
+      trunk.receiveShadow = true;
+      group.add(trunk);
+
+      for (let r = 0; r < 5; r++) {
+        const ang = (r / 5) * Math.PI * 2;
+        const root = new THREE.Mesh(rootGeo, barkMat);
+        root.position.set(Math.cos(ang) * cfg.radius * 0.95, 0.45, Math.sin(ang) * cfg.radius * 0.95);
+        root.rotation.z = -Math.cos(ang) * 0.65;
+        root.rotation.x = Math.sin(ang) * 0.65;
+        group.add(root);
+      }
+
+      const pineMat = this._mat(cfg.leafColor, 0.88);
+      for (let tier = 0; tier < 4; tier++) {
+        const frac = tier / 3;
+        const coneR = cfg.canopyRadius * (1.0 - frac * 0.54);
+        const coneH = 5.4 - frac * 1.1;
+        const tierY = cfg.height * 0.44 + tier * 3.7;
+
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(coneR, coneH, 8), pineMat);
+        cone.position.y = tierY;
+        cone.castShadow = true;
+        cone.receiveShadow = true;
+        group.add(cone);
+
+        // Snow cap frosting atop each bough tier
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(coneR * 0.62, coneH * 0.4, 8), snowMat);
+        cap.position.y = tierY + coneH * 0.32;
+        group.add(cap);
+
+        // Register fairy light positions around the lower/mid boughs for the single-draw-call InstancedMesh
+        if (this.twinkleMeta.length < WINTER_CONFIG.twinkleCount - 8) {
+          for (let b = 0; b < 3; b++) {
+            const ba = (b / 3) * Math.PI * 2 + tier * 1.1 + idx;
+            this.twinkleMeta.push({
+              x: cfg.x + Math.cos(ba) * (coneR * 0.88),
+              y: tierY - coneH * 0.32,
+              z: cfg.z + Math.sin(ba) * (coneR * 0.88),
+              color: LIGHT_COLORS[(idx + tier + b) % LIGHT_COLORS.length],
+              phase: Math.random() * Math.PI * 2
+            });
+          }
+        }
+      }
+
+      this._addToScene(group);
+      this.trees.push({
+        type: 'pine',
+        x: cfg.x,
+        z: cfg.z,
+        radius: cfg.radius,
+        height: cfg.height,
+        canopyY: cfg.height + 1.1,
+        canopyRadius: cfg.canopyRadius * 0.84
+      });
+    }
+  }
+
+  /* =========================================================================
+   * 13. TWINKLING CHRISTMAS BULBS, PATHWAY LUMINARIAS & FALLING SNOW!
+   * ========================================================================= */
+  _buildTwinklingLightsAndSnowfall() {
+    // 1. Warm Victorian Lamp Posts + Glowing Pathway Luminarias
+    const lampSpots = [
+      { x:  11, z:  11 }, { x: -11, z:  11 }, { x:  11, z: -11 }, { x: -11, z: -11 },
+      { x:  -5, z:  28 }, { x:   5, z:  28 }, { x:  -5, z: -38 }, { x:   5, z: -38 },
+      { x:  32, z:   5 }, { x: -32, z:   5 }, { x:  32, z:  -5 }, { x: -32, z:  -5 }
+    ];
+    const ironMat = this._mat(0x1f2630, 0.45, 0.68);
+    const wreathMat = this._mat(0x1f7a44, 0.8);
+    const bulbGlow = this._glowMat(0xffe194, 1.5);
+    const postGeo = new THREE.CylinderGeometry(0.1, 0.15, 4.6, 7);
+    const headGeo = new THREE.OctahedronGeometry(0.36, 0);
+    const wreathGeo = new THREE.TorusGeometry(0.32, 0.1, 5, 10);
+
+    for (const s of lampSpots) {
+      const g = new THREE.Group();
+      g.position.set(s.x, 0, s.z);
+      const post = new THREE.Mesh(postGeo, ironMat);
+      post.position.y = 2.3;
+      post.castShadow = true;
+      const head = new THREE.Mesh(headGeo, bulbGlow);
+      head.position.y = 4.75;
+      const wr = new THREE.Mesh(wreathGeo, wreathMat);
+      wr.position.set(0, 3.6, 0.18);
+      g.add(post, head, wr);
+      this._addToScene(g);
+    }
+
+    // 2. Single-draw-call InstancedMesh of all Twinkling Fairy-Light Bulbs!
+    const bulbCount = this.twinkleMeta.length;
+    if (bulbCount > 0) {
+      const bGeo = new THREE.DodecahedronGeometry(0.24, 0);
+      const bMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      this.twinkleInst = new THREE.InstancedMesh(bGeo, bMat, bulbCount);
+      for (let i = 0; i < bulbCount; i++) {
+        const m = this.twinkleMeta[i];
+        this._dummy.position.set(m.x, m.y, m.z);
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.setScalar(1);
+        this._dummy.updateMatrix();
+        this.twinkleInst.setMatrixAt(i, this._dummy.matrix);
+        this._colorScratch.setHex(m.color);
+        this.twinkleInst.setColorAt(i, this._colorScratch);
+      }
+      this.twinkleInst.instanceMatrix.needsUpdate = true;
+      if (this.twinkleInst.instanceColor) this.twinkleInst.instanceColor.needsUpdate = true;
+      this._addToScene(this.twinkleInst);
+    }
+
+    // 3. Continuous Gentle Falling Snow across Christmas Town (1 draw call!)
+    const snowCount = WINTER_CONFIG.snowCount;
+    const snowPos = new Float32Array(snowCount * 3);
+    for (let i = 0; i < snowCount; i++) {
+      snowPos[i * 3]     = (Math.random() - 0.5) * 210;
+      snowPos[i * 3 + 1] = Math.random() * 34;
+      snowPos[i * 3 + 2] = (Math.random() - 0.5) * 210;
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+    const snowMat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.34,
+      transparent: true,
+      opacity: 0.82
+    });
+    this.snowPoints = new THREE.Points(snowGeo, snowMat);
+    this.snowPoints.frustumCulled = false;
+    this._addToScene(this.snowPoints);
+  }
+
+  _buildFloorAndMidAcorns() {
+    const spots = [
+      // O' Tannenbaum summit & mid-tier spiral
+      new THREE.Vector3(0, 27.2, 0),
+      new THREE.Vector3(5, 13.5, 5),
+      new THREE.Vector3(-5, 17.0, -5),
+      // Above every holiday bouncer!
+      ...this.bouncers.flatMap((b) => [
+        new THREE.Vector3(b.x, b.canopyY + 4.8, b.z),
+        new THREE.Vector3(b.x, b.canopyY + 9.2, b.z)
+      ]),
+      // Landmarks: Santa's Workshop roof, Clocktower balcony, Bavaria roofs, Ferris peak
+      new THREE.Vector3(0, 10.6, -56),
+      new THREE.Vector3(52, 16.2, -38),
+      new THREE.Vector3(-48, 28.0, -40),
+      new THREE.Vector3(-46, 9.6, 14),
+      new THREE.Vector3(0, 4.2, 11)
+    ];
+
+    for (const p of spots) this.addGoldenAcorn(p);
+  }
+
+  addGoldenAcorn(pos) {
+    const group = new THREE.Group();
+    group.position.copy(pos);
+
+    const nut = new THREE.Mesh(this._acornNutGeo, this._acornGoldMat);
+    nut.scale.set(0.9, 1.15, 0.9);
+    group.add(nut);
+
+    const cap = new THREE.Mesh(this._acornCapGeo, this._acornCapMat);
+    cap.position.y = 0.36;
+    group.add(cap);
+
+    const loop = new THREE.Mesh(this._acornStemGeo, this._acornGoldMat);
+    loop.position.y = 0.58;
+    group.add(loop);
+
+    this._addToScene(group);
+    this.acorns.push({
+      mesh: group,
+      baseY: pos.y,
+      phase: Math.random() * Math.PI * 2,
+      collected: false
+    });
+  }
+
+  resetAcorns() {
+    this.collectedAcorns = 0;
+    for (let i = 0; i < this.acorns.length; i++) {
+      const a = this.acorns[i];
+      a.collected = false;
+      a.mesh.visible = true;
+      a.mesh.position.y = a.baseY;
+    }
+    this._activeParticleCount = 0;
+    this.particleMesh.count = 0;
+    for (let i = 0; i < this.shockwaves.length; i++) {
+      this.shockwaves[i].active = false;
+      this.shockwaves[i].mesh.visible = false;
+    }
+  }
+
+  collectAcorns(pos, radius = 1.65) {
+    let picked = 0;
+    const rSq = radius * radius;
+    for (let i = 0; i < this.acorns.length; i++) {
+      const a = this.acorns[i];
+      if (a.collected) continue;
+      if (a.mesh.position.distanceToSquared(pos) <= rSq) {
+        a.collected = true;
+        a.mesh.visible = false;
+        this.collectedAcorns += 1;
+        picked += 1;
+        this.spawnParticles(a.mesh.position, 10, 0xffe066, 6.0, 0.45, 0.9);
+      }
+    }
+    return picked;
+  }
+
+  spawnParticles(pos, count, color, speed = 4.5, life = 0.45, scale = 1.0) {
+    const colorHex = color instanceof THREE.Color ? color.getHex() : (Number(color) || 0xffffff);
+
+    for (let i = 0; i < count; i++) {
+      let slotIdx;
+      if (this._activeParticleCount < this.maxParticles) {
+        slotIdx = this._activeParticleCount++;
+      } else {
+        slotIdx = this._particleOverflowIdx;
+        this._particleOverflowIdx = (this._particleOverflowIdx + 1) % this.maxParticles;
+      }
+
+      const p = this.particles[slotIdx];
+      const a = Math.random() * Math.PI * 2;
+      const up = 0.35 + Math.random() * 0.9;
+      const spd = speed * (0.4 + Math.random() * 0.8);
+
+      p.x = pos.x;
+      p.y = pos.y;
+      p.z = pos.z;
+      p.vx = Math.cos(a) * spd;
+      p.vy = up * spd;
+      p.vz = Math.sin(a) * spd;
+      p.rx = Math.random() * Math.PI;
+      p.ry = Math.random() * Math.PI;
+      p.life = life;
+      p.maxLife = life;
+      p.baseScale = scale * (0.65 + Math.random() * 0.7);
+      p.colorHex = colorHex;
+    }
+  }
+
+  _allocShockwave(pos, colorHex, delay, maxAge, speed, baseScale) {
+    const sw = this.shockwaves[this._shockwaveCursor];
+    this._shockwaveCursor = (this._shockwaveCursor + 1) % this.shockwaves.length;
+
+    sw.active = true;
+    sw.age = -delay;
+    sw.maxAge = maxAge;
+    sw.speed = speed;
+    sw.baseScale = baseScale;
+    sw.mat.color.setHex(colorHex);
+    sw.mat.opacity = 0.92;
+    sw.mesh.position.set(pos.x, pos.y + 0.4, pos.z);
+    sw.mesh.scale.set(baseScale, baseScale, baseScale);
+    sw.mesh.visible = delay <= 0;
+  }
+
+  spawnShockwave(pos) {
+    this._allocShockwave(pos, 0x7ee8fa, 0.0, 0.58, 20, 1.0);
+    this._allocShockwave(pos, 0xfff35c, 0.06, 0.58, 16, 0.78);
+  }
+
+  triggerBouncerSquish(bouncer) {
+    bouncer.squishVel = -11.0;
+    this._vecScratch.set(bouncer.x, bouncer.canopyY + 0.35, bouncer.z);
+    this.spawnParticles(this._vecScratch, 14, 0xffe066, 7.5, 0.55, 1.2);
+  }
+
+  update(dt) {
+    this.time += dt;
+
+    // 1. O' Tannenbaum Singing Tree light-show wave & spinning star
+    for (let i = 0; i < this.tannenbaumRings.length; i++) {
+      const r = this.tannenbaumRings[i];
+      const wave = 0.5 + 0.5 * Math.sin(this.time * 4.2 - r.idx * 0.85);
+      r.mat.emissiveIntensity = 0.55 + wave * 1.45;
+    }
+    if (this.tannenbaumStar) {
+      this.tannenbaumStar.rotation.y += 1.4 * dt;
+      const pulse = 1.0 + Math.sin(this.time * 4.0) * 0.1;
+      this.tannenbaumStar.scale.setScalar(pulse);
+    }
+
+    // 2. Spinning Grand Carousel & bobbing horses
+    if (this.carouselTurntable) {
+      this.carouselTurntable.rotation.y += 0.55 * dt;
+    }
+    for (let i = 0; i < this.carouselHorses.length; i++) {
+      const h = this.carouselHorses[i];
+      h.mesh.position.y = 1.55 + Math.sin(this.time * 3.0 + h.phase) * 0.42;
+    }
+
+    // 3. Rotating Holiday Ferris Wheel (keeping all 12 cabins upright!)
+    if (this.ferrisRotor) {
+      this.ferrisRotor.rotation.z += 0.2 * dt;
+      const counterRot = -this.ferrisRotor.rotation.z;
+      for (let i = 0; i < this.ferrisCabins.length; i++) {
+        this.ferrisCabins[i].rotation.z = counterRot;
+      }
+    }
+
+    // 4. Animated Frostbite Drop Tower carriage (climb -> pause -> plummet -> pause)
+    if (this.dropCarriage && this.dropBouncer) {
+      const cycle = this.time % 9.0;
+      let y = 3.2;
+      if (cycle < 4.5) {
+        y = 3.2 + (cycle / 4.5) * 20.5;
+      } else if (cycle < 6.0) {
+        y = 23.7;
+      } else if (cycle < 7.0) {
+        const dropFrac = cycle - 6.0;
+        y = 23.7 - dropFrac * dropFrac * 20.5;
+      } else {
+        y = 3.2;
+      }
+      this.dropCarriage.position.y = y;
+      this.dropBouncer.canopyY = y + 0.45;
+    }
+
+    // 5. Clocktower moving hands & Santa's Workshop chimney smoke puffs
+    if (this.clockHands.minute) this.clockHands.minute.rotation.z = -this.time * 0.35;
+    if (this.clockHands.hour) this.clockHands.hour.rotation.z = -this.time * 0.03;
+
+    this.chimneySmokeTimer -= dt;
+    if (this.chimneySmokeTimer <= 0) {
+      this.chimneySmokeTimer = 0.32;
+      this._vecScratch.set(4.5, 11.2, -57.8);
+      this.spawnParticles(this._vecScratch, 2, 0xe8f1ff, 2.2, 1.1, 1.35);
+    }
+
+    // 6. Drifting winter clouds
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
+      c.mesh.position.x += c.speed * dt;
+      c.mesh.position.y = c.baseY + Math.sin(this.time * 0.4 + c.phase) * 0.5;
+      if (c.mesh.position.x > 130) c.mesh.position.x = -130;
+    }
+
+    // 7. Gentle Twinkling Fairy-Light Bulbs on Alpine Pines
+    if (this.twinkleInst) {
+      for (let i = 0; i < this.twinkleMeta.length; i++) {
+        const m = this.twinkleMeta[i];
+        const sc = 0.72 + 0.48 * Math.sin(this.time * 5.2 + m.phase);
+        this._dummy.position.set(m.x, m.y, m.z);
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.setScalar(sc);
+        this._dummy.updateMatrix();
+        this.twinkleInst.setMatrixAt(i, this._dummy.matrix);
+      }
+      this.twinkleInst.instanceMatrix.needsUpdate = true;
+    }
+
+    // 8. Continuous Falling Snowflakes
+    if (this.snowPoints) {
+      const attr = this.snowPoints.geometry.attributes.position;
+      const arr = attr.array;
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i] += Math.sin(this.time * 0.9 + i) * 0.85 * dt;
+        arr[i + 1] -= 3.2 * dt;
+        arr[i + 2] += Math.cos(this.time * 0.7 + i) * 0.55 * dt;
+        if (arr[i + 1] < 0.1) {
+          arr[i + 1] = 34.0;
+        }
+      }
+      attr.needsUpdate = true;
+    }
+
+    // 9. Spinning Golden Ornament-Acorns
+    for (let i = 0; i < this.acorns.length; i++) {
+      const a = this.acorns[i];
+      if (a.collected) continue;
+      a.mesh.rotation.y += 2.2 * dt;
+      a.mesh.position.y = a.baseY + Math.sin(this.time * 3.0 + a.phase) * 0.24;
+    }
+
+    // 10. Bouncer squish springs
+    for (let i = 0; i < this.bouncers.length; i++) {
+      const b = this.bouncers[i];
+      const acc = -140 * b.squish - 9.5 * b.squishVel;
+      b.squishVel += acc * dt;
+      b.squish = THREE.MathUtils.clamp(b.squish + b.squishVel * dt, -0.75, 0.75);
+      const sy = Math.max(0.55, 1 + b.squish * 0.5);
+      const sxz = 1 - b.squish * 0.28;
+      b.bounceGroup.scale.set(sxz, sy, sxz);
+    }
+
+    // 11. Pooled InstancedMesh particles (swap-remove, zero allocations)
+    const prevActive = this._activeParticleCount;
+    for (let i = this._activeParticleCount - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        const lastIdx = this._activeParticleCount - 1;
+        if (i !== lastIdx) {
+          const tmp = this.particles[i];
+          this.particles[i] = this.particles[lastIdx];
+          this.particles[lastIdx] = tmp;
+        }
+        this._activeParticleCount -= 1;
+        continue;
+      }
+
+      p.vy -= 12 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.rx += 5 * dt;
+      p.ry += 4 * dt;
+
+      const s = Math.max(0.01, (p.life / p.maxLife) * p.baseScale);
+      this._dummy.position.set(p.x, p.y, p.z);
+      this._dummy.rotation.set(p.rx, p.ry, 0);
+      this._dummy.scale.set(s, s, s);
+      this._dummy.updateMatrix();
+      this.particleMesh.setMatrixAt(i, this._dummy.matrix);
+
+      this._colorScratch.setHex(p.colorHex);
+      this.particleMesh.setColorAt(i, this._colorScratch);
+    }
+
+    this.particleMesh.count = this._activeParticleCount;
+    if (this._activeParticleCount > 0 || prevActive > 0) {
+      this.particleMesh.instanceMatrix.needsUpdate = true;
+      if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+    }
+
+    // 12. Pooled shockwave rings
+    for (let i = 0; i < this.shockwaves.length; i++) {
+      const s = this.shockwaves[i];
+      if (!s.active) continue;
+
+      s.age += dt;
+      if (s.age < 0) {
+        s.mesh.visible = false;
+        continue;
+      }
+      if (s.age >= s.maxAge) {
+        s.active = false;
+        s.mesh.visible = false;
+        continue;
+      }
+
+      s.mesh.visible = true;
+      const t = s.age / s.maxAge;
+      const sc = s.baseScale * (1 + t * s.speed);
+      s.mesh.scale.set(sc, sc, s.baseScale * (1 + t * 2.5));
+      s.mat.opacity = (1 - t) * 0.92;
+    }
+  }
+
+  dispose() {
+    const geos = new Set();
+    const mats = new Set();
+    for (let i = 0; i < this._rootObjects.length; i++) {
+      const obj = this._rootObjects[i];
+      this.scene.remove(obj);
+      obj.traverse((child) => {
+        if (child.geometry) geos.add(child.geometry);
+        if (child.material) {
+          if (Array.isArray(child.material)) {
+            for (let j = 0; j < child.material.length; j++) mats.add(child.material[j]);
+          } else {
+            mats.add(child.material);
+          }
+        }
+      });
+    }
+    for (const g of geos) g.dispose();
+    for (const m of mats) m.dispose();
+
+    this._rootObjects.length = 0;
+    this._matCache.clear();
+  }
+}
