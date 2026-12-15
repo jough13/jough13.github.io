@@ -47,6 +47,7 @@ export class ChristmasWorld {
     this.twinkleMeta = [];
     this.clouds = [];
     this.heroLights = [];
+    this.auroraRibbons = [];
 
     // Named landmark anchors for ChristmasSplines & ChristmasTownEvents
     this.landmarks = {
@@ -106,6 +107,7 @@ export class ChristmasWorld {
     this._buildTwinklingLightsAndSnowfall();
     this._buildFloorAndMidAcorns();
     this._buildHolidayPointLights();
+    this._buildStarfieldAndAurora();
   }
 
   _addToScene(obj) {
@@ -1550,6 +1552,61 @@ export class ChristmasWorld {
     }
   }
 
+  /* =========================================================================
+   * 15. TWINKLING WINTER STARFIELD DOME & SHIMMERING AURORA BOREALIS SKY!
+   * ========================================================================= */
+  _buildStarfieldAndAurora() {
+    // 1. Crisp winter starfield dome (fog: false so stars shine cleanly through evening mist)
+    const starCount = 320;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = 0.18 + Math.random() * 1.15;
+      const r = 175 + Math.random() * 25;
+      starPos[i * 3]     = Math.cos(theta) * Math.cos(phi) * r;
+      starPos[i * 3 + 1] = Math.sin(phi) * r;
+      starPos[i * 3 + 2] = Math.sin(theta) * Math.cos(phi) * r;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const starMat = new THREE.PointsMaterial({
+      color: 0xeef6ff,
+      size: 1.5,
+      transparent: true,
+      opacity: 0.9,
+      fog: false
+    });
+    const stars = new THREE.Points(starGeo, starMat);
+    stars.frustumCulled = false;
+    this._addToScene(stars);
+
+    // 2. 3 Shimmering Northern Lights (Aurora Borealis) sky ribbons!
+    const auroraSpecs = [
+      { color: 0x48e5c2, x:   0, y: 66, z: -125, rotY:  0.05, phase: 0.0 },
+      { color: 0x7ee8fa, x: -75, y: 72, z:  -95, rotY:  0.55, phase: 2.1 },
+      { color: 0xc77dff, x:  80, y: 70, z:  -90, rotY: -0.52, phase: 4.2 }
+    ];
+
+    for (const s of auroraSpecs) {
+      const geo = new THREE.PlaneGeometry(145, 22, 24, 1);
+      const basePos = new Float32Array(geo.attributes.position.array);
+      const mat = new THREE.MeshBasicMaterial({
+        color: s.color,
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(s.x, s.y, s.z);
+      mesh.rotation.y = s.rotY;
+      this._addToScene(mesh);
+      this.auroraRibbons.push({ mesh, geo, mat, basePos, phase: s.phase });
+    }
+  }
+
   _buildFloorAndMidAcorns() {
     const spots = [
       new THREE.Vector3(0, 27.2, 0),
@@ -1705,7 +1762,28 @@ export class ChristmasWorld {
       this.tannenbaumStar.scale.setScalar(pulse);
     }
 
-    // 2. Spinning Grand Carousel & bobbing horses
+    // 2. Shimmering Aurora Borealis waves
+    for (let i = 0; i < this.auroraRibbons.length; i++) {
+      const a = this.auroraRibbons[i];
+      const posAttr = a.geo.attributes.position;
+      const base = a.basePos;
+      for (let v = 0; v < posAttr.count; v++) {
+        const bx = base[v * 3];
+        const by = base[v * 3 + 1];
+        const bz = base[v * 3 + 2];
+        const wave = Math.sin(this.time * 0.85 + bx * 0.055 + a.phase);
+        posAttr.setXYZ(
+          v,
+          bx,
+          by + wave * 3.4,
+          bz + Math.cos(this.time * 0.65 + bx * 0.04 + a.phase) * 6.0
+        );
+      }
+      posAttr.needsUpdate = true;
+      a.mat.opacity = 0.16 + 0.1 * Math.sin(this.time * 0.9 + a.phase);
+    }
+
+    // 3. Spinning Grand Carousel & bobbing horses
     if (this.carouselTurntable) {
       this.carouselTurntable.rotation.y += 0.55 * dt;
     }
@@ -1714,7 +1792,7 @@ export class ChristmasWorld {
       h.mesh.position.y = 1.55 + Math.sin(this.time * 3.0 + h.phase) * 0.42;
     }
 
-    // 3. Rotating Holiday Ferris Wheel (keeping all 12 cabins upright!)
+    // 4. Rotating Holiday Ferris Wheel (keeping all 12 cabins upright!)
     if (this.ferrisRotor) {
       this.ferrisRotor.rotation.z += 0.2 * dt;
       const counterRot = -this.ferrisRotor.rotation.z;
@@ -1723,7 +1801,7 @@ export class ChristmasWorld {
       }
     }
 
-    // 4. Animated Frostbite Drop Tower carriage (climb -> pause -> plummet -> pause)
+    // 5. Animated Frostbite Drop Tower carriage (climb -> pause -> plummet -> pause)
     if (this.dropCarriage && this.dropBouncer) {
       const cycle = this.time % 9.0;
       let y = 3.2;
@@ -1741,7 +1819,7 @@ export class ChristmasWorld {
       this.dropBouncer.canopyY = y + 0.45;
     }
 
-    // 5. Clocktower moving hands & Santa's Workshop chimney smoke puffs
+    // 6. Clocktower moving hands & Santa's Workshop chimney smoke puffs
     if (this.clockHands.minute) this.clockHands.minute.rotation.z = -this.time * 0.35;
     if (this.clockHands.hour) this.clockHands.hour.rotation.z = -this.time * 0.03;
 
@@ -1752,7 +1830,7 @@ export class ChristmasWorld {
       this.spawnParticles(this._vecScratch, 2, 0xe8f1ff, 2.2, 1.1, 1.35);
     }
 
-    // 6. Drifting winter clouds
+    // 7. Drifting winter clouds
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
       c.mesh.position.x += c.speed * dt;
@@ -1760,7 +1838,7 @@ export class ChristmasWorld {
       if (c.mesh.position.x > 130) c.mesh.position.x = -130;
     }
 
-    // 7. Gentle Twinkling Fairy-Light Bulbs on Alpine Pines
+    // 8. Gentle Twinkling Fairy-Light Bulbs on Alpine Pines
     if (this.twinkleInst) {
       for (let i = 0; i < this.twinkleMeta.length; i++) {
         const m = this.twinkleMeta[i];
@@ -1774,7 +1852,7 @@ export class ChristmasWorld {
       this.twinkleInst.instanceMatrix.needsUpdate = true;
     }
 
-    // 8. Continuous Falling Snowflakes
+    // 9. Continuous Falling Snowflakes
     if (this.snowPoints) {
       const attr = this.snowPoints.geometry.attributes.position;
       const arr = attr.array;
@@ -1789,7 +1867,7 @@ export class ChristmasWorld {
       attr.needsUpdate = true;
     }
 
-    // 9. Spinning Golden Ornament-Acorns
+    // 10. Spinning Golden Ornament-Acorns
     for (let i = 0; i < this.acorns.length; i++) {
       const a = this.acorns[i];
       if (a.collected) continue;
@@ -1797,7 +1875,7 @@ export class ChristmasWorld {
       a.mesh.position.y = a.baseY + Math.sin(this.time * 3.0 + a.phase) * 0.24;
     }
 
-    // 10. Bouncer squish springs
+    // 11. Bouncer squish springs
     for (let i = 0; i < this.bouncers.length; i++) {
       const b = this.bouncers[i];
       const acc = -140 * b.squish - 9.5 * b.squishVel;
@@ -1808,7 +1886,7 @@ export class ChristmasWorld {
       b.bounceGroup.scale.set(sxz, sy, sxz);
     }
 
-    // 11. Pooled InstancedMesh particles (swap-remove, zero allocations)
+    // 12. Pooled InstancedMesh particles (swap-remove, zero allocations)
     const prevActive = this._activeParticleCount;
     for (let i = this._activeParticleCount - 1; i >= 0; i--) {
       const p = this.particles[i];
@@ -1848,7 +1926,7 @@ export class ChristmasWorld {
       if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
     }
 
-    // 12. Pooled shockwave rings
+    // 13. Pooled shockwave rings
     for (let i = 0; i < this.shockwaves.length; i++) {
       const s = this.shockwaves[i];
       if (!s.active) continue;
@@ -1895,5 +1973,6 @@ export class ChristmasWorld {
     this._rootObjects.length = 0;
     this._matCache.clear();
     this.heroLights.length = 0;
+    this.auroraRibbons.length = 0;
   }
 }
