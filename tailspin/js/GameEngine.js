@@ -17,6 +17,8 @@ import { ChristmasTownEvents } from './ChristmasTownEvents.js';
 import { TrickEngine } from './TrickEngine.js';
 import { SquirrelController } from './SquirrelController.js';
 import { JuiceFX } from './JuiceFX.js';
+import { StyleKit } from './StyleKit.js';
+import { BorderlandsComposer } from './BorderlandsComposer.js';
 
 const HIGHSCORE_FREE_KEY = 'tailspin_highscore_v1';
 const HIGHSCORE_ATTACK_KEY = 'tailspin_highscore_attack_v1';
@@ -44,6 +46,8 @@ const DEFAULT_LIGHTING_MOODS = [
     hemiInt: 0.88,
     sunColor: 0xfff5dc,
     sunInt: 1.85,
+    rimColor: 0x9be7ff,
+    rimInt: 0.85,
     sunOffset: new THREE.Vector3(36, 56, 28),
     sunDiscColor: 0xfff3b0,
     sunDiscPos: new THREE.Vector3(110, 130, 85),
@@ -61,6 +65,8 @@ const DEFAULT_LIGHTING_MOODS = [
     hemiInt: 0.92,
     sunColor: 0xffae52,
     sunInt: 2.25,
+    rimColor: 0xff6b9d,
+    rimInt: 1.05,
     sunOffset: new THREE.Vector3(62, 24, -36),
     sunDiscColor: 0xffcc66,
     sunDiscPos: new THREE.Vector3(155, 48, -95),
@@ -78,6 +84,8 @@ const DEFAULT_LIGHTING_MOODS = [
     hemiInt: 0.78,
     sunColor: 0xd8e6ff,
     sunInt: 1.35,
+    rimColor: 0x7ee8fa,
+    rimInt: 1.1,
     sunOffset: new THREE.Vector3(-42, 46, -24),
     sunDiscColor: 0xf4f7ff,
     sunDiscPos: new THREE.Vector3(-125, 118, -78),
@@ -95,6 +103,8 @@ const DEFAULT_LIGHTING_MOODS = [
     hemiInt: 0.72,
     sunColor: 0xcce2ff,
     sunInt: 1.05,
+    rimColor: 0x7ee8fa,
+    rimInt: 0.9,
     sunOffset: new THREE.Vector3(-28, 48, 30),
     sunDiscColor: 0x9ab4cc,
     sunDiscPos: new THREE.Vector3(-85, 115, 95),
@@ -115,6 +125,8 @@ const CHRISTMAS_LIGHTING_MOODS = [
     hemiInt: 0.92,
     sunColor: 0xdceeff,
     sunInt: 1.45,
+    rimColor: 0xffd166,
+    rimInt: 1.15,
     sunOffset: new THREE.Vector3(-38, 52, -32),
     sunDiscColor: 0xf6f9ff,
     sunDiscPos: new THREE.Vector3(-120, 122, -95),
@@ -132,6 +144,8 @@ const CHRISTMAS_LIGHTING_MOODS = [
     hemiInt: 0.95,
     sunColor: 0xa8ffe6,
     sunInt: 1.4,
+    rimColor: 0x48e5c2,
+    rimInt: 1.2,
     sunOffset: new THREE.Vector3(44, 48, -36),
     sunDiscColor: 0xc8ffef,
     sunDiscPos: new THREE.Vector3(120, 118, -95),
@@ -149,6 +163,8 @@ const CHRISTMAS_LIGHTING_MOODS = [
     hemiInt: 0.85,
     sunColor: 0xdceeff,
     sunInt: 1.1,
+    rimColor: 0x7ee8fa,
+    rimInt: 0.95,
     sunOffset: new THREE.Vector3(-28, 48, 30),
     sunDiscColor: 0xb5cee6,
     sunDiscPos: new THREE.Vector3(-85, 115, 95),
@@ -166,6 +182,8 @@ const CHRISTMAS_LIGHTING_MOODS = [
     hemiInt: 1.05,
     sunColor: 0xfff8e6,
     sunInt: 1.9,
+    rimColor: 0x7ee8fa,
+    rimInt: 0.85,
     sunOffset: new THREE.Vector3(38, 54, 28),
     sunDiscColor: 0xfff6bd,
     sunDiscPos: new THREE.Vector3(110, 130, 85),
@@ -213,6 +231,7 @@ export class GameEngine {
 
     // Active Park ('backyard' | 'christmas')
     this.currentPark = 'backyard';
+    this.christmasEvents = null;
 
     // Extensible lighting mood presets & storm flash state
     this.lightingMoods = DEFAULT_LIGHTING_MOODS.map((m) => ({
@@ -291,6 +310,11 @@ export class GameEngine {
     this.drama = this.expansions.register('drama', new DramaDirector());
     this.backyardEvents = this.expansions.register('backyardEvents', new BackyardEvents());
 
+    // Borderlands 4 Cel-Shading, Hand-Inked Textures & Post-Processing Pipeline
+    this.styleKit = new StyleKit();
+    this.composer = new BorderlandsComposer(this.renderer, this.scene, this.camera);
+    this._applyBorderlandsPass(false);
+
     this.wardrobe = new WardrobeSystem(
       (equipped, mutators) => {
         this.bus.emit('wardrobe:changed', { equipped, mutators });
@@ -361,6 +385,8 @@ export class GameEngine {
       hemiInt: mood.hemiInt ?? 0.85,
       sunColor: mood.sunColor ?? 0xfff5dc,
       sunInt: mood.sunInt ?? 1.75,
+      rimColor: mood.rimColor ?? 0x7ee8fa,
+      rimInt: mood.rimInt ?? 0.9,
       sunOffset: mood.sunOffset ? mood.sunOffset.clone() : new THREE.Vector3(36, 56, 28),
       sunDiscColor: mood.sunDiscColor ?? 0xfff3b0,
       sunDiscPos: mood.sunDiscPos ? mood.sunDiscPos.clone() : new THREE.Vector3(110, 130, 85),
@@ -380,6 +406,32 @@ export class GameEngine {
     if (Number.isFinite(indexOrId)) {
       const len = this.lightingMoods.length;
       this._applyLightingMood(((Math.floor(indexOrId) % len) + len) % len);
+    }
+  }
+
+  _applyBorderlandsPass(isChristmas) {
+    if (!this.styleKit) return;
+
+    this.styleKit.upgradeSceneToBorderlands({
+      scene: this.scene,
+      world: this.world,
+      splines: this.splines,
+      expansions: this.expansions
+    });
+
+    // Chunky hand-inked Borderlands silhouettes on the Hero Squirrel & Rivals!
+    this.styleKit.addHeroInkOutlines(this.squirrel.rig.torsoGroup, 1.08);
+    if (this.drama && this.drama.rivals) {
+      for (const r of this.drama.rivals) this.styleKit.addHeroInkOutlines(r.mesh, 1.07);
+    }
+    if (this.christmasEvents && this.christmasEvents.rivals) {
+      for (const r of this.christmasEvents.rivals) this.styleKit.addHeroInkOutlines(r.mesh, 1.07);
+    }
+
+    if (this.composer) {
+      this.composer.setParkTuning(Boolean(isChristmas));
+      const lbl = document.getElementById('style-label');
+      if (lbl) lbl.textContent = this.composer.getQualityMode().label;
     }
   }
 
@@ -439,7 +491,10 @@ export class GameEngine {
       this.backyardEvents = this.expansions.register('backyardEvents', new BackyardEvents());
     }
 
-    // 6. Switch lighting presets (Christmas Town defaults to crisp Christmas Eve twilight!)
+    // 6. Upgrade newly mounted park to Borderlands 4 cel-shaded + inked style!
+    this._applyBorderlandsPass(isXmas);
+
+    // 7. Switch lighting presets (Christmas Town defaults to crisp Christmas Eve twilight!)
     const sourceMoods = isXmas ? CHRISTMAS_LIGHTING_MOODS : DEFAULT_LIGHTING_MOODS;
     this.lightingMoods = sourceMoods.map((m) => ({
       ...m,
@@ -448,7 +503,7 @@ export class GameEngine {
     }));
     this._applyLightingMood(0);
 
-    // 7. Reset run, timer (if in Score Attack), squirrel, & scenic entrance camera
+    // 8. Reset run, timer (if in Score Attack), squirrel, & scenic entrance camera
     this.tricks.resetRun();
     if (this.scoreAttackMode) {
       this._runPrevAttackHigh = this.attackHighScore;
@@ -536,6 +591,11 @@ export class GameEngine {
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
+    // Graphic-novel backlit Rim Light opposite the sun for crisp Borderlands silhouettes!
+    this.rimLight = new THREE.DirectionalLight(0x9be7ff, 0.9);
+    this.rimLight.position.set(-45, 32, -45);
+    this.scene.add(this.rimLight);
+
     this.sunDiscMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0 });
     this.sunDisc = new THREE.Mesh(new THREE.IcosahedronGeometry(6.5, 1), this.sunDiscMat);
     this.sunDisc.position.set(110, 130, 85);
@@ -559,12 +619,27 @@ export class GameEngine {
     this.sun.color.setHex(m.sunColor);
     this.sun.intensity = m.sunInt;
     this.sunOffset.copy(m.sunOffset);
+
+    if (this.rimLight) {
+      this.rimLight.color.setHex(m.rimColor ?? 0x7ee8fa);
+      this.rimLight.intensity = m.rimInt ?? 0.95;
+      this.rimLight.position.set(-m.sunOffset.x * 1.1, 32, -m.sunOffset.z * 1.1);
+    }
+
     this.sunDiscMat.color.setHex(m.sunDiscColor);
     this.sunDisc.position.copy(m.sunDiscPos);
     this.renderer.toneMappingExposure = m.exposure;
 
     this.juice.setStormMode(m.storm);
     this.hud.setLightingLabel(m.name);
+  }
+
+  _cycleGraphicsStyle() {
+    if (!this.composer) return;
+    const mode = this.composer.cycleQuality();
+    const lbl = document.getElementById('style-label');
+    if (lbl) lbl.textContent = mode.label;
+    this.juice.spawnComicText(mode.label, '#7ee8fa', 50, 26);
   }
 
   _toggleFirstPerson() {
@@ -716,6 +791,7 @@ export class GameEngine {
 
   _bindEvents() {
     const parkBtn = document.getElementById('park-btn');
+    const styleBtn = document.getElementById('style-btn');
     const muteBtn = document.getElementById('mute-btn');
     const camBtn = document.getElementById('cam-btn');
     const lightBtn = document.getElementById('light-btn');
@@ -734,6 +810,7 @@ export class GameEngine {
       e.stopPropagation();
       this.switchPark(this.currentPark === 'christmas' ? 'backyard' : 'christmas');
     });
+    this._on(styleBtn, 'click', (e) => { e.stopPropagation(); this._cycleGraphicsStyle(); });
     this._on(muteBtn, 'click', (e) => { e.stopPropagation(); this._toggleMute(); });
     this._on(camBtn, 'click', (e) => { e.stopPropagation(); this._toggleFirstPerson(); });
     this._on(lightBtn, 'click', (e) => { e.stopPropagation(); this._applyLightingMood(this.moodIndex + 1); });
@@ -840,6 +917,7 @@ export class GameEngine {
 
       if (e.code === 'KeyM' && !e.repeat) { this._toggleMute(); return; }
       if (e.code === 'KeyL' && !e.repeat) { this._applyLightingMood(this.moodIndex + 1); return; }
+      if (e.code === 'KeyK' && !e.repeat) { this._cycleGraphicsStyle(); return; }
       if (e.code === 'KeyG' && !e.repeat) { this._startMode(!this.scoreAttackMode); return; }
       if (e.code === 'KeyT' && !e.repeat) {
         this.switchPark(this.currentPark === 'christmas' ? 'backyard' : 'christmas');
@@ -869,6 +947,7 @@ export class GameEngine {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
+      if (this.composer) this.composer.resize(window.innerWidth, window.innerHeight);
       this.juice.resize();
     });
   }
@@ -1010,7 +1089,7 @@ export class GameEngine {
       this.camera.rotateZ(this.camRoll);
     }
 
-    // Texel-snapped sun shadow follow prevents shadow-edge swimming on flat-shaded geometry
+    // Texel-snapped sun shadow follow prevents shadow-edge swimming
     const texelSize = (ENGINE_CONFIG.shadowExtent * 2) / ENGINE_CONFIG.shadowMapSize;
     const snapX = Math.round(sqPos.x / texelSize) * texelSize;
     const snapZ = Math.round(sqPos.z / texelSize) * texelSize;
@@ -1128,7 +1207,8 @@ export class GameEngine {
       this.scoreAttackMode
     );
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   dispose() {
@@ -1161,6 +1241,8 @@ export class GameEngine {
     if (this.hud && typeof this.hud.dispose === 'function') this.hud.dispose();
     if (this.sound && typeof this.sound.dispose === 'function') this.sound.dispose();
     if (this.bus && typeof this.bus.clear === 'function') this.bus.clear();
+    if (this.composer && typeof this.composer.dispose === 'function') this.composer.dispose();
+    if (this.styleKit && typeof this.styleKit.dispose === 'function') this.styleKit.dispose();
 
     if (this.sunDisc) {
       this.scene.remove(this.sunDisc);
