@@ -23,74 +23,57 @@ const DEFAULT_AIR_TRICKS = {
   SUPERMAN:   { name: 'SUPERMAN GLIDE T-POSE', points: 1200, duration: 0.72, special: true }
 };
 
-const AIR_TRICK_NAMES = new Set([
-  'TAIL-WHIP 360',
-  'ACORN TUCK GRAB',
-  'FRONTFLIP',
-  'BARREL ROLL',
-  'THE 900 ACORN VORTEX',
-  'SUPERMAN GLIDE T-POSE'
-]);
-
-const SPECIAL_TRICK_NAMES = new Set([
-  'THE 900 ACORN VORTEX',
-  'SUPERMAN GLIDE T-POSE'
-]);
-
-const BOUNCER_TRICK_NAMES = new Set([
+const DEFAULT_BOUNCER_TRICKS = [
   'TRAMPOLINE LAUNCH',
+  'MEGA TRAMPOLINE',
   'UMBRELLA BOING',
-  'FOUNTAIN GEYSER'
+  'FOUNTAIN GEYSER',
+  'POOL FLOATIE BOING',
+  'CAROUSEL CANOPY BOING',
+  'FROSTBITE DROP LAUNCH',
+  'GIANT ORNAMENT BOING',
+  'GIFT BOX LAUNCH'
+];
+
+const VAULT_TRICK_NAMES = new Set([
+  'MOWER VAULT',
+  'POLAR EXPRESS VAULT'
 ]);
 
-const DEFAULT_SYNERGIES = [
-  {
-    id: 'skyline_showstopper',
-    label: 'SKYLINE SHOWSTOPPER',
-    points: 500,
-    comic: 'SHOWSTOPPER!!',
-    color: '#ffd700',
-    match: (prev, curr) => BOUNCER_TRICK_NAMES.has(prev) && SPECIAL_TRICK_NAMES.has(curr)
-  },
-  {
-    id: 'lawn_daredevil',
-    label: 'LAWN DAREDEVIL',
-    points: 400,
-    comic: 'DAREDEVIL!!',
-    color: '#ff6b35',
-    match: (prev, curr) => prev === 'MOWER VAULT' && AIR_TRICK_NAMES.has(curr)
-  },
-  {
-    id: 'jetstream_ace',
-    label: 'JETSTREAM ACE',
-    points: 350,
-    comic: 'JETSTREAM!!',
-    color: '#7ee8fa',
-    match: (prev, curr) => prev === 'THERMAL BOOST' && curr === 'SWOOP BOOST'
-  },
-  {
-    id: 'parkour_flow',
-    label: 'PARKOUR FLOW',
-    points: 350,
-    comic: 'FLOW STATE!!',
-    color: '#48e5c2',
-    match: (prev, curr) => prev === 'WALL-KICK' && curr.indexOf('GRIND') !== -1
-  },
-  {
-    id: 'treetop_acrobat',
-    label: 'TREETOP ACROBAT',
-    points: 300,
-    comic: 'ACROBAT!!',
-    color: '#a8ff78',
-    match: (prev, curr) => prev === 'CANOPY LAUNCH' && AIR_TRICK_NAMES.has(curr)
-  }
+const UPDRAFT_TRICK_NAMES = new Set([
+  'THERMAL BOOST',
+  'SNOW-CANNON BOOST'
+]);
+
+const TRANSFER_TRICK_NAMES = new Set([
+  'RAIL TRANSFER',
+  'CANOPY TRANSFER',
+  'WALL-TO-RAIL'
+]);
+
+const GRIND_KEYWORDS = [
+  'GRIND',
+  'ZIPLINE',
+  'COASTER',
+  'SKYRIDE',
+  'GARLAND',
+  'CAFÉ LIGHTS',
+  'LIGHT STRING',
+  'FESTOON',
+  'BOUGH',
+  'BRANCH',
+  'VINE',
+  'LOOP',
+  'RAIL'
 ];
 
 const MILESTONE_CALLOUTS = {
-  5:  { text: '5× HOT STREAK!', color: '#ffba42' },
-  10: { text: '10× UNHINGED!!', color: '#7ee8fa' },
-  15: { text: '15× LEGENDARY!!', color: '#c77dff' },
-  20: { text: '20× CANOPY GOD!!', color: '#ff2e63' }
+  5:  { text: '5× HOT STREAK!',        color: '#ffba42' },
+  10: { text: '10× UNHINGED!!',        color: '#7ee8fa' },
+  15: { text: '15× LEGENDARY!!',       color: '#c77dff' },
+  20: { text: '20× CANOPY GOD!!',      color: '#ff2e63' },
+  25: { text: '25× MYTHICAL SQUIRREL!', color: '#ffd700' },
+  30: { text: '30× BREAKING REALITY!!', color: '#48e5c2' }
 };
 
 const FRAUD_QUIPS = [
@@ -101,8 +84,17 @@ const FRAUD_QUIPS = [
   'WORKERS COMP SECURED!!',
   'MY TAIL IS BENT!!',
   'SEE YOU IN SMALL CLAIMS!!',
-  'HOA NEGLIGENCE!!'
+  'HOA NEGLIGENCE!!',
+  'NECK BRACE INBOUND!!'
 ];
+
+function isGrindTrickName(name) {
+  if (!name) return false;
+  for (let i = 0; i < GRIND_KEYWORDS.length; i++) {
+    if (name.indexOf(GRIND_KEYWORDS[i]) !== -1) return true;
+  }
+  return false;
+}
 
 export class TrickEngine {
   constructor(ctx) {
@@ -111,9 +103,15 @@ export class TrickEngine {
     this.hud = ctx.hud;
     this.juice = ctx.juice || null;
 
-    // Extensible registries
+    // Instance-isolated extensible trick registries
     this.airTricks = { ...DEFAULT_AIR_TRICKS };
-    this.synergies = DEFAULT_SYNERGIES.slice();
+    this._airTrickNames = new Set(Object.values(DEFAULT_AIR_TRICKS).map((t) => t.name));
+    this._specialTrickNames = new Set(
+      Object.values(DEFAULT_AIR_TRICKS).filter((t) => t.special).map((t) => t.name)
+    );
+    this._bouncerTrickNames = new Set(DEFAULT_BOUNCER_TRICKS);
+
+    this.synergies = this._createDefaultSynergies();
 
     this.totalScore = 0;
     this.active = false;
@@ -153,7 +151,8 @@ export class TrickEngine {
       totalTricksLanded: 0,
       totalBails: 0,
       totalFrauds: 0,
-      specialsTriggered: 0
+      specialsTriggered: 0,
+      synergiesTriggered: 0
     };
 
     // Reusable HUD snapshot object (zero allocations per frame)
@@ -171,6 +170,78 @@ export class TrickEngine {
     };
   }
 
+  _createDefaultSynergies() {
+    return [
+      {
+        id: 'skyline_showstopper',
+        label: 'SKYLINE SHOWSTOPPER',
+        points: 500,
+        comic: 'SHOWSTOPPER!!',
+        color: '#ffd700',
+        match: (prev, curr) => this._bouncerTrickNames.has(prev) && this._specialTrickNames.has(curr)
+      },
+      {
+        id: 'lawn_daredevil',
+        label: 'EXPRESS DAREDEVIL',
+        points: 400,
+        comic: 'DAREDEVIL!!',
+        color: '#ff6b35',
+        match: (prev, curr) => VAULT_TRICK_NAMES.has(prev) && this._airTrickNames.has(curr)
+      },
+      {
+        id: 'jetstream_ace',
+        label: 'JETSTREAM ACE',
+        points: 350,
+        comic: 'JETSTREAM!!',
+        color: '#7ee8fa',
+        match: (prev, curr) => UPDRAFT_TRICK_NAMES.has(prev) && curr === 'SWOOP BOOST'
+      },
+      {
+        id: 'parkour_flow',
+        label: 'PARKOUR FLOW',
+        points: 350,
+        comic: 'FLOW STATE!!',
+        color: '#48e5c2',
+        match: (prev, curr) => prev === 'WALL-KICK' && isGrindTrickName(curr)
+      },
+      {
+        id: 'treetop_acrobat',
+        label: 'TREETOP ACROBAT',
+        points: 300,
+        comic: 'ACROBAT!!',
+        color: '#a8ff78',
+        match: (prev, curr) => prev === 'CANOPY LAUNCH' && this._airTrickNames.has(curr)
+      },
+      {
+        id: 'endless_flow',
+        label: 'ENDLESS FLOW',
+        points: 350,
+        comic: 'SILKY SMOOTH!',
+        color: '#c77dff',
+        match: (prev, curr) => this._airTrickNames.has(prev) && curr === 'NOSE-MANUAL'
+      },
+      {
+        id: 'counter_drama',
+        label: 'COUNTER-DRAMA',
+        points: 450,
+        comic: 'COUNTER!!',
+        color: '#38e8ff',
+        match: (prev, curr) => prev === 'ACORN PARRY' && (this._airTrickNames.has(curr) || isGrindTrickName(curr))
+      },
+      {
+        id: 'tarzan_transfer',
+        label: 'TARZAN TRANSFER',
+        points: 400,
+        comic: 'STYLISH TRANSFER!!',
+        color: '#ffe066',
+        match: (prev, curr) => TRANSFER_TRICK_NAMES.has(prev) && this._airTrickNames.has(curr)
+      }
+    ];
+  }
+
+  /* =========================================================================
+   * EXTENSIBILITY API
+   * ========================================================================= */
   registerAirTrick(id, def) {
     if (typeof id !== 'string' || !id || !def) return;
     const entry = {
@@ -180,8 +251,14 @@ export class TrickEngine {
       special: Boolean(def.special)
     };
     this.airTricks[id] = entry;
-    AIR_TRICK_NAMES.add(entry.name);
-    if (entry.special) SPECIAL_TRICK_NAMES.add(entry.name);
+    this._airTrickNames.add(entry.name);
+    if (entry.special) this._specialTrickNames.add(entry.name);
+  }
+
+  registerBouncerTrick(name) {
+    if (typeof name === 'string' && name) {
+      this._bouncerTrickNames.add(name);
+    }
   }
 
   registerSynergy(def) {
@@ -196,15 +273,45 @@ export class TrickEngine {
     });
   }
 
+  registerFraudQuips(quips) {
+    if (!Array.isArray(quips)) return;
+    for (let i = 0; i < quips.length; i++) {
+      const q = String(quips[i] || '').trim();
+      if (q && this.fraudQuips.indexOf(q) === -1) this.fraudQuips.push(q);
+    }
+  }
+
+  getComboRank(payout) {
+    if (payout >= 25000) return 'SSS';
+    if (payout >= 15000) return 'SS';
+    if (payout >= 8000) return 'S';
+    if (payout >= 4000) return 'A';
+    if (payout >= 2000) return 'B';
+    if (payout >= 800) return 'C';
+    return 'D';
+  }
+
   getStats() {
     return { ...this.stats };
+  }
+
+  _setSpecialActive(nextActive) {
+    const flag = Boolean(nextActive);
+    if (this.specialActive === flag) return;
+    this.specialActive = flag;
+    if (this.juice && typeof this.juice.setSpecialAura === 'function') {
+      this.juice.setSpecialAura(flag);
+    }
+    if (this.bus) {
+      this.bus.emit(flag ? 'special:activated' : 'special:ended', {});
+    }
   }
 
   resetRun() {
     this.totalScore = 0;
     this.dramaMultiplier = 1;
     this.specialMeter = 0;
-    this.specialActive = false;
+    this._setSpecialActive(false);
     this.specialTimer = 0;
     this._specialBonusUsed = 0;
     this.dramaEligible = false;
@@ -219,6 +326,7 @@ export class TrickEngine {
     this.stats.totalBails = 0;
     this.stats.totalFrauds = 0;
     this.stats.specialsTriggered = 0;
+    this.stats.synergiesTriggered = 0;
 
     this._clearCombo();
     if (this.bus) this.bus.emit('score:changed', { totalScore: 0 });
@@ -232,10 +340,10 @@ export class TrickEngine {
     if (this.specialActive || amount <= 0) return;
     this.specialMeter = Math.min(100, this.specialMeter + amount);
     if (this.specialMeter >= 100) {
-      this.specialActive = true;
       this.specialTimer = this.specialDuration;
       this._specialBonusUsed = 0;
       this.stats.specialsTriggered += 1;
+      this._setSpecialActive(true);
       if (this.sound) this.sound.playGoalFanfare();
       if (this.juice) {
         this.juice.addScreenShake(0.26);
@@ -270,12 +378,14 @@ export class TrickEngine {
     return (
       name === 'GOLDEN ACORN' ||
       name === "BARNABY'S MEGA ACORN" ||
+      name === "SANTA'S GOLDEN TOY SACK" ||
       name.startsWith('LETTER "')
     );
   }
 
   _awardSynergy(syn) {
     this._comboSynergies.add(syn.id);
+    this.stats.synergiesTriggered += 1;
     this.basePoints += syn.points;
     this.chain.push(`★ ${syn.label}`);
     this.multiplier += 1;
@@ -507,8 +617,8 @@ export class TrickEngine {
       this.specialTimer = Math.max(0, this.specialTimer - this.specialDuration * TRICK_TUNING.specialBailDrainPct);
       this.specialMeter = (this.specialTimer / this.specialDuration) * 100;
       if (this.specialTimer <= 0) {
-        this.specialActive = false;
         this.specialMeter = 0;
+        this._setSpecialActive(false);
       }
     } else {
       this.specialMeter = Math.max(0, this.specialMeter - TRICK_TUNING.specialBailDrainPct * 100);
@@ -565,7 +675,12 @@ export class TrickEngine {
       }
 
       if (this.bus) {
-        this.bus.emit('combo:banked', { payout, totalScore: this.totalScore, uniqueTricks: uniqueCount });
+        this.bus.emit('combo:banked', {
+          payout,
+          rank: this.getComboRank(payout),
+          totalScore: this.totalScore,
+          uniqueTricks: uniqueCount
+        });
         this.bus.emit('score:changed', { totalScore: this.totalScore });
       }
     }
@@ -594,9 +709,9 @@ export class TrickEngine {
       this.specialTimer -= dt;
       this.specialMeter = Math.max(0, (this.specialTimer / this.specialDuration) * 100);
       if (this.specialTimer <= 0) {
-        this.specialActive = false;
         this.specialTimer = 0;
         this.specialMeter = 0;
+        this._setSpecialActive(false);
       }
     }
 
@@ -656,6 +771,7 @@ export class TrickEngine {
   }
 
   dispose() {
+    this._setSpecialActive(false);
     this._clearCombo();
     this.activeTrick = null;
     this.dramaEligible = false;
