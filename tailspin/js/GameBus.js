@@ -1,27 +1,33 @@
 /**
  * Lightweight, zero-allocation Pub/Sub Event Bus for discrete TAILSPIN gameplay events.
  * Keep 60 FPS kinematic loops direct; use GameBus for cross-system triggers:
- *  - player:scream         { position, radius, isKaiju }
- *  - player:airTrick       { type, position }
- *  - player:landed         { position, impactVy }
- *  - player:ragdoll        { intentional, position }
- *  - player:launchRagdoll  { dir, horizontalSpeed, upSpeed, reason }
- *  - grind:start           { spline, point }
- *  - grind:loopProgress    { spline, deltaT }
- *  - prop:smashed          { id, category, label, points, position }
- *  - chaos:blast           { origin, radius, power, upPower, filter, awardBonus }
- *  - combo:ended           {}
- *  - combo:banked          { payout, totalScore, uniqueTricks }
- *  - combo:bailed          { reason }
- *  - trick:insuranceFraud  { targetType, bonus }
- *  - score:changed         { totalScore }
- *  - acorn:collected       { count, collected, total, position }
- *  - goal:completed        { id, title, bonus }
- *  - goals:dirty           {}
- *  - wardrobe:changed      { equipped, mutators }
- *  - expansion:registered  { id, module }
+ *  - player:scream          { position, radius, isKaiju }
+ *  - player:airTrick        { type, position }
+ *  - player:landed          { position, impactVy }
+ *  - player:ragdoll         { intentional, position }
+ *  - player:launchRagdoll   { dir, horizontalSpeed, upSpeed, reason }
+ *  - grind:start            { spline, point }
+ *  - grind:loopProgress     { spline, deltaT }
+ *  - prop:smashed           { id, category, label, points, position }
+ *  - chaos:blast            { origin, radius, power, upPower, filter, awardBonus }
+ *  - combo:ended            {}
+ *  - combo:banked           { payout, totalScore, uniqueTricks }
+ *  - combo:bailed           { reason }
+ *  - trick:insuranceFraud   { targetType, bonus }
+ *  - drama:chaseStart       { rivalId, name }
+ *  - drama:chaseEnd         { rivalId }
+ *  - drama:deflect          { count }
+ *  - score:changed          { totalScore }
+ *  - acorn:collected        { count, collected, total, position }
+ *  - goal:completed         { id, title, bonus }
+ *  - goals:dirty            {}
+ *  - wardrobe:changed       { equipped, mutators }
+ *  - park:switched          { parkId, isChristmas }
+ *  - mood:changed           { index, mood }
+ *  - photoMode:changed      { active }
+ *  - expansion:registered   { id, module }
  *  - expansion:unregistered { id }
- *  - run:reset             { mode }
+ *  - run:reset              { mode }
  */
 const MAX_EMIT_DEPTH = 12;
 
@@ -29,14 +35,29 @@ export class GameBus {
   constructor() {
     this._listeners = new Map();
     this._emitting = new Map();
+    this._muted = new Set();
     this._any = [];
     this._anyEmitting = 0;
     this._prefixes = [];
     this._prefixEmitting = 0;
+    this._nextOrder = 0;
 
+    // Deferred batch queue
+    this._deferred = [];
+    this._flushing = false;
+
+    // Active waitFor() cleanup hooks (prevents dangling timers on clear())
+    this._pendingWaits = new Set();
+
+    // Optional DevTools history ring buffer & emit counter
     this.debug = false;
     this._maxHistory = 0;
     this._history = [];
+    this._historyHead = 0;
+    this._historyCount = 0;
+
+    this._statsEnabled = false;
+    this._stats = new Map();
   }
 
   _ensureWritable(event) {
@@ -49,51 +70,73 @@ export class GameBus {
     return list;
   }
 
-  /**
-   * Subscribe to an event. Returns an unsubscribe function.
-   * @param {string} event
-   * @param {Function} fn
-   * @returns {Function}
-   */
-  on(event, fn) {
-    if (typeof event !== 'string' || !event || typeof fn !== 'function') {
-      return () => {};
-    }
-
+  _addListener(event, fn, original, priority = 0) {
     let list = this._ensureWritable(event);
     if (!list) {
       list = [];
       this._listeners.set(event, list);
     }
 
-    const original = fn._original || fn;
     for (let i = 0; i < list.length; i++) {
-      if (list[i] === fn || list[i] === original || list[i]._original === original) {
-        return () => this.off(event, fn);
+      const item = list[i];
+      if (item.fn === fn || item.original === original) {
+        return () => this.off(event, original);
       }
     }
 
-    list.push(fn);
+    const prio = Number.isFinite(priority) ? priority : 0;
+    const entry = { fn, original, priority: prio, order: this._nextOrder++ };
+
+    // Fast path: O(1) append when priority is <= the current tail (default priority 0)
+    const len = list.length;
+    if (len === 0 || list[len - 1].priority >= prio) {
+      list.push(entry);
+    } else {
+      // Insert in descending priority order; ties preserve registration order
+      let idx = len;
+      while (idx > 0 && list[idx - 1].priority < prio) {
+        idx -= 1;
+      }
+      list.splice(idx, 0, entry);
+    }
+
     return () => this.off(event, fn);
+  }
+
+  /**
+   * Subscribe to an event. Returns an unsubscribe function.
+   * Higher `opts.priority` executes earlier (default 0).
+   * @param {string} event
+   * @param {Function} fn
+   * @param {{ priority?: number }} [opts]
+   * @returns {Function}
+   */
+  on(event, fn, opts) {
+    if (typeof event !== 'string' || !event || typeof fn !== 'function') {
+      return () => {};
+    }
+    const prio = opts && Number.isFinite(opts.priority) ? opts.priority : 0;
+    return this._addListener(event, fn, fn, prio);
   }
 
   /**
    * Subscribe to an event for a single firing only. Returns an unsubscribe function.
    * @param {string} event
    * @param {Function} fn
+   * @param {{ priority?: number }} [opts]
    * @returns {Function}
    */
-  once(event, fn) {
+  once(event, fn, opts) {
     if (typeof event !== 'string' || !event || typeof fn !== 'function') {
       return () => {};
     }
 
+    const prio = opts && Number.isFinite(opts.priority) ? opts.priority : 0;
     const wrapper = (payload) => {
       this.off(event, wrapper);
       fn(payload);
     };
-    wrapper._original = fn;
-    return this.on(event, wrapper);
+    return this._addListener(event, wrapper, fn, prio);
   }
 
   /**
@@ -106,9 +149,9 @@ export class GameBus {
     const list = this._ensureWritable(event);
     if (!list) return;
 
-    const target = fn._original || fn;
     for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i] === fn || list[i] === target || list[i]._original === target) {
+      const item = list[i];
+      if (item.fn === fn || item.original === fn) {
         list.splice(i, 1);
       }
     }
@@ -181,7 +224,33 @@ export class GameBus {
   }
 
   /**
+   * Temporarily suppress an event channel without removing its subscribers.
+   * @param {string} event
+   */
+  mute(event) {
+    if (typeof event === 'string' && event) this._muted.add(event);
+  }
+
+  /**
+   * Re-enable a muted event channel.
+   * @param {string} event
+   */
+  unmute(event) {
+    this._muted.delete(event);
+  }
+
+  /**
+   * Check whether an event channel is currently muted.
+   * @param {string} event
+   * @returns {boolean}
+   */
+  isMuted(event) {
+    return this._muted.has(event);
+  }
+
+  /**
    * Promise helper that resolves on the next firing of `event` (with optional timeout).
+   * Safe against `clear()` teardown (cancels pending timers cleanly).
    * @param {string} event
    * @param {number} [timeoutMs=0]
    * @returns {Promise<*>}
@@ -189,14 +258,30 @@ export class GameBus {
   waitFor(event, timeoutMs = 0) {
     return new Promise((resolve, reject) => {
       let timerId = 0;
+      let settled = false;
+
+      const cancel = () => {
+        if (settled) return;
+        settled = true;
+        if (timerId) {
+          clearTimeout(timerId);
+          timerId = 0;
+        }
+        unsub();
+        this._pendingWaits.delete(cancel);
+      };
+
       const unsub = this.once(event, (payload) => {
-        if (timerId) clearTimeout(timerId);
+        cancel();
         resolve(payload);
       });
 
+      this._pendingWaits.add(cancel);
+
       if (timeoutMs > 0) {
         timerId = setTimeout(() => {
-          unsub();
+          if (settled) return;
+          cancel();
           reject(new Error(`[GameBus] Timed out waiting for "${event}" after ${timeoutMs}ms`));
         }, timeoutMs);
       }
@@ -204,24 +289,69 @@ export class GameBus {
   }
 
   /**
-   * Enable (or disable with 0) an event history ring buffer for DevTools debugging.
+   * Queue an event to be dispatched when `flush()` is called.
+   * @param {string} event
+   * @param {*} payload
+   */
+  defer(event, payload) {
+    if (typeof event !== 'string' || !event) return;
+    this._deferred.push({ event, payload });
+  }
+
+  /**
+   * Dispatch all queued deferred events in FIFO order.
+   */
+  flush() {
+    if (this._flushing || this._deferred.length === 0) return;
+    this._flushing = true;
+    try {
+      while (this._deferred.length > 0) {
+        const batch = this._deferred.splice(0, this._deferred.length);
+        for (let i = 0; i < batch.length; i++) {
+          this.emit(batch[i].event, batch[i].payload);
+        }
+      }
+    } finally {
+      this._flushing = false;
+    }
+  }
+
+  /**
+   * Enable (or disable with 0) an O(1) circular event history ring buffer for DevTools debugging.
    * @param {number} [maxEntries=50]
    */
   enableHistory(maxEntries = 50) {
     this._maxHistory = Math.max(0, Math.floor(Number(maxEntries) || 0));
-    if (this._maxHistory === 0) {
-      this._history.length = 0;
-    } else if (this._history.length > this._maxHistory) {
-      this._history.splice(0, this._history.length - this._maxHistory);
-    }
+    this._history = this._maxHistory > 0 ? new Array(this._maxHistory) : [];
+    this._historyHead = 0;
+    this._historyCount = 0;
   }
 
   getHistory() {
-    return this._history.slice();
+    if (this._historyCount === 0 || this._maxHistory === 0) return [];
+    const out = new Array(this._historyCount);
+    const start = (this._historyHead - this._historyCount + this._maxHistory) % this._maxHistory;
+    for (let i = 0; i < this._historyCount; i++) {
+      out[i] = this._history[(start + i) % this._maxHistory];
+    }
+    return out;
   }
 
   clearHistory() {
-    this._history.length = 0;
+    this._historyHead = 0;
+    this._historyCount = 0;
+    if (this._maxHistory > 0) this._history.fill(undefined);
+  }
+
+  enableStats(enabled = true) {
+    this._statsEnabled = Boolean(enabled);
+    if (!this._statsEnabled) this._stats.clear();
+  }
+
+  getStats() {
+    const obj = {};
+    for (const [k, v] of this._stats.entries()) obj[k] = v;
+    return obj;
   }
 
   /**
@@ -232,6 +362,7 @@ export class GameBus {
    */
   emit(event, payload) {
     if (typeof event !== 'string' || !event) return;
+    if (this._muted.has(event)) return;
 
     const currentDepth = this._emitting.get(event) || 0;
     if (currentDepth >= MAX_EMIT_DEPTH) {
@@ -243,11 +374,14 @@ export class GameBus {
       console.debug(`[GameBus] ${event}`, payload);
     }
 
+    if (this._statsEnabled) {
+      this._stats.set(event, (this._stats.get(event) || 0) + 1);
+    }
+
     if (this._maxHistory > 0) {
-      this._history.push({ time: performance.now(), event, payload });
-      if (this._history.length > this._maxHistory) {
-        this._history.shift();
-      }
+      this._history[this._historyHead] = { time: performance.now(), event, payload };
+      this._historyHead = (this._historyHead + 1) % this._maxHistory;
+      if (this._historyCount < this._maxHistory) this._historyCount += 1;
     }
 
     const list = this._listeners.get(event);
@@ -256,13 +390,14 @@ export class GameBus {
       try {
         for (let i = 0; i < list.length; i++) {
           try {
-            list[i](payload);
+            list[i].fn(payload);
           } catch (err) {
             console.error(`[GameBus] Error in "${event}" listener:`, err);
           }
         }
       } finally {
-        this._emitting.set(event, currentDepth);
+        if (currentDepth === 0) this._emitting.delete(event);
+        else this._emitting.set(event, currentDepth);
       }
     }
 
@@ -309,13 +444,13 @@ export class GameBus {
   createScope() {
     const unsubs = [];
     return {
-      on: (event, fn) => {
-        const u = this.on(event, fn);
+      on: (event, fn, opts) => {
+        const u = this.on(event, fn, opts);
         unsubs.push(u);
         return u;
       },
-      once: (event, fn) => {
-        const u = this.once(event, fn);
+      once: (event, fn, opts) => {
+        const u = this.once(event, fn, opts);
         unsubs.push(u);
         return u;
       },
@@ -367,12 +502,18 @@ export class GameBus {
     if (event !== undefined) {
       this._listeners.delete(event);
       this._emitting.delete(event);
+      this._muted.delete(event);
     } else {
+      for (const cancel of this._pendingWaits) cancel();
+      this._pendingWaits.clear();
       this._listeners.clear();
       this._emitting.clear();
+      this._muted.clear();
+      this._deferred.length = 0;
       this._prefixes = [];
       this._any = [];
-      this._history.length = 0;
+      this._stats.clear();
+      this.clearHistory();
     }
   }
 }
