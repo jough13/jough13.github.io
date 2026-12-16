@@ -13,6 +13,7 @@ const SPLINE_CONFIG = {
 
 const ORNAMENT_COLORS = [0xff4d6d, 0xffd166, 0x38e8ff, 0x4fd153, 0xc77dff, 0xff924c];
 const GONDOLA_COLORS = [0xd62828, 0x1982c4, 0x2a9d8f, 0xffba08, 0x9b5de5];
+const PINE_TUFT_COLORS = [0x1b6b3a, 0x1f7a44, 0x24824b, 0xe8f4ff, 0xd8ecff];
 
 export class ChristmasSplines {
   constructor(scene, world) {
@@ -36,11 +37,19 @@ export class ChristmasSplines {
     this._sharedGeos = [];
     this._anyGlowActive = false;
 
+    // Deferred instanced detail placement queues (batched into 4 draw calls total!)
+    this._pineTuftPlacements = [];
+    this._iciclePlacements = [];
+    this._garlandBulbPlacements = [];
+    this._coasterTiePlacements = [];
+
     // Pre-allocated scratch math objects (zero allocations in 60 FPS loop)
     this._vA = new THREE.Vector3();
     this._vB = new THREE.Vector3();
     this._vC = new THREE.Vector3();
     this._lookTarget = new THREE.Vector3();
+    this._dummy = new THREE.Object3D();
+    this._colorScratch = new THREE.Color();
 
     this._initSharedAssets();
 
@@ -50,6 +59,9 @@ export class ChristmasSplines {
     this._buildTwinklingGarlandLines();
     this._buildSnowyPineCanopyBridges();
     this._buildCandyCaneFenceRails();
+
+    // Batch all coaster cross-ties, frosted pine tufts, icicles & garland bulbs!
+    this._buildInstancedHolidayDetails();
     this._populateSplineFlowAcorns();
   }
 
@@ -108,13 +120,124 @@ export class ChristmasSplines {
     this._geoGondolaRoof = this._trackGeo(new THREE.ConeGeometry(1.35, 0.55, 4));
     this._geoTowerCrossbar = this._trackGeo(new THREE.BoxGeometry(3.2, 0.32, 0.32));
     this._geoTowerLamp = this._trackGeo(new THREE.SphereGeometry(0.3, 10, 8));
+
+    // Shared unit cylinders for coaster support columns & skyride towers
+    this._geoSupportUnit = this._trackGeo(new THREE.CylinderGeometry(0.32, 0.48, 1.0, 10));
+    this._geoCollar = this._trackGeo(new THREE.CylinderGeometry(0.46, 0.46, 0.36, 10));
+    this._geoTowerPostUnit = this._trackGeo(new THREE.CylinderGeometry(0.28, 0.45, 1.0, 12));
+  }
+
+  /**
+   * Sculpt organic trunk-collar flare & gentle bark gnarl into snowy pine boughs.
+   */
+  _sculptOrganicBranch(geo, curve, tubularSegments, radialSegments, seed = 0) {
+    const posAttr = geo.attributes.position;
+    const ringStride = radialSegments + 1;
+
+    for (let i = 0; i <= tubularSegments; i++) {
+      const u = i / tubularSegments;
+      curve.getPointAt(u, this._vA);
+
+      const endDist = 2 * u - 1;
+      const collar = 0.86 + 0.42 * endDist * endDist * endDist * endDist;
+
+      for (let j = 0; j < ringStride; j++) {
+        const idx = i * ringStride + j;
+        const vx = posAttr.getX(idx) - this._vA.x;
+        const vy = posAttr.getY(idx) - this._vA.y;
+        const vz = posAttr.getZ(idx) - this._vA.z;
+
+        const ang = (j / radialSegments) * Math.PI * 2;
+        const gnarl = 1.0 + 0.1 * Math.sin(u * 21.0 + ang * 3.0 + seed) + 0.05 * Math.cos(u * 11.0 - ang * 2.0);
+        const s = collar * gnarl;
+        posAttr.setXYZ(idx, this._vA.x + vx * s, this._vA.y + vy * s, this._vA.z + vz * s);
+      }
+    }
+
+    posAttr.needsUpdate = true;
+    geo.computeVertexNormals();
+  }
+
+  _queuePineBoughDetails(curve, length, radius, seed = 0) {
+    const count = Math.max(4, Math.round(length / 4.6));
+    for (let k = 1; k < count; k++) {
+      const t = THREE.MathUtils.clamp((k + ((k * 31 + seed) % 10) * 0.03 - 0.15) / count, 0.08, 0.92);
+      const pt = curve.getPointAt(t);
+      const tan = curve.getTangentAt(t).normalize();
+      const side = (k + seed) % 2 === 0 ? 1 : -1;
+
+      const px = -tan.z * side;
+      const pz = tan.x * side;
+      const pLen = Math.hypot(px, pz) || 1;
+      const nx = px / pLen;
+      const nz = pz / pLen;
+
+      // Frosted evergreen needle & snow puff clusters flanking the bough
+      const sc = 0.65 + (k % 4) * 0.16;
+      this._pineTuftPlacements.push({
+        x: pt.x + nx * (radius + 0.42),
+        y: pt.y - 0.12 + (k % 2) * 0.14,
+        z: pt.z + nz * (radius + 0.42),
+        rx: (k * 0.6) % Math.PI,
+        ry: (k * 1.4 + seed) % (Math.PI * 2),
+        rz: (k * 0.5) % Math.PI,
+        sx: sc * 1.18,
+        sy: sc * 0.72,
+        sz: sc * 1.08,
+        color: PINE_TUFT_COLORS[(k + seed) % PINE_TUFT_COLORS.length]
+      });
+
+      // Crystalline icicles hanging beneath snowy boughs
+      if (k % 2 === 0) {
+        this._iciclePlacements.push({
+          x: pt.x + nx * (radius * 0.4),
+          y: pt.y - radius - 0.34,
+          z: pt.z + nz * (radius * 0.4),
+          sx: 0.75 + (k % 3) * 0.15,
+          sy: 0.7 + (k % 4) * 0.22,
+          sz: 0.75 + (k % 3) * 0.15
+        });
+      }
+    }
+  }
+
+  _queueGarlandFoliageAndBulbs(spline, count, seed = 0) {
+    for (let k = 1; k < count; k++) {
+      const t = k / count;
+      const pt = spline.curve.getPointAt(t);
+      this._pineTuftPlacements.push({
+        x: pt.x,
+        y: pt.y - 0.04,
+        z: pt.z,
+        rx: k * 0.5,
+        ry: k * 1.1,
+        rz: k * 0.4,
+        sx: 0.38,
+        sy: 0.32,
+        sz: 0.38,
+        color: k % 4 === 0 ? 0xe8f4ff : 0x1f7a44
+      });
+      this._garlandBulbPlacements.push({
+        x: pt.x,
+        y: pt.y - 0.16,
+        z: pt.z,
+        color: ORNAMENT_COLORS[(k + seed) % ORNAMENT_COLORS.length]
+      });
+    }
   }
 
   _addSpline(name, type, controlPoints, radius, color, tubularSegments = 52, closed = false, emissiveHex = 0xff5a00) {
     const curve = new THREE.CatmullRomCurve3(controlPoints, closed, 'catmullrom', 0.42);
     const length = curve.getLength();
 
-    const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, 12, closed);
+    const radialSegments = type === 'branch' ? 9 : 10;
+    const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, radialSegments, closed);
+
+    if (type === 'branch') {
+      this._sculptOrganicBranch(geo, curve, tubularSegments, radialSegments, this._nextSplineId);
+      this._queuePineBoughDetails(curve, length, radius, this._nextSplineId);
+    }
+
     const mat = new THREE.MeshStandardMaterial({
       color,
       roughness: (type === 'powerline' || type === 'clothesline') ? 0.38 : 0.82,
@@ -174,7 +297,8 @@ export class ChristmasSplines {
       cfg.radius ?? 0.14,
       cfg.color ?? 0x38e8ff,
       cfg.tubularSegments ?? 48,
-      Boolean(cfg.closed)
+      Boolean(cfg.closed),
+      cfg.emissiveHex ?? 0x38e8ff
     );
   }
 
@@ -184,9 +308,18 @@ export class ChristmasSplines {
     const s = this.splines[idx];
     this.scene.remove(s.mesh);
     if (s.mesh.geometry) s.mesh.geometry.dispose();
-    if (s.material) s.material.dispose();
+    if (s.material && !(s.material.userData && s.material.userData.sharedStyleAsset)) {
+      s.material.dispose();
+    }
     const rootIdx = this._rootObjects.indexOf(s.mesh);
     if (rootIdx !== -1) this._rootObjects.splice(rootIdx, 1);
+
+    const skyIdx = this.skyrideSplines.indexOf(s);
+    if (skyIdx !== -1) this.skyrideSplines.splice(skyIdx, 1);
+    const garIdx = this.garlandSplines.indexOf(s);
+    if (garIdx !== -1) this.garlandSplines.splice(garIdx, 1);
+    if (this.perimeterLoopSpline === s) this.perimeterLoopSpline = null;
+
     this.splines.splice(idx, 1);
     return true;
   }
@@ -196,7 +329,7 @@ export class ChristmasSplines {
   }
 
   /* =========================================================================
-   * 1. "ALPEN-BLITZ" ILLUMINATED ALPINE COASTER LOOP (CLOSED PERIMETER LOOP)
+   * 1. "ALPEN-BLITZ" ILLUMINATED ALPINE COASTER LOOP (CLOSED BOX-TRUSS TRACK)
    * ========================================================================= */
   _buildAlpenBlitzCoaster() {
     const trackPoints = [
@@ -236,7 +369,23 @@ export class ChristmasSplines {
     );
     this._addToScene(spineMesh);
 
-    // Smooth Steel Coaster Support Columns (registered in this.poles!)
+    // Queue 140 track cross-ties linking main rail to lower spine (batched into 1 InstancedMesh!)
+    const tieCount = 140;
+    for (let i = 0; i < tieCount; i++) {
+      const t = i / tieCount;
+      const pt = this.perimeterLoopSpline.curve.getPointAt(t);
+      const tan = this.perimeterLoopSpline.curve.getTangentAt(t);
+      this._coasterTiePlacements.push({
+        x: pt.x,
+        y: pt.y - 0.28,
+        z: pt.z,
+        tx: tan.x,
+        ty: tan.y,
+        tz: tan.z
+      });
+    }
+
+    // Smooth Steel Coaster Support Columns (reusing shared unit cylinder geometry!)
     const supportMat = this._cachedMat(0xdce6f0, 0.45, 0.6);
     const collarMat = this._glowMat(0xff4d6d, 0.8);
     const supportCount = 26;
@@ -249,13 +398,14 @@ export class ChristmasSplines {
       if (Math.hypot(pt.x - 58, pt.z + 10) < 9.5) continue;
 
       const h = Math.max(2.0, pt.y - 0.45);
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.48, h, 10), supportMat);
+      const col = new THREE.Mesh(this._geoSupportUnit, supportMat);
+      col.scale.set(1, h, 1);
       col.position.set(pt.x, h * 0.5, pt.z);
       col.castShadow = true;
       col.receiveShadow = true;
       this._addToScene(col);
 
-      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.36, 10), collarMat);
+      const collar = new THREE.Mesh(this._geoCollar, collarMat);
       collar.position.set(pt.x, h - 0.25, pt.z);
       this._addToScene(collar);
 
@@ -266,15 +416,17 @@ export class ChristmasSplines {
     const sledRed = this._cachedMat(0xd62828, 0.42, 0.25);
     const sledGold = this._glowMat(0xffd700, 0.95);
     const headlightMat = this._glowMat(0xfff5b8, 1.85);
+    const bodyGeo = this._trackGeo(new THREE.BoxGeometry(1.35, 0.78, 2.2));
+    const trimGeo = this._trackGeo(new THREE.BoxGeometry(1.44, 0.2, 2.28));
 
     for (let c = 0; c < 3; c++) {
       const car = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.78, 2.2), sledRed);
+      const body = new THREE.Mesh(bodyGeo, sledRed);
       body.position.y = 0.65;
       body.castShadow = true;
       car.add(body);
 
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.2, 2.28), sledGold);
+      const trim = new THREE.Mesh(trimGeo, sledGold);
       trim.position.y = 0.92;
       car.add(trim);
 
@@ -309,7 +461,8 @@ export class ChristmasSplines {
     const steelMat = this._cachedMat(0x364457, 0.5, 0.6);
     const lampMat = this._glowMat(0xffe066, 1.45);
 
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.45, height, 12), steelMat);
+    const post = new THREE.Mesh(this._geoTowerPostUnit, steelMat);
+    post.scale.set(1, height, 1);
     post.position.y = height * 0.5;
     post.castShadow = true;
     g.add(post);
@@ -482,8 +635,9 @@ export class ChristmasSplines {
       const mid = a.clone().lerp(b, 0.5);
       mid.y -= 1.8;
 
-      const spline = this._addSpline(label, 'clothesline', [a, mid, b], 0.11, 0x1f7a44, 46, false, 0xffd166);
+      const spline = this._addSpline(label, 'clothesline', [a, mid, b], 0.11, 0x1a6838, 46, false, 0xffd166);
       this.garlandSplines.push(spline);
+      this._queueGarlandFoliageAndBulbs(spline, 14, idx * 3);
       this._hangHolidayDecorAlongSpline(spline, 9, idx * 2);
     }
 
@@ -493,13 +647,14 @@ export class ChristmasSplines {
       new THREE.Vector3( 12, 7.8, 28),
       new THREE.Vector3( 34, 8.6, 24)
     ];
-    const plazaLine = this._addSpline('PLAZA LIGHT GARLAND', 'clothesline', plazaSpan, 0.1, 0xffd166, 56, false, 0xffd166);
+    const plazaLine = this._addSpline('PLAZA LIGHT GARLAND', 'clothesline', plazaSpan, 0.1, 0x1f7a44, 56, false, 0xffd166);
     this.garlandSplines.push(plazaLine);
+    this._queueGarlandFoliageAndBulbs(plazaLine, 20, 2);
     this._hangHolidayDecorAlongSpline(plazaLine, 12, 1);
   }
 
   /* =========================================================================
-   * 4. SNOWY ALPINE PINE CANOPY BRIDGES (INCLUDING O' TANNENBAUM SPOKES!)
+   * 4. ORGANIC SNOW-LADEN ALPINE PINE CANOPY BRIDGES
    * ========================================================================= */
   _buildSnowyPineCanopyBridges() {
     const t = this.world.trees;
@@ -516,6 +671,14 @@ export class ChristmasSplines {
       [1, 8, 0.76, -1.8], [2, 9, 0.76, -1.8], [4, 14, 0.76, -1.8], [6, 17, 0.76, -1.8]
     ];
 
+    // Automatically connect any extra outer alpine trees if ChristmasWorld expands!
+    if (t.length > 18) {
+      for (let i = 18; i < t.length; i++) {
+        const nearestCore = 7 + ((i - 18) % 11);
+        links.push([i, nearestCore, 0.74, -1.8]);
+      }
+    }
+
     for (const [iA, iB, hFrac, droop] of links) {
       const a = t[iA];
       const b = t[iB];
@@ -531,7 +694,8 @@ export class ChristmasSplines {
       const p2 = p0.clone().lerp(p3, 0.67).addScaledVector(perp, -1.2);
       p2.y += droop;
 
-      this._addSpline('FROSTED PINE BOUGH', 'branch', [p0, p1, p2, p3], 0.3, 0xd8ecff, 44, false, 0x7ee8fa);
+      // Rich organic cedar bark core adorned with frosted evergreen tufts & icicles!
+      this._addSpline('FROSTED PINE BOUGH', 'branch', [p0, p1, p2, p3], 0.31, 0x5c3c26, 44, false, 0x7ee8fa);
     }
   }
 
@@ -554,6 +718,102 @@ export class ChristmasSplines {
       );
       this._addSpline('CANDY-CANE RAIL GRIND', 'rail', [start, mid, end], 0.13, 0xff4d6d, 24, false, 0xff4d6d);
     }
+  }
+
+  /* =========================================================================
+   * 6. SINGLE-DRAW-CALL BATCHED HOLIDAY DETAILS (Ties, Pine Tufts, Icicles, Bulbs)
+   * ========================================================================= */
+  _buildInstancedHolidayDetails() {
+    // 1. Alpen-Blitz Coaster Box-Truss Cross-Ties
+    if (this._coasterTiePlacements.length > 0) {
+      const geo = this._trackGeo(new THREE.BoxGeometry(0.46, 0.56, 0.15));
+      const mat = this._cachedMat(0xb8d4eb, 0.42, 0.55);
+      const inst = new THREE.InstancedMesh(geo, mat, this._coasterTiePlacements.length);
+      inst.castShadow = true;
+
+      for (let i = 0; i < this._coasterTiePlacements.length; i++) {
+        const p = this._coasterTiePlacements[i];
+        this._dummy.position.set(p.x, p.y, p.z);
+        this._dummy.scale.set(1, 1, 1);
+        this._lookTarget.set(p.x + p.tx, p.y + p.ty, p.z + p.tz);
+        this._dummy.lookAt(this._lookTarget);
+        this._dummy.updateMatrix();
+        inst.setMatrixAt(i, this._dummy.matrix);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      this._addToScene(inst);
+    }
+
+    // 2. Frosted Evergreen Pine Needle & Snow Tufts along Boughs & Garlands
+    if (this._pineTuftPlacements.length > 0) {
+      const geo = this._trackGeo(new THREE.DodecahedronGeometry(0.58, 0));
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.84,
+        flatShading: true
+      });
+      const inst = new THREE.InstancedMesh(geo, mat, this._pineTuftPlacements.length);
+      inst.castShadow = true;
+
+      for (let i = 0; i < this._pineTuftPlacements.length; i++) {
+        const p = this._pineTuftPlacements[i];
+        this._dummy.position.set(p.x, p.y, p.z);
+        this._dummy.rotation.set(p.rx, p.ry, p.rz);
+        this._dummy.scale.set(p.sx, p.sy, p.sz);
+        this._dummy.updateMatrix();
+        inst.setMatrixAt(i, this._dummy.matrix);
+        this._colorScratch.setHex(p.color);
+        inst.setColorAt(i, this._colorScratch);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      this._addToScene(inst);
+    }
+
+    // 3. Sparkling Hanging Icicles beneath Pine Boughs
+    if (this._iciclePlacements.length > 0) {
+      const geo = this._trackGeo(new THREE.ConeGeometry(0.11, 0.72, 5));
+      geo.rotateX(Math.PI);
+      const mat = this._glowMat(0x9be7ff, 0.65);
+      const inst = new THREE.InstancedMesh(geo, mat, this._iciclePlacements.length);
+
+      for (let i = 0; i < this._iciclePlacements.length; i++) {
+        const p = this._iciclePlacements[i];
+        this._dummy.position.set(p.x, p.y, p.z);
+        this._dummy.rotation.set(0, i * 0.9, 0);
+        this._dummy.scale.set(p.sx, p.sy, p.sz);
+        this._dummy.updateMatrix();
+        inst.setMatrixAt(i, this._dummy.matrix);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      this._addToScene(inst);
+    }
+
+    // 4. Twinkling Multi-Color Fairy Bulbs on Garland Lines
+    if (this._garlandBulbPlacements.length > 0) {
+      const geo = this._trackGeo(new THREE.SphereGeometry(0.14, 7, 6));
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const inst = new THREE.InstancedMesh(geo, mat, this._garlandBulbPlacements.length);
+
+      for (let i = 0; i < this._garlandBulbPlacements.length; i++) {
+        const p = this._garlandBulbPlacements[i];
+        this._dummy.position.set(p.x, p.y, p.z);
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.setScalar(1);
+        this._dummy.updateMatrix();
+        inst.setMatrixAt(i, this._dummy.matrix);
+        this._colorScratch.setHex(p.color);
+        inst.setColorAt(i, this._colorScratch);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      this._addToScene(inst);
+    }
+
+    this._coasterTiePlacements.length = 0;
+    this._pineTuftPlacements.length = 0;
+    this._iciclePlacements.length = 0;
+    this._garlandBulbPlacements.length = 0;
   }
 
   _populateSplineFlowAcorns() {
@@ -704,10 +964,13 @@ export class ChristmasSplines {
   update(dt, squirrelPos, speed, activeState) {
     this.time += dt;
 
-    // 1. Animate the 3-Car Alpen-Blitz Coaster Train around the closed loop!
+    // 1. Animate the 3-Car Alpen-Blitz Coaster Train with gravity-reactive hill speed!
     if (this.perimeterLoopSpline && this.coasterCars.length > 0) {
-      this.coasterProgress = (this.coasterProgress + dt * 0.042) % 1.0;
       const curve = this.perimeterLoopSpline.curve;
+      curve.getTangentAt(this.coasterProgress, this._vB);
+      const slopeBoost = THREE.MathUtils.clamp(1.0 - this._vB.y * 1.15, 0.68, 1.52);
+      this.coasterProgress = (this.coasterProgress + dt * 0.042 * slopeBoost) % 1.0;
+
       for (let i = 0; i < this.coasterCars.length; i++) {
         const car = this.coasterCars[i];
         const t = (this.coasterProgress + car.offsetT + 1.0) % 1.0;
@@ -856,12 +1119,15 @@ export class ChristmasSplines {
       const obj = this._rootObjects[i];
       this.scene.remove(obj);
       obj.traverse((child) => {
+        if (child.userData && child.userData.isInkOutline) return;
         if (child.geometry) geos.add(child.geometry);
         if (child.material) {
-          if (Array.isArray(child.material)) {
-            for (let j = 0; j < child.material.length; j++) mats.add(child.material[j]);
-          } else {
-            mats.add(child.material);
+          const list = Array.isArray(child.material) ? child.material : [child.material];
+          for (let j = 0; j < list.length; j++) {
+            const m = list[j];
+            if (m && !(m.userData && m.userData.sharedStyleAsset)) {
+              mats.add(m);
+            }
           }
         }
       });
