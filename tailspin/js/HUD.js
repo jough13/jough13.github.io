@@ -94,7 +94,7 @@ const DEFAULT_STATE_STYLES = {
   RAGDOLL:  { label: 'RAGDOLL CHAOS',  color: '#ff4d8d' }
 };
 
-const CHATTER_PHRASES = [
+const BACKYARD_CHATTER_PHRASES = [
   'CHKK-CHKK!!',
   'SKREEE!!',
   'MY ACORNS!!',
@@ -102,6 +102,17 @@ const CHATTER_PHRASES = [
   'CHAOS MODE!!',
   'NO HOA!!',
   'CANOPY KING!!',
+  'TAILSPIN!!'
+];
+
+const CHRISTMAS_CHATTER_PHRASES = [
+  'HO-HO-CHAOS!!',
+  'MY COCOA!!',
+  'NAUGHTY LIST!!',
+  'CHKK-CHKK!!',
+  'SNOW DAY!!',
+  'JINGLE BELLS!!',
+  'COASTER KING!!',
   'TAILSPIN!!'
 ];
 
@@ -132,6 +143,11 @@ export class HUD {
     this.acornCountEl = document.getElementById('acorn-count');
     this.acornTotalEl = document.getElementById('acorn-total');
 
+    this.brandBlock = document.querySelector('.brand-block');
+    this.brandSub = document.querySelector('.brand-sub');
+    this.quickPills = document.querySelector('.quick-pills');
+    this.controlsCard = document.querySelector('.controls-card');
+
     this.muteBtn = document.getElementById('mute-btn');
     this.muteIcon = document.getElementById('mute-icon');
     this.muteLabel = document.getElementById('mute-label');
@@ -141,6 +157,8 @@ export class HUD {
     this.lightLabel = document.getElementById('light-label');
     this.modeBtn = document.getElementById('mode-btn');
     this.modeLabel = document.getElementById('mode-label');
+    this.parkBtn = document.getElementById('park-btn');
+    this.parkLabel = document.getElementById('park-label');
 
     this.timerPill = document.getElementById('timer-pill');
     this.timerValue = document.getElementById('timer-value');
@@ -160,6 +178,7 @@ export class HUD {
 
     this.checklistPanel = document.getElementById('checklist-panel');
     this.checklistToggle = document.getElementById('checklist-toggle');
+    this.checklistTitleEl = this.checklistToggle ? this.checklistToggle.querySelector('.cl-title') : null;
     this.checklistItemsEl = document.getElementById('checklist-items');
     this.checklistProgressEl = document.getElementById('cl-progress');
 
@@ -183,7 +202,8 @@ export class HUD {
     // Extensible registries
     this.portraits = { ...DEFAULT_PORTRAITS };
     this.stateStyles = { ...DEFAULT_STATE_STYLES };
-    this.chatterPhrases = CHATTER_PHRASES.slice();
+    this.chatterPhrases = BACKYARD_CHATTER_PHRASES.slice();
+    this.runRanks = RUN_RANKS.slice();
     this._lastChatterIdx = -1;
 
     // Pooled checklist rows (zero innerHTML thrash)
@@ -193,9 +213,14 @@ export class HUD {
     // Queues so back-to-back drama callouts & goal banners are never dropped
     this._bannerQueue = [];
     this._toastQueue = [];
+    this._cleanupFns = [];
+
+    this.minimalMode = false;
+    this.controlsCollapsed = false;
 
     this._mountSpecialMeter();
     this._mountNutsTracker();
+    this._setupControlsDeclutter();
 
     if (this.checklistToggle && this.checklistPanel) {
       this.checklistToggle.setAttribute('aria-expanded', String(!this.checklistPanel.classList.contains('collapsed')));
@@ -215,6 +240,10 @@ export class HUD {
       speedInt: -1,
       speedBarW: '',
       scoreInt: -1,
+      bestInt: -1,
+      acornCollected: -1,
+      acornTotal: -1,
+      lightLabel: '',
       specialActive: null,
       specialBarW: '',
       specialTitle: '',
@@ -243,6 +272,68 @@ export class HUD {
     };
   }
 
+  _on(target, type, fn) {
+    if (!target) return;
+    target.addEventListener(type, fn);
+    this._cleanupFns.push(() => target.removeEventListener(type, fn));
+  }
+
+  _setupControlsDeclutter() {
+    // Allow clicking the desktop Controls card header to fold it into a sleek 1-line pill
+    if (this.controlsCard) {
+      const title = this.controlsCard.querySelector('.controls-title');
+      if (title) {
+        title.style.cursor = 'pointer';
+        title.style.display = 'flex';
+        title.style.justifyContent = 'space-between';
+        title.style.alignItems = 'center';
+        title.title = 'Click to collapse/expand Controls';
+
+        const caret = document.createElement('span');
+        caret.textContent = '▼';
+        caret.style.fontSize = '9px';
+        title.appendChild(caret);
+        this._controlsCaret = caret;
+
+        this._on(title, 'click', (e) => {
+          e.stopPropagation();
+          this.toggleControlsCard();
+        });
+      }
+    }
+
+    // Pressing H toggles Minimal HUD Mode (hides non-essential panels for clean sightlines!)
+    this._on(window, 'keydown', (e) => {
+      if (e.code !== 'KeyH' || e.repeat) return;
+      const tag = e.target && e.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const wardrobe = document.getElementById('wardrobe-modal');
+      if (wardrobe && wardrobe.classList.contains('visible')) return;
+      this.setMinimalMode(!this.minimalMode);
+    });
+  }
+
+  toggleControlsCard() {
+    if (!this.controlsCard) return;
+    this.controlsCollapsed = !this.controlsCollapsed;
+    const rows = this.controlsCard.querySelectorAll('.ctrl-row');
+    for (let i = 0; i < rows.length; i++) {
+      rows[i].style.display = this.controlsCollapsed ? 'none' : '';
+    }
+    if (this._controlsCaret) {
+      this._controlsCaret.textContent = this.controlsCollapsed ? '▶' : '▼';
+    }
+  }
+
+  setMinimalMode(flag) {
+    this.minimalMode = Boolean(flag);
+    const hide = this.minimalMode ? 'none' : '';
+    if (this.brandBlock) this.brandBlock.style.display = hide;
+    if (this.checklistPanel) this.checklistPanel.style.display = hide;
+    if (this.controlsCard) this.controlsCard.style.display = hide;
+    if (this.quickPills) this.quickPills.style.display = hide;
+  }
+
   registerPortrait(id, svgMarkup) {
     if (typeof id === 'string' && id && typeof svgMarkup === 'string') {
       this.portraits[id] = svgMarkup;
@@ -255,6 +346,26 @@ export class HUD {
     }
   }
 
+  registerChatterPhrases(phrases) {
+    if (Array.isArray(phrases) && phrases.length > 0) {
+      this.chatterPhrases = phrases.map((p) => String(p));
+      this._lastChatterIdx = -1;
+    }
+  }
+
+  clearTransientNotifications() {
+    this._bannerQueue.length = 0;
+    this._toastQueue.length = 0;
+    this.dramaTimer = 0;
+    this.toastTimer = 0;
+    this.chatterTimer = 0;
+    this.flashTimer = 0;
+    if (this.dramaBanner) this.dramaBanner.classList.remove('active');
+    if (this.dramaToast) this.dramaToast.classList.remove('active');
+    if (this.chatterPop) this.chatterPop.classList.remove('active');
+    if (this.comboFlash) this.comboFlash.className = '';
+  }
+
   _mountSpecialMeter() {
     const existing = document.getElementById('special-panel');
     if (existing) {
@@ -262,6 +373,7 @@ export class HUD {
       this.specialTitle = document.getElementById('special-title');
       this.specialPct = document.getElementById('special-pct');
       this.specialBarFill = document.getElementById('special-bar-fill');
+      this._rightTelemetryWrap = existing.parentElement;
       return;
     }
 
@@ -291,6 +403,7 @@ export class HUD {
     wrap.appendChild(speedPanel);
 
     this._rightTelemetryWrap = wrap;
+    this._speedPanelEl = speedPanel;
     this.specialPanel = specialPanel;
     this.specialTitle = document.getElementById('special-title');
     this.specialPct = document.getElementById('special-pct');
@@ -332,7 +445,7 @@ export class HUD {
     });
   }
 
-setHuntWord(word = 'NUTS') {
+  setHuntWord(word = 'NUTS') {
     if (!this.nutsTracker) return;
     const chars = String(word).toUpperCase().split('').slice(0, 4);
     const tileEls = this.nutsTracker.querySelectorAll('.nuts-tile');
@@ -363,20 +476,29 @@ setHuntWord(word = 'NUTS') {
   }
 
   setParkTheme(isChristmas) {
-    const sub = document.querySelector('.brand-sub');
-    if (sub) {
-      sub.textContent = isChristmas
+    const xmas = Boolean(isChristmas);
+    document.body.classList.toggle('theme-christmas', xmas);
+    this.clearTransientNotifications();
+
+    if (this.brandSub) {
+      this.brandSub.textContent = xmas
         ? 'WINTER WONDERLAND // CHRISTMAS TOWN'
         : 'DEFINITIVE // CANOPY DRAMA';
     }
-    const parkLabel = document.getElementById('park-label');
-    if (parkLabel) {
-      parkLabel.textContent = isChristmas ? '🎄 XMAS TOWN' : '☀️ BACKYARD';
+    if (this.checklistTitleEl) {
+      this.checklistTitleEl.textContent = xmas
+        ? '🎄 CHRISTMAS TOWN GOALS'
+        : '📋 CANOPY DRAMA GOALS';
     }
-    const parkBtn = document.getElementById('park-btn');
-    if (parkBtn) {
-      parkBtn.classList.toggle('active', Boolean(isChristmas));
+    if (this.parkLabel) {
+      this.parkLabel.textContent = xmas ? '🎄 XMAS TOWN' : '☀️ BACKYARD';
     }
+    if (this.parkBtn) {
+      this.parkBtn.classList.toggle('active', xmas);
+    }
+
+    this.chatterPhrases = (xmas ? CHRISTMAS_CHATTER_PHRASES : BACKYARD_CHATTER_PHRASES).slice();
+    this._lastChatterIdx = -1;
   }
 
   setPointerLocked(locked) {
@@ -405,7 +527,10 @@ setHuntWord(word = 'NUTS') {
   }
 
   setLightingLabel(label) {
-    if (this.lightLabel) this.lightLabel.textContent = String(label || '');
+    const next = String(label || '');
+    if (next === this._cache.lightLabel) return;
+    this._cache.lightLabel = next;
+    if (this.lightLabel) this.lightLabel.textContent = next;
   }
 
   setGameMode(isScoreAttack) {
@@ -440,14 +565,17 @@ setHuntWord(word = 'NUTS') {
   }
 
   setHighScore(best) {
-    const formatted = Math.round(best || 0).toLocaleString();
+    const val = Math.round(best || 0);
+    if (val === this._cache.bestInt) return;
+    this._cache.bestInt = val;
+    const formatted = val.toLocaleString();
     if (this.bestScoreEl) this.bestScoreEl.textContent = formatted;
     if (this.startBestLine) this.startBestLine.textContent = `ALL-TIME HIGH SCORE: ${formatted}`;
   }
 
   _getRunRankTitle(score) {
-    for (let i = 0; i < RUN_RANKS.length; i++) {
-      if (score >= RUN_RANKS[i].min) return RUN_RANKS[i].title;
+    for (let i = 0; i < this.runRanks.length; i++) {
+      if (score >= this.runRanks[i].min) return this.runRanks[i].title;
     }
     return 'PARK ROOKIE';
   }
@@ -467,6 +595,7 @@ setHuntWord(word = 'NUTS') {
   }
 
   hideRunComplete() {
+    this.clearTransientNotifications();
     if (this.runModal) this.runModal.classList.remove('visible');
   }
 
@@ -479,15 +608,22 @@ setHuntWord(word = 'NUTS') {
   }
 
   setAcornCount(collected, total) {
-    if (this.acornCountEl) this.acornCountEl.textContent = String(collected);
-    if (this.acornTotalEl) this.acornTotalEl.textContent = `/ ${total}`;
+    const cVal = Math.max(0, Math.floor(Number(collected) || 0));
+    const tVal = Math.max(0, Math.floor(Number(total) || 0));
+    if (cVal !== this._cache.acornCollected) {
+      this._cache.acornCollected = cVal;
+      if (this.acornCountEl) this.acornCountEl.textContent = String(cVal);
+    }
+    if (tVal !== this._cache.acornTotal) {
+      this._cache.acornTotal = tVal;
+      if (this.acornTotalEl) this.acornTotalEl.textContent = `/ ${tVal}`;
+    }
   }
 
   showDramaToast(rivalId, name, role, quote, accentColor = '#ffba42') {
     if (!this.dramaToast) return;
     const payload = { rivalId, name, role, quote, accentColor };
     if (this.toastTimer > 0.35 && this._toastQueue.length < 3) {
-      // Avoid queuing duplicate identical quotes
       const last = this._toastQueue[this._toastQueue.length - 1];
       if (!last || last.quote !== quote) {
         this._toastQueue.push(payload);
@@ -572,7 +708,6 @@ setHuntWord(word = 'NUTS') {
       }
     }
 
-    // Remove rows for any goals unregistered by dynamic expansions
     if (this._checklistRows.size > seenIds.size) {
       for (const [key, entry] of this._checklistRows) {
         if (!seenIds.has(key)) {
@@ -649,7 +784,6 @@ setHuntWord(word = 'NUTS') {
 
   _triggerComboFlash(cls, text, duration) {
     if (!this.comboFlash) return;
-    // Reset class if same type is already active so the pop transition replays cleanly
     if (this.comboFlash.className === cls) {
       this.comboFlash.className = '';
       void this.comboFlash.offsetWidth;
@@ -738,7 +872,6 @@ setHuntWord(word = 'NUTS') {
       if (this.speedBarFill) this.speedBarFill.style.width = speedBarW;
     }
 
-    // Snap immediately when score resets downward (e.g., fresh Score Attack run)
     if (totalScore < this.displayTotalScore) {
       this.displayTotalScore = totalScore;
     } else {
@@ -802,7 +935,7 @@ setHuntWord(word = 'NUTS') {
       if (this.stateBadge) this.stateBadge.style.borderColor = style.color;
       if (this.stateDot) {
         this.stateDot.style.background = style.color;
-        this.stateDot.style.boxShadow = `0 0 12px ${style.color}`;
+        this.stateDot.style.boxShadow = `0 0 10px ${style.color}`;
       }
     }
 
@@ -913,7 +1046,6 @@ setHuntWord(word = 'NUTS') {
       c.comboPending = pending;
       if (this.comboTotalEl) this.comboTotalEl.textContent = `= ${pending.toLocaleString()} PTS`;
 
-      // Subtle escalating glow as a combo heats up
       const tier = pending >= 20000 ? 3 : (pending >= 8000 ? 2 : (pending >= 3000 ? 1 : 0));
       if (tier !== c.comboTier) {
         c.comboTier = tier;
@@ -1000,15 +1132,27 @@ setHuntWord(word = 'NUTS') {
   }
 
   dispose() {
-    this._bannerQueue.length = 0;
-    this._toastQueue.length = 0;
+    for (let i = 0; i < this._cleanupFns.length; i++) {
+      this._cleanupFns[i]();
+    }
+    this._cleanupFns.length = 0;
+
+    this.setMinimalMode(false);
+    this.clearTransientNotifications();
     this._checklistRows.clear();
+    document.body.classList.remove('theme-christmas');
 
     if (this.nutsTracker && this.nutsTracker.parentNode) {
       this.nutsTracker.parentNode.removeChild(this.nutsTracker);
     }
     if (this.specialPanel && this.specialPanel.parentNode) {
       this.specialPanel.parentNode.removeChild(this.specialPanel);
+    }
+    if (this._rightTelemetryWrap && this._rightTelemetryWrap.parentNode) {
+      if (this._speedPanelEl && this._speedPanelEl.parentNode === this._rightTelemetryWrap) {
+        this._rightTelemetryWrap.parentNode.insertBefore(this._speedPanelEl, this._rightTelemetryWrap);
+      }
+      this._rightTelemetryWrap.parentNode.removeChild(this._rightTelemetryWrap);
     }
   }
 }
