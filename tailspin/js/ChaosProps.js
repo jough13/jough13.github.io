@@ -1,5 +1,14 @@
 import * as THREE from 'three';
 
+const CATEGORY_PARTICLE_COLORS = {
+  picnic:    0x7ee8fa,
+  gnome:     0xff6b6b,
+  feeder:    0xf4d35e,
+  acorn:     0xffd700,
+  beachball: 0xff924c,
+  flowerpot: 0x57cc47
+};
+
 export class ChaosProps {
   constructor() {
     this.id = 'chaosProps';
@@ -12,6 +21,10 @@ export class ChaosProps {
     this.juice = null;
 
     this.props = [];
+    this.time = 0;
+
+    this._matCache = new Map();
+    this._sharedGeos = [];
     this._unsubs = [];
   }
 
@@ -28,6 +41,8 @@ export class ChaosProps {
     this._spawnLawnGnomes();
     this._spawnBirdFeeders();
     this._spawnLooseAcorns();
+    this._spawnBeachBalls();
+    this._spawnFlowerPots();
 
     if (this.bus) {
       this._unsubs.push(
@@ -41,29 +56,83 @@ export class ChaosProps {
     }
   }
 
-  _mat(color, roughness = 0.78) {
-    return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.04, flatShading: true });
+  _trackGeo(geo) {
+    this._sharedGeos.push(geo);
+    return geo;
   }
 
-  _registerProp(mesh, pos, radius, label, points, category, hanging = false) {
+  _mat(color, roughness = 0.78, metalness = 0.04) {
+    const key = `${color}_${roughness}_${metalness}`;
+    let mat = this._matCache.get(key);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness,
+        metalness,
+        flatShading: true
+      });
+      this._matCache.set(key, mat);
+    }
+    return mat;
+  }
+
+  /**
+   * Public API for registering physics-enabled chaos props (supports future expansions/plugins).
+   */
+  registerProp(mesh, pos, opts = {}) {
+    const rotY = Number(opts.homeRotY) || 0;
     mesh.position.copy(pos);
+    if (rotY) mesh.rotation.y = rotY;
     this.scene.add(mesh);
-    this.props.push({
+
+    const category = opts.category || 'misc';
+    const prop = {
       id: this.props.length,
       mesh,
       pos: pos.clone(),
       homePos: pos.clone(),
+      homeRotY: rotY,
       vel: new THREE.Vector3(),
       angVel: new THREE.Vector3(),
+      radius: opts.radius ?? 0.35,
+      label: opts.label || 'CHAOS SMASH',
+      points: opts.points ?? 120,
+      category,
+      hanging: Boolean(opts.hanging),
+      homeHanging: Boolean(opts.hanging),
+      restitution: opts.restitution ?? 0.52,
+      gravity: opts.gravity ?? 24.0,
+      drag: opts.drag ?? 3.4,
+      particleColor: opts.particleColor ?? (CATEGORY_PARTICLE_COLORS[category] || 0xfff35c),
+      swayPhase: Math.random() * Math.PI * 2,
+      awake: false,
+      hitCooldown: 0
+    };
+    this.props.push(prop);
+    return prop;
+  }
+
+  _registerProp(mesh, pos, radius, label, points, category, hanging = false, extra = {}) {
+    return this.registerProp(mesh, pos, {
       radius,
       label,
       points,
       category,
       hanging,
-      homeHanging: hanging,
-      awake: false,
-      hitCooldown: 0
+      ...extra
     });
+  }
+
+  getPropsByCategory(category) {
+    return this.props.filter((p) => p.category === category);
+  }
+
+  getAwakeCount() {
+    let count = 0;
+    for (let i = 0; i < this.props.length; i++) {
+      if (this.props[i].awake) count += 1;
+    }
+    return count;
   }
 
   _spawnPicnicChaos() {
@@ -74,7 +143,14 @@ export class ChaosProps {
     const lettuceMat = this._mat(0x52b788, 0.85);
     const meatMat = this._mat(0x8d3b2d, 0.85);
 
-    for (const tbl of this.world.picnicTables) {
+    const cupGeo = this._trackGeo(new THREE.CylinderGeometry(0.16, 0.11, 0.36, 7));
+    const plateGeo = this._trackGeo(new THREE.CylinderGeometry(0.32, 0.25, 0.06, 8));
+    const breadGeo = this._trackGeo(new THREE.BoxGeometry(0.38, 0.07, 0.38));
+    const meatGeo = this._trackGeo(new THREE.BoxGeometry(0.36, 0.07, 0.36));
+    const lettuceGeo = this._trackGeo(new THREE.BoxGeometry(0.42, 0.05, 0.42));
+
+    for (let t = 0; t < this.world.picnicTables.length; t++) {
+      const tbl = this.world.picnicTables[t];
       const rot = tbl.rot || 0;
       const cos = Math.cos(rot);
       const sin = Math.sin(rot);
@@ -85,36 +161,39 @@ export class ChaosProps {
       );
 
       for (let i = 0; i < 3; i++) {
-        const cup = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.16, 0.11, 0.36, 7),
-          i % 2 === 0 ? cupRed : cupBlue
-        );
+        const cup = new THREE.Mesh(cupGeo, i % 2 === 0 ? cupRed : cupBlue);
         cup.castShadow = true;
         const pos = toWorld((i - 1) * 1.15, tbl.y + 0.18, i % 2 ? 0.45 : -0.45);
-        this._registerProp(cup, pos, 0.22, 'CUP FLIP CHAOS', 110, 'picnic');
+        this._registerProp(cup, pos, 0.22, 'CUP FLIP CHAOS', 110, 'picnic', false, {
+          particleColor: i % 2 === 0 ? 0xff4d6d : 0x7ee8fa
+        });
       }
 
       for (let j = 0; j < 2; j++) {
         const lx = j === 0 ? -0.65 : 0.65;
         const lz = j === 0 ? -0.15 : 0.2;
 
-        const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.25, 0.06, 8), plateMat);
+        const plate = new THREE.Mesh(plateGeo, plateMat);
         plate.castShadow = true;
-        this._registerProp(plate, toWorld(lx, tbl.y + 0.05, lz), 0.3, 'PLATE SMASH', 120, 'picnic');
+        this._registerProp(plate, toWorld(lx, tbl.y + 0.05, lz), 0.3, 'PLATE SMASH', 120, 'picnic', false, {
+          particleColor: 0xffffff
+        });
 
         const sGroup = new THREE.Group();
-        sGroup.rotation.y = rot;
-        const bot = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.07, 0.38), breadMat);
-        const mid = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.07, 0.36), meatMat);
+        const bot = new THREE.Mesh(breadGeo, breadMat);
+        const mid = new THREE.Mesh(meatGeo, meatMat);
         mid.position.y = 0.06;
-        const letc = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.05, 0.42), lettuceMat);
+        const letc = new THREE.Mesh(lettuceGeo, lettuceMat);
         letc.position.y = 0.11;
-        const top = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.07, 0.38), breadMat);
+        const top = new THREE.Mesh(breadGeo, breadMat);
         top.position.y = 0.16;
         top.castShadow = true;
         sGroup.add(bot, mid, letc, top);
 
-        this._registerProp(sGroup, toWorld(lx, tbl.y + 0.15, lz), 0.26, 'PICNIC RUINED', 150, 'picnic');
+        this._registerProp(sGroup, toWorld(lx, tbl.y + 0.15, lz), 0.26, 'PICNIC RUINED', 150, 'picnic', false, {
+          homeRotY: rot,
+          particleColor: 0x8ac926
+        });
       }
     }
   }
@@ -125,29 +204,31 @@ export class ChaosProps {
     const skinMat = this._mat(0xffd6b3, 0.8);
     const beardMat = this._mat(0xffffff, 0.9);
 
+    const bodyGeo = this._trackGeo(new THREE.ConeGeometry(0.34, 0.72, 7));
+    const headGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.22, 0));
+    const beardGeo = this._trackGeo(new THREE.ConeGeometry(0.2, 0.34, 6));
+    const hatGeo = this._trackGeo(new THREE.ConeGeometry(0.26, 0.62, 7));
+
     for (let i = 0; i < this.world.gnomeSpots.length; i++) {
       const spot = this.world.gnomeSpots[i];
       const g = new THREE.Group();
 
-      const body = new THREE.Mesh(
-        new THREE.ConeGeometry(0.34, 0.72, 7),
-        this._mat(tunicColors[i % tunicColors.length], 0.82)
-      );
+      const body = new THREE.Mesh(bodyGeo, this._mat(tunicColors[i % tunicColors.length], 0.82));
       body.position.y = 0.36;
       body.castShadow = true;
       g.add(body);
 
-      const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), skinMat);
+      const head = new THREE.Mesh(headGeo, skinMat);
       head.position.y = 0.78;
       head.castShadow = true;
       g.add(head);
 
-      const beard = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.34, 6), beardMat);
+      const beard = new THREE.Mesh(beardGeo, beardMat);
       beard.rotation.x = Math.PI;
       beard.position.set(0, 0.62, 0.14);
       g.add(beard);
 
-      const hat = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.62, 7), hatMat);
+      const hat = new THREE.Mesh(hatGeo, hatMat);
       hat.position.y = 1.22;
       hat.castShadow = true;
       g.add(hat);
@@ -161,19 +242,24 @@ export class ChaosProps {
     const roofMat = this._mat(0x2a9d8f, 0.78);
     const seedMat = this._mat(0xf4d35e, 0.9);
 
-    for (const h of this.world.feederHooks) {
+    const trayGeo = this._trackGeo(new THREE.CylinderGeometry(0.45, 0.35, 0.14, 7));
+    const tubeGeo = this._trackGeo(new THREE.CylinderGeometry(0.22, 0.22, 0.58, 7));
+    const roofGeo = this._trackGeo(new THREE.ConeGeometry(0.55, 0.36, 7));
+
+    for (let i = 0; i < this.world.feederHooks.length; i++) {
+      const h = this.world.feederHooks[i];
       const g = new THREE.Group();
 
-      const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.35, 0.14, 7), woodMat);
+      const tray = new THREE.Mesh(trayGeo, woodMat);
       tray.position.y = -0.35;
       tray.castShadow = true;
       g.add(tray);
 
-      const seedTube = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.58, 7), seedMat);
+      const seedTube = new THREE.Mesh(tubeGeo, seedMat);
       seedTube.castShadow = true;
       g.add(seedTube);
 
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.36, 7), roofMat);
+      const roof = new THREE.Mesh(roofGeo, roofMat);
       roof.position.y = 0.42;
       roof.castShadow = true;
       g.add(roof);
@@ -186,15 +272,19 @@ export class ChaosProps {
     const nutMat = this._mat(0xa86428, 0.75);
     const capMat = this._mat(0x633b18, 0.85);
 
-    for (let i = 0; i < 6; i++) {
+    const nutGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.22, 0));
+    const capGeo = this._trackGeo(new THREE.ConeGeometry(0.24, 0.18, 6));
+
+    const maxTrees = Math.min(6, this.world.trees.length);
+    for (let i = 0; i < maxTrees; i++) {
       const tree = this.world.trees[i];
       for (let k = 0; k < 4; k++) {
         const ang = (k / 4) * Math.PI * 2 + i;
         const dist = tree.radius + 1.8 + (k % 2) * 1.1;
         const g = new THREE.Group();
-        const nut = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), nutMat);
+        const nut = new THREE.Mesh(nutGeo, nutMat);
         nut.castShadow = true;
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.18, 6), capMat);
+        const cap = new THREE.Mesh(capGeo, capMat);
         cap.position.y = 0.2;
         g.add(nut, cap);
 
@@ -210,11 +300,96 @@ export class ChaosProps {
     }
   }
 
+  _spawnBeachBalls() {
+    const spots = [
+      { x:  -9, z:  14 },
+      { x:  10, z: -16 },
+      { x: -24, z:  -6 },
+      { x:  28, z: -14 },
+      { x: -46, z: -28 },
+      { x:  44, z:  36 }
+    ];
+
+    const sphereGeo = this._trackGeo(new THREE.SphereGeometry(0.56, 12, 10));
+    const stripeGeo = this._trackGeo(new THREE.TorusGeometry(0.53, 0.08, 6, 16));
+    const paletteA = [0xff4d6d, 0x38e8ff, 0xffbe0b];
+    const paletteB = [0xffffff, 0xff6b35, 0x9b5de5];
+
+    for (let i = 0; i < spots.length; i++) {
+      const s = spots[i];
+      const g = new THREE.Group();
+
+      const ball = new THREE.Mesh(sphereGeo, this._mat(paletteA[i % paletteA.length], 0.35, 0.08));
+      ball.castShadow = true;
+      g.add(ball);
+
+      const bandA = new THREE.Mesh(stripeGeo, this._mat(paletteB[i % paletteB.length], 0.35, 0.08));
+      const bandB = new THREE.Mesh(stripeGeo, this._mat(paletteB[(i + 1) % paletteB.length], 0.35, 0.08));
+      bandB.rotation.y = Math.PI / 2;
+      g.add(bandA, bandB);
+
+      this._registerProp(g, new THREE.Vector3(s.x, 0.56, s.z), 0.58, 'BEACH BALL SPIKE', 160, 'beachball', false, {
+        restitution: 0.86,
+        gravity: 14.5,
+        drag: 1.4,
+        particleColor: paletteA[i % paletteA.length]
+      });
+    }
+  }
+
+  _spawnFlowerPots() {
+    const spots = [
+      { x:  42, z: -42 }, { x:  54, z: -42 },
+      { x: -36, z: -14 }, { x: -48, z: -22 },
+      { x:  -7, z:   9 }, { x:   7, z:   9 },
+      { x:  -7, z:  -9 }, { x:   7, z:  -9 }
+    ];
+
+    const potMat = this._mat(0xc9663c, 0.86);
+    const stemMat = this._mat(0x3eb84c, 0.82);
+    const bloomColors = [0xfff35c, 0xff6b9d, 0xc77dff, 0xff924c];
+
+    const potGeo = this._trackGeo(new THREE.CylinderGeometry(0.36, 0.24, 0.52, 8));
+    const rimGeo = this._trackGeo(new THREE.TorusGeometry(0.35, 0.06, 5, 10));
+    const bushGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.32, 0));
+    const bloomGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.14, 0));
+
+    for (let i = 0; i < spots.length; i++) {
+      const s = spots[i];
+      const g = new THREE.Group();
+
+      const pot = new THREE.Mesh(potGeo, potMat);
+      pot.position.y = 0.26;
+      pot.castShadow = true;
+      g.add(pot);
+
+      const rim = new THREE.Mesh(rimGeo, potMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 0.51;
+      g.add(rim);
+
+      const bush = new THREE.Mesh(bushGeo, stemMat);
+      bush.position.y = 0.68;
+      bush.castShadow = true;
+      g.add(bush);
+
+      const bloom = new THREE.Mesh(bloomGeo, this._mat(bloomColors[i % bloomColors.length], 0.65));
+      bloom.position.set(0.08, 0.94, 0.06);
+      g.add(bloom);
+
+      this._registerProp(g, new THREE.Vector3(s.x, 0.02, s.z), 0.42, 'FLOWER POT SMASH', 140, 'flowerpot', false, {
+        restitution: 0.44,
+        particleColor: bloomColors[i % bloomColors.length]
+      });
+    }
+  }
+
   blastFromScream(origin, radius = 12.0) {
     let blasted = 0;
     const rSq = radius * radius;
 
-    for (const p of this.props) {
+    for (let i = 0; i < this.props.length; i++) {
+      const p = this.props[i];
       const dx = p.pos.x - origin.x;
       const dy = p.pos.y - origin.y;
       const dz = p.pos.z - origin.z;
@@ -228,6 +403,8 @@ export class ChaosProps {
         p.vel.set((dx / dist) * power, 6.5 + Math.random() * 6.5, (dz / dist) * power);
         p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
         blasted += 1;
+
+        this.world.spawnParticles(p.pos, 3, p.particleColor, 4.2, 0.35, 0.65);
 
         this.bus.emit('prop:smashed', {
           id: p.id,
@@ -255,8 +432,11 @@ export class ChaosProps {
     const power = opts.power ?? 16.0;
     const upPower = opts.upPower ?? 11.5;
     const filter = opts.filter || null;
+    const awardBonus = Boolean(opts.awardBonus);
+    let blasted = 0;
 
-    for (const p of this.props) {
+    for (let i = 0; i < this.props.length; i++) {
+      const p = this.props[i];
       if (filter === 'mowerVault' && p.category !== 'gnome' && p.pos.distanceToSquared(origin) > 64) {
         continue;
       }
@@ -270,11 +450,28 @@ export class ChaosProps {
         p.awake = true;
         p.vel.set((dx / dist) * power, upPower + Math.random() * 5.0, (dz / dist) * power);
         p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 22);
+        blasted += 1;
+
+        if (awardBonus && this.bus) {
+          this.bus.emit('prop:smashed', {
+            id: p.id,
+            category: p.category,
+            label: p.label,
+            points: p.points,
+            position: p.pos.clone()
+          });
+        }
       }
+    }
+
+    if (awardBonus && blasted > 0) {
+      this.tricks.addChaosBonus(`BLAST CHAOS ×${blasted}`, Math.min(600, blasted * 90));
+      this.sound.playChaosPop();
     }
   }
 
   update(dt, ctx) {
+    this.time += dt;
     const squirrel = ctx.squirrel;
     const sqPos = squirrel.position;
     const sqVel = squirrel.velocity;
@@ -287,8 +484,17 @@ export class ChaosProps {
     const sqCenterOffsetY = useKaijuHit ? 0.7 : 0.35;
     const bound = this.world.worldHalf - 0.8;
 
-    for (const p of this.props) {
+    const props = this.props;
+    const count = props.length;
+
+    for (let i = 0; i < count; i++) {
+      const p = props[i];
       if (p.hitCooldown > 0) p.hitCooldown -= dt;
+
+      // Gentle breeze sway on hanging bird feeders until knocked down
+      if (p.hanging) {
+        p.mesh.rotation.z = Math.sin(this.time * 2.4 + p.swayPhase) * 0.08;
+      }
 
       const dx = p.pos.x - sqPos.x;
       const dy = p.pos.y - (sqPos.y + sqCenterOffsetY);
@@ -307,18 +513,19 @@ export class ChaosProps {
 
         let awardLabel = p.label;
         let awardPoints = p.points;
+        const bounceBias = p.category === 'beachball' ? 1.35 : 1.0;
 
         if (useKaijuHit) {
-          const kick = Math.max(12.5, sqSpeed * 1.45);
-          p.vel.set(nx * kick, 7.5 + Math.random() * 4.5, nz * kick);
+          const kick = Math.max(12.5, sqSpeed * 1.45) * bounceBias;
+          p.vel.set(nx * kick, (7.5 + Math.random() * 4.5) * bounceBias, nz * kick);
           p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 22);
           awardLabel = `KAIJU ${p.label}`;
           awardPoints = Math.round(p.points * 1.25);
         } else {
-          const kick = Math.max(8.5, sqSpeed * 1.15) * (sqState === 'RAGDOLL' ? 1.35 : 1.0);
+          const kick = Math.max(8.5, sqSpeed * 1.15) * (sqState === 'RAGDOLL' ? 1.35 : 1.0) * bounceBias;
           p.vel.set(
             nx * kick + sqVel.x * 0.45,
-            4.5 + Math.min(8.0, sqSpeed * 0.35) + Math.random() * 2.5,
+            (4.5 + Math.min(8.0, sqSpeed * 0.35) + Math.random() * 2.5) * bounceBias,
             nz * kick + sqVel.z * 0.45
           );
           p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
@@ -326,7 +533,7 @@ export class ChaosProps {
 
         this.tricks.addChaosBonus(awardLabel, awardPoints);
         this.sound.playChaosPop();
-        this.world.spawnParticles(p.pos, 5, 0xfff35c, 4.5, 0.35, 0.7);
+        this.world.spawnParticles(p.pos, p.category === 'feeder' ? 10 : 6, p.particleColor, 4.8, 0.38, 0.72);
 
         // 40ms Hit-Stop + Micro Screen-Shake on high-speed prop smashes!
         if (this.juice && (sqSpeed > 13.5 || sqState === 'RAGDOLL' || p.category === 'gnome' || p.category === 'feeder')) {
@@ -348,7 +555,7 @@ export class ChaosProps {
 
       if (!p.awake || p.hanging) continue;
 
-      p.vel.y -= 24.0 * dt;
+      p.vel.y -= p.gravity * dt;
       p.pos.addScaledVector(p.vel, dt);
 
       p.mesh.rotation.x += p.angVel.x * dt;
@@ -357,20 +564,58 @@ export class ChaosProps {
 
       if (p.pos.y < p.radius) {
         p.pos.y = p.radius;
-        p.vel.y = p.vel.y < -1.8 ? -p.vel.y * 0.52 : 0;
-        p.vel.x *= Math.exp(-3.4 * dt);
-        p.vel.z *= Math.exp(-3.4 * dt);
+        p.vel.y = p.vel.y < -1.5 ? -p.vel.y * p.restitution : 0;
+        const groundDrag = Math.exp(-p.drag * dt);
+        p.vel.x *= groundDrag;
+        p.vel.z *= groundDrag;
         p.angVel.multiplyScalar(Math.exp(-3.2 * dt));
       }
 
-      if (p.pos.x > bound) { p.pos.x = bound; p.vel.x *= -0.6; }
-      else if (p.pos.x < -bound) { p.pos.x = -bound; p.vel.x *= -0.6; }
-      if (p.pos.z > bound) { p.pos.z = bound; p.vel.z *= -0.6; }
-      else if (p.pos.z < -bound) { p.pos.z = -bound; p.vel.z *= -0.6; }
+      if (p.pos.x > bound) { p.pos.x = bound; p.vel.x *= -0.65; }
+      else if (p.pos.x < -bound) { p.pos.x = -bound; p.vel.x *= -0.65; }
+      if (p.pos.z > bound) { p.pos.z = bound; p.vel.z *= -0.65; }
+      else if (p.pos.z < -bound) { p.pos.z = -bound; p.vel.z *= -0.65; }
 
       p.mesh.position.copy(p.pos);
 
-      if (p.pos.y <= p.radius + 0.02 && p.vel.lengthSq() < 0.08 && p.angVel.lengthSq() < 0.25) {
+      // Prop-to-prop domino chain collisions for fast-moving projectiles!
+      const speedSq = p.vel.lengthSq();
+      if (speedSq > 22.0) {
+        for (let j = 0; j < count; j++) {
+          if (j === i) continue;
+          const q = props[j];
+          if (q.hitCooldown > 0) continue;
+
+          const qdx = q.pos.x - p.pos.x;
+          const qdy = q.pos.y - p.pos.y;
+          const qdz = q.pos.z - p.pos.z;
+          const sumR = p.radius + q.radius;
+          const qdSq = qdx * qdx + qdy * qdy + qdz * qdz;
+          if (qdSq < sumR * sumR) {
+            const qDist = Math.max(0.1, Math.sqrt(qdSq));
+            const transfer = Math.min(14.0, Math.sqrt(speedSq) * 0.72);
+            q.hanging = false;
+            q.awake = true;
+            q.hitCooldown = 0.45;
+            q.vel.set((qdx / qDist) * transfer, 4.2 + transfer * 0.35, (qdz / qDist) * transfer);
+            q.angVel.set((Math.random() - 0.5) * 16, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 16);
+
+            this.tricks.addChaosBonus('DOMINO CHAOS', 120);
+            this.sound.playChaosPop();
+            this.world.spawnParticles(q.pos, 4, q.particleColor, 4.0, 0.32, 0.65);
+
+            this.bus.emit('prop:smashed', {
+              id: q.id,
+              category: q.category,
+              label: q.label,
+              points: q.points,
+              position: q.pos.clone()
+            });
+          }
+        }
+      }
+
+      if (p.pos.y <= p.radius + 0.02 && speedSq < 0.08 && p.angVel.lengthSq() < 0.25) {
         p.vel.set(0, 0, 0);
         p.angVel.set(0, 0, 0);
         p.awake = false;
@@ -379,7 +624,8 @@ export class ChaosProps {
   }
 
   onReset() {
-    for (const p of this.props) {
+    for (let i = 0; i < this.props.length; i++) {
+      const p = this.props[i];
       p.pos.copy(p.homePos);
       p.vel.set(0, 0, 0);
       p.angVel.set(0, 0, 0);
@@ -387,16 +633,40 @@ export class ChaosProps {
       p.awake = false;
       p.hitCooldown = 0;
       p.mesh.position.copy(p.homePos);
-      p.mesh.rotation.set(0, 0, 0);
+      p.mesh.rotation.set(0, p.homeRotY, 0);
     }
   }
 
   dispose() {
-    for (const unsub of this._unsubs) unsub();
+    for (let i = 0; i < this._unsubs.length; i++) this._unsubs[i]();
     this._unsubs.length = 0;
-    for (const p of this.props) {
-      this.scene.remove(p.mesh);
+
+    const geos = new Set(this._sharedGeos);
+    const mats = new Set();
+
+    for (let i = 0; i < this.props.length; i++) {
+      const mesh = this.props[i].mesh;
+      this.scene.remove(mesh);
+      mesh.traverse((child) => {
+        if (child.userData && child.userData.isInkOutline) return;
+        if (child.geometry) geos.add(child.geometry);
+        if (child.material) {
+          const list = Array.isArray(child.material) ? child.material : [child.material];
+          for (let j = 0; j < list.length; j++) {
+            const m = list[j];
+            if (m && !(m.userData && m.userData.sharedStyleAsset)) {
+              mats.add(m);
+            }
+          }
+        }
+      });
     }
+
+    for (const g of geos) g.dispose();
+    for (const m of mats) m.dispose();
+
+    this._sharedGeos.length = 0;
+    this._matCache.clear();
     this.props.length = 0;
   }
 }
