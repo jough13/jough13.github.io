@@ -31,8 +31,12 @@ const ENGINE_CONFIG = {
   progressSyncInterval: 0.4,
   zoomMin: -1.8,
   zoomMax: 3.2,
-  autoFollowDelay: 1.15
+  autoFollowDelay: 1.15,
+  photoPanSpeed: 11.0,
+  photoMaxPanDist: 16.0
 };
+
+const COUNTDOWN_MARKS = new Set([10, 5, 3, 2, 1]);
 
 const DEFAULT_LIGHTING_MOODS = [
   {
@@ -52,7 +56,28 @@ const DEFAULT_LIGHTING_MOODS = [
     sunDiscColor: 0xfff3b0,
     sunDiscPos: new THREE.Vector3(110, 130, 85),
     exposure: 1.08,
-    storm: false
+    storm: false,
+    snowIntensity: 0
+  },
+  {
+    id: 'sakura_dawn',
+    name: '🌸 SAKURA DAWN',
+    sky: 0xffb3c6,
+    fog: 0xffd6e0,
+    fogDensity: 0.0029,
+    hemiSky: 0xffd6e8,
+    hemiGround: 0x6ea862,
+    hemiInt: 0.94,
+    sunColor: 0xffe4b8,
+    sunInt: 1.95,
+    rimColor: 0xff8fab,
+    rimInt: 1.0,
+    sunOffset: new THREE.Vector3(-52, 34, 42),
+    sunDiscColor: 0xffe5ec,
+    sunDiscPos: new THREE.Vector3(-135, 80, 110),
+    exposure: 1.1,
+    storm: false,
+    snowIntensity: 0
   },
   {
     id: 'sunset',
@@ -71,7 +96,8 @@ const DEFAULT_LIGHTING_MOODS = [
     sunDiscColor: 0xffcc66,
     sunDiscPos: new THREE.Vector3(155, 48, -95),
     exposure: 1.12,
-    storm: false
+    storm: false,
+    snowIntensity: 0
   },
   {
     id: 'twilight',
@@ -90,7 +116,8 @@ const DEFAULT_LIGHTING_MOODS = [
     sunDiscColor: 0xf4f7ff,
     sunDiscPos: new THREE.Vector3(-125, 118, -78),
     exposure: 1.14,
-    storm: false
+    storm: false,
+    snowIntensity: 0
   },
   {
     id: 'storm',
@@ -109,7 +136,8 @@ const DEFAULT_LIGHTING_MOODS = [
     sunDiscColor: 0x9ab4cc,
     sunDiscPos: new THREE.Vector3(-85, 115, 95),
     exposure: 0.96,
-    storm: true
+    storm: true,
+    snowIntensity: 0
   }
 ];
 
@@ -131,7 +159,28 @@ const CHRISTMAS_LIGHTING_MOODS = [
     sunDiscColor: 0xf6f9ff,
     sunDiscPos: new THREE.Vector3(-120, 122, -95),
     exposure: 1.18,
-    storm: false
+    storm: false,
+    snowIntensity: 1.0
+  },
+  {
+    id: 'candlelight',
+    name: '🕯️ CANDLELIGHT',
+    sky: 0x241634,
+    fog: 0x3b2242,
+    fogDensity: 0.0031,
+    hemiSky: 0xffbe76,
+    hemiGround: 0x472836,
+    hemiInt: 0.96,
+    sunColor: 0xffd28a,
+    sunInt: 1.55,
+    rimColor: 0xff9f43,
+    rimInt: 1.25,
+    sunOffset: new THREE.Vector3(46, 32, 34),
+    sunDiscColor: 0xffe08a,
+    sunDiscPos: new THREE.Vector3(128, 72, 92),
+    exposure: 1.16,
+    storm: false,
+    snowIntensity: 0.85
   },
   {
     id: 'aurora',
@@ -150,26 +199,28 @@ const CHRISTMAS_LIGHTING_MOODS = [
     sunDiscColor: 0xc8ffef,
     sunDiscPos: new THREE.Vector3(120, 118, -95),
     exposure: 1.18,
-    storm: false
+    storm: false,
+    snowIntensity: 0.75
   },
   {
     id: 'blizzard',
     name: '❄️ BLIZZARD',
     sky: 0x223348,
-    fog: 0x354b66,
-    fogDensity: 0.0048,
-    hemiSky: 0x99bddb,
-    hemiGround: 0x4b627a,
-    hemiInt: 0.85,
+    fog: 0x3a5270,
+    fogDensity: 0.0052,
+    hemiSky: 0xa6c8e8,
+    hemiGround: 0x526b85,
+    hemiInt: 0.88,
     sunColor: 0xdceeff,
-    sunInt: 1.1,
+    sunInt: 1.12,
     rimColor: 0x7ee8fa,
-    rimInt: 0.95,
+    rimInt: 1.0,
     sunOffset: new THREE.Vector3(-28, 48, 30),
     sunDiscColor: 0xb5cee6,
     sunDiscPos: new THREE.Vector3(-85, 115, 95),
-    exposure: 1.02,
-    storm: true
+    exposure: 1.04,
+    storm: false,
+    snowIntensity: 2.35
   },
   {
     id: 'snow_day',
@@ -188,9 +239,18 @@ const CHRISTMAS_LIGHTING_MOODS = [
     sunDiscColor: 0xfff6bd,
     sunDiscPos: new THREE.Vector3(110, 130, 85),
     exposure: 1.1,
-    storm: false
+    storm: false,
+    snowIntensity: 1.15
   }
 ];
+
+function cloneMoodList(source) {
+  return source.map((m) => ({
+    ...m,
+    sunOffset: m.sunOffset ? m.sunOffset.clone() : new THREE.Vector3(36, 56, 28),
+    sunDiscPos: m.sunDiscPos ? m.sunDiscPos.clone() : new THREE.Vector3(110, 130, 85)
+  }));
+}
 
 export class GameEngine {
   constructor() {
@@ -226,19 +286,29 @@ export class GameEngine {
     this.mouseDragging = false;
     this.photoMode = false;
     this._photoSavedFirstPerson = false;
+    this._photoPanOffset = new THREE.Vector3();
+    this._photoDutchRoll = 0;
+    this._photoKeys = {
+      forward: false,
+      backward: false,
+      left: false,
+      right: false,
+      up: false,
+      down: false,
+      tiltL: false,
+      tiltR: false
+    };
     this._hasStartedOnce = false;
     this._manualLookIdleTime = 0;
 
-    // Active Park ('backyard' | 'christmas')
+    // Extensible Park Registry ('backyard', 'christmas', plus any future plugins)
+    this._parks = new Map();
+    this._registerBuiltInParks();
     this.currentPark = 'backyard';
     this.christmasEvents = null;
 
     // Extensible lighting mood presets & storm flash state
-    this.lightingMoods = DEFAULT_LIGHTING_MOODS.map((m) => ({
-      ...m,
-      sunOffset: m.sunOffset.clone(),
-      sunDiscPos: m.sunDiscPos.clone()
-    }));
+    this.lightingMoods = cloneMoodList(DEFAULT_LIGHTING_MOODS);
     this.moodIndex = 0;
     this.lightningTimer = 4.0;
     this._lightningFlash = 0;
@@ -246,6 +316,7 @@ export class GameEngine {
     // Separate Free-Roam & 2-Minute Score Attack high scores
     this.scoreAttackMode = false;
     this.scoreAttackTime = ENGINE_CONFIG.scoreAttackDuration;
+    this._lastCountdownSec = -1;
     this.runFinished = false;
     this.freeRoamHighScore = this._loadHighScore(HIGHSCORE_FREE_KEY);
     this.attackHighScore = this._loadHighScore(HIGHSCORE_ATTACK_KEY);
@@ -258,6 +329,8 @@ export class GameEngine {
     // Pre-allocated scratch math objects (zero allocations in 60 FPS loop)
     this._camAnchor = new THREE.Vector3();
     this._camDesired = new THREE.Vector3();
+    this._camFwd = new THREE.Vector3();
+    this._camRight = new THREE.Vector3();
     this._camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
     this._skyColor = new THREE.Color(0x76ceff);
     this._flashSkyColor = new THREE.Color(0xcce6ff);
@@ -362,10 +435,85 @@ export class GameEngine {
     this._rafId = requestAnimationFrame(this._boundAnimate);
   }
 
+  _registerBuiltInParks() {
+    this.registerPark('backyard', {
+      name: '☀️ BACKYARD PARK!',
+      bannerColor: '#ffe066',
+      isChristmas: false,
+      huntWord: 'NUTS',
+      moods: DEFAULT_LIGHTING_MOODS,
+      createWorld: (scene) => new CanopyWorld(scene),
+      createSplines: (scene, world) => new SplineNetwork(scene, world),
+      mountExpansions: (engine) => {
+        engine.christmasEvents = null;
+        engine.chaosProps = engine.expansions.register('chaosProps', new ChaosProps());
+        engine.drama = engine.expansions.register('drama', new DramaDirector());
+        engine.backyardEvents = engine.expansions.register('backyardEvents', new BackyardEvents());
+      }
+    });
+
+    this.registerPark('christmas', {
+      name: '🎄 CHRISTMAS TOWN!!',
+      bannerColor: '#7ee8fa',
+      isChristmas: true,
+      huntWord: 'SNOW',
+      moods: CHRISTMAS_LIGHTING_MOODS,
+      createWorld: (scene) => new ChristmasWorld(scene),
+      createSplines: (scene, world) => new ChristmasSplines(scene, world),
+      mountExpansions: (engine) => {
+        engine.chaosProps = null;
+        engine.drama = null;
+        engine.backyardEvents = null;
+        engine.christmasEvents = engine.expansions.register('christmasEvents', new ChristmasTownEvents());
+      }
+    });
+  }
+
+  /**
+   * Register a custom playable park for live-swapping via `switchPark()` / `cyclePark()`.
+   * @param {string} id
+   * @param {Object} config
+   */
+  registerPark(id, config) {
+    if (typeof id !== 'string' || !id || !config || typeof config.createWorld !== 'function') {
+      return false;
+    }
+    this._parks.set(id, {
+      id,
+      name: String(config.name || id.toUpperCase()),
+      bannerColor: config.bannerColor || '#7ee8fa',
+      isChristmas: Boolean(config.isChristmas),
+      huntWord: config.huntWord || 'NUTS',
+      moods: Array.isArray(config.moods) && config.moods.length > 0 ? config.moods : DEFAULT_LIGHTING_MOODS,
+      createWorld: config.createWorld,
+      createSplines: config.createSplines || ((scene, world) => new SplineNetwork(scene, world)),
+      mountExpansions: config.mountExpansions || null
+    });
+    return true;
+  }
+
+  getRegisteredParks() {
+    return Array.from(this._parks.keys());
+  }
+
+  cyclePark() {
+    const ids = this.getRegisteredParks();
+    if (ids.length < 2) return;
+    const idx = ids.indexOf(this.currentPark);
+    const nextId = ids[(idx + 1) % ids.length];
+    this.switchPark(nextId);
+  }
+
   _on(target, type, handler, options) {
     if (!target) return;
     target.addEventListener(type, handler, options);
     this._cleanupFns.push(() => target.removeEventListener(type, handler, options));
+  }
+
+  _isTypingTarget(target) {
+    if (!target) return false;
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
   }
 
   registerExpansion(id, module) {
@@ -391,7 +539,8 @@ export class GameEngine {
       sunDiscColor: mood.sunDiscColor ?? 0xfff3b0,
       sunDiscPos: mood.sunDiscPos ? mood.sunDiscPos.clone() : new THREE.Vector3(110, 130, 85),
       exposure: mood.exposure ?? 1.08,
-      storm: Boolean(mood.storm)
+      storm: Boolean(mood.storm),
+      snowIntensity: Number.isFinite(mood.snowIntensity) ? mood.snowIntensity : 1.0
     };
     this.lightingMoods.push(entry);
     return this.lightingMoods.length - 1;
@@ -419,13 +568,18 @@ export class GameEngine {
       expansions: this.expansions
     });
 
-    // Chunky hand-inked Borderlands silhouettes on the Hero Squirrel & Rivals!
+    // Chunky hand-inked Borderlands silhouettes on the Hero Squirrel & any expansion rivals!
     this.styleKit.addHeroInkOutlines(this.squirrel.rig.torsoGroup, 1.08);
-    if (this.drama && this.drama.rivals) {
-      for (const r of this.drama.rivals) this.styleKit.addHeroInkOutlines(r.mesh, 1.07);
-    }
-    if (this.christmasEvents && this.christmasEvents.rivals) {
-      for (const r of this.christmasEvents.rivals) this.styleKit.addHeroInkOutlines(r.mesh, 1.07);
+    const expIds = this.expansions.list();
+    for (let i = 0; i < expIds.length; i++) {
+      const mod = this.expansions.get(expIds[i]);
+      if (mod && Array.isArray(mod.rivals)) {
+        for (let j = 0; j < mod.rivals.length; j++) {
+          if (mod.rivals[j] && mod.rivals[j].mesh) {
+            this.styleKit.addHeroInkOutlines(mod.rivals[j].mesh, 1.07);
+          }
+        }
+      }
     }
 
     if (this.composer) {
@@ -436,20 +590,33 @@ export class GameEngine {
   }
 
   /**
-   * Live-swap between 'backyard' (Sunny Canopy Park) and 'christmas' (Winter Wonderland Christmas Town).
+   * Live-swap between any registered park ('backyard', 'christmas', or custom parks).
    */
   switchPark(parkId = 'christmas') {
-    const targetPark = parkId === 'christmas' ? 'christmas' : 'backyard';
+    const targetPark = this._parks.has(parkId) ? parkId : 'backyard';
     if (this.currentPark === targetPark) return;
 
+    const spec = this._parks.get(targetPark);
     this._exitPhotoModeIfActive();
-    this.currentPark = targetPark;
-    const isXmas = targetPark === 'christmas';
 
-    // 1. Unregister & dispose current park expansions without killing ExpansionManager's bus listeners
-    const activeIds = this.expansions._entries.map((e) => e.id);
-    for (let i = 0; i < activeIds.length; i++) {
-      this.expansions.unregister(activeIds[i]);
+    // If swapping parks after finishing a Score Attack run, cleanly dismiss the finished modal
+    if (this.runFinished) {
+      this.runFinished = false;
+      this.hud.hideRunComplete();
+      this.hud.setPointerLocked(this.gameActive || this.wardrobe.isOpen());
+    }
+
+    this.currentPark = targetPark;
+    const isXmas = spec.isChristmas;
+
+    // 1. Unregister & dispose current park expansions cleanly via ExpansionManager
+    if (typeof this.expansions.clearAll === 'function') {
+      this.expansions.clearAll();
+    } else {
+      const activeIds = this.expansions.list();
+      for (let i = 0; i < activeIds.length; i++) {
+        this.expansions.unregister(activeIds[i]);
+      }
     }
 
     // 2. Dispose old splines & world geometry/materials cleanly
@@ -457,13 +624,8 @@ export class GameEngine {
     if (this.world && typeof this.world.dispose === 'function') this.world.dispose();
 
     // 3. Build new park world & grind spline network
-    if (isXmas) {
-      this.world = new ChristmasWorld(this.scene);
-      this.splines = new ChristmasSplines(this.scene, this.world);
-    } else {
-      this.world = new CanopyWorld(this.scene);
-      this.splines = new SplineNetwork(this.scene, this.world);
-    }
+    this.world = spec.createWorld(this.scene);
+    this.splines = spec.createSplines(this.scene, this.world);
 
     // Re-bind scene sky/fog references so lighting moods always stay attached
     this.scene.background = this._skyColor;
@@ -475,32 +637,19 @@ export class GameEngine {
     this.squirrel.world = this.world;
     this.squirrel.splines = this.splines;
 
-    // 5. Register theme-appropriate expansions
-    if (isXmas) {
-      this.chaosProps = null;
-      this.drama = null;
-      this.backyardEvents = null;
-      this.christmasEvents = this.expansions.register('christmasEvents', new ChristmasTownEvents());
-    } else {
-      this.christmasEvents = null;
-      if (typeof this.hud.setHuntWord === 'function') {
-        this.hud.setHuntWord('NUTS');
-      }
-      this.chaosProps = this.expansions.register('chaosProps', new ChaosProps());
-      this.drama = this.expansions.register('drama', new DramaDirector());
-      this.backyardEvents = this.expansions.register('backyardEvents', new BackyardEvents());
+    // 5. Reset hunt word & register park-specific expansions
+    if (typeof this.hud.setHuntWord === 'function') {
+      this.hud.setHuntWord(spec.huntWord);
+    }
+    if (typeof spec.mountExpansions === 'function') {
+      spec.mountExpansions(this);
     }
 
     // 6. Upgrade newly mounted park to Borderlands 4 cel-shaded + inked style!
     this._applyBorderlandsPass(isXmas);
 
-    // 7. Switch lighting presets (Christmas Town defaults to crisp Christmas Eve twilight!)
-    const sourceMoods = isXmas ? CHRISTMAS_LIGHTING_MOODS : DEFAULT_LIGHTING_MOODS;
-    this.lightingMoods = sourceMoods.map((m) => ({
-      ...m,
-      sunOffset: m.sunOffset.clone(),
-      sunDiscPos: m.sunDiscPos.clone()
-    }));
+    // 7. Switch lighting presets for the active park
+    this.lightingMoods = cloneMoodList(spec.moods);
     this._applyLightingMood(0);
 
     // 8. Reset run, timer (if in Score Attack), squirrel, & scenic entrance camera
@@ -508,6 +657,7 @@ export class GameEngine {
     if (this.scoreAttackMode) {
       this._runPrevAttackHigh = this.attackHighScore;
       this.scoreAttackTime = ENGINE_CONFIG.scoreAttackDuration;
+      this._lastCountdownSec = -1;
       this.hud.updateTimer(this.scoreAttackTime);
     }
 
@@ -526,7 +676,8 @@ export class GameEngine {
       this.hud.setParkTheme(isXmas);
     }
 
-    this.juice.spawnComicText(isXmas ? '🎄 CHRISTMAS TOWN!!' : '☀️ BACKYARD PARK!', '#7ee8fa', 50, 34);
+    this.bus.emit('park:switched', { parkId: targetPark, isChristmas: isXmas });
+    this.juice.spawnComicText(spec.name, spec.bannerColor, 50, 34);
   }
 
   getPerformanceStats() {
@@ -630,8 +781,16 @@ export class GameEngine {
     this.sunDisc.position.copy(m.sunDiscPos);
     this.renderer.toneMappingExposure = m.exposure;
 
-    this.juice.setStormMode(m.storm);
+    // Drive snowfall intensity on winter worlds while reserving rain+lightning for storm moods
+    if (this.world && typeof this.world.setSnowIntensity === 'function') {
+      this.world.setSnowIntensity(m.snowIntensity ?? 1.0);
+    }
+    this.juice.setStormMode(Boolean(m.storm));
     this.hud.setLightingLabel(m.name);
+
+    if (this.bus) {
+      this.bus.emit('mood:changed', { index: this.moodIndex, mood: m });
+    }
   }
 
   _cycleGraphicsStyle() {
@@ -651,19 +810,37 @@ export class GameEngine {
     this.camPitch = THREE.MathUtils.clamp(this.camPitch, -0.45, 0.65);
   }
 
+  _clearPhotoKeys() {
+    const pk = this._photoKeys;
+    pk.forward = false;
+    pk.backward = false;
+    pk.left = false;
+    pk.right = false;
+    pk.up = false;
+    pk.down = false;
+    pk.tiltL = false;
+    pk.tiltR = false;
+  }
+
   togglePhotoMode() {
     if (!this.gameActive || this.runFinished || this.wardrobe.isOpen()) return;
     this.photoMode = !this.photoMode;
 
     if (this.photoMode) {
       this._photoSavedFirstPerson = this.isFirstPerson;
+      this._photoPanOffset.set(0, 0, 0);
+      this._photoDutchRoll = 0;
+      this._clearPhotoKeys();
       if (this.isFirstPerson) {
         this.isFirstPerson = false;
         this.squirrel.setFirstPerson(false);
         this.juice.setFirstPersonVisible(false);
       }
-      this.juice.spawnComicText('📸 PHOTO MODE [P]', '#7ee8fa', 50, 22);
+      this.juice.spawnComicText('📸 PHOTO MODE [WASD/F SNAP]', '#7ee8fa', 50, 22);
     } else {
+      this._photoPanOffset.set(0, 0, 0);
+      this._photoDutchRoll = 0;
+      this._clearPhotoKeys();
       if (this._photoSavedFirstPerson) {
         this.isFirstPerson = true;
         this.squirrel.setFirstPerson(true);
@@ -671,15 +848,46 @@ export class GameEngine {
       }
       this.juice.spawnComicText('PLAY!', '#a8ff78', 50, 22);
     }
+
+    this.bus.emit('photoMode:changed', { active: this.photoMode });
   }
 
   _exitPhotoModeIfActive() {
     if (!this.photoMode) return;
     this.photoMode = false;
+    this._photoPanOffset.set(0, 0, 0);
+    this._photoDutchRoll = 0;
+    this._clearPhotoKeys();
     if (this._photoSavedFirstPerson) {
       this.isFirstPerson = true;
       this.squirrel.setFirstPerson(true);
       this.juice.setFirstPersonVisible(true);
+    }
+    this.bus.emit('photoMode:changed', { active: false });
+  }
+
+  /**
+   * Render a fresh frame and download a clean PNG snapshot of the WebGL viewport.
+   */
+  captureScreenshot() {
+    if (!this.renderer || !this.renderer.domElement) return;
+    try {
+      if (this.composer) this.composer.render();
+      else this.renderer.render(this.scene, this.camera);
+
+      const url = this.renderer.domElement.toDataURL('image/png');
+      const link = document.createElement('a');
+      link.download = `tailspin-${this.currentPark}-${Date.now()}.png`;
+      link.href = url;
+      link.click();
+
+      this.sound.playAcornPickup();
+      if (typeof this.juice.triggerImpactFlash === 'function') {
+        this.juice.triggerImpactFlash('255, 255, 255', 0.32);
+      }
+      this.juice.spawnComicText('📸 SNAP SAVED!', '#fff35c', 50, 26);
+    } catch (err) {
+      console.warn('[GameEngine] Screenshot capture failed:', err);
     }
   }
 
@@ -713,6 +921,7 @@ export class GameEngine {
     this.wardrobe.close(false);
     this.scoreAttackMode = isScoreAttack;
     this.runFinished = false;
+    this._lastCountdownSec = -1;
     this.hud.hideRunComplete();
     this.hud.setGameMode(isScoreAttack);
     this.hud.setHighScore(this.getActiveHighScore());
@@ -789,6 +998,18 @@ export class GameEngine {
     }
   }
 
+  _setPhotoKey(code, pressed) {
+    const pk = this._photoKeys;
+    if (code === 'KeyW' || code === 'ArrowUp') pk.forward = pressed;
+    else if (code === 'KeyS' || code === 'ArrowDown') pk.backward = pressed;
+    else if (code === 'KeyA' || code === 'ArrowLeft') pk.left = pressed;
+    else if (code === 'KeyD' || code === 'ArrowRight') pk.right = pressed;
+    else if (code === 'Space') pk.up = pressed;
+    else if (code === 'ShiftLeft' || code === 'ShiftRight') pk.down = pressed;
+    else if (code === 'KeyQ') pk.tiltL = pressed;
+    else if (code === 'KeyE') pk.tiltR = pressed;
+  }
+
   _bindEvents() {
     const parkBtn = document.getElementById('park-btn');
     const styleBtn = document.getElementById('style-btn');
@@ -808,7 +1029,7 @@ export class GameEngine {
 
     this._on(parkBtn, 'click', (e) => {
       e.stopPropagation();
-      this.switchPark(this.currentPark === 'christmas' ? 'backyard' : 'christmas');
+      this.cyclePark();
     });
     this._on(styleBtn, 'click', (e) => { e.stopPropagation(); this._cycleGraphicsStyle(); });
     this._on(muteBtn, 'click', (e) => { e.stopPropagation(); this._toggleMute(); });
@@ -841,6 +1062,10 @@ export class GameEngine {
     });
 
     this._on(window, 'contextmenu', (e) => e.preventDefault());
+
+    this._on(window, 'blur', () => {
+      this._clearPhotoKeys();
+    });
 
     this._on(document, 'pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
@@ -893,6 +1118,8 @@ export class GameEngine {
     }, { passive: true });
 
     this._on(window, 'keydown', (e) => {
+      if (this._isTypingTarget(e.target)) return;
+
       if (['Space', 'Tab', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
       }
@@ -919,14 +1146,18 @@ export class GameEngine {
       if (e.code === 'KeyL' && !e.repeat) { this._applyLightingMood(this.moodIndex + 1); return; }
       if (e.code === 'KeyK' && !e.repeat) { this._cycleGraphicsStyle(); return; }
       if (e.code === 'KeyG' && !e.repeat) { this._startMode(!this.scoreAttackMode); return; }
-      if (e.code === 'KeyT' && !e.repeat) {
-        this.switchPark(this.currentPark === 'christmas' ? 'backyard' : 'christmas');
-        return;
-      }
+      if (e.code === 'KeyT' && !e.repeat) { this.cyclePark(); return; }
       if (e.code === 'Tab' && !e.repeat)  { this.hud.toggleChecklist(); return; }
       if (e.code === 'KeyP' && !e.repeat) { this.togglePhotoMode(); return; }
 
-      if (this.photoMode) return;
+      if (this.photoMode) {
+        if ((e.code === 'KeyF' || e.code === 'Enter') && !e.repeat) {
+          this.captureScreenshot();
+          return;
+        }
+        this._setPhotoKey(e.code, true);
+        return;
+      }
 
       if (e.code === 'KeyV' && !e.repeat) { this._toggleFirstPerson(); return; }
       if (e.code === 'Backspace' && !e.repeat && !this.runFinished && this.gameActive) {
@@ -940,6 +1171,9 @@ export class GameEngine {
     });
 
     this._on(window, 'keyup', (e) => {
+      if (this.photoMode) {
+        this._setPhotoKey(e.code, false);
+      }
       this.squirrel.onKeyUp(e.code);
     });
 
@@ -984,16 +1218,43 @@ export class GameEngine {
     }
   }
 
+  _updatePhotoControls(dt) {
+    const pk = this._photoKeys;
+    const moveZ = (pk.forward ? 1 : 0) - (pk.backward ? 1 : 0);
+    const moveX = (pk.right ? 1 : 0) - (pk.left ? 1 : 0);
+    const moveY = (pk.up ? 1 : 0) - (pk.down ? 1 : 0);
+    const tilt = (pk.tiltR ? 1 : 0) - (pk.tiltL ? 1 : 0);
+
+    if (moveZ !== 0 || moveX !== 0 || moveY !== 0) {
+      this._camFwd.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw));
+      this._camRight.set(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw));
+      this._photoPanOffset.addScaledVector(this._camFwd, moveZ * ENGINE_CONFIG.photoPanSpeed * dt);
+      this._photoPanOffset.addScaledVector(this._camRight, moveX * ENGINE_CONFIG.photoPanSpeed * dt);
+      this._photoPanOffset.y += moveY * ENGINE_CONFIG.photoPanSpeed * 0.75 * dt;
+
+      const maxD = ENGINE_CONFIG.photoMaxPanDist;
+      if (this._photoPanOffset.lengthSq() > maxD * maxD) {
+        this._photoPanOffset.setLength(maxD);
+      }
+    }
+
+    if (tilt !== 0) {
+      this._photoDutchRoll = THREE.MathUtils.clamp(this._photoDutchRoll + tilt * 1.15 * dt, -0.55, 0.55);
+    }
+  }
+
   _updateFlowCamera(dt) {
     const sqPos = this.squirrel.position;
     const speed = this.squirrel.velocity.length();
     const kaijuScale = this.squirrel.getKaijuScale();
 
-    // Gentle scenic orbit on the initial title screen before first play
-    if (!this._hasStartedOnce && !this.gameActive) {
+    if (this.photoMode) {
+      this._updatePhotoControls(dt);
+    } else if (!this._hasStartedOnce && !this.gameActive) {
+      // Gentle scenic orbit on the initial title screen before first play
       this.camYaw += dt * 0.14;
       this.camPitch = 0.28;
-    } else if (this.gameActive && !this.photoMode) {
+    } else if (this.gameActive) {
       this._manualLookIdleTime += dt;
       // Subtle hands-free chase alignment while grinding or gliding
       const autoState = this.squirrel.state === 'GRIND' || this.squirrel.state === 'GLIDE';
@@ -1006,11 +1267,12 @@ export class GameEngine {
       }
     }
 
+    const specialFovKick = this.tricks.isSpecialActive() ? 4.0 : 0;
     const baseFov = this.isFirstPerson ? 80 : 65;
-    const maxFov = this.isFirstPerson ? 108 : 95;
+    const maxFov = this.isFirstPerson ? 110 : 98;
     const targetFov = this.photoMode
-      ? 60
-      : THREE.MathUtils.clamp(baseFov + speed * 1.2, baseFov, maxFov);
+      ? 58
+      : THREE.MathUtils.clamp(baseFov + speed * 1.2 + specialFovKick, baseFov, maxFov);
     this.camFov += (targetFov - this.camFov) * Math.min(1, dt * 8.0);
     if (Math.abs(this.camera.fov - this.camFov) > 0.05) {
       this.camera.fov = this.camFov;
@@ -1019,7 +1281,7 @@ export class GameEngine {
 
     const rollSmooth = 1 - Math.exp(-9.0 * dt);
     const rollMultiplier = this.isFirstPerson ? 1.55 : 1.0;
-    const desiredRoll = this.photoMode ? 0 : this.squirrel.targetCameraRoll * rollMultiplier;
+    const desiredRoll = this.photoMode ? this._photoDutchRoll : this.squirrel.targetCameraRoll * rollMultiplier;
     this.camRoll += (desiredRoll - this.camRoll) * rollSmooth;
 
     if (this.isFirstPerson) {
@@ -1062,10 +1324,12 @@ export class GameEngine {
           : (this.squirrel.state === 'GRIND' ? 6.5 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8)));
       const baseDist = stateDist * (kaijuScale > 1 ? 1.42 : 1.0);
       const speedPull = this.photoMode ? 0 : Math.min(1.8, speed * 0.065);
-      const armDist = Math.max(2.6, baseDist + speedPull + this.camZoomOffset);
+      const armDist = Math.max(2.4, baseDist + speedPull + this.camZoomOffset);
 
       this._camAnchor.set(sqPos.x, sqPos.y + 1.15 * kaijuScale, sqPos.z);
-      if (!this.photoMode) {
+      if (this.photoMode) {
+        this._camAnchor.add(this._photoPanOffset);
+      } else {
         this._camAnchor.addScaledVector(this.squirrel.velocity, 0.032);
       }
 
@@ -1079,12 +1343,15 @@ export class GameEngine {
 
       this._clampThirdPersonCamera(this._camDesired, this._camAnchor);
 
-      const posLerp = 1 - Math.exp(-(this.photoMode ? 16.0 : 12.5) * dt);
+      const fastVertical = !this.photoMode && Math.abs(this.squirrel.velocity.y) > 16;
+      const posRate = this.photoMode ? 16.0 : (fastVertical ? 15.5 : 12.5);
+      const posLerp = 1 - Math.exp(-posRate * dt);
       const lookLerp = 1 - Math.exp(-16.0 * dt);
       this.camCurrentPos.lerp(this._camDesired, posLerp);
       this.camLookTarget.lerp(this._camAnchor, lookLerp);
 
-      this.camera.position.copy(this.camCurrentPos).add(this.juice.shakeOffset);
+      this.camera.position.copy(this.camCurrentPos);
+      if (!this.photoMode) this.camera.position.add(this.juice.shakeOffset);
       this.camera.lookAt(this.camLookTarget);
       this.camera.rotateZ(this.camRoll);
     }
@@ -1096,7 +1363,7 @@ export class GameEngine {
     this.sun.target.position.set(snapX, 0, snapZ);
     this.sun.position.set(snapX + this.sunOffset.x, this.sunOffset.y, snapZ + this.sunOffset.z);
 
-    // Storm / Blizzard lightning illumination & sky pulse
+    // Storm lightning illumination & sky pulse (only active on true storm moods)
     const mood = this.lightingMoods[this.moodIndex];
     if (mood && mood.storm) {
       this.lightningTimer -= dt;
@@ -1139,6 +1406,19 @@ export class GameEngine {
       if (this.scoreAttackMode) {
         this.scoreAttackTime -= rawDt;
         this.hud.updateTimer(this.scoreAttackTime);
+
+        const secLeft = Math.ceil(this.scoreAttackTime);
+        if (secLeft !== this._lastCountdownSec && COUNTDOWN_MARKS.has(secLeft)) {
+          this._lastCountdownSec = secLeft;
+          this.sound.playJump(secLeft <= 3 ? 1.45 : 1.15);
+          this.juice.spawnComicText(
+            secLeft === 10 ? '10 SECONDS!!' : `${secLeft}!!`,
+            secLeft <= 3 ? '#ff2e63' : '#fff35c',
+            50,
+            28
+          );
+        }
+
         if (this.scoreAttackTime <= 0) {
           this.scoreAttackTime = 0;
           this.hud.updateTimer(0);
@@ -1148,7 +1428,7 @@ export class GameEngine {
 
       // Deterministic frame simulation pipeline:
       // 1. Squirrel kinematics & collisions
-      // 2. Modular expansions (Backyard OR Christmas Town!)
+      // 2. Modular expansions (Backyard, Christmas Town, or custom parks)
       // 3. Trick engine, Runner's Vision splines, continuous audio, rig visuals & world FX
       this.squirrel.update(rawDt, this.camYaw);
       this.expansions.update(rawDt);
@@ -1238,11 +1518,18 @@ export class GameEngine {
     if (this.juice && typeof this.juice.dispose === 'function') this.juice.dispose();
     if (this.mobile && typeof this.mobile.dispose === 'function') this.mobile.dispose();
     if (this.wardrobe && typeof this.wardrobe.dispose === 'function') this.wardrobe.dispose();
+    if (this.compass && typeof this.compass.dispose === 'function') this.compass.dispose();
     if (this.hud && typeof this.hud.dispose === 'function') this.hud.dispose();
     if (this.sound && typeof this.sound.dispose === 'function') this.sound.dispose();
     if (this.bus && typeof this.bus.clear === 'function') this.bus.clear();
     if (this.composer && typeof this.composer.dispose === 'function') this.composer.dispose();
     if (this.styleKit && typeof this.styleKit.dispose === 'function') this.styleKit.dispose();
+
+    this._parks.clear();
+
+    for (const light of [this.hemiLight, this.sun, this.sun && this.sun.target, this.rimLight]) {
+      if (light) this.scene.remove(light);
+    }
 
     if (this.sunDisc) {
       this.scene.remove(this.sunDisc);
