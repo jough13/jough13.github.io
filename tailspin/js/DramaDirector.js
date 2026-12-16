@@ -8,6 +8,11 @@ const INITIAL_DRAMA_GOALS = [
   { id: 'powerline', title: 'Powerline Menace',   bonus: 3000, progressText: 'Grind the full perimeter loop (0%)' }
 ];
 
+function noOutline(mesh) {
+  mesh.userData.hasInkOutline = true;
+  return mesh;
+}
+
 export class DramaDirector {
   constructor() {
     this.id = 'drama';
@@ -23,8 +28,10 @@ export class DramaDirector {
 
     this.time = 0;
     this.rivals = [];
+    this._rivalById = new Map();
     this.projectiles = [];
     this.toastCooldown = 0;
+    this._wasAnyChasing = false;
 
     this.barnabyPile = null;
     this.barnabyAcorn = null;
@@ -41,13 +48,33 @@ export class DramaDirector {
 
     this._projGeo = null;
     this._projMat = null;
+    this._deflectMat = null;
 
-    this.goals = this._createFreshGoals();
+    this.goals = [];
+    this._goalById = new Map();
+    this._customGoals = [];
+    this._resetGoals();
+
+    // Zero-GC reusable caches & scratch vectors
+    this._compassCache = [];
+    this._heatCache = { maxHeat: 0, chaseActive: false, rivalName: 'RIVAL' };
+    this._v1 = new THREE.Vector3();
+    this._v2 = new THREE.Vector3();
+    this._v3 = new THREE.Vector3();
+    this._lastQuoteIdx = new Map();
+
     this._unsubs = [];
   }
 
-  _createFreshGoals() {
-    return INITIAL_DRAMA_GOALS.map((g) => ({ ...g, done: false }));
+  _resetGoals() {
+    this.goals = INITIAL_DRAMA_GOALS.map((g) => ({ ...g, done: false }));
+    for (let i = 0; i < this._customGoals.length; i++) {
+      this.goals.push({ ...this._customGoals[i], done: false });
+    }
+    this._goalById.clear();
+    for (let i = 0; i < this.goals.length; i++) {
+      this._goalById.set(this.goals[i].id, this.goals[i]);
+    }
   }
 
   init(ctx) {
@@ -71,26 +98,25 @@ export class DramaDirector {
       emissiveIntensity: 0.65,
       flatShading: true
     });
-
-  
+    this._deflectMat = new THREE.MeshBasicMaterial({ color: 0x38e8ff });
 
     if (this.bus) {
       this._unsubs.push(
         this.bus.on('combo:ended', () => {
           if (this.picnicKnockedThisCombo.size > 0) {
             this.picnicKnockedThisCombo.clear();
-            const goal = this.goals.find((g) => g.id === 'picnic');
+            const goal = this._goalById.get('picnic');
             if (goal && !goal.done) {
               goal.progressText = 'Knock 8 picnic items in 1 combo (0/8)';
-              if (this.bus) this.bus.emit('goals:dirty', {});
+              this.bus.emit('goals:dirty', {});
             }
           }
         }),
         this.bus.on('prop:smashed', ({ id, category }) => {
           if (category === 'picnic') this.onPicnicPropKnocked(id);
         }),
-        this.bus.on('player:scream', ({ position }) => {
-          this.onPlayerScream(position);
+        this.bus.on('player:scream', ({ position, radius }) => {
+          this.onPlayerScream(position, radius);
         }),
         this.bus.on('player:airTrick', ({ position }) => {
           this.onAirTrick(position);
@@ -107,6 +133,66 @@ export class DramaDirector {
 
   _mat(color, roughness = 0.82, metalness = 0.04) {
     return new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true });
+  }
+
+  /* =========================================================================
+   * EXTENSIBILITY API (Register Custom Rivals & Goals at Runtime)
+   * ========================================================================= */
+  registerGoal(goalSpec) {
+    if (!goalSpec || !goalSpec.id) return null;
+    const entry = {
+      id: String(goalSpec.id),
+      title: String(goalSpec.title || goalSpec.id),
+      bonus: Math.max(0, Number(goalSpec.bonus) || 1000),
+      progressText: String(goalSpec.progressText || ''),
+      done: false
+    };
+    this._customGoals.push({ ...entry });
+    this.goals.push(entry);
+    this._goalById.set(entry.id, entry);
+    if (this.bus) this.bus.emit('goals:dirty', {});
+    return entry;
+  }
+
+  registerRival(spec) {
+    if (!spec || !spec.id || !spec.mesh || !spec.home) return null;
+    const home = spec.home.clone();
+    const pos = home.clone();
+    spec.mesh.position.copy(pos);
+    if (this.scene) this.scene.add(spec.mesh);
+
+    const markerHeight = spec.markerHeight ?? 2.4;
+    const marker = this._buildFloatingMarker(spec.accentHex ?? 0xffba42, markerHeight);
+    marker.root.position.set(pos.x, pos.y + markerHeight, pos.z);
+    if (this.scene) this.scene.add(marker.root);
+
+    const rival = {
+      ...spec,
+      home,
+      pos,
+      marker,
+      pettiness: 0,
+      chasing: false,
+      chaseTimer: 0,
+      turfGreeted: false,
+      dialogCooldown: 0,
+      throwCooldown: 1.0,
+      patrolIdx: 0,
+      stunTimer: 0
+    };
+
+    this.rivals.push(rival);
+    this._rivalById.set(rival.id, rival);
+    this._compassCache.push({
+      id: rival.id,
+      icon: rival.compassIcon || '★',
+      color: rival.accent || '#ffba42',
+      pos: rival.pos,
+      chasing: false,
+      annoyed: false,
+      clampAtEdges: false
+    });
+    return rival;
   }
 
   _buildFloatingMarker(accentHex, heightOffset = 2.6) {
@@ -171,7 +257,7 @@ export class DramaDirector {
 
     const bel = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), belly);
     bel.position.set(0, 0.4, 0.12);
-    group.add(bel);
+    group.add(noOutline(bel));
 
     const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 1), fur);
     head.position.set(0, 0.82, 0.18);
@@ -186,7 +272,7 @@ export class DramaDirector {
 
       const eye = new THREE.Mesh(new THREE.DodecahedronGeometry(0.05, 0), eyeMat);
       eye.position.set(s * 0.13, 0.86, 0.36);
-      group.add(eye);
+      group.add(noOutline(eye));
     }
 
     const bandana = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.065, 5, 10), band);
@@ -214,7 +300,7 @@ export class DramaDirector {
         new THREE.MeshStandardMaterial({ color: 0xffd700, metalness: 0.8, roughness: 0.2 })
       );
       monocle.position.set(0.13, 0.86, 0.4);
-      group.add(monocle);
+      group.add(noOutline(monocle));
     }
 
     const tail = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 1), fur);
@@ -224,6 +310,7 @@ export class DramaDirector {
     group.add(tail);
 
     group.scale.setScalar(scale);
+    group.userData = { head, tail };
     return group;
   }
 
@@ -251,20 +338,24 @@ export class DramaDirector {
     beak.position.set(0, 1.12, 0.68);
     group.add(beak);
 
+    const wings = [];
     for (const s of [-1, 1]) {
       const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 6), white);
       sclera.position.set(s * 0.16, 1.24, 0.48);
-      group.add(sclera);
+      group.add(noOutline(sclera));
 
       const p = new THREE.Mesh(new THREE.SphereGeometry(0.042, 5, 5), pupil);
       p.position.set(s * 0.17, 1.24, 0.55);
-      group.add(p);
+      group.add(noOutline(p));
 
+      const wingPivot = new THREE.Group();
+      wingPivot.position.set(s * 0.44, 0.76, -0.05);
       const wing = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.5, 0.78), black);
-      wing.position.set(s * 0.48, 0.66, -0.05);
-      wing.rotation.z = s * 0.18;
+      wing.position.set(s * 0.08, -0.1, 0);
       wing.castShadow = true;
-      group.add(wing);
+      wingPivot.add(wing);
+      group.add(wingPivot);
+      wings.push(wingPivot);
     }
 
     const bandana = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.08, 5, 10), band);
@@ -272,6 +363,7 @@ export class DramaDirector {
     bandana.position.set(0, 0.94, 0.22);
     group.add(bandana);
 
+    group.userData = { wingL: wings[0], wingR: wings[1] };
     return group;
   }
 
@@ -295,7 +387,7 @@ export class DramaDirector {
     for (const sz of [-0.35, 0.0, 0.35]) {
       const st = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 0.16), stripe);
       st.position.set(0, 1.22, sz);
-      group.add(st);
+      group.add(noOutline(st));
     }
 
     const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.48, 1), orange);
@@ -312,11 +404,11 @@ export class DramaDirector {
 
       const eye = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 6), eyeBg);
       eye.position.set(s * 0.22, 1.15, 1.32);
-      group.add(eye);
+      group.add(noOutline(eye));
 
       const pup = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.14, 0.04), pupil);
       pup.position.set(s * 0.22, 1.15, 1.41);
-      group.add(pup);
+      group.add(noOutline(pup));
     }
 
     const col = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.08, 5, 12), collar);
@@ -326,7 +418,7 @@ export class DramaDirector {
 
     const bellMesh = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), bell);
     bellMesh.position.set(0, 0.62, 1.05);
-    group.add(bellMesh);
+    group.add(noOutline(bellMesh));
 
     const paws = [];
     for (const [px, pz] of [[-0.45, 0.65], [0.45, 0.65], [-0.48, -0.65], [0.48, -0.65]]) {
@@ -370,11 +462,24 @@ export class DramaDirector {
         canFlyChase: false,
         canThrow: true,
         quotes: {
-          turf:   '"WHOA THERE! THIS GAZEBO IS ZONED FOR HOARDING ONLY!"',
-          scream: '"DID YOU JUST SCREAM IN MY FACE?! MY LAWYER WILL HEAR ABOUT THIS!!"',
-          trick:  '"YOU THINK YOU CAN TAIL-WHIP IN MY ZIP CODE?!"',
-          steal:  '"MY ROYAL GOLDEN ACORN!! STOP THAT RODENT!!"',
-          chase:  '"OH IT IS ON!! EAT ARTILLERY ACORNS, PUNK!!"'
+          turf: [
+            '"WHOA THERE! THIS GAZEBO IS ZONED FOR HOARDING ONLY!"',
+            '"BACK OFF THE DECK! MY ACORN PORTFOLIO IS AUDITED DAILY!"'
+          ],
+          scream: [
+            '"DID YOU JUST SCREAM IN MY FACE?! MY LAWYER WILL HEAR ABOUT THIS!!"',
+            '"NOISE ORDINANCE VIOLATION!! MY MONOCLE JUST CRACKED!!"'
+          ],
+          trick: [
+            '"YOU THINK YOU CAN TAIL-WHIP IN MY ZIP CODE?!"',
+            '"STOP DOING PARKOUR OVER MY RETIREMENT FUND!!"'
+          ],
+          steal: '"MY ROYAL GOLDEN ACORN!! STOP THAT RODENT!!"',
+          parry: '"OW!! DID YOU JUST SCREAM MY OWN ACORN BACK AT ME?!"',
+          chase: [
+            '"OH IT IS ON!! EAT ARTILLERY ACORNS, PUNK!!"',
+            '"I AM CHARGING YOU WITH GRAND LARCENY AND BAD VIBES!!"'
+          ]
         }
       },
       {
@@ -391,10 +496,23 @@ export class DramaDirector {
         canFlyChase: true,
         canThrow: true,
         quotes: {
-          turf:   '"UGH, COMMONERS IN THE EAST OAK? HOW SIMPLY DREADFUL."',
-          scream: '"EXCUSE ME?! DO NOT RAISE YOUR PEASANT VOICE AT ROYALTY!"',
-          trick:  '"STUNTS OVER MY TIARA?! SECURITY!!"',
-          chase:  '"THAT DOES IT! I AM PERSONALLY REVOKING YOUR CANOPY VISA!!"'
+          turf: [
+            '"UGH, COMMONERS IN THE EAST OAK? HOW SIMPLY DREADFUL."',
+            '"WHO LET AN UNGROOMED PEASANT INTO THE UPPER CANOPY?!"'
+          ],
+          scream: [
+            '"EXCUSE ME?! DO NOT RAISE YOUR PEASANT VOICE AT ROYALTY!"',
+            '"MY ROYAL EARS!! GUARDS, BANISH THIS MENACE!!"'
+          ],
+          trick: [
+            '"STUNTS OVER MY TIARA?! SECURITY!!"',
+            '"HOW TACKY!! THIS BRANCH IS STRICTLY BLACK-TIE ONLY!!"'
+          ],
+          parry: '"GASP!! YOU DEFLECTED A ROYAL HEIRLOOM ACORN?!"',
+          chase: [
+            '"THAT DOES IT! I AM PERSONALLY REVOKING YOUR CANOPY VISA!!"',
+            '"NOBODY UPSTAGES THE DUCHESS!! PREPARE FOR ROYAL FURY!!"'
+          ]
         }
       },
       {
@@ -411,10 +529,23 @@ export class DramaDirector {
         canFlyChase: true,
         canThrow: true,
         quotes: {
-          turf:   '"...hello. this is my wire. please vacate."',
-          scream: '"...fascinating volume. i am reporting you to the HOA."',
-          trick:  '"...bold flip for someone within pecking distance."',
-          chase:  '"...alright. i am mildly inconvenienced now. initiating pursuit."'
+          turf: [
+            '"...hello. this is my wire. please vacate."',
+            '"...i was enjoying the voltage. you are ruining the ambiance."'
+          ],
+          scream: [
+            '"...fascinating volume. i am reporting you to the HOA."',
+            '"...my ears are ringing. that was deeply unprofessional."'
+          ],
+          trick: [
+            '"...bold flip for someone within pecking distance."',
+            '"...i give that stunt a 4 out of 10. mostly out of spite."'
+          ],
+          parry: '"...hm. return to sender. respectable."',
+          chase: [
+            '"...alright. i am mildly inconvenienced now. initiating pursuit."',
+            '"...you have crossed a very calm boundary. engaging glide mode."'
+          ]
         }
       },
       {
@@ -437,36 +568,33 @@ export class DramaDirector {
           new THREE.Vector3(25, 0, 32)
         ],
         quotes: {
-          turf:   '"*LOW GROWL* STEP ONE PAW NEAR MY TUNA SANDWICHES..."',
-          scream: '"*HISS!!* NOBODY YELLS AT MITTENS ON LUNCH BREAK!!"',
-          trick:  '"SHOWOFF. COME DOWN HERE SO I CAN SWAT YOU INTO NEXT TUESDAY."',
-          swat:   '"GET LAUNCHED, FUZZBALL!! *MRRROW!!*"',
-          fraud:  '"WAIT— YOU JUMPED ONTO ME!! THAT WAS STAGED!!"',
-          chase:  '"OH NOW YOU ARE DEFINITELY BECOMING A CAT TOY!!"'
+          turf: [
+            '"*LOW GROWL* STEP ONE PAW NEAR MY TUNA SANDWICHES..."',
+            '"*TAIL TWITCH* THIS PICNIC ZONE IS UNDER FELINE JURISDICTION."'
+          ],
+          scream: [
+            '"*HISS!!* NOBODY YELLS AT MITTENS ON LUNCH BREAK!!"',
+            '"*ARCHES BACK* BIG MISTAKE, TINY SNACK!!"'
+          ],
+          trick: [
+            '"SHOWOFF. COME DOWN HERE SO I CAN SWAT YOU INTO NEXT TUESDAY."',
+            '"NICE FLIP. CAN YOU FLIP OUT OF MY CLAW RANGE?"'
+          ],
+          swat: [
+            '"GET LAUNCHED, FUZZBALL!! *MRRROW!!*"',
+            '"HOME RUN!! *PURRS EVILLY*"'
+          ],
+          fraud: '"WAIT— YOU JUMPED ONTO ME!! THAT WAS STAGED!!"',
+          chase: [
+            '"OH NOW YOU ARE DEFINITELY BECOMING A CAT TOY!!"',
+            '"FORGET THE TUNA—IT IS ZOOMIES TIME!!"'
+          ]
         }
       }
     ];
 
-    for (const s of specs) {
-      s.pos = s.home.clone();
-      s.mesh.position.copy(s.pos);
-      this.scene.add(s.mesh);
-
-      const marker = this._buildFloatingMarker(s.accentHex, s.markerHeight);
-      marker.root.position.set(s.pos.x, s.pos.y + s.markerHeight, s.pos.z);
-      this.scene.add(marker.root);
-
-      this.rivals.push({
-        ...s,
-        marker,
-        pettiness: 0,
-        chasing: false,
-        chaseTimer: 0,
-        turfGreeted: false,
-        dialogCooldown: 0,
-        throwCooldown: 1.0,
-        patrolIdx: 0
-      });
+    for (let i = 0; i < specs.length; i++) {
+      this.registerRival(specs[i]);
     }
   }
 
@@ -483,10 +611,11 @@ export class DramaDirector {
       flatShading: true
     });
     const capMat = this._mat(0x8c4d18, 0.72);
+    const smallNutGeo = new THREE.DodecahedronGeometry(0.4, 0);
 
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
-      const nut = new THREE.Mesh(new THREE.DodecahedronGeometry(0.4, 0), goldMat);
+      const nut = new THREE.Mesh(smallNutGeo, goldMat);
       nut.position.set(Math.cos(a) * 0.85, 0.32, Math.sin(a) * 0.85);
       nut.castShadow = true;
       pile.add(nut);
@@ -508,9 +637,24 @@ export class DramaDirector {
     this.barnabyAcornWorldPos = new THREE.Vector3(-42, 2.05, -18);
   }
 
+  _pickQuote(rival, quoteKey) {
+    const entry = rival.quotes && rival.quotes[quoteKey];
+    if (!entry) return null;
+    if (typeof entry === 'string') return entry;
+    if (!Array.isArray(entry) || entry.length === 0) return null;
+    if (entry.length === 1) return entry[0];
+
+    const cacheKey = `${rival.id}:${quoteKey}`;
+    const prevIdx = this._lastQuoteIdx.get(cacheKey) ?? -1;
+    let idx = Math.floor(Math.random() * entry.length);
+    if (idx === prevIdx) idx = (idx + 1) % entry.length;
+    this._lastQuoteIdx.set(cacheKey, idx);
+    return entry[idx];
+  }
+
   _speak(rival, quoteKey, force = false) {
     if (!force && (rival.dialogCooldown > 0 || this.toastCooldown > 0)) return;
-    const quote = rival.quotes[quoteKey];
+    const quote = this._pickQuote(rival, quoteKey);
     if (!quote) return;
     rival.dialogCooldown = 5.5;
     this.toastCooldown = 2.6;
@@ -526,11 +670,12 @@ export class DramaDirector {
       rival.chaseTimer = 16.0;
       this._speak(rival, 'chase', true);
       if (this.juice) this.juice.spawnComicText('2× DRAMA!!', '#ff4d8d');
+      if (this.bus) this.bus.emit('drama:chaseStart', { rivalId: rival.id, name: rival.name });
     }
   }
 
   _completeGoal(goalId) {
-    const g = this.goals.find((x) => x.id === goalId);
+    const g = this._goalById.get(goalId);
     if (!g || g.done) return;
     g.done = true;
     this.tricks.addBonusScore(g.bonus);
@@ -543,22 +688,24 @@ export class DramaDirector {
   }
 
   onPicnicPropKnocked(propId) {
-    const goal = this.goals.find((g) => g.id === 'picnic');
+    const goal = this._goalById.get('picnic');
     if (!goal || goal.done) return;
     this.picnicKnockedThisCombo.add(propId);
     const count = this.picnicKnockedThisCombo.size;
     goal.progressText = `Knock 8 picnic items in 1 combo (${count}/8)`;
 
-    const mittens = this.rivals.find((r) => r.id === 'mittens');
+    const mittens = this._rivalById.get('mittens');
     if (mittens) this._addPettiness(mittens, 0.14);
 
     if (count >= 8) this._completeGoal('picnic');
     else if (this.bus) this.bus.emit('goals:dirty', {});
   }
 
-  onPlayerScream(pos) {
-    for (const r of this.rivals) {
-      if (r.pos.distanceTo(pos) < 13.5) {
+  onPlayerScream(pos, radius = 13.5) {
+    const effRadius = Math.max(13.5, Number(radius) || 13.5);
+    for (let i = 0; i < this.rivals.length; i++) {
+      const r = this.rivals[i];
+      if (r.pos.distanceTo(pos) < effRadius) {
         this._addPettiness(r, 0.55);
         this._speak(r, 'scream', true);
         if (r.id === 'barnaby') {
@@ -567,10 +714,51 @@ export class DramaDirector {
         }
       }
     }
+
+    // Skillful counterplay: Screaming deflects incoming rival artillery acorns back at them!
+    let deflected = 0;
+    const parryRadius = Math.max(10.5, effRadius * 0.78);
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const p = this.projectiles[i];
+      if (p.deflected) continue;
+      if (p.mesh.position.distanceTo(pos) <= parryRadius) {
+        p.deflected = true;
+        p.life = 2.4;
+        p.mesh.material = this._deflectMat;
+
+        const thrower = p.ownerId ? this._rivalById.get(p.ownerId) : null;
+        if (thrower) {
+          this._v1.copy(thrower.pos).sub(p.mesh.position);
+          this._v1.y += 1.0;
+          if (this._v1.lengthSq() > 0.01) {
+            this._v1.normalize().multiplyScalar(28.0);
+            p.vel.copy(this._v1);
+            p.vel.y += 4.5;
+          }
+        } else {
+          p.vel.multiplyScalar(-1.35);
+          p.vel.y = Math.max(p.vel.y, 7.5);
+        }
+        deflected += 1;
+      }
+    }
+
+    if (deflected > 0) {
+      this.tricks.addTrick('ACORN PARRY', 450 * deflected, true, true);
+      this.sound.playGrindSnap();
+      this.world.spawnParticles(pos, 14, 0x38e8ff, 8.0, 0.45, 0.95);
+      if (this.juice) {
+        this.juice.triggerHitStop(0.04);
+        this.juice.addScreenShake(0.24);
+        this.juice.spawnComicText('PARRY!!', '#38e8ff');
+      }
+      if (this.bus) this.bus.emit('drama:deflect', { count: deflected });
+    }
   }
 
   onAirTrick(pos) {
-    for (const r of this.rivals) {
+    for (let i = 0; i < this.rivals.length; i++) {
+      const r = this.rivals[i];
       const horiz = Math.hypot(pos.x - r.pos.x, pos.z - r.pos.z);
       const above = pos.y - r.pos.y;
       if (horiz < 9.5 && above > 1.2 && above < 12.0) {
@@ -590,7 +778,7 @@ export class DramaDirector {
   }
 
   onPerimeterLoopProgress(deltaT) {
-    const goal = this.goals.find((g) => g.id === 'powerline');
+    const goal = this._goalById.get('powerline');
     if (!goal || goal.done) return;
     this.loopProgress = Math.min(1, this.loopProgress + Math.abs(deltaT));
     goal.progressText = `Grind the full perimeter loop (${Math.round(this.loopProgress * 100)}%)`;
@@ -598,34 +786,40 @@ export class DramaDirector {
   }
 
   _checkBarnabyGoal() {
-    const goal = this.goals.find((g) => g.id === 'barnaby');
+    const goal = this._goalById.get('barnaby');
     if (!goal || goal.done) return;
     if (this.barnabyScreamedAt && this.barnabyAcornStolen) {
       this._completeGoal('barnaby');
     } else if (this.barnabyScreamedAt) {
-      goal.progressText = 'Screamed! Now steal Barnaby\'s Giant Acorn!';
+      goal.progressText = "Screamed! Now steal Barnaby's Giant Acorn!";
       if (this.bus) this.bus.emit('goals:dirty', {});
     } else if (this.barnabyAcornStolen) {
-      goal.progressText = 'Acorn stolen! Now scream (E) in Barnaby\'s face!';
+      goal.progressText = "Acorn stolen! Now scream (E) in Barnaby's face!";
       if (this.bus) this.bus.emit('goals:dirty', {});
     }
   }
 
-  _spawnRivalAcorn(fromPos, targetPos) {
+  _spawnRivalAcorn(owner, targetPos) {
     const mesh = new THREE.Mesh(this._projGeo, this._projMat);
-    mesh.position.copy(fromPos);
+    mesh.position.copy(owner.pos);
     mesh.position.y += 1.1;
     this.scene.add(mesh);
 
-    const toTarget = targetPos.clone().sub(mesh.position);
-    const flightTime = THREE.MathUtils.clamp(toTarget.length() / 24, 0.45, 1.3);
+    this._v1.copy(targetPos).sub(mesh.position);
+    const flightTime = THREE.MathUtils.clamp(this._v1.length() / 24, 0.45, 1.3);
     const vel = new THREE.Vector3(
-      toTarget.x / flightTime,
-      (toTarget.y + 0.5 * 22 * flightTime * flightTime) / flightTime,
-      toTarget.z / flightTime
+      this._v1.x / flightTime,
+      (this._v1.y + 0.5 * 22 * flightTime * flightTime) / flightTime,
+      this._v1.z / flightTime
     );
 
-    this.projectiles.push({ mesh, vel, life: 3.0 });
+    this.projectiles.push({
+      mesh,
+      vel,
+      life: 3.0,
+      ownerId: owner.id,
+      deflected: false
+    });
   }
 
   getGoals() {
@@ -633,33 +827,33 @@ export class DramaDirector {
   }
 
   getCompassTargets() {
-    return this.rivals.map((r) => ({
-      id: r.id,
-      icon: r.compassIcon,
-      color: r.accent,
-      pos: r.pos,
-      chasing: r.chasing,
-      annoyed: !r.chasing && r.pettiness >= 0.25,
-      clampAtEdges: r.chasing
-    }));
+    for (let i = 0; i < this.rivals.length; i++) {
+      const r = this.rivals[i];
+      const entry = this._compassCache[i];
+      if (!entry) continue;
+      entry.chasing = r.chasing;
+      entry.annoyed = !r.chasing && r.pettiness >= 0.25;
+      entry.clampAtEdges = r.chasing;
+    }
+    return this._compassCache;
   }
 
   getHeatInfo() {
     let maxHeat = 0;
     let hottest = null;
     let anyChasing = false;
-    for (const r of this.rivals) {
+    for (let i = 0; i < this.rivals.length; i++) {
+      const r = this.rivals[i];
       if (r.chasing) anyChasing = true;
       if (r.pettiness > maxHeat) {
         maxHeat = r.pettiness;
         hottest = r;
       }
     }
-    return {
-      maxHeat,
-      chaseActive: anyChasing,
-      rivalName: hottest ? hottest.name.split(' ')[0] : 'RIVAL'
-    };
+    this._heatCache.maxHeat = maxHeat;
+    this._heatCache.chaseActive = anyChasing;
+    this._heatCache.rivalName = hottest ? hottest.name.split(' ')[0] : 'RIVAL';
+    return this._heatCache;
   }
 
   update(dt, ctx) {
@@ -678,9 +872,9 @@ export class DramaDirector {
         this.barnabyAcorn.visible = false;
         this.sound.playAcornPickup();
         this.world.spawnParticles(this.barnabyAcornWorldPos, 18, 0xffd700, 7.5, 0.6, 1.15);
-        this.tricks.addTrick('BARNABY\'S MEGA ACORN', 600, true, true);
+        this.tricks.addTrick("BARNABY'S MEGA ACORN", 600, true, true);
         if (this.juice) this.juice.spawnComicText('HEIST!!', '#ffe066');
-        const barnaby = this.rivals.find((r) => r.id === 'barnaby');
+        const barnaby = this._rivalById.get('barnaby');
         if (barnaby) {
           this._addPettiness(barnaby, 1.0);
           this._speak(barnaby, 'steal', true);
@@ -689,7 +883,7 @@ export class DramaDirector {
       }
     }
 
-    const lavaGoal = this.goals.find((g) => g.id === 'lava');
+    const lavaGoal = this._goalById.get('lava');
     if (lavaGoal && !lavaGoal.done) {
       const onGrass = squirrel.grounded && sqPos.y < 0.35;
       if (onGrass) {
@@ -706,8 +900,11 @@ export class DramaDirector {
     }
 
     let anyChasing = false;
-    for (const r of this.rivals) {
+    for (let i = 0; i < this.rivals.length; i++) {
+      const r = this.rivals[i];
       r.dialogCooldown = Math.max(0, r.dialogCooldown - dt);
+      if (r.stunTimer > 0) r.stunTimer = Math.max(0, r.stunTimer - dt);
+
       const dist = r.pos.distanceTo(sqPos);
 
       if (dist < r.turfRadius) {
@@ -727,10 +924,13 @@ export class DramaDirector {
         if (r.chaseTimer <= 0) {
           r.chasing = false;
           r.pettiness = 0;
+          if (this.bus) this.bus.emit('drama:chaseEnd', { rivalId: r.id });
         }
       }
 
-      if (r.id === 'mittens') {
+      if (r.stunTimer > 0) {
+        r.mesh.rotation.y += 14.0 * dt;
+      } else if (r.id === 'mittens') {
         this._updateMittens(r, dt, squirrel, dist);
       } else if (r.chasing) {
         const chaseSpeed = r.canFlyChase ? 13.5 : 10.5;
@@ -757,7 +957,7 @@ export class DramaDirector {
           r.throwCooldown -= dt;
           if (r.throwCooldown <= 0 && dist < 34) {
             r.throwCooldown = 2.1;
-            this._spawnRivalAcorn(r.pos, sqPos);
+            this._spawnRivalAcorn(r, sqPos);
           }
         }
       } else {
@@ -771,14 +971,37 @@ export class DramaDirector {
         }
       }
 
-      r.mesh.position.copy(r.pos);
-      if (r.canFlyChase) r.mesh.position.y += Math.sin(this.time * 4.0) * 0.25;
+      // Expressive procedural animation per rival
+      const hopY = (!r.canFlyChase && r.chasing && r.id !== 'mittens' && r.stunTimer <= 0)
+        ? Math.abs(Math.sin(this.time * 12.0 + i)) * 0.35
+        : 0;
+      const hoverY = r.canFlyChase ? Math.sin(this.time * (r.chasing ? 7.5 : 4.0) + i) * 0.25 : 0;
+
+      r.mesh.position.set(r.pos.x, r.pos.y + hopY + hoverY, r.pos.z);
+
+      const ud = r.mesh.userData;
+      if (ud && ud.wingL && ud.wingR) {
+        const flapAmp = r.chasing ? 0.72 : 0.12;
+        const flapFreq = r.chasing ? 16.0 : 3.2;
+        const flap = Math.sin(this.time * flapFreq) * flapAmp;
+        ud.wingL.rotation.z = -0.18 - flap;
+        ud.wingR.rotation.z = 0.18 + flap;
+      } else if (ud && ud.tail && r.id !== 'mittens') {
+        ud.tail.rotation.z = Math.sin(this.time * (r.chasing ? 14.0 : 4.5) + i) * 0.18;
+      }
 
       this._updateRivalMarker(r, dt, dist);
     }
 
+    if (anyChasing !== this._wasAnyChasing) {
+      this._wasAnyChasing = anyChasing;
+    }
     this.tricks.setDramaMultiplier(anyChasing ? 2 : 1);
 
+    this._updateProjectiles(dt, squirrel, sqPos);
+  }
+
+  _updateProjectiles(dt, squirrel, sqPos) {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= dt;
@@ -787,11 +1010,39 @@ export class DramaDirector {
       p.mesh.rotation.x += 9 * dt;
       p.mesh.rotation.z += 7 * dt;
 
+      if (p.deflected) {
+        // Deflected acorn can bonk its thrower (or any nearby rival) for bonus drama points!
+        let hitRival = false;
+        for (let j = 0; j < this.rivals.length; j++) {
+          const r = this.rivals[j];
+          this._v1.set(r.pos.x, r.pos.y + 0.9, r.pos.z);
+          if (p.mesh.position.distanceTo(this._v1) < 1.65) {
+            hitRival = true;
+            r.stunTimer = 2.0;
+            this.sound.playBonk(1.4);
+            this.world.spawnParticles(this._v1, 16, 0x38e8ff, 8.0, 0.5, 1.05);
+            this.tricks.addTrick(`BONKED ${r.name.split(' ')[0]}`, 500, true, true);
+            this._speak(r, 'parry', true);
+            if (this.juice) {
+              this.juice.addScreenShake(0.28);
+              this.juice.spawnComicText('RETURN TO SENDER!!', '#38e8ff');
+            }
+            break;
+          }
+        }
+        if (hitRival || p.life <= 0 || p.mesh.position.y < 0.1) {
+          this.scene.remove(p.mesh);
+          this.projectiles.splice(i, 1);
+        }
+        continue;
+      }
+
       if (p.mesh.position.distanceTo(sqPos) < 1.15 && squirrel.state !== 'RAGDOLL') {
         this.sound.playBonk(1.2);
         this.world.spawnParticles(p.mesh.position, 10, 0xff4d6d, 6.0, 0.4, 0.85);
         if (this.juice) this.juice.addScreenShake(0.3);
-        squirrel.velocity.addScaledVector(p.vel.clone().normalize(), 8.0);
+        this._v1.copy(p.vel).normalize();
+        squirrel.velocity.addScaledVector(this._v1, 8.0);
         squirrel.velocity.y = Math.max(squirrel.velocity.y, 6.5);
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
@@ -844,27 +1095,35 @@ export class DramaDirector {
     const ud = mittens.mesh.userData;
     const sqPos = squirrel.position;
 
-    ud.tailPivot.rotation.z = Math.sin(this.time * 5.2) * 0.4;
+    const stalking = mittens.chasing || (dist < 14.0 && sqPos.y < 3.5);
+    ud.tailPivot.rotation.z = Math.sin(this.time * (stalking ? 9.5 : 5.2)) * (stalking ? 0.52 : 0.38);
+
     if (ud.swatAnim > 0) {
       ud.swatAnim = Math.max(0, ud.swatAnim - dt * 4.5);
-      ud.swatPaw.position.y = 0.22 + Math.sin(ud.swatAnim * Math.PI) * 0.95;
-      ud.swatPaw.position.z = 0.65 + Math.sin(ud.swatAnim * Math.PI) * 0.7;
+      const wave = Math.sin(ud.swatAnim * Math.PI);
+      ud.swatPaw.position.y = 0.22 + wave * 0.95;
+      ud.swatPaw.position.z = 0.65 + wave * 0.7;
     } else {
       ud.swatPaw.position.set(0.45, 0.22, 0.65);
     }
 
-    const stalking = mittens.chasing || (dist < 14.0 && sqPos.y < 3.5);
-    const goalPt = stalking ? new THREE.Vector3(sqPos.x, 0, sqPos.z) : mittens.patrolPoints[mittens.patrolIdx];
-    const toGoal = goalPt.clone().sub(mittens.pos);
-    toGoal.y = 0;
+    if (stalking) {
+      this._v1.set(sqPos.x, 0, sqPos.z);
+    } else {
+      this._v1.copy(mittens.patrolPoints[mittens.patrolIdx]);
+    }
 
-    if (!stalking && toGoal.length() < 1.2) {
+    this._v2.copy(this._v1).sub(mittens.pos);
+    this._v2.y = 0;
+    const goalDist = this._v2.length();
+
+    if (!stalking && goalDist < 1.2) {
       mittens.patrolIdx = (mittens.patrolIdx + 1) % mittens.patrolPoints.length;
-    } else if (toGoal.length() > 0.2) {
-      toGoal.normalize();
+    } else if (goalDist > 0.2) {
+      this._v2.multiplyScalar(1 / goalDist);
       const spd = mittens.chasing ? 11.4 : (stalking ? 8.2 : 4.2);
-      mittens.pos.addScaledVector(toGoal, spd * dt);
-      mittens.mesh.rotation.y = Math.atan2(toGoal.x, toGoal.z);
+      mittens.pos.addScaledVector(this._v2, spd * dt);
+      mittens.mesh.rotation.y = Math.atan2(this._v2.x, this._v2.z);
     }
 
     const horizDist = Math.hypot(sqPos.x - mittens.pos.x, sqPos.z - mittens.pos.z);
@@ -880,11 +1139,11 @@ export class DramaDirector {
         this.world.spawnShockwave(mittens.pos);
         this._completeGoal('fraud');
       } else {
-        const away = new THREE.Vector3(sqPos.x - mittens.pos.x, 0, sqPos.z - mittens.pos.z);
-        if (away.lengthSq() < 0.01) away.set(1, 0, 0);
-        away.normalize();
+        this._v3.set(sqPos.x - mittens.pos.x, 0, sqPos.z - mittens.pos.z);
+        if (this._v3.lengthSq() < 0.01) this._v3.set(1, 0, 0);
+        this._v3.normalize();
         this.bus.emit('player:launchRagdoll', {
-          dir: away,
+          dir: this._v3.clone(),
           horizontalSpeed: 26.0,
           upSpeed: 17.5,
           reason: 'SWATTED BY MITTENS!'
@@ -907,6 +1166,7 @@ export class DramaDirector {
     this.mittensSwatCooldown = 0;
     this.barnabyAcornStolen = false;
     this.barnabyScreamedAt = false;
+    this._wasAnyChasing = false;
     if (this.barnabyAcorn) this.barnabyAcorn.visible = true;
 
     this.picnicKnockedThisCombo.clear();
@@ -915,7 +1175,8 @@ export class DramaDirector {
     this.lastLavaSplineId = -1;
     this.loopProgress = 0;
 
-    for (const r of this.rivals) {
+    for (let i = 0; i < this.rivals.length; i++) {
+      const r = this.rivals[i];
       r.pos.copy(r.home);
       r.mesh.position.copy(r.home);
       r.pettiness = 0;
@@ -925,47 +1186,79 @@ export class DramaDirector {
       r.dialogCooldown = 0;
       r.throwCooldown = 1.0;
       r.patrolIdx = 0;
+      r.stunTimer = 0;
       if (r.mesh.userData && r.mesh.userData.swatAnim !== undefined) {
         r.mesh.userData.swatAnim = 0;
       }
     }
 
-    for (const p of this.projectiles) {
-      this.scene.remove(p.mesh);
+    for (let i = 0; i < this.projectiles.length; i++) {
+      this.scene.remove(this.projectiles[i].mesh);
     }
     this.projectiles.length = 0;
 
-    this.goals = this._createFreshGoals();
+    this._resetGoals();
     this.tricks.setDramaMultiplier(1);
   }
 
+  _collectDisposableAssets(obj, geos, mats) {
+    if (!obj) return;
+    obj.traverse((child) => {
+      if (child.userData && child.userData.isInkOutline) return;
+      if (child.geometry) geos.add(child.geometry);
+      if (child.material) {
+        const list = Array.isArray(child.material) ? child.material : [child.material];
+        for (let i = 0; i < list.length; i++) {
+          const m = list[i];
+          if (m && !(m.userData && m.userData.sharedStyleAsset)) {
+            mats.add(m);
+          }
+        }
+      }
+    });
+  }
+
   dispose() {
-    for (const unsub of this._unsubs) unsub();
+    for (let i = 0; i < this._unsubs.length; i++) this._unsubs[i]();
     this._unsubs.length = 0;
 
-    for (const r of this.rivals) {
-      this.scene.remove(r.mesh);
-      if (r.marker && r.marker.root) this.scene.remove(r.marker.root);
+    if (this.tricks) this.tricks.setDramaMultiplier(1);
+
+    const geos = new Set();
+    const mats = new Set();
+
+    for (let i = 0; i < this.rivals.length; i++) {
+      const r = this.rivals[i];
+      if (r.mesh) {
+        this.scene.remove(r.mesh);
+        this._collectDisposableAssets(r.mesh, geos, mats);
+      }
+      if (r.marker && r.marker.root) {
+        this.scene.remove(r.marker.root);
+        this._collectDisposableAssets(r.marker.root, geos, mats);
+      }
     }
     this.rivals.length = 0;
+    this._rivalById.clear();
+    this._compassCache.length = 0;
 
     if (this.barnabyPile) {
       this.scene.remove(this.barnabyPile);
+      this._collectDisposableAssets(this.barnabyPile, geos, mats);
       this.barnabyPile = null;
+      this.barnabyAcorn = null;
     }
 
-    if (this._projGeo) {
-      this._projGeo.dispose();
-      this._projGeo = null;
-    }
-    if (this._projMat) {
-      this._projMat.dispose();
-      this._projMat = null;
-    }
-
-    for (const p of this.projectiles) {
-      this.scene.remove(p.mesh);
+    for (let i = 0; i < this.projectiles.length; i++) {
+      this.scene.remove(this.projectiles[i].mesh);
     }
     this.projectiles.length = 0;
+
+    if (this._projGeo) { geos.add(this._projGeo); this._projGeo = null; }
+    if (this._projMat) { mats.add(this._projMat); this._projMat = null; }
+    if (this._deflectMat) { mats.add(this._deflectMat); this._deflectMat = null; }
+
+    for (const g of geos) g.dispose();
+    for (const m of mats) m.dispose();
   }
 }
