@@ -34,6 +34,11 @@ const DEFAULT_COMIC_WORDS = [
   'STYLISH!'
 ];
 
+function wrapRange(val, min, span) {
+  const rel = (val - min) % span;
+  return (rel < 0 ? rel + span : rel) + min;
+}
+
 export class JuiceFX {
   constructor(scene, camera) {
     this.scene = scene;
@@ -58,19 +63,24 @@ export class JuiceFX {
     this._shakeSeed = Math.random() * 100;
     this.shakeOffset = new THREE.Vector3();
 
-    // Subtle radial impact vignette flash (drawn on speed-lines canvas)
+    // Subtle radial impact vignette flash, impact rings & optional special aura
     this._flashAlpha = 0;
     this._flashColor = '255, 243, 92';
+    this._specialAura = false;
+    this._specialAuraAlpha = 0;
+    this._impactRings = [];
 
-    // 2. Floating Comic Text Layer (frame-tracked lifecycle, zero setTimeout leaks)
+    // 2. Pooled Floating Comic Text Layer (frame-tracked lifecycle, zero DOM allocs at steady state)
     this.comicLayer = document.getElementById('comic-layer');
     this.comicCooldown = 0;
     this.comicWords = DEFAULT_COMIC_WORDS.slice();
     this._lastComicWordIdx = -1;
     this._lastComicSide = 1;
     this._activeComics = [];
+    this._comicPool = [];
+    this._initComicPool();
 
-    // 3. Radial Anime / Mirror's Edge Speed-Lines 2D Canvas
+    // 3. Radial Anime / Mirror's Edge Speed-Lines 2D Canvas (precomputed cos/sin!)
     this.speedCanvas = document.getElementById('speed-lines-canvas');
     this.speedCtx = this.speedCanvas ? this.speedCanvas.getContext('2d') : null;
     this._canvasW = window.innerWidth;
@@ -80,8 +90,11 @@ export class JuiceFX {
 
     this.speedLines = [];
     for (let i = 0; i < JUICE_CONFIG.speedLineCount; i++) {
+      const angle = (i / JUICE_CONFIG.speedLineCount) * Math.PI * 2 + Math.random() * 0.12;
       this.speedLines.push({
-        angle: (i / JUICE_CONFIG.speedLineCount) * Math.PI * 2 + Math.random() * 0.12,
+        angle,
+        cos: Math.cos(angle),
+        sin: Math.sin(angle),
         len: 0.18 + Math.random() * 0.22,
         width: 1.2 + Math.random() * 2.4,
         phase: Math.random() * Math.PI * 2,
@@ -90,7 +103,7 @@ export class JuiceFX {
     }
     this.resize();
 
-    // 4. First-Person Mirror's Edge Squirrel Paws Rig (attached to camera)
+    // 4. Sculpted First-Person Mirror's Edge Squirrel Paws Rig (attached to camera)
     this.fpRig = this._buildFirstPersonPaws();
     this.fpRig.visible = false;
     this.camera.add(this.fpRig);
@@ -99,11 +112,12 @@ export class JuiceFX {
     }
     this.fpPhase = 0;
 
-    // Pre-allocated scratch vectors for zero-GC paw animation
+    // Pre-allocated scratch vectors for zero-GC paw animation & 3D projection
     this._vPosL = new THREE.Vector3();
     this._vPosR = new THREE.Vector3();
     this._vRotL = new THREE.Vector3();
     this._vRotR = new THREE.Vector3();
+    this._projScratch = new THREE.Vector3();
 
     // 5. Dramatic Storm World-Anchored Slanted Rain Streaks (1 draw call)
     this.stormActive = false;
@@ -117,34 +131,46 @@ export class JuiceFX {
     this.time = 0;
   }
 
+  _initComicPool() {
+    if (!this.comicLayer) return;
+    for (let i = 0; i < JUICE_CONFIG.comicMaxActive; i++) {
+      const el = document.createElement('div');
+      el.style.display = 'none';
+      this.comicLayer.appendChild(el);
+      this._comicPool.push(el);
+    }
+  }
+
   _buildFirstPersonPaws() {
     const group = new THREE.Group();
-    const furMain = new THREE.MeshStandardMaterial({ color: 0xd96428, roughness: 0.82, flatShading: true });
-    const furDark = new THREE.MeshStandardMaterial({ color: 0xa84318, roughness: 0.85, flatShading: true });
-    const pawCream = new THREE.MeshStandardMaterial({ color: 0xfff1d6, roughness: 0.85, flatShading: true });
-    const noseMat = new THREE.MeshStandardMaterial({ color: 0x2a1b16, roughness: 0.4, flatShading: true });
+    const furMain = new THREE.MeshStandardMaterial({ color: 0xe06726, roughness: 0.78, flatShading: false });
+    const furDark = new THREE.MeshStandardMaterial({ color: 0x2d2320, roughness: 0.55, flatShading: false });
+    const pawCream = new THREE.MeshStandardMaterial({ color: 0xfff1d6, roughness: 0.82, flatShading: false });
+    const noseMat = new THREE.MeshStandardMaterial({ color: 0x231612, roughness: 0.3, flatShading: false });
 
-    const forearmGeo = new THREE.BoxGeometry(0.11, 0.1, 0.34);
-    const pawGeo = new THREE.DodecahedronGeometry(0.085, 0);
-    const clawGeo = new THREE.ConeGeometry(0.014, 0.055, 4);
+    const forearmGeo = new THREE.CapsuleGeometry(0.056, 0.26, 6, 12);
+    const pawGeo = new THREE.SphereGeometry(0.074, 12, 10);
+    const clawGeo = new THREE.ConeGeometry(0.013, 0.052, 6);
 
     const makeArm = (side) => {
       const pivot = new THREE.Group();
       pivot.position.set(side * 0.34, -0.34, -0.52);
 
       const forearm = new THREE.Mesh(forearmGeo, furMain);
+      forearm.rotation.x = Math.PI / 2;
       forearm.position.set(0, -0.02, 0.08);
       pivot.add(forearm);
 
       const paw = new THREE.Mesh(pawGeo, pawCream);
-      paw.scale.set(1.1, 0.65, 1.35);
-      paw.position.set(0, 0.01, -0.11);
+      paw.scale.set(1.05, 0.62, 1.38);
+      paw.position.set(0, 0.008, -0.11);
       pivot.add(paw);
 
-      for (const cx of [-0.045, 0, 0.045]) {
+      for (const cx of [-0.04, 0, 0.04]) {
         const claw = new THREE.Mesh(clawGeo, furDark);
         claw.rotation.x = -Math.PI / 2;
-        claw.position.set(cx, 0.0, -0.2);
+        claw.position.set(cx, -0.005, -0.2);
+        claw.userData.hasInkOutline = true;
         pivot.add(claw);
       }
 
@@ -155,24 +181,28 @@ export class JuiceFX {
     const leftArm = makeArm(-1);
     const rightArm = makeArm(1);
 
-    // Subtle tiny nose tip & whiskers at bottom center for Squirrel Cam charm
-    const nose = new THREE.Mesh(new THREE.DodecahedronGeometry(0.026, 0), noseMat);
+    // Glossy button nose & animated whiskers at bottom center for Squirrel Cam charm
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), noseMat);
     nose.position.set(0, -0.285, -0.37);
-    nose.scale.set(1.2, 0.8, 0.8);
+    nose.scale.set(1.22, 0.82, 0.85);
+    nose.userData.hasInkOutline = true;
     group.add(nose);
 
-    const whiskerGeo = new THREE.BoxGeometry(0.16, 0.006, 0.006);
+    const whiskerGeo = new THREE.CylinderGeometry(0.003, 0.0015, 0.17, 5);
     const whiskerMat = new THREE.MeshBasicMaterial({ color: 0x261812 });
+    const whiskers = [];
     for (const side of [-1, 1]) {
       for (const ang of [-0.14, 0.08]) {
         const w = new THREE.Mesh(whiskerGeo, whiskerMat);
         w.position.set(side * 0.13, -0.275 + ang * 0.1, -0.38);
-        w.rotation.z = side * ang;
+        w.rotation.z = Math.PI / 2 + side * ang;
+        w.userData.hasInkOutline = true;
         group.add(w);
+        whiskers.push({ mesh: w, baseRotZ: Math.PI / 2 + side * ang, side });
       }
     }
 
-    group.userData = { leftArm, rightArm };
+    group.userData = { leftArm, rightArm, whiskers };
     return group;
   }
 
@@ -233,6 +263,10 @@ export class JuiceFX {
     if (this.stormActive) this._stormInit = false;
   }
 
+  setSpecialAura(active) {
+    this._specialAura = Boolean(active);
+  }
+
   setFirstPersonVisible(visible) {
     this.fpRig.visible = Boolean(visible);
   }
@@ -253,12 +287,23 @@ export class JuiceFX {
     this._flashAlpha = Math.min(0.38, Math.max(this._flashAlpha, intensity));
   }
 
+  triggerImpactRing(rgbColor = '255, 243, 92', maxRadiusScale = 0.55) {
+    if (this.reducedMotion || this._impactRings.length >= 4) return;
+    this._impactRings.push({
+      age: 0,
+      maxAge: 0.34,
+      rgb: rgbColor,
+      maxScale: maxRadiusScale
+    });
+  }
+
   triggerHitStop(duration = 0.04) {
     if (this._hitStopCooldown > 0) return;
     const clamped = Math.max(0, Math.min(0.12, Number(duration) || 0.04));
     this.hitStopTimer = Math.max(this.hitStopTimer, clamped);
     this._hitStopCooldown = clamped + JUICE_CONFIG.hitStopCooldown;
     this.triggerImpactFlash('255, 243, 92', 0.18);
+    this.triggerImpactRing('255, 243, 92', 0.48);
   }
 
   addScreenShake(amount = 0.25) {
@@ -267,6 +312,21 @@ export class JuiceFX {
     this.shakeIntensity = Math.min(JUICE_CONFIG.maxShake, Math.max(this.shakeIntensity, scaled));
     if (raw >= 0.42) {
       this.triggerImpactFlash('255, 77, 109', 0.24);
+      this.triggerImpactRing('255, 77, 109', 0.62);
+    }
+  }
+
+  clearTransientFX() {
+    this.hitStopTimer = 0;
+    this.shakeIntensity = 0;
+    this.shakeOffset.set(0, 0, 0);
+    this._flashAlpha = 0;
+    this._impactRings.length = 0;
+    while (this._activeComics.length > 0) {
+      const item = this._activeComics.pop();
+      item.el.className = '';
+      item.el.style.display = 'none';
+      this._comicPool.push(item.el);
     }
   }
 
@@ -275,12 +335,12 @@ export class JuiceFX {
     if (this.comicCooldown > 0 && !text) return;
     if (!text) this.comicCooldown = JUICE_CONFIG.comicAutoCooldown;
 
-    // Cap simultaneous active comic pops to prevent clutter
-    while (this._activeComics.length >= JUICE_CONFIG.comicMaxActive) {
+    let el = this._comicPool.pop();
+    if (!el) {
+      // Recycle oldest active comic element cleanly when pool is full
       const oldest = this._activeComics.shift();
-      if (oldest && oldest.el && oldest.el.parentNode) {
-        oldest.el.parentNode.removeChild(oldest.el);
-      }
+      el = oldest ? oldest.el : document.createElement('div');
+      if (!el.parentNode) this.comicLayer.appendChild(el);
     }
 
     let label = text;
@@ -296,7 +356,6 @@ export class JuiceFX {
     let px = xPct;
     let py = yPct;
     if (px === null) {
-      // Alternate left/right of center so back-to-back pops don't stack on top of each other
       this._lastComicSide = -this._lastComicSide;
       px = 50 + this._lastComicSide * (8 + Math.random() * 12);
     }
@@ -304,20 +363,38 @@ export class JuiceFX {
       py = 31 + Math.random() * 18;
     }
 
-    const el = document.createElement('div');
-    el.className = 'comic-pop';
+    // Restart CSS keyframe cleanly on pooled node
+    el.className = '';
+    el.style.display = 'block';
     el.textContent = label;
     el.style.color = color;
     el.style.left = `${px.toFixed(1)}%`;
     el.style.top = `${py.toFixed(1)}%`;
     el.style.setProperty('--rot', `${((Math.random() - 0.5) * 18).toFixed(1)}deg`);
-    this.comicLayer.appendChild(el);
+    void el.offsetWidth;
+    el.className = 'comic-pop';
 
     this._activeComics.push({
       el,
       age: 0,
       maxAge: JUICE_CONFIG.comicLifetime
     });
+  }
+
+  /**
+   * Project a 3D world position onto screen coordinates and spawn a comic callout there.
+   */
+  spawnWorldComicText(worldPos, text, color = '#fff35c') {
+    if (!worldPos || !this.camera) return;
+    this._projScratch.copy(worldPos).project(this.camera);
+    // Ignore points behind the camera
+    if (this._projScratch.z > 1.0) {
+      this.spawnComicText(text, color);
+      return;
+    }
+    const xPct = THREE.MathUtils.clamp((this._projScratch.x * 0.5 + 0.5) * 100, 14, 86);
+    const yPct = THREE.MathUtils.clamp((-this._projScratch.y * 0.5 + 0.5) * 100, 18, 76);
+    this.spawnComicText(text, color, xPct, yPct);
   }
 
   consumeHitStop(rawDt) {
@@ -333,7 +410,7 @@ export class JuiceFX {
 
   updateFirstPersonPaws(dt, state, speed, balance) {
     if (!this.fpRig.visible) return;
-    const { leftArm, rightArm } = this.fpRig.userData;
+    const { leftArm, rightArm, whiskers } = this.fpRig.userData;
     const smooth = Math.min(1, dt * 14);
 
     if (state === 'GLIDE') {
@@ -403,6 +480,16 @@ export class JuiceFX {
     rightArm.rotation.x += (this._vRotR.x - rightArm.rotation.x) * smooth;
     rightArm.rotation.y += (this._vRotR.y - rightArm.rotation.y) * smooth;
     rightArm.rotation.z += (this._vRotR.z - rightArm.rotation.z) * smooth;
+
+    // Subtle lively whisker twitches scaled with airflow speed
+    if (whiskers) {
+      const twitchFreq = 10 + Math.min(24, speed * 1.1);
+      const twitchAmp = 0.04 + Math.min(0.11, speed * 0.005);
+      for (let i = 0; i < whiskers.length; i++) {
+        const w = whiskers[i];
+        w.mesh.rotation.z = w.baseRotZ + Math.sin(this.time * twitchFreq + i * 1.7) * twitchAmp * w.side;
+      }
+    }
   }
 
   _updateComics(dt) {
@@ -410,9 +497,9 @@ export class JuiceFX {
       const item = this._activeComics[i];
       item.age += dt;
       if (item.age >= item.maxAge) {
-        if (item.el && item.el.parentNode) {
-          item.el.parentNode.removeChild(item.el);
-        }
+        item.el.className = '';
+        item.el.style.display = 'none';
+        this._comicPool.push(item.el);
         this._activeComics.splice(i, 1);
       }
     }
@@ -453,16 +540,9 @@ export class JuiceFX {
       const i6 = i * 6;
       const sp = speedScale[i];
 
-      let x = basePos[i3] + wx * sp * dt - shiftX;
-      let y = basePos[i3 + 1] + wy * sp * dt - shiftY;
-      let z = basePos[i3 + 2] + wz * sp * dt - shiftZ;
-
-      while (x > halfX) x -= bx;
-      while (x < -halfX) x += bx;
-      while (y < 0) y += by;
-      while (y > by) y -= by;
-      while (z > halfZ) z -= bz;
-      while (z < -halfZ) z += bz;
+      const x = wrapRange(basePos[i3] + wx * sp * dt - shiftX, -halfX, bx);
+      const y = wrapRange(basePos[i3 + 1] + wy * sp * dt - shiftY, 0, by);
+      const z = wrapRange(basePos[i3 + 2] + wz * sp * dt - shiftZ, -halfZ, bz);
 
       basePos[i3] = x;
       basePos[i3 + 1] = y;
@@ -484,7 +564,7 @@ export class JuiceFX {
     this.time += dt;
     this.comicCooldown = Math.max(0, this.comicCooldown - dt);
 
-    // 1. Update active comic text pop lifetimes
+    // 1. Update pooled comic text pop lifetimes
     if (this._activeComics.length > 0) {
       this._updateComics(dt);
     }
@@ -504,14 +584,24 @@ export class JuiceFX {
       this.shakeOffset.set(0, 0, 0);
     }
 
-    // 3. Decay radial impact vignette flash
+    // 3. Decay radial impact vignette flash, impact rings & special aura
     if (this._flashAlpha > 0.004) {
       this._flashAlpha *= Math.exp(-11.5 * dt);
     } else {
       this._flashAlpha = 0;
     }
 
-    // 4. Draw 2D speed lines & impact flash (skips entirely when idle!)
+    const auraTarget = (this._specialAura && !this.reducedMotion) ? 0.18 : 0;
+    this._specialAuraAlpha += (auraTarget - this._specialAuraAlpha) * Math.min(1, dt * 6);
+    if (this._specialAuraAlpha < 0.003 && auraTarget === 0) this._specialAuraAlpha = 0;
+
+    for (let i = this._impactRings.length - 1; i >= 0; i--) {
+      const r = this._impactRings[i];
+      r.age += dt;
+      if (r.age >= r.maxAge) this._impactRings.splice(i, 1);
+    }
+
+    // 4. Draw 2D speed lines, impact rings & flashes (skips entirely when idle!)
     this._drawOverlayCanvas(speedMph);
 
     // 5. Update world-anchored storm rain streaks
@@ -531,8 +621,10 @@ export class JuiceFX {
     );
     const intensity = this.reducedMotion ? rawIntensity * 0.35 : rawIntensity;
     const hasFlash = this._flashAlpha > 0.004;
+    const hasAura = this._specialAuraAlpha > 0.004;
+    const hasRings = this._impactRings.length > 0;
 
-    if (intensity <= 0.02 && !hasFlash) {
+    if (intensity <= 0.02 && !hasFlash && !hasAura && !hasRings) {
       if (this._canvasDirty) {
         ctx.clearRect(0, 0, this._canvasW, this._canvasH);
         this._canvasDirty = false;
@@ -549,6 +641,16 @@ export class JuiceFX {
     ctx.clearRect(0, 0, w, h);
     this._canvasDirty = true;
 
+    // Optional warm golden pulse around edges when Special Mode is active
+    if (hasAura) {
+      const pulse = 0.75 + 0.25 * Math.sin(this.time * 7.5);
+      const grad = ctx.createRadialGradient(cx, cy, maxR * 0.56, cx, cy, maxR * 1.04);
+      grad.addColorStop(0, 'rgba(255, 215, 0, 0)');
+      grad.addColorStop(1, `rgba(255, 215, 0, ${(this._specialAuraAlpha * pulse).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }
+
     // Subtle radial corner flash on heavy impacts / hit-stops
     if (hasFlash) {
       const grad = ctx.createRadialGradient(cx, cy, maxR * 0.48, cx, cy, maxR * 1.02);
@@ -558,19 +660,34 @@ export class JuiceFX {
       ctx.fillRect(0, 0, w, h);
     }
 
+    // Expanding comic impact shock-rings
+    if (hasRings) {
+      for (let i = 0; i < this._impactRings.length; i++) {
+        const ring = this._impactRings[i];
+        const p = ring.age / ring.maxAge;
+        const ease = 1 - (1 - p) * (1 - p);
+        const rad = maxR * (0.08 + ease * ring.maxScale);
+        const alpha = (1 - p) * 0.42;
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(${ring.rgb}, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.2, (1 - p) * 6.5);
+        ctx.stroke();
+      }
+    }
+
     // Radial anime / Mirror's Edge speed lines above 33 MPH
     if (intensity > 0.02) {
       const turboBlend = THREE.MathUtils.clamp((speedMph - JUICE_CONFIG.speedLineTurboMph) / 10, 0, 1);
 
       ctx.save();
+      ctx.lineCap = 'round';
       for (let i = 0; i < this.speedLines.length; i++) {
         const line = this.speedLines[i];
         const pulse = 0.55 + 0.45 * Math.sin(this.time * 28 + line.phase);
         const outerR = maxR * 1.04;
         const innerR = maxR * (1.0 - line.len * intensity * (0.75 + 0.5 * pulse));
-
-        const cos = Math.cos(line.angle);
-        const sin = Math.sin(line.angle);
         const alpha = (intensity * 0.48 * pulse).toFixed(3);
 
         let rgb = '255, 255, 255';
@@ -580,8 +697,8 @@ export class JuiceFX {
         }
 
         ctx.beginPath();
-        ctx.moveTo(cx + cos * innerR, cy + sin * innerR);
-        ctx.lineTo(cx + cos * outerR, cy + sin * outerR);
+        ctx.moveTo(cx + line.cos * innerR, cy + line.sin * innerR);
+        ctx.lineTo(cx + line.cos * outerR, cy + line.sin * outerR);
         ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
         ctx.lineWidth = line.width * (0.7 + intensity * 0.7);
         ctx.stroke();
@@ -601,16 +718,34 @@ export class JuiceFX {
     }
     this._activeComics.length = 0;
 
+    for (let i = 0; i < this._comicPool.length; i++) {
+      const el = this._comicPool[i];
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    }
+    this._comicPool.length = 0;
+    this._impactRings.length = 0;
+
     if (this.speedCtx) {
       this.speedCtx.clearRect(0, 0, this._canvasW, this._canvasH);
     }
 
     if (this.fpRig) {
       this.camera.remove(this.fpRig);
+      const geos = new Set();
+      const mats = new Set();
       this.fpRig.traverse((child) => {
-        if (child.geometry) child.geometry.dispose();
-        if (child.material) child.material.dispose();
+        if (child.userData && child.userData.isInkOutline) return;
+        if (child.geometry) geos.add(child.geometry);
+        if (child.material) {
+          const list = Array.isArray(child.material) ? child.material : [child.material];
+          for (let j = 0; j < list.length; j++) {
+            const m = list[j];
+            if (m && !(m.userData && m.userData.sharedStyleAsset)) mats.add(m);
+          }
+        }
       });
+      for (const g of geos) g.dispose();
+      for (const m of mats) m.dispose();
     }
 
     if (this.stormGroup) {
