@@ -11,8 +11,18 @@ const SPLINE_CONFIG = {
   laundryDamping: 4.8
 };
 
-const LAUNDRY_COLORS = [0xff595e, 0xffca3a, 0x8ac926, 0x1982c4, 0xffffff, 0xff924c, 0xc77dff];
+const LAUNDRY_COLORS = [0xff595e, 0xffca3a, 0x8ac926, 0x1982c4, 0xfff8e7, 0xff924c, 0xc77dff];
 const PENNANT_COLORS = [0xff4d6d, 0xffbe0b, 0x48e5c2, 0x38e8ff, 0xff6b35];
+const LEAF_TUFT_COLORS = [0x3eb84c, 0x4fd153, 0x57cc47, 0x35a849, 0x6cd65a];
+const BLOSSOM_COLORS = [0xfff35c, 0xff6b9d, 0xc77dff, 0xff924c, 0xffffff];
+
+const SPLINE_VISION_EMISSIVE = {
+  branch:      0xff8c24,
+  powerline:   0x38e8ff,
+  clothesline: 0xffca3a,
+  rail:        0xff5a00,
+  vine:        0x48e5c2
+};
 
 export class SplineNetwork {
   constructor(scene, world) {
@@ -30,14 +40,22 @@ export class SplineNetwork {
     this._sharedGeos = [];
     this._anyGlowActive = false;
 
-    // Pre-allocated scratch vectors (zero allocations in hot loops)
+    // Deferred organic detail placement queues (batched into 4 single-draw-call InstancedMeshes!)
+    this._leafTuftPlacements = [];
+    this._twigPlacements = [];
+    this._bulbPlacements = [];
+    this._blossomPlacements = [];
+
+    // Pre-allocated scratch math objects (zero allocations in hot loops)
     this._vA = new THREE.Vector3();
     this._vB = new THREE.Vector3();
     this._vC = new THREE.Vector3();
+    this._dummy = new THREE.Object3D();
+    this._colorScratch = new THREE.Color();
 
     this._initSharedAssets();
 
-    // Preserve exact build order so spline IDs (e.g. branch id=6 for 'T' letter,
+    // Preserve exact core build order so spline IDs (e.g. branch id=6 for 'T' letter,
     // first clothesline for 'U', first 'POWERLINE GRIND' for Greg) stay 100% consistent
     this._buildHighCanopyBranches();
     this._buildLowSweepingBranches();
@@ -45,6 +63,12 @@ export class SplineNetwork {
     this._buildClotheslines();
     this._buildFenceRails();
     this._buildBackyardZiplines();
+
+    // Expanded outer backyard district network (Treehouse, Pool, Skate Bowl, Greenhouse)
+    this._buildOuterDistrictNetwork();
+
+    // Batch all organic foliage tufts, fork twigs, café bulbs & vine blossoms into InstancedMeshes
+    this._buildOrganicDetailMeshes();
     this._populateSplineFlowAcorns();
   }
 
@@ -67,7 +91,7 @@ export class SplineNetwork {
         color,
         roughness,
         metalness,
-        flatShading: true
+        flatShading: false
       });
       this._matCache.set(key, mat);
     }
@@ -76,14 +100,120 @@ export class SplineNetwork {
 
   _initSharedAssets() {
     const poleHeight = 13.8;
-    this._geoPolePost = this._trackGeo(new THREE.CylinderGeometry(0.2, 0.28, poleHeight, 7));
+    this._geoPolePost = this._trackGeo(new THREE.CylinderGeometry(0.2, 0.28, poleHeight, 8));
     this._geoCrossarm = this._trackGeo(new THREE.BoxGeometry(2.6, 0.22, 0.22));
-    this._geoInsulator = this._trackGeo(new THREE.CylinderGeometry(0.1, 0.12, 0.26, 6));
+    this._geoInsulator = this._trackGeo(new THREE.CylinderGeometry(0.1, 0.12, 0.26, 7));
     this._geoShirtBody = this._trackGeo(new THREE.BoxGeometry(0.1, 0.72, 0.56));
     this._geoShirtSleeve = this._trackGeo(new THREE.BoxGeometry(0.1, 0.26, 0.92));
     this._geoTowel = this._trackGeo(new THREE.BoxGeometry(0.08, 1.02, 0.54));
     this._geoSock = this._trackGeo(new THREE.BoxGeometry(0.08, 0.42, 0.22));
+    this._geoClothespin = this._trackGeo(new THREE.BoxGeometry(0.05, 0.14, 0.05));
     this._geoPennant = this._trackGeo(new THREE.ConeGeometry(0.24, 0.56, 3));
+  }
+
+  /**
+   * Sculpt subtle organic trunk-collar flare, natural mid-span taper, and bark gnarl
+   * directly into branch/vine TubeGeometries so limbs look living instead of tubular!
+   */
+  _sculptOrganicTube(geo, curve, tubularSegments, radialSegments, isVine = false, seed = 0) {
+    const posAttr = geo.attributes.position;
+    const ringStride = radialSegments + 1;
+
+    for (let i = 0; i <= tubularSegments; i++) {
+      const u = i / tubularSegments;
+      curve.getPointAt(u, this._vA);
+
+      // Natural flared collar where branch merges into tree trunks (u=0 and u=1)
+      const endDist = 2 * u - 1; // -1..+1
+      const collar = isVine ? 1.0 : (0.86 + 0.44 * endDist * endDist * endDist * endDist);
+
+      for (let j = 0; j < ringStride; j++) {
+        const idx = i * ringStride + j;
+        const vx = posAttr.getX(idx) - this._vA.x;
+        const vy = posAttr.getY(idx) - this._vA.y;
+        const vz = posAttr.getZ(idx) - this._vA.z;
+
+        const ang = (j / radialSegments) * Math.PI * 2;
+        const gnarl = isVine
+          ? (1.0 + 0.14 * Math.sin(u * 26.0 + ang * 2.0 + seed))
+          : (1.0 + 0.11 * Math.sin(u * 21.0 + ang * 3.0 + seed) + 0.06 * Math.cos(u * 11.0 - ang * 2.0));
+
+        const s = collar * gnarl;
+        posAttr.setXYZ(idx, this._vA.x + vx * s, this._vA.y + vy * s, this._vA.z + vz * s);
+      }
+    }
+
+    posAttr.needsUpdate = true;
+    geo.computeVertexNormals();
+  }
+
+  _queueBranchOrganics(curve, length, radius, isVine = false, seed = 0) {
+    const tuftCount = Math.max(3, Math.round(length / (isVine ? 3.8 : 5.2)));
+
+    for (let k = 1; k < tuftCount; k++) {
+      const t = (k + ((k * 37 + seed) % 10) * 0.04 - 0.2) / tuftCount;
+      const clampedT = THREE.MathUtils.clamp(t, 0.08, 0.92);
+      const pt = curve.getPointAt(clampedT);
+      const tan = curve.getTangentAt(clampedT).normalize();
+      const side = (k + seed) % 2 === 0 ? 1 : -1;
+
+      // Side perpendicular vector in XZ plane
+      const px = -tan.z * side;
+      const pz = tan.x * side;
+      const pLen = Math.hypot(px, pz) || 1;
+      const nx = px / pLen;
+      const nz = pz / pLen;
+
+      if (!isVine && k % 2 === 0) {
+        // Sprouting woody fork twig stub angled outward & upward
+        this._twigPlacements.push({
+          x: pt.x + nx * (radius * 0.85),
+          y: pt.y + 0.12,
+          z: pt.z + nz * (radius * 0.85),
+          rx: (Math.random() - 0.5) * 0.4,
+          ry: Math.atan2(nx, nz),
+          rz: side * (0.55 + (k % 3) * 0.16),
+          sx: 0.9,
+          sy: 0.75 + (k % 3) * 0.28,
+          sz: 0.9
+        });
+      }
+
+      // Lush organic leaf cluster sprouting off the side/underside (keeps top grind path clean!)
+      const leafOffset = isVine ? (radius + 0.2) : (radius + 0.55);
+      const leafY = isVine ? -0.05 : -0.18 + (k % 3) * 0.16;
+      const sc = isVine ? (0.45 + (k % 3) * 0.14) : (0.68 + (k % 4) * 0.18);
+      this._leafTuftPlacements.push({
+        x: pt.x + nx * leafOffset,
+        y: pt.y + leafY,
+        z: pt.z + nz * leafOffset,
+        rx: (k * 0.7) % Math.PI,
+        ry: (k * 1.3 + seed) % (Math.PI * 2),
+        rz: (k * 0.5) % Math.PI,
+        sx: sc * 1.2,
+        sy: sc * 0.78,
+        sz: sc * 1.1,
+        color: LEAF_TUFT_COLORS[(k + seed) % LEAF_TUFT_COLORS.length]
+      });
+
+      if (isVine) {
+        this._blossomPlacements.push({
+          x: pt.x + nx * (leafOffset + 0.22),
+          y: pt.y + leafY + 0.16,
+          z: pt.z + nz * (leafOffset + 0.22),
+          scale: 0.16 + (k % 3) * 0.05,
+          color: BLOSSOM_COLORS[(k + seed) % BLOSSOM_COLORS.length]
+        });
+      }
+    }
+  }
+
+  _queueCafeBulbs(spline, count = 11) {
+    for (let k = 1; k < count; k++) {
+      const t = k / count;
+      const pt = spline.curve.getPointAt(t);
+      this._bulbPlacements.push({ x: pt.x, y: pt.y - 0.26, z: pt.z });
+    }
   }
 
   /**
@@ -93,13 +223,22 @@ export class SplineNetwork {
     const curve = new THREE.CatmullRomCurve3(controlPoints, closed, 'catmullrom', 0.42);
     const length = curve.getLength();
 
-    const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, 7, closed);
+    const isOrganic = type === 'branch' || type === 'vine';
+    const radialSegments = isOrganic ? 9 : 8;
+    const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, radialSegments, closed);
+
+    if (isOrganic) {
+      this._sculptOrganicTube(geo, curve, tubularSegments, radialSegments, type === 'vine', this._nextSplineId);
+      this._queueBranchOrganics(curve, length, radius, type === 'vine', this._nextSplineId);
+    }
+
+    const emissiveHex = SPLINE_VISION_EMISSIVE[type] ?? 0xff5a00;
     const mat = new THREE.MeshStandardMaterial({
       color,
-      roughness: (type === 'powerline' || type === 'clothesline') ? 0.5 : 0.88,
-      metalness: type === 'powerline' ? 0.25 : 0.02,
-      flatShading: true,
-      emissive: new THREE.Color(0xff5a00),
+      roughness: (type === 'powerline' || type === 'clothesline') ? 0.52 : 0.88,
+      metalness: type === 'powerline' ? 0.28 : 0.02,
+      flatShading: false,
+      emissive: new THREE.Color(emissiveHex),
       emissiveIntensity: 0
     });
 
@@ -154,7 +293,7 @@ export class SplineNetwork {
       cfg.type || 'rail',
       cfg.controlPoints,
       cfg.radius ?? 0.14,
-      cfg.color ?? 0xffba42,
+      cfg.color ?? 0xc8ae82,
       cfg.tubularSegments ?? 48,
       Boolean(cfg.closed)
     );
@@ -177,7 +316,9 @@ export class SplineNetwork {
     const s = this.splines[idx];
     this.scene.remove(s.mesh);
     if (s.mesh.geometry) s.mesh.geometry.dispose();
-    if (s.material) s.material.dispose();
+    if (s.material && !(s.material.userData && s.material.userData.sharedStyleAsset)) {
+      s.material.dispose();
+    }
     const rootIdx = this._rootObjects.indexOf(s.mesh);
     if (rootIdx !== -1) this._rootObjects.splice(rootIdx, 1);
     this.splines.splice(idx, 1);
@@ -289,7 +430,6 @@ export class SplineNetwork {
       crossarm.castShadow = true;
       group.add(crossarm);
 
-      // Center & flank glass insulators along the crossarm
       const insCenter = new THREE.Mesh(this._geoInsulator, insMat);
       insCenter.position.set(0, poleHeight - 0.32, 0);
       group.add(insCenter);
@@ -339,6 +479,8 @@ export class SplineNetwork {
   }
 
   _hangLaundryAlongSpline(spline, itemCount, colorOffset = 0) {
+    const pinMat = this._cachedMat(0xc48a47, 0.85, 0.02);
+
     for (let k = 1; k < itemCount; k++) {
       const t = k / itemCount;
       const pos = spline.curve.getPointAt(t);
@@ -351,7 +493,6 @@ export class SplineNetwork {
 
       const style = (k + colorOffset) % 3;
       if (style === 0) {
-        // Stylized t-shirt with sleeves
         const body = new THREE.Mesh(this._geoShirtBody, mat);
         body.position.y = -0.4;
         body.castShadow = true;
@@ -360,19 +501,24 @@ export class SplineNetwork {
         sleeves.castShadow = true;
         pivot.add(body, sleeves);
       } else if (style === 1) {
-        // Long beach towel
         const towel = new THREE.Mesh(this._geoTowel, mat);
         towel.position.y = -0.52;
         towel.castShadow = true;
         pivot.add(towel);
       } else {
-        // Pair of hanging socks
         for (const sz of [-0.18, 0.18]) {
           const sock = new THREE.Mesh(this._geoSock, mat);
           sock.position.set(0, -0.24, sz);
           sock.castShadow = true;
           pivot.add(sock);
         }
+      }
+
+      // Twin wooden clothespins clipping the fabric onto the hemp rope
+      for (const pz of [-0.19, 0.19]) {
+        const pin = new THREE.Mesh(this._geoClothespin, pinMat);
+        pin.position.set(0, 0.03, pz);
+        pivot.add(pin);
       }
 
       this._addToScene(pivot);
@@ -430,7 +576,8 @@ export class SplineNetwork {
       const mid = a.clone().lerp(b, 0.5);
       mid.y -= 1.5;
 
-      const spline = this._addSpline('CLOTHESLINE GRIND', 'clothesline', [a, mid, b], 0.075, 0xf2f4f8, 42, false);
+      // Warm braided hemp rope instead of stark white wire!
+      const spline = this._addSpline('CLOTHESLINE GRIND', 'clothesline', [a, mid, b], 0.082, 0xc8ae82, 42, false);
       this._hangLaundryAlongSpline(spline, 7, iA * 2);
     }
   }
@@ -456,7 +603,7 @@ export class SplineNetwork {
   _buildBackyardZiplines() {
     const d = this.world.decks;
 
-    // 1. Festive Shed-to-Gazebo Bunting Zipline (passes over the north wall-run zone!)
+    // 1. Festive Shed-to-Gazebo Bunting Zipline (warm hemp cable + fluttering pennants)
     const zipPts = [
       new THREE.Vector3(48, 7.6, -44),
       new THREE.Vector3(20, 6.7, -36),
@@ -466,14 +613,14 @@ export class SplineNetwork {
     const zipline = this._addSpline('SHED-TO-GAZEBO ZIPLINE', 'powerline', zipPts, 0.095, 0x3b444f, 68, false);
     this._hangPennantsAlongSpline(zipline, 18);
 
-    // 2. Closing Mid-Layer Backyard Lines (Deck 4 -> Shed & Gazebo -> Deck 0)
+    // 2. Cozy Patio Edison Café String-Lights (Deck 4 -> Shed & Gazebo -> Deck 0)
     if (d[4]) {
       const pStart = new THREE.Vector3(d[4].x, d[4].y, d[4].z);
       const pEnd = new THREE.Vector3(48, 7.5, -44);
       const pMid = pStart.clone().lerp(pEnd, 0.5);
       pMid.y -= 1.4;
-      const lineE = this._addSpline('GARDEN CLOTHESLINE', 'clothesline', [pStart, pMid, pEnd], 0.075, 0xf2f4f8, 44, false);
-      this._hangLaundryAlongSpline(lineE, 7, 3);
+      const lineE = this._addSpline('GARDEN CAFÉ LIGHTS', 'clothesline', [pStart, pMid, pEnd], 0.078, 0x3a4048, 44, false);
+      this._queueCafeBulbs(lineE, 10);
     }
 
     if (d[0]) {
@@ -481,9 +628,228 @@ export class SplineNetwork {
       const pEnd = new THREE.Vector3(d[0].x, d[0].y, d[0].z);
       const pMid = pStart.clone().lerp(pEnd, 0.5);
       pMid.y -= 1.3;
-      const lineW = this._addSpline('GAZEBO STRING LINE', 'clothesline', [pStart, pMid, pEnd], 0.075, 0xf2f4f8, 40, false);
-      this._hangLaundryAlongSpline(lineW, 6, 5);
+      const lineW = this._addSpline('GAZEBO CAFÉ LIGHTS', 'clothesline', [pStart, pMid, pEnd], 0.078, 0x3a4048, 40, false);
+      this._queueCafeBulbs(lineW, 9);
     }
+  }
+
+  /* =========================================================================
+   * EXPANDED OUTER BACKYARD DISTRICT SPLINES (Treehouse, Pool, Skate, Greenhouse)
+   * ========================================================================= */
+  _buildOuterDistrictNetwork() {
+    const t = this.world.trees;
+    if (t.length <= 18) return;
+
+    // 1. Outer-ring organic canopy branch bridges linking the 4 corner districts into the core oak ring
+    const outerBranchLinks = [
+      [18, 6,  0.76, -1.8], // Treehouse Mega-Oak -> NW Core Pine
+      [18, 19, 0.72, -1.6], // Treehouse -> NW Pine
+      [18, 20, 0.74, -1.6], // Treehouse -> N-NW Oak
+      [20, 7,  0.74, -1.7], // N-NW Oak -> North Oak
+      [21, 8,  0.74, -1.8], // NE Pool Oak -> North Pine
+      [21, 9,  0.74, -1.6], // NE Pool Oak -> NE Core Oak
+      [22, 9,  0.72, -1.8], // East Pool Pine -> NE Core Oak
+      [22, 10, 0.74, -1.7], // East Pool Pine -> East Core Pine
+      [23, 11, 0.74, -1.7], // SE Skate Oak -> East Core Oak
+      [23, 12, 0.72, -1.8], // SE Skate Oak -> SE Core Pine
+      [24, 12, 0.74, -1.7], // South Skate Pine -> SE Core Pine
+      [24, 13, 0.74, -1.7], // South Skate Pine -> South Oak
+      [25, 15, 0.74, -1.7], // SW Greenhouse Oak -> SW Core Oak
+      [26, 14, 0.74, -1.7]  // South Greenhouse Pine -> SW Core Pine
+    ];
+
+    for (const [idxA, idxB, heightFrac, droop] of outerBranchLinks) {
+      const a = t[idxA];
+      const b = t[idxB];
+      if (!a || !b) continue;
+
+      const p0 = new THREE.Vector3(a.x, a.height * heightFrac, a.z);
+      const p3 = new THREE.Vector3(b.x, b.height * heightFrac, b.z);
+      const dir = p3.clone().sub(p0);
+      const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+
+      const p1 = p0.clone().lerp(p3, 0.33).addScaledVector(perp, 1.5);
+      p1.y += droop * 0.75;
+      const p2 = p0.clone().lerp(p3, 0.67).addScaledVector(perp, -1.3);
+      p2.y += droop;
+
+      this._addSpline('OUTER CANOPY BRANCH', 'branch', [p0, p1, p2, p3], 0.31, 0x70462a, 42, false);
+    }
+
+    // 2. NW Treehouse Fort Rope Zipline (Treehouse Lookout -> NW Powerline Pole)
+    const treeZip = this._addSpline(
+      'TREEHOUSE ROPE ZIPLINE',
+      'clothesline',
+      [
+        new THREE.Vector3(-100, 10.6, -96),
+        new THREE.Vector3(-92, 11.4, -90),
+        new THREE.Vector3(-84, 13.6, -84)
+      ],
+      0.09,
+      0xc8ae82,
+      36,
+      false
+    );
+    this._hangPennantsAlongSpline(treeZip, 10);
+
+    // 3. NE Pool Oasis Café String-Lights (Diving Board Tower -> Poolside -> NE Powerline Pole)
+    const poolLights = this._addSpline(
+      'POOLSIDE CAFÉ LIGHTS',
+      'clothesline',
+      [
+        new THREE.Vector3(114, 5.8, -100),
+        new THREE.Vector3(102, 7.6, -94),
+        new THREE.Vector3(93, 10.2, -89),
+        new THREE.Vector3(84, 13.6, -84)
+      ],
+      0.082,
+      0x3a4048,
+      46,
+      false
+    );
+    this._queueCafeBulbs(poolLights, 12);
+
+    // 4. SE Skate Bowl High Pennant Zipline (SE Powerline Pole over Mega Trampoline -> SE Oak)
+    if (t[23]) {
+      const skateZip = this._addSpline(
+        'SKATE BOWL ZIPLINE',
+        'powerline',
+        [
+          new THREE.Vector3(84, 13.6, 84),
+          new THREE.Vector3(104, 11.8, 100),
+          new THREE.Vector3(t[23].x, 14.2, t[23].z)
+        ],
+        0.095,
+        0x3b444f,
+        48,
+        false
+      );
+      this._hangPennantsAlongSpline(skateZip, 14);
+    }
+
+    // 5. SW Botanical Greenhouse Blooming Ivy Vine Arch!
+    if (t[25] && t[26]) {
+      this._addSpline(
+        'GREENHOUSE IVY VINE',
+        'vine',
+        [
+          new THREE.Vector3(t[25].x, 12.2, t[25].z),
+          new THREE.Vector3(-108, 9.2, 86),
+          new THREE.Vector3(-104, 7.9, 100),
+          new THREE.Vector3(-88, 9.5, 108),
+          new THREE.Vector3(t[26].x, 12.8, t[26].z)
+        ],
+        0.24,
+        0x3b8c42,
+        64,
+        false
+      );
+    }
+  }
+
+  /* =========================================================================
+   * SINGLE-DRAW-CALL BATCHED ORGANIC DETAILS (Foliage Tufts, Twigs, Bulbs, Blooms)
+   * ========================================================================= */
+  _buildOrganicDetailMeshes() {
+    // 1. Leafy Canopy Foliage Tufts along all Oak Branches & Ivy Vines
+    if (this._leafTuftPlacements.length > 0) {
+      const geo = this._trackGeo(new THREE.DodecahedronGeometry(0.62, 0));
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.85,
+        flatShading: true
+      });
+      const inst = new THREE.InstancedMesh(geo, mat, this._leafTuftPlacements.length);
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+
+      for (let i = 0; i < this._leafTuftPlacements.length; i++) {
+        const p = this._leafTuftPlacements[i];
+        this._dummy.position.set(p.x, p.y, p.z);
+        this._dummy.rotation.set(p.rx, p.ry, p.rz);
+        this._dummy.scale.set(p.sx, p.sy, p.sz);
+        this._dummy.updateMatrix();
+        inst.setMatrixAt(i, this._dummy.matrix);
+        this._colorScratch.setHex(p.color);
+        inst.setColorAt(i, this._colorScratch);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      this._addToScene(inst);
+    }
+
+    // 2. Woody Side-Twig Stubs sprouting from Oak Branches
+    if (this._twigPlacements.length > 0) {
+      const geo = this._trackGeo(new THREE.ConeGeometry(0.11, 1.05, 5));
+      const mat = this._cachedMat(0x6b4328, 0.92, 0.02);
+      const inst = new THREE.InstancedMesh(geo, mat, this._twigPlacements.length);
+      inst.castShadow = true;
+
+      for (let i = 0; i < this._twigPlacements.length; i++) {
+        const p = this._twigPlacements[i];
+        this._dummy.position.set(p.x, p.y, p.z);
+        this._dummy.rotation.set(p.rx, p.ry, p.rz);
+        this._dummy.scale.set(p.sx, p.sy, p.sz);
+        this._dummy.updateMatrix();
+        inst.setMatrixAt(i, this._dummy.matrix);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      this._addToScene(inst);
+    }
+
+    // 3. Glowing Warm Edison Café Bulbs hanging from Garden, Gazebo & Pool String Lines
+    if (this._bulbPlacements.length > 0) {
+      const geo = this._trackGeo(new THREE.SphereGeometry(0.16, 8, 6));
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xfff3b0,
+        emissive: new THREE.Color(0xffb703),
+        emissiveIntensity: 1.35,
+        roughness: 0.2,
+        flatShading: false
+      });
+      const inst = new THREE.InstancedMesh(geo, mat, this._bulbPlacements.length);
+
+      for (let i = 0; i < this._bulbPlacements.length; i++) {
+        const p = this._bulbPlacements[i];
+        this._dummy.position.set(p.x, p.y, p.z);
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.set(1, 1.25, 1);
+        this._dummy.updateMatrix();
+        inst.setMatrixAt(i, this._dummy.matrix);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      this._addToScene(inst);
+    }
+
+    // 4. Colorful Blossoms tucked along the Greenhouse Ivy Vine
+    if (this._blossomPlacements.length > 0) {
+      const geo = this._trackGeo(new THREE.DodecahedronGeometry(1.0, 0));
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.65,
+        flatShading: true
+      });
+      const inst = new THREE.InstancedMesh(geo, mat, this._blossomPlacements.length);
+
+      for (let i = 0; i < this._blossomPlacements.length; i++) {
+        const p = this._blossomPlacements[i];
+        this._dummy.position.set(p.x, p.y, p.z);
+        this._dummy.rotation.set(i, i * 1.4, 0);
+        this._dummy.scale.setScalar(p.scale);
+        this._dummy.updateMatrix();
+        inst.setMatrixAt(i, this._dummy.matrix);
+        this._colorScratch.setHex(p.color);
+        inst.setColorAt(i, this._colorScratch);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      this._addToScene(inst);
+    }
+
+    this._leafTuftPlacements.length = 0;
+    this._twigPlacements.length = 0;
+    this._bulbPlacements.length = 0;
+    this._blossomPlacements.length = 0;
   }
 
   _populateSplineFlowAcorns() {
@@ -495,10 +861,16 @@ export class SplineNetwork {
           pt.y += 1.05;
           this.world.addGoldenAcorn(pt);
         }
-      } else if (s.name === 'SHED-TO-GAZEBO ZIPLINE') {
+      } else if (s.name === 'SHED-TO-GAZEBO ZIPLINE' || s.name === 'SKATE BOWL ZIPLINE') {
         for (const t of [0.22, 0.5, 0.78]) {
           const pt = s.curve.getPointAt(t).clone();
           pt.y += 1.0;
+          this.world.addGoldenAcorn(pt);
+        }
+      } else if (s.type === 'vine') {
+        for (const t of [0.25, 0.5, 0.75]) {
+          const pt = s.curve.getPointAt(t).clone();
+          pt.y += 1.05;
           this.world.addGoldenAcorn(pt);
         }
       } else if (s.type === 'clothesline') {
@@ -537,7 +909,6 @@ export class SplineNetwork {
     for (let dir = -1; dir <= 1; dir += 2) {
       let nIdx = sampleIdx + dir;
       if (spline.closed) {
-        // samples[0] and samples[count - 1] share the closed seam point
         if (nIdx < 0) nIdx = count - 2;
         else if (nIdx >= count) nIdx = 1;
       } else if (nIdx < 0 || nIdx >= count) {
@@ -746,29 +1117,34 @@ export class SplineNetwork {
   }
 
   dispose() {
+    const geos = new Set(this._sharedGeos);
+    const mats = new Set(this._matCache.values());
+
     for (let i = 0; i < this._rootObjects.length; i++) {
       const obj = this._rootObjects[i];
       this.scene.remove(obj);
+      obj.traverse((child) => {
+        if (child.userData && child.userData.isInkOutline) return;
+        if (child.geometry) geos.add(child.geometry);
+        if (child.material) {
+          const list = Array.isArray(child.material) ? child.material : [child.material];
+          for (let j = 0; j < list.length; j++) {
+            const m = list[j];
+            if (m && !(m.userData && m.userData.sharedStyleAsset)) {
+              mats.add(m);
+            }
+          }
+        }
+      });
     }
+
+    for (const g of geos) g.dispose();
+    for (const m of mats) m.dispose();
+
     this._rootObjects.length = 0;
-
-    for (let i = 0; i < this.splines.length; i++) {
-      const s = this.splines[i];
-      if (s.mesh && s.mesh.geometry) s.mesh.geometry.dispose();
-      if (s.material) s.material.dispose();
-    }
-    this.splines.length = 0;
-
-    for (let i = 0; i < this._sharedGeos.length; i++) {
-      this._sharedGeos[i].dispose();
-    }
     this._sharedGeos.length = 0;
-
-    for (const mat of this._matCache.values()) {
-      mat.dispose();
-    }
     this._matCache.clear();
-
+    this.splines.length = 0;
     this.poles.length = 0;
     this.laundryItems.length = 0;
     this.perimeterLoopSpline = null;
