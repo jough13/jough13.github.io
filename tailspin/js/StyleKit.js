@@ -1,37 +1,99 @@
 import * as THREE from 'three';
 
+const TOON_PRESETS = {
+  // 4-band crisp graphic-novel stepped shading (shadow -> mid -> lit -> bright rim)
+  borderlands: new Uint8Array([
+    82,  82,  96,  255,
+    148, 148, 158, 255,
+    214, 214, 214, 255,
+    255, 255, 255, 255
+  ]),
+  // 3-band punchy anime cel-shading
+  anime: new Uint8Array([
+    92,  94,  112, 255,
+    186, 186, 194, 255,
+    255, 255, 255, 255
+  ]),
+  // High-contrast ink-heavy graphic novel noir
+  noir: new Uint8Array([
+    46,  48,  62,  255,
+    126, 128, 140, 255,
+    210, 212, 220, 255,
+    255, 255, 255, 255
+  ]),
+  // 5-band painterly soft-cel shading
+  soft: new Uint8Array([
+    96,  98,  112, 255,
+    142, 144, 154, 255,
+    186, 188, 194, 255,
+    226, 228, 232, 255,
+    255, 255, 255, 255
+  ])
+};
+
+const DEFAULT_OUTLINE_HEX = 0x11131a;
+
 /**
  * Borderlands 4-inspired Stylized Cel-Shading & Procedural Hand-Inked Texture Kit.
  * Zero external asset downloads — generates crisp toon ramps & inked tile textures once at startup.
  */
 export class StyleKit {
   constructor() {
-    this.toonGradient = this._createToonGradient();
+    this._gradients = new Map();
+    for (const [id, data] of Object.entries(TOON_PRESETS)) {
+      this._gradients.set(id, this._createToonGradient(data));
+    }
+
+    this.presetId = 'borderlands';
+    this.toonGradient = this._gradients.get(this.presetId);
+
     this.textures = {
-      inkPaper: this._createInkHatchTexture('#ffffff', '#cfd8e3', 0.16, 18),
-      woodInk:  this._createWoodInkTexture(),
-      barkInk:  this._createBarkInkTexture(),
-      cobbleInk: this._createCobbleInkTexture()
+      inkPaper:   this._createInkHatchTexture('#ffffff', '#cfd8e3', 0.16, 18, 2, 2),
+      terrainInk: this._createTerrainStippleTexture(),
+      woodInk:    this._createWoodInkTexture(),
+      barkInk:    this._createBarkInkTexture(),
+      cobbleInk:  this._createCobbleInkTexture(),
+      foliageInk: this._createFoliageInkTexture(),
+      snowInk:    this._createSnowInkTexture(),
+      metalInk:   this._createMetalInkTexture()
     };
 
-    // Shared dark ink material for hero inverted-hull outlines
-    this.heroOutlineMat = new THREE.MeshBasicMaterial({
-      color: 0x11131a,
-      side: THREE.BackSide
-    });
+    // Cached shared dark ink materials for hero inverted-hull outlines (keyed by color hex)
+    this._outlineMats = new Map();
+    this.heroOutlineMat = this._getOutlineMaterial(DEFAULT_OUTLINE_HEX);
+
+    // Custom material rules for future parks/plugins: Array<(mat, hsl, meshInfo, textures) => Texture|null|undefined>
+    this._customRules = [];
+
+    // Reusable scratch objects (zero per-material GC churn)
+    this._hslScratch = { h: 0, s: 0, l: 0 };
+    this._boxSizeScratch = new THREE.Vector3();
   }
 
   /**
-   * 4-band crisp graphic-novel stepped shading ramp (shadow -> mid -> lit -> bright rim).
+   * Helper for disposal routines to avoid disposing shared StyleKit materials.
+   * @param {THREE.Material} mat
+   * @returns {boolean}
    */
-  _createToonGradient() {
-    const data = new Uint8Array([
-      82,  82,  96,  255,   // Deep cool comic shadow
-      148, 148, 158, 255,   // Mid-tone
-      214, 214, 214, 255,   // Lit diffuse
-      255, 255, 255, 255    // Crisp highlight band
-    ]);
-    const tex = new THREE.DataTexture(data, 4, 1, THREE.RGBAFormat);
+  static isSharedMaterial(mat) {
+    return Boolean(mat && mat.userData && mat.userData.sharedStyleAsset);
+  }
+
+  _getOutlineMaterial(colorHex = DEFAULT_OUTLINE_HEX) {
+    let mat = this._outlineMats.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        side: THREE.BackSide
+      });
+      mat.userData.sharedStyleAsset = true;
+      this._outlineMats.set(colorHex, mat);
+    }
+    return mat;
+  }
+
+  _createToonGradient(data) {
+    const tex = new THREE.DataTexture(data, data.length / 4, 1, THREE.RGBAFormat);
     tex.minFilter = THREE.NearestFilter;
     tex.magFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
@@ -44,6 +106,7 @@ export class StyleKit {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeatX, repeatY);
+    tex.anisotropy = 4;
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.needsUpdate = true;
     return tex;
@@ -52,7 +115,7 @@ export class StyleKit {
   /**
    * Subtle Borderlands-style diagonal ink hatch & comic scuff overlay (multiplies cleanly with any base color).
    */
-  _createInkHatchTexture(bg, stroke, alpha = 0.16, density = 18) {
+  _createInkHatchTexture(bg, stroke, alpha = 0.16, density = 18, repX = 2, repY = 2) {
     const size = 256;
     const c = document.createElement('canvas');
     c.width = size;
@@ -95,7 +158,49 @@ export class StyleKit {
       ctx.stroke();
     }
 
-    return this._wrapRepeat(c, 2, 2);
+    return this._wrapRepeat(c, repX, repY);
+  }
+
+  /**
+   * High-tiling comic grass/snow stipple for giant 260m-300m terrain planes (never stretches!).
+   */
+  _createTerrainStippleTexture() {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+
+    // Soft painterly tonal patches
+    for (let i = 0; i < 18; i++) {
+      const x = (i * 67 + 19) % size;
+      const y = (i * 113 + 31) % size;
+      const r = 16 + (i % 4) * 9;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(20, 32, 48, 0.032)' : 'rgba(255, 255, 255, 0.06)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Crisp hand-inked tuft / snow-drift micro-strokes
+    ctx.strokeStyle = 'rgba(22, 30, 44, 0.14)';
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 42; i++) {
+      const x = ((i * 89) % (size - 24)) + 12;
+      const y = ((i * 53) % (size - 24)) + 12;
+      ctx.beginPath();
+      ctx.moveTo(x - 5, y + 3);
+      ctx.lineTo(x - 1, y - 5);
+      ctx.moveTo(x + 1, y + 4);
+      ctx.lineTo(x + 5, y - 4);
+      ctx.stroke();
+    }
+
+    return this._wrapRepeat(c, 38, 38);
   }
 
   /**
@@ -111,7 +216,6 @@ export class StyleKit {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, size, size);
 
-    // Subtle plank tonal bands
     const planks = 6;
     const ph = size / planks;
     for (let i = 0; i < planks; i++) {
@@ -174,7 +278,7 @@ export class StyleKit {
   }
 
   /**
-   * Hand-inked European cobblestones for walkways & plazas.
+   * Hand-inked European cobblestones for plazas & stonework.
    */
   _createCobbleInkTexture() {
     const size = 256;
@@ -209,69 +313,306 @@ export class StyleKit {
     return this._wrapRepeat(c, 6, 6);
   }
 
-  _pickInkMapForMaterial(mat) {
-    // Keep glowing lights, metallic ornaments, and particle pools ultra-clean
-    if ((mat.emissiveIntensity || 0) > 0.35 || (mat.metalness || 0) > 0.5) {
+  /**
+   * Stylized Borderlands inked leaf clusters for oaks, pines & hedges.
+   */
+  _createFoliageInkTexture() {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+
+    ctx.strokeStyle = 'rgba(12, 32, 18, 0.22)';
+    ctx.lineWidth = 1.8;
+    for (let i = 0; i < 44; i++) {
+      const x = ((i * 71) % (size - 28)) + 14;
+      const y = ((i * 109) % (size - 28)) + 14;
+      const r = 10 + (i % 4) * 4;
+      const a0 = (i * 1.1) % (Math.PI * 2);
+
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(12, 36, 18, 0.055)' : 'rgba(255, 255, 255, 0.04)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(x, y, r, a0, a0 + Math.PI * 0.85);
+      ctx.stroke();
+    }
+
+    return this._wrapRepeat(c, 3, 3);
+  }
+
+  /**
+   * Crisp pale-blue inked snow-crust strokes for roofs, drifts & frost caps.
+   */
+  _createSnowInkTexture() {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+
+    ctx.strokeStyle = 'rgba(110, 155, 210, 0.2)';
+    ctx.lineWidth = 1.7;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 30; i++) {
+      const x = ((i * 83) % (size - 32)) + 16;
+      const y = ((i * 59) % (size - 20)) + 10;
+      const w = 16 + (i % 5) * 6;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x + w * 0.5, y - 4, x + w, y + 1);
+      ctx.stroke();
+    }
+
+    return this._wrapRepeat(c, 2, 2);
+  }
+
+  /**
+   * Comic brushed-metal highlight scratches for coaster steel & towers.
+   */
+  _createMetalInkTexture() {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+
+    ctx.strokeStyle = 'rgba(18, 28, 42, 0.2)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 36; i++) {
+      const x = (i * 59) % size;
+      const y = (i * 97) % size;
+      const len = 18 + (i % 5) * 10;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + len, y - len * 0.25);
+      ctx.stroke();
+    }
+
+    return this._wrapRepeat(c, 2, 2);
+  }
+
+  /* =========================================================================
+   * PUBLIC EXTENSIBILITY API
+   * ========================================================================= */
+  registerTexture(name, texture) {
+    if (typeof name === 'string' && name && texture) {
+      this.textures[name] = texture;
+    }
+  }
+
+  registerMaterialRule(ruleFn) {
+    if (typeof ruleFn === 'function') {
+      this._customRules.push(ruleFn);
+    }
+  }
+
+  setToonPreset(presetId, scene = null) {
+    const grad = this._gradients.get(presetId);
+    if (!grad) return false;
+    this.presetId = presetId;
+    this.toonGradient = grad;
+
+    if (scene) {
+      scene.traverse((obj) => {
+        if (!obj.isMesh || !obj.material) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (let i = 0; i < mats.length; i++) {
+          const m = mats[i];
+          if (m && m.isMeshToonMaterial && m.gradientMap) {
+            m.gradientMap = grad;
+            m.needsUpdate = true;
+          }
+        }
+      });
+    }
+    return true;
+  }
+
+  _classifyMeshScale(mesh) {
+    if (!mesh || !mesh.geometry) return 'std';
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    const bb = mesh.geometry.boundingBox;
+    if (!bb) return 'std';
+
+    bb.getSize(this._boxSizeScratch);
+    const sx = this._boxSizeScratch.x * Math.abs(mesh.scale.x);
+    const sy = this._boxSizeScratch.y * Math.abs(mesh.scale.y);
+    const sz = this._boxSizeScratch.z * Math.abs(mesh.scale.z);
+    const maxDim = Math.max(sx, sy, sz);
+
+    // Huge 260m-300m terrain ground planes get dedicated high-tiling terrain stipple
+    if (maxDim >= 95 && Math.min(sx, sy, sz) < 1.0 && Math.max(sx, sz) / Math.max(0.01, Math.min(sx, sz)) < 2.0) {
+      return 'terrain';
+    }
+
+    // Long narrow boulevards/walkways (e.g. 6.5m x 210m) or huge rings skip stretched uniform tiling
+    const horizMax = Math.max(sx, sz);
+    const horizMin = Math.max(0.01, Math.min(sx, sz));
+    if (horizMax >= 45 && (horizMax / horizMin > 4.5 || sy < 0.25)) {
+      return 'strip';
+    }
+
+    return 'std';
+  }
+
+  _pickInkMapForMaterial(mat, scaleClass = 'std') {
+    // Keep glowing lights and ultra-clean flat strips spotless
+    if ((mat.emissiveIntensity || 0) > 0.35) {
       return null;
     }
 
-    const hsl = { h: 0, s: 0, l: 0 };
+    const hsl = this._hslScratch;
     mat.color.getHSL(hsl);
 
-    // Grayish stone / cobble
+    // Let custom park/plugin rules override first
+    for (let i = 0; i < this._customRules.length; i++) {
+      const customTex = this._customRules[i](mat, hsl, scaleClass, this.textures);
+      if (customTex !== undefined) return customTex;
+    }
+
+    if (scaleClass === 'terrain') {
+      return this.textures.terrainInk;
+    }
+    if (scaleClass === 'strip') {
+      return null;
+    }
+
+    // Brushed metallic steel / brass
+    if ((mat.metalness || 0) > 0.45) {
+      return (mat.metalness || 0) > 0.72 ? null : this.textures.metalInk;
+    }
+
+    // Crisp bright snow / frost roofs & drifts
+    if (hsl.l > 0.87 && hsl.s < 0.38) {
+      return this.textures.snowInk;
+    }
+
+    // Vibrant green tree foliage & hedges
+    if (hsl.h >= 0.24 && hsl.h <= 0.46 && hsl.s > 0.22 && hsl.l < 0.66) {
+      return this.textures.foliageInk;
+    }
+
+    // Grayish stone / plaza cobble
     if (hsl.s < 0.18 && hsl.l > 0.25 && hsl.l < 0.72) {
       return this.textures.cobbleInk;
     }
-    // Brown wood / bark
+
+    // Brown wood / tree bark
     if (hsl.h > 0.04 && hsl.h < 0.13 && hsl.s > 0.25 && hsl.l < 0.52) {
       return hsl.l < 0.32 ? this.textures.barkInk : this.textures.woodInk;
     }
-    // Everything else (foliage, snow, walls, props) gets crisp Borderlands ink-hatch paper texture
+
+    // Everything else gets subtle Borderlands ink-hatch paper texture
     return this.textures.inkPaper;
+  }
+
+  _createToonFromStandard(oldMat, isInstanced, scaleClass, particleMat) {
+    const isGlowing = (oldMat.emissiveIntensity || 0) > 0.3;
+    const map = (oldMat === particleMat || isInstanced)
+      ? null
+      : (oldMat.map || this._pickInkMapForMaterial(oldMat, scaleClass));
+
+    const toon = new THREE.MeshToonMaterial({
+      color: oldMat.color.clone(),
+      emissive: oldMat.emissive ? oldMat.emissive.clone() : new THREE.Color(0x000000),
+      emissiveIntensity: oldMat.emissiveIntensity || 0,
+      gradientMap: isGlowing ? null : this.toonGradient,
+      map,
+      transparent: oldMat.transparent,
+      opacity: oldMat.opacity,
+      side: oldMat.side,
+      vertexColors: oldMat.vertexColors
+    });
+
+    // Slight saturation boost for punchy Borderlands graphic-novel vibrancy
+    if (!isGlowing && oldMat !== particleMat) {
+      const hsl = this._hslScratch;
+      toon.color.getHSL(hsl);
+      if (hsl.s > 0.12 && hsl.l < 0.9) {
+        toon.color.setHSL(hsl.h, Math.min(1, hsl.s * 1.12), hsl.l);
+      }
+    }
+
+    return toon;
+  }
+
+  /**
+   * Upgrade a single dynamically spawned Object3D / Mesh to Borderlands cel-shaded style.
+   */
+  upgradeObject(rootObj) {
+    if (!rootObj) return;
+    const localMap = new Map();
+
+    rootObj.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      if (obj.userData && obj.userData.isInkOutline) return;
+
+      const isInst = Boolean(obj.isInstancedMesh);
+      const scaleClass = isInst ? 'std' : this._classifyMeshScale(obj);
+
+      const swap = (m) => {
+        if (!m || !m.isMeshStandardMaterial) return m;
+        if (m.userData && m.userData.skipToon) return m;
+        if (localMap.has(m)) return localMap.get(m);
+        const toon = this._createToonFromStandard(m, isInst, scaleClass, null);
+        localMap.set(m, toon);
+        return toon;
+      };
+
+      if (Array.isArray(obj.material)) obj.material = obj.material.map(swap);
+      else obj.material = swap(obj.material);
+    });
+
+    for (const oldMat of localMap.keys()) oldMat.dispose();
   }
 
   /**
    * Converts MeshStandardMaterials in a scene into crisp Borderlands MeshToonMaterials
-   * while cleanly re-linking all dynamic vision/pulse material references!
+   * while cleanly re-linking all dynamic vision, cache & ride material references!
    */
   upgradeSceneToBorderlands({ scene, world, splines, expansions }) {
     if (!scene) return;
 
-    const remap = new Map();
+    const variantRemap = new Map(); // Map<oldMat, Map<variantKey, MeshToonMaterial>>
+    const primaryRemap = new Map(); // Map<oldMat, MeshToonMaterial>
     const particleMat = world && world.particleMesh ? world.particleMesh.material : null;
 
-    const convertMat = (oldMat, isInstanced = false) => {
+    const convertMat = (oldMat, isInstanced = false, scaleClass = 'std') => {
       if (!oldMat || !oldMat.isMeshStandardMaterial) return oldMat;
       if (oldMat.userData && oldMat.userData.skipToon) return oldMat;
-      if (remap.has(oldMat)) return remap.get(oldMat);
 
-      const isGlowing = (oldMat.emissiveIntensity || 0) > 0.3;
-      const map = (oldMat === particleMat || isInstanced)
-        ? null
-        : (oldMat.map || this._pickInkMapForMaterial(oldMat));
-
-      const toon = new THREE.MeshToonMaterial({
-        color: oldMat.color.clone(),
-        emissive: oldMat.emissive ? oldMat.emissive.clone() : new THREE.Color(0x000000),
-        emissiveIntensity: oldMat.emissiveIntensity || 0,
-        gradientMap: isGlowing ? null : this.toonGradient,
-        map,
-        transparent: oldMat.transparent,
-        opacity: oldMat.opacity,
-        side: oldMat.side,
-        vertexColors: oldMat.vertexColors
-      });
-
-      // Slight saturation boost for punchy Borderlands graphic-novel vibrancy
-      if (!isGlowing && oldMat !== particleMat) {
-        const hsl = { h: 0, s: 0, l: 0 };
-        toon.color.getHSL(hsl);
-        if (hsl.s > 0.12 && hsl.l < 0.9) {
-          toon.color.setHSL(hsl.h, Math.min(1, hsl.s * 1.12), hsl.l);
-        }
+      const variantKey = isInstanced ? 'inst' : scaleClass;
+      let variants = variantRemap.get(oldMat);
+      if (variants && variants.has(variantKey)) {
+        return variants.get(variantKey);
       }
 
-      remap.set(oldMat, toon);
+      const toon = this._createToonFromStandard(oldMat, isInstanced, scaleClass, particleMat);
+
+      if (!variants) {
+        variants = new Map();
+        variantRemap.set(oldMat, variants);
+      }
+      variants.set(variantKey, toon);
+
+      // Prefer the standard variant as the canonical replacement for runtime handles & caches
+      if (!primaryRemap.has(oldMat) || variantKey === 'std') {
+        primaryRemap.set(oldMat, toon);
+      }
+
       return toon;
     };
 
@@ -280,55 +621,92 @@ export class StyleKit {
       if (obj.userData && obj.userData.isInkOutline) return;
 
       const isInst = Boolean(obj.isInstancedMesh);
+      const scaleClass = isInst ? 'std' : this._classifyMeshScale(obj);
+
       if (Array.isArray(obj.material)) {
-        obj.material = obj.material.map((m) => convertMat(m, isInst));
+        obj.material = obj.material.map((m) => convertMat(m, isInst, scaleClass));
       } else {
-        obj.material = convertMat(obj.material, isInst);
+        obj.material = convertMat(obj.material, isInst, scaleClass);
       }
     });
 
-    // Re-link all dynamic runtime material handles so Runner's Vision & ride animations stay 100% live!
-    if (splines && splines.splines) {
-      for (let i = 0; i < splines.splines.length; i++) {
-        const s = splines.splines[i];
-        if (remap.has(s.material)) s.material = remap.get(s.material);
+    const remapMapCache = (cache) => {
+      if (!cache || typeof cache.entries !== 'function') return;
+      for (const [k, oldMat] of cache.entries()) {
+        if (primaryRemap.has(oldMat)) {
+          cache.set(k, primaryRemap.get(oldMat));
+        }
       }
+    };
+
+    // Re-link all dynamic runtime material handles & caches so Runner's Vision, rides,
+    // and dynamic runtime spawners stay 100% live and never reference disposed materials!
+    if (splines) {
+      if (splines.splines) {
+        for (let i = 0; i < splines.splines.length; i++) {
+          const s = splines.splines[i];
+          if (primaryRemap.has(s.material)) s.material = primaryRemap.get(s.material);
+        }
+      }
+      remapMapCache(splines._matCache);
     }
 
     if (world) {
       if (world.fences) {
         for (let i = 0; i < world.fences.length; i++) {
           const f = world.fences[i];
-          if (f.visionMat && remap.has(f.visionMat)) f.visionMat = remap.get(f.visionMat);
+          if (f.visionMat && primaryRemap.has(f.visionMat)) f.visionMat = primaryRemap.get(f.visionMat);
         }
       }
       if (world.bouncers) {
         for (let i = 0; i < world.bouncers.length; i++) {
           const b = world.bouncers[i];
           if (b.visionMats) {
-            b.visionMats = b.visionMats.map((m) => remap.get(m) || m);
+            b.visionMats = b.visionMats.map((m) => primaryRemap.get(m) || m);
           }
         }
       }
       if (world.tannenbaumRings) {
         for (let i = 0; i < world.tannenbaumRings.length; i++) {
           const r = world.tannenbaumRings[i];
-          if (r.mat && remap.has(r.mat)) r.mat = remap.get(r.mat);
+          if (r.mat && primaryRemap.has(r.mat)) r.mat = primaryRemap.get(r.mat);
         }
       }
+      if (world._acornGoldMat && primaryRemap.has(world._acornGoldMat)) {
+        world._acornGoldMat = primaryRemap.get(world._acornGoldMat);
+      }
+      if (world._acornCapMat && primaryRemap.has(world._acornCapMat)) {
+        world._acornCapMat = primaryRemap.get(world._acornCapMat);
+      }
+      remapMapCache(world._matCache);
     }
 
-    if (expansions && expansions._entries) {
-      for (let i = 0; i < expansions._entries.length; i++) {
-        const mod = expansions._entries[i].module;
-        if (mod && mod.mower && mod.mower.beaconMat && remap.has(mod.mower.beaconMat)) {
-          mod.mower.beaconMat = remap.get(mod.mower.beaconMat);
+    if (expansions) {
+      const ids = typeof expansions.list === 'function'
+        ? expansions.list()
+        : (expansions._entries ? expansions._entries.map((e) => e.id) : []);
+      for (let i = 0; i < ids.length; i++) {
+        const mod = typeof expansions.get === 'function'
+          ? expansions.get(ids[i])
+          : expansions._entries[i].module;
+        if (!mod) continue;
+        if (mod.mower && mod.mower.beaconMat && primaryRemap.has(mod.mower.beaconMat)) {
+          mod.mower.beaconMat = primaryRemap.get(mod.mower.beaconMat);
+        }
+        if (mod._projMat && mod._projMat.isMeshStandardMaterial) {
+          if (primaryRemap.has(mod._projMat)) {
+            mod._projMat = primaryRemap.get(mod._projMat);
+          } else {
+            const oldProj = mod._projMat;
+            mod._projMat = this._createToonFromStandard(oldProj, false, 'std', null);
+            oldProj.dispose();
+          }
         }
       }
     }
 
     // Dispose replaced standard materials cleanly
-    for (const oldMat of remap.keys()) {
+    for (const oldMat of primaryRemap.keys()) {
       oldMat.dispose();
     }
   }
@@ -337,8 +715,9 @@ export class StyleKit {
    * Adds bold inverted-hull comic ink outlines directly to a hero character rig
    * (Squirrel, Santa, Barnaby, Mittens) so foreground characters pop like vault hunters!
    */
-  addHeroInkOutlines(rootGroup, thickness = 1.075) {
+  addHeroInkOutlines(rootGroup, thickness = 1.075, colorHex = DEFAULT_OUTLINE_HEX) {
     if (!rootGroup) return;
+    const outlineMat = this._getOutlineMaterial(colorHex);
     const targets = [];
 
     rootGroup.traverse((child) => {
@@ -352,7 +731,7 @@ export class StyleKit {
 
     for (let i = 0; i < targets.length; i++) {
       const mesh = targets[i];
-      const outline = new THREE.Mesh(mesh.geometry, this.heroOutlineMat);
+      const outline = new THREE.Mesh(mesh.geometry, outlineMat);
       outline.scale.setScalar(thickness);
       outline.userData.isInkOutline = true;
       outline.castShadow = false;
@@ -363,10 +742,21 @@ export class StyleKit {
   }
 
   dispose() {
-    if (this.toonGradient) this.toonGradient.dispose();
-    if (this.heroOutlineMat) this.heroOutlineMat.dispose();
+    for (const grad of this._gradients.values()) {
+      if (grad) grad.dispose();
+    }
+    this._gradients.clear();
+    this.toonGradient = null;
+
+    for (const mat of this._outlineMats.values()) {
+      if (mat) mat.dispose();
+    }
+    this._outlineMats.clear();
+    this.heroOutlineMat = null;
+
     for (const tex of Object.values(this.textures)) {
       if (tex) tex.dispose();
     }
+    this._customRules.length = 0;
   }
 }
