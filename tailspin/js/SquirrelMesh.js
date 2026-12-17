@@ -52,7 +52,6 @@ export function createSquirrelRig() {
   torsoGroup.position.set(0, 0.36, 0);
   trickPivot.add(torsoGroup);
 
-  // Main contoured torso capsule
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.34, 10, 18), furMain);
   torso.rotation.x = Math.PI / 2;
   torso.scale.set(1.04, 1.0, 0.94);
@@ -60,14 +59,12 @@ export function createSquirrelRig() {
   torso.receiveShadow = true;
   torsoGroup.add(torso);
 
-  // Athletic hindquarters / hip contour
   const haunch = new THREE.Mesh(new THREE.SphereGeometry(0.245, 16, 12), furRich);
   haunch.position.set(0, -0.02, -0.18);
   haunch.scale.set(1.05, 0.92, 1.02);
   haunch.castShadow = true;
   torsoGroup.add(haunch);
 
-  // Soft sculpted cream belly & chest fur ruff
   const belly = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), furCream);
   belly.position.set(0, -0.095, 0.04);
   belly.scale.set(0.86, 0.68, 1.56);
@@ -78,25 +75,27 @@ export function createSquirrelRig() {
   chestRuff.position.set(0, -0.04, 0.34);
   torsoGroup.add(noOutline(chestRuff));
 
-  // Subtle dorsal racing stripe along back
   const backStripe = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.34, 6, 10), furDark);
   backStripe.rotation.x = Math.PI / 2;
   backStripe.position.set(0, 0.175, -0.04);
   backStripe.scale.set(1.1, 1.0, 0.32);
   torsoGroup.add(noOutline(backStripe));
 
-  // Sleek aerodynamic patagium glide flaps (unfurl cleanly along scale.x)
+  // Shared patagium glide flap geometries
+  const wingMembraneGeo = new THREE.BoxGeometry(0.46, 0.032, 0.56);
+  const wingEdgeGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.56, 8);
+
   const makeGlideFlap = (side) => {
     const flapGroup = new THREE.Group();
     flapGroup.position.set(side * 0.23, -0.02, 0.0);
     flapGroup.scale.set(0.01, 1, 0.85);
 
-    const membrane = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.032, 0.56), wingMat);
+    const membrane = new THREE.Mesh(wingMembraneGeo, wingMat);
     membrane.position.x = side * 0.02;
     membrane.castShadow = true;
     flapGroup.add(membrane);
 
-    const leadEdge = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.56, 8), wingRimMat);
+    const leadEdge = new THREE.Mesh(wingEdgeGeo, wingRimMat);
     leadEdge.rotation.x = Math.PI / 2;
     leadEdge.position.x = side * 0.24;
     flapGroup.add(noOutline(leadEdge));
@@ -119,15 +118,14 @@ export function createSquirrelRig() {
   cranium.castShadow = true;
   headGroup.add(cranium);
 
-  // Sculpted plump squirrel cheeks
+  const cheekGeo = new THREE.SphereGeometry(0.115, 14, 10);
   for (const s of [-1, 1]) {
-    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 10), furCream);
+    const cheek = new THREE.Mesh(cheekGeo, furCream);
     cheek.position.set(s * 0.125, -0.055, 0.105);
     cheek.scale.set(1.02, 0.85, 0.95);
     headGroup.add(cheek);
   }
 
-  // Contoured snout & glossy button nose
   const snout = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), furMain);
   snout.position.set(0, -0.032, 0.2);
   snout.scale.set(0.95, 0.78, 1.18);
@@ -138,7 +136,6 @@ export function createSquirrelRig() {
   nose.scale.set(1.18, 0.85, 0.88);
   headGroup.add(noOutline(nose));
 
-  // Cheeky twin squirrel buck teeth!
   const toothGeo = new THREE.BoxGeometry(0.028, 0.042, 0.016);
   for (const s of [-1, 1]) {
     const tooth = new THREE.Mesh(toothGeo, whiteMat);
@@ -147,7 +144,6 @@ export function createSquirrelRig() {
     headGroup.add(noOutline(tooth));
   }
 
-  // Crisp Borderlands whiskers
   const whiskerGeo = new THREE.CylinderGeometry(0.004, 0.002, 0.19, 5);
   for (const s of [-1, 1]) {
     for (let w = 0; w < 2; w++) {
@@ -159,12 +155,12 @@ export function createSquirrelRig() {
     }
   }
 
-  // Expressive glossy eyes (iris + pupil + dual specular gleam) + Borderlands comic brows!
   const eyeGeo = new THREE.SphereGeometry(0.056, 14, 12);
   const pupilGeo = new THREE.SphereGeometry(0.042, 12, 10);
   const gleamBigGeo = new THREE.SphereGeometry(0.016, 8, 8);
   const gleamSmallGeo = new THREE.SphereGeometry(0.008, 6, 6);
   const browGeo = new THREE.CapsuleGeometry(0.018, 0.068, 5, 8);
+  const brows = [];
 
   for (const s of [-1, 1]) {
     const eye = new THREE.Mesh(eyeGeo, irisMat);
@@ -183,33 +179,37 @@ export function createSquirrelRig() {
     gleamB.position.set(s * 0.132, 0.036, 0.192);
     headGroup.add(noOutline(gleamB));
 
-    // Furrowed adventurous Borderlands eyebrow!
     const brow = new THREE.Mesh(browGeo, browMat);
     brow.position.set(s * 0.125, 0.122, 0.16);
     brow.rotation.z = Math.PI / 2 + s * 0.28;
     brow.rotation.y = -s * 0.35;
     headGroup.add(noOutline(brow));
+    brows.push({ mesh: brow, side: s, baseRotZ: Math.PI / 2 + s * 0.28, baseY: 0.122 });
   }
 
-  // Sculpted tufted ears (outer fur shell + pink inner ear + cream tip tuft)
+  // Shared ear geometries
+  const earOuterGeo = new THREE.ConeGeometry(0.082, 0.24, 12);
+  const earInnerGeo = new THREE.ConeGeometry(0.048, 0.16, 10);
+  const earTuftGeo = new THREE.ConeGeometry(0.038, 0.105, 8);
   const ears = [];
+
   for (const s of [-1, 1]) {
     const earPivot = new THREE.Group();
     earPivot.position.set(s * 0.125, 0.165, -0.02);
     earPivot.rotation.z = -s * 0.22;
 
-    const earOuter = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.24, 12), furRich);
+    const earOuter = new THREE.Mesh(earOuterGeo, furRich);
     earOuter.position.y = 0.095;
     earOuter.scale.set(0.95, 1.0, 0.65);
     earOuter.castShadow = true;
     earPivot.add(earOuter);
 
-    const earInner = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.16, 10), innerEar);
+    const earInner = new THREE.Mesh(earInnerGeo, innerEar);
     earInner.position.set(0, 0.085, 0.026);
     earInner.scale.set(0.9, 1.0, 0.45);
     earPivot.add(noOutline(earInner));
 
-    const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.105, 8), furCream);
+    const tuft = new THREE.Mesh(earTuftGeo, furCream);
     tuft.position.y = 0.225;
     earPivot.add(noOutline(tuft));
 
@@ -218,7 +218,7 @@ export function createSquirrelRig() {
   }
 
   /* =========================================================================
-   * 3. HIGH-POLY UNLOCKABLE WARDROBE COSMETICS
+   * 3. HIGH-POLY UNLOCKABLE WARDROBE COSMETICS (ALL 6 HATS & REGALIA!)
    * ========================================================================= */
   // 1. Tiny Red Bandana (5 Acorns)
   const bandanaGroup = new THREE.Group();
@@ -228,16 +228,20 @@ export function createSquirrelRig() {
   bandRing.position.set(0, 0.1, 0.01);
   bandanaGroup.add(bandRing);
 
-  const knotCore = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), redCloth);
-  knotCore.position.set(0, 0.1, -0.205);
-  bandanaGroup.add(knotCore);
+  const bandanaRibbonPivot = new THREE.Group();
+  bandanaRibbonPivot.position.set(0, 0.1, -0.205);
+  bandanaGroup.add(bandanaRibbonPivot);
 
+  const knotCore = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), redCloth);
+  bandanaRibbonPivot.add(knotCore);
+
+  const ribbonGeo = new THREE.CapsuleGeometry(0.022, 0.22, 6, 8);
   for (const s of [-1, 1]) {
-    const tailRibbon = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.22, 6, 8), redCloth);
+    const tailRibbon = new THREE.Mesh(ribbonGeo, redCloth);
     tailRibbon.rotation.set(Math.PI / 2 - 0.25, 0, -s * 0.34);
-    tailRibbon.position.set(s * 0.06, 0.08, -0.32);
+    tailRibbon.position.set(s * 0.06, -0.02, -0.115);
     tailRibbon.scale.set(1.3, 1.0, 0.5);
-    bandanaGroup.add(tailRibbon);
+    bandanaRibbonPivot.add(tailRibbon);
   }
   bandanaGroup.visible = false;
   headGroup.add(bandanaGroup);
@@ -257,12 +261,14 @@ export function createSquirrelRig() {
   gBridge.position.set(0, 0.065, 0.19);
   gogglesGroup.add(noOutline(gBridge));
 
+  const gRimGeo = new THREE.TorusGeometry(0.068, 0.016, 8, 18);
+  const gLensGeo = new THREE.SphereGeometry(0.062, 14, 10);
   for (const s of [-1, 1]) {
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.016, 8, 18), brassMat);
+    const rim = new THREE.Mesh(gRimGeo, brassMat);
     rim.position.set(s * 0.095, 0.065, 0.185);
     gogglesGroup.add(rim);
 
-    const lens = new THREE.Mesh(new THREE.SphereGeometry(0.062, 14, 10), lensMat);
+    const lens = new THREE.Mesh(gLensGeo, lensMat);
     lens.scale.set(1.0, 1.0, 0.42);
     lens.position.set(s * 0.095, 0.065, 0.184);
     gogglesGroup.add(noOutline(lens));
@@ -301,7 +307,39 @@ export function createSquirrelRig() {
   tophatGroup.visible = false;
   headGroup.add(tophatGroup);
 
-  // 4. Duchess's Royal Tiara + Velvet Purple Cape (25 Acorns)
+  // 4. Santa's Pom Hat (20 Acorns)
+  const santaHatGroup = new THREE.Group();
+  const santaRed = smoothMat(0xd62828, 0.72);
+  const santaFluff = smoothMat(0xf8fbff, 0.9);
+
+  const santaTrim = new THREE.Mesh(new THREE.TorusGeometry(0.195, 0.052, 10, 22), santaFluff);
+  santaTrim.rotation.x = Math.PI / 2;
+  santaTrim.position.set(0, 0.18, 0.0);
+  santaHatGroup.add(santaTrim);
+
+  const santaBaseCone = new THREE.Mesh(new THREE.ConeGeometry(0.175, 0.34, 14), santaRed);
+  santaBaseCone.position.set(0, 0.32, -0.04);
+  santaBaseCone.rotation.set(-0.28, 0, -0.18);
+  santaBaseCone.castShadow = true;
+  santaHatGroup.add(santaBaseCone);
+
+  const santaPomPivot = new THREE.Group();
+  santaPomPivot.position.set(0.06, 0.45, -0.14);
+  const santaTip = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.18, 10), santaRed);
+  santaTip.position.set(0.03, 0.01, -0.07);
+  santaTip.rotation.set(-1.15, 0, -0.35);
+  santaPomPivot.add(santaTip);
+
+  const santaPom = new THREE.Mesh(new THREE.SphereGeometry(0.072, 12, 10), santaFluff);
+  santaPom.position.set(0.06, -0.04, -0.15);
+  santaPom.castShadow = true;
+  santaPomPivot.add(santaPom);
+  santaHatGroup.add(santaPomPivot);
+
+  santaHatGroup.visible = false;
+  headGroup.add(santaHatGroup);
+
+  // 5. Duchess's Royal Tiara + Velvet Purple Cape (25 Acorns)
   const royalHeadGroup = new THREE.Group();
   const gemMat = smoothMat(0xc77dff, 0.18, 0.4, 0xc77dff, 0.65);
 
@@ -341,24 +379,67 @@ export function createSquirrelRig() {
   capePivot.visible = false;
   torsoGroup.add(capePivot);
 
+  // 6. Borderlands Neon Cyber-Visor & Holo-Crest (35 Acorns)
+  const cyberVisorGroup = new THREE.Group();
+  const techDark = smoothMat(0x1b2230, 0.35, 0.72);
+  const holoCyan = smoothMat(0x38e8ff, 0.1, 0.4, 0x00d4ff, 1.35);
+  const holoPink = smoothMat(0xff2e63, 0.15, 0.4, 0xff2e63, 1.25);
+
+  const visorBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.215, 0.21, 0.088, 18, 1, true, -Math.PI * 0.42, Math.PI * 0.84),
+    holoCyan
+  );
+  visorBand.position.set(0, 0.056, 0.02);
+  cyberVisorGroup.add(noOutline(visorBand));
+
+  const visorFrameTop = new THREE.Mesh(
+    new THREE.TorusGeometry(0.218, 0.016, 6, 18, Math.PI * 0.88),
+    techDark
+  );
+  visorFrameTop.rotation.x = Math.PI / 2;
+  visorFrameTop.rotation.z = -Math.PI * 0.94;
+  visorFrameTop.position.set(0, 0.102, 0.02);
+  cyberVisorGroup.add(noOutline(visorFrameTop));
+
+  const earPodGeo = new THREE.CylinderGeometry(0.042, 0.042, 0.038, 10);
+  for (const s of [-1, 1]) {
+    const pod = new THREE.Mesh(earPodGeo, techDark);
+    pod.rotation.z = Math.PI / 2;
+    pod.position.set(s * 0.212, 0.058, 0.01);
+    cyberVisorGroup.add(pod);
+  }
+
+  const holoCrest = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.014, 6, 16), holoPink);
+  holoCrest.position.set(0, 0.265, 0.08);
+  cyberVisorGroup.add(noOutline(holoCrest));
+
+  const holoCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.032, 0), holoCyan);
+  holoCore.position.set(0, 0.265, 0.08);
+  cyberVisorGroup.add(noOutline(holoCore));
+
+  cyberVisorGroup.visible = false;
+  headGroup.add(cyberVisorGroup);
+
   /* =========================================================================
-   * 4. ARTICULATED SMOOTH LIMBS & CLAWED PAWS
+   * 4. ARTICULATED SMOOTH LIMBS & CLAWED PAWS (SHARED MIRRORED GEOMETRIES)
    * ========================================================================= */
   const clawGeo = new THREE.ConeGeometry(0.012, 0.045, 6);
+  const frontLimbGeo = new THREE.CapsuleGeometry(0.056, 0.14, 8, 12);
+  const backLimbGeo = new THREE.CapsuleGeometry(0.072, 0.16, 8, 12);
+  const frontPawGeo = new THREE.SphereGeometry(0.062, 12, 10);
+  const backPawGeo = new THREE.SphereGeometry(0.076, 12, 10);
 
   const makeLeg = (isBack, side) => {
     const pivot = new THREE.Group();
     pivot.position.set(side * (isBack ? 0.205 : 0.175), -0.08, isBack ? -0.23 : 0.22);
 
-    const limbR = isBack ? 0.072 : 0.056;
-    const limbLen = isBack ? 0.16 : 0.14;
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(limbR, limbLen, 8, 12), furRich);
+    const upper = new THREE.Mesh(isBack ? backLimbGeo : frontLimbGeo, furRich);
     upper.position.y = -0.11;
     upper.scale.set(0.95, 1.0, isBack ? 1.25 : 0.95);
     upper.castShadow = true;
     pivot.add(upper);
 
-    const paw = new THREE.Mesh(new THREE.SphereGeometry(isBack ? 0.076 : 0.062, 12, 10), furCream);
+    const paw = new THREE.Mesh(isBack ? backPawGeo : frontPawGeo, furCream);
     paw.position.set(0, -0.235, 0.05);
     paw.scale.set(0.92, 0.56, isBack ? 1.55 : 1.25);
     paw.castShadow = true;
@@ -400,14 +481,12 @@ export function createSquirrelRig() {
     if (i === 0) segPivot.position.set(0, 0.08, -0.34);
     else segPivot.position.set(0, 0, -segSpecs[i - 1].len);
 
-    // Smooth plush rounded fur segment
     const puff = new THREE.Mesh(new THREE.SphereGeometry(spec.r, 16, 12), spec.mat);
     puff.position.set(0, 0, -spec.len * 0.45);
     puff.scale.set(0.96, 1.08, 1.2);
     puff.castShadow = true;
     segPivot.add(puff);
 
-    // Layered Borderlands stylized fur-tuft ridge along the tail!
     if (i >= 1 && i <= 4) {
       const tuft = new THREE.Mesh(new THREE.ConeGeometry(spec.r * 0.56, spec.r * 1.15, 8), spec.tuft);
       tuft.position.set(0, spec.r * 0.72, -spec.len * 0.45);
@@ -425,6 +504,27 @@ export function createSquirrelRig() {
     parent = segPivot;
   }
 
+  const cosmetics = {
+    bandana: bandanaGroup,
+    goggles: gogglesGroup,
+    tophat: tophatGroup,
+    santaHat: santaHatGroup,
+    royalHead: royalHeadGroup,
+    royalCape: capePivot,
+    cyberVisor: cyberVisorGroup
+  };
+
+  /**
+   * Extensibility helper: attach a custom 3D hat or backpack mesh to the rig.
+   */
+  const attachCosmetic = (id, object3D, anchor = 'head') => {
+    if (!id || !object3D) return;
+    const host = anchor === 'torso' ? torsoGroup : headGroup;
+    object3D.visible = false;
+    host.add(object3D);
+    cosmetics[id] = object3D;
+  };
+
   return {
     root,
     bodyPivot,
@@ -432,6 +532,7 @@ export function createSquirrelRig() {
     torsoGroup,
     headGroup,
     ears,
+    brows,
     glideFlapL,
     glideFlapR,
     legFL,
@@ -440,12 +541,9 @@ export function createSquirrelRig() {
     legBR,
     tailSegments,
     capePivot,
-    cosmetics: {
-      bandana: bandanaGroup,
-      goggles: gogglesGroup,
-      tophat: tophatGroup,
-      royalHead: royalHeadGroup,
-      royalCape: capePivot
-    }
+    bandanaRibbonPivot,
+    santaPomPivot,
+    cosmetics,
+    attachCosmetic
   };
 }
