@@ -1,5 +1,7 @@
 const TWO_PI = Math.PI * 2;
 const ELEVATION_THRESHOLD = 3.5;
+const HEADING_EPSILON = 0.0008;
+const STALE_PRUNE_FRAMES = 180;
 
 export class CompassHUD {
   constructor() {
@@ -9,7 +11,10 @@ export class CompassHUD {
 
     // Visible horizontal field of view on the compass strip (±85° = 170° total)
     this.halfFovRad = (85 * Math.PI) / 180;
+    this.maxRange = Infinity;
+    this._visible = true;
     this._lastShifted = null;
+    this._lastHeading = NaN;
 
     // Build cardinal, intercardinal & minor degree ticks once (every 15°)
     this.tickNodes = [];
@@ -83,21 +88,29 @@ export class CompassHUD {
         visible: true,
         lastLeft: '',
         lastOpacity: '',
-        lastDist: ''
+        lastDist: '',
+        lastZ: ''
       };
     }
   }
 
   /* =========================================================================
-   * EXTENSIBILITY API (Custom Waypoints, FOV & Visibility Controls)
+   * EXTENSIBILITY API (Custom Waypoints, Range, FOV & Visibility Controls)
    * ========================================================================= */
   setVisible(flag) {
-    if (this.bar) this.bar.style.display = flag ? '' : 'none';
+    this._visible = Boolean(flag);
+    if (this.bar) this.bar.style.display = this._visible ? '' : 'none';
+  }
+
+  setMaxRange(meters = Infinity) {
+    const val = Number(meters);
+    this.maxRange = Number.isFinite(val) && val > 0 ? val : Infinity;
   }
 
   setFovDegrees(totalDegrees = 170) {
     const clamped = Math.max(60, Math.min(260, Number(totalDegrees) || 170));
     this.halfFovRad = ((clamped * 0.5) * Math.PI) / 180;
+    this._lastHeading = NaN; // Force tick refresh on next frame
   }
 
   setWaypoint(id, cfg) {
@@ -109,7 +122,8 @@ export class CompassHUD {
       pos: cfg.pos,
       chasing: Boolean(cfg.chasing),
       annoyed: Boolean(cfg.annoyed),
-      clampAtEdges: cfg.clampAtEdges !== undefined ? Boolean(cfg.clampAtEdges) : true
+      clampAtEdges: cfg.clampAtEdges !== undefined ? Boolean(cfg.clampAtEdges) : true,
+      isWaypoint: true
     });
   }
 
@@ -119,6 +133,13 @@ export class CompassHUD {
 
   clearWaypoints() {
     this._customWaypoints.clear();
+  }
+
+  clearTargetNodes() {
+    for (const entry of this.targetNodes.values()) {
+      if (entry.el && entry.el.parentNode) entry.el.parentNode.removeChild(entry.el);
+    }
+    this.targetNodes.clear();
   }
 
   /* =========================================================================
@@ -161,10 +182,13 @@ export class CompassHUD {
         visible: true,
         lastLeft: '',
         lastOpacity: '',
-        lastDist: ''
+        lastDist: '',
+        lastZ: '',
+        staleFrames: 0
       };
       this.targetNodes.set(target.id, entry);
     } else {
+      entry.staleFrames = 0;
       if (entry.lastIcon !== nextIcon) {
         entry.iconEl.textContent = nextIcon;
         entry.lastIcon = nextIcon;
@@ -183,7 +207,7 @@ export class CompassHUD {
     entry.el.style.display = 'none';
   }
 
-  _placeEntry(entry, relAngle, distMeters, dy = 0, clampAtEdges = false) {
+  _placeEntry(entry, relAngle, distMeters, dy = 0, clampAtEdges = false, zIndex = '3') {
     const norm = relAngle / this.halfFovRad;
     if (!clampAtEdges && Math.abs(norm) > 1.04) {
       this._hideEntry(entry);
@@ -193,6 +217,11 @@ export class CompassHUD {
     if (!entry.visible) {
       entry.visible = true;
       entry.el.style.display = 'flex';
+    }
+
+    if (zIndex !== entry.lastZ) {
+      entry.lastZ = zIndex;
+      entry.el.style.zIndex = zIndex;
     }
 
     const clamped = Math.max(-0.96, Math.min(0.96, norm));
@@ -228,14 +257,21 @@ export class CompassHUD {
     const dy = (target.pos.y || 0) - playerPos.y;
     const dz = target.pos.z - playerPos.z;
     const dist = Math.hypot(dx, dz);
-    const bearing = Math.atan2(dx, -dz);
-    const rel = this._wrapAngle(bearing - playerHeading);
 
     const isChasing = Boolean(target.chasing);
     const isAnnoyed = target.annoyed !== undefined
       ? Boolean(target.annoyed)
       : (!isChasing && (target.pettiness || 0) >= 0.25);
     const clamp = target.clampAtEdges !== undefined ? Boolean(target.clampAtEdges) : isChasing;
+
+    if (!isChasing && !clamp && dist > this.maxRange) {
+      this._hideEntry(entry);
+      return;
+    }
+
+    const rel = dist < 0.25
+      ? 0
+      : this._wrapAngle(Math.atan2(dx, -dz) - playerHeading);
 
     if (isChasing !== entry.lastChasing) {
       entry.lastChasing = isChasing;
@@ -246,11 +282,12 @@ export class CompassHUD {
       entry.el.classList.toggle('annoyed', isAnnoyed);
     }
 
-    this._placeEntry(entry, rel, dist, dy, clamp);
+    const zIndex = isChasing ? '6' : (isAnnoyed ? '5' : (target.isWaypoint ? '4' : '3'));
+    this._placeEntry(entry, rel, dist, dy, clamp, zIndex);
   }
 
   update(camYaw, playerPos, targets, acorns, isScoreAttack) {
-    if (!this.bar || !playerPos) return;
+    if (!this._visible || !this.bar || !playerPos) return;
 
     // Auto-shift cleanly below the Score Attack timer when active (dirty-checked)
     const shifted = Boolean(isScoreAttack);
@@ -262,30 +299,33 @@ export class CompassHUD {
     // Player look heading: North (-Z) = 0, East (+X) = +PI/2, South (+Z) = PI, West (-X) = -PI/2
     const playerHeading = this._wrapAngle(-camYaw);
 
-    // 1. Scroll cardinal & degree ticks smoothly (dirty-checked for zero idle DOM writes)
-    for (let i = 0; i < this.tickNodes.length; i++) {
-      const t = this.tickNodes[i];
-      const rel = this._wrapAngle(t.rad - playerHeading);
-      const norm = rel / this.halfFovRad;
-      if (Math.abs(norm) > 1.05) {
-        if (t.visible) {
-          t.visible = false;
-          t.el.style.display = 'none';
-        }
-      } else {
-        if (!t.visible) {
-          t.visible = true;
-          t.el.style.display = 'flex';
-        }
-        const leftStr = `${(50 + norm * 48).toFixed(1)}%`;
-        if (leftStr !== t.lastLeft) {
-          t.lastLeft = leftStr;
-          t.el.style.left = leftStr;
-        }
-        const opStr = Math.max(0, Math.min(1, 1.12 - Math.abs(norm) * 0.95)).toFixed(2);
-        if (opStr !== t.lastOpacity) {
-          t.lastOpacity = opStr;
-          t.el.style.opacity = opStr;
+    // 1. Scroll cardinal & degree ticks smoothly (skip completely when heading hasn't changed!)
+    if (Number.isNaN(this._lastHeading) || Math.abs(this._wrapAngle(playerHeading - this._lastHeading)) > HEADING_EPSILON) {
+      this._lastHeading = playerHeading;
+      for (let i = 0; i < this.tickNodes.length; i++) {
+        const t = this.tickNodes[i];
+        const rel = this._wrapAngle(t.rad - playerHeading);
+        const norm = rel / this.halfFovRad;
+        if (Math.abs(norm) > 1.05) {
+          if (t.visible) {
+            t.visible = false;
+            t.el.style.display = 'none';
+          }
+        } else {
+          if (!t.visible) {
+            t.visible = true;
+            t.el.style.display = 'flex';
+          }
+          const leftStr = `${(50 + norm * 48).toFixed(1)}%`;
+          if (leftStr !== t.lastLeft) {
+            t.lastLeft = leftStr;
+            t.el.style.left = leftStr;
+          }
+          const opStr = Math.max(0, Math.min(1, 1.12 - Math.abs(norm) * 0.95)).toFixed(2);
+          if (opStr !== t.lastOpacity) {
+            t.lastOpacity = opStr;
+            t.el.style.opacity = opStr;
+          }
         }
       }
     }
@@ -303,27 +343,33 @@ export class CompassHUD {
       }
     }
 
-    // Hide any stale markers removed by park swaps or dynamic expansions
+    // Hide & eventually prune stale markers removed by park swaps or dynamic expansions
     for (const [id, entry] of this.targetNodes) {
       if (!this._activeTargetIds.has(id)) {
         this._hideEntry(entry);
+        entry.staleFrames += 1;
+        if (entry.staleFrames >= STALE_PRUNE_FRAMES) {
+          if (entry.el && entry.el.parentNode) entry.el.parentNode.removeChild(entry.el);
+          this.targetNodes.delete(id);
+        }
       }
     }
 
-    // 3. Plot nearest uncollected Golden Acorn (with vertical elevation indicator!)
+    // 3. Plot nearest uncollected Golden Acorn (3D-weighted so reachable acorns win over high canopy ones!)
     if (!this.acornEntry) return;
 
     let nearestAcorn = null;
-    let bestDistSq = Infinity;
+    let bestScoreSq = Infinity;
     if (acorns && acorns.length) {
       for (let i = 0; i < acorns.length; i++) {
         const a = acorns[i];
         if (!a || a.collected) continue;
         const dx = a.mesh.position.x - playerPos.x;
+        const dy = a.mesh.position.y - playerPos.y;
         const dz = a.mesh.position.z - playerPos.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
+        const scoreSq = dx * dx + dz * dz + dy * dy * 0.45;
+        if (scoreSq < bestScoreSq) {
+          bestScoreSq = scoreSq;
           nearestAcorn = a;
         }
       }
@@ -333,10 +379,11 @@ export class CompassHUD {
       const dx = nearestAcorn.mesh.position.x - playerPos.x;
       const dy = nearestAcorn.mesh.position.y - playerPos.y;
       const dz = nearestAcorn.mesh.position.z - playerPos.z;
-      const dist = Math.sqrt(bestDistSq);
-      const bearing = Math.atan2(dx, -dz);
-      const rel = this._wrapAngle(bearing - playerHeading);
-      this._placeEntry(this.acornEntry, rel, dist, dy, true);
+      const horizDist = Math.hypot(dx, dz);
+      const rel = horizDist < 0.25
+        ? 0
+        : this._wrapAngle(Math.atan2(dx, -dz) - playerHeading);
+      this._placeEntry(this.acornEntry, rel, horizDist, dy, true, '3');
     } else {
       this._hideEntry(this.acornEntry);
     }
