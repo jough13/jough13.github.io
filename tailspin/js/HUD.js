@@ -95,25 +95,13 @@ const DEFAULT_STATE_STYLES = {
 };
 
 const BACKYARD_CHATTER_PHRASES = [
-  'CHKK-CHKK!!',
-  'SKREEE!!',
-  'MY ACORNS!!',
-  'KRR-KRR-KRR!!',
-  'CHAOS MODE!!',
-  'NO HOA!!',
-  'CANOPY KING!!',
-  'TAILSPIN!!'
+  'CHKK-CHKK!!', 'SKREEE!!', 'MY ACORNS!!', 'KRR-KRR-KRR!!',
+  'CHAOS MODE!!', 'NO HOA!!', 'CANOPY KING!!', 'TAILSPIN!!'
 ];
 
 const CHRISTMAS_CHATTER_PHRASES = [
-  'HO-HO-CHAOS!!',
-  'MY COCOA!!',
-  'NAUGHTY LIST!!',
-  'CHKK-CHKK!!',
-  'SNOW DAY!!',
-  'JINGLE BELLS!!',
-  'COASTER KING!!',
-  'TAILSPIN!!'
+  'HO-HO-CHAOS!!', 'MY COCOA!!', 'NAUGHTY LIST!!', 'CHKK-CHKK!!',
+  'SNOW DAY!!', 'JINGLE BELLS!!', 'COASTER KING!!', 'TAILSPIN!!'
 ];
 
 const RUN_RANKS = [
@@ -127,77 +115,7 @@ const RUN_RANKS = [
 
 export class HUD {
   constructor() {
-    this.stateBadge = document.getElementById('state-badge');
-    this.stateDot = document.getElementById('state-dot');
-    this.stateText = document.getElementById('state-text');
-    this.speedValue = document.getElementById('speed-value');
-    this.speedBarFill = document.getElementById('speed-bar-fill');
-    this.wallrunWrap = document.getElementById('wallrun-bar-wrap');
-    this.wallrunBar = document.getElementById('wallrun-bar');
-    this.chatterPop = document.getElementById('chatter-pop');
-    this.reticle = document.getElementById('reticle');
-    this.startOverlay = document.getElementById('start-overlay');
-    this.startBestLine = document.getElementById('start-best-line');
-    this.totalScoreEl = document.getElementById('total-score');
-    this.bestScoreEl = document.getElementById('best-score');
-    this.acornCountEl = document.getElementById('acorn-count');
-    this.acornTotalEl = document.getElementById('acorn-total');
-
-    this.brandBlock = document.querySelector('.brand-block');
-    this.brandSub = document.querySelector('.brand-sub');
-    this.quickPills = document.querySelector('.quick-pills');
-    this.controlsCard = document.querySelector('.controls-card');
-
-    this.muteBtn = document.getElementById('mute-btn');
-    this.muteIcon = document.getElementById('mute-icon');
-    this.muteLabel = document.getElementById('mute-label');
-    this.camBtn = document.getElementById('cam-btn');
-    this.camLabel = document.getElementById('cam-label');
-    this.lightBtn = document.getElementById('light-btn');
-    this.lightLabel = document.getElementById('light-label');
-    this.modeBtn = document.getElementById('mode-btn');
-    this.modeLabel = document.getElementById('mode-label');
-    this.parkBtn = document.getElementById('park-btn');
-    this.parkLabel = document.getElementById('park-label');
-
-    this.timerPill = document.getElementById('timer-pill');
-    this.timerValue = document.getElementById('timer-value');
-    this.runModal = document.getElementById('run-complete-modal');
-    this.runBadge = document.getElementById('run-badge');
-    this.runFinalScore = document.getElementById('run-final-score');
-    this.runHighScore = document.getElementById('run-high-score');
-
-    this.dramaToast = document.getElementById('drama-toast');
-    this.dramaPortrait = document.getElementById('drama-portrait');
-    this.dramaSpeaker = document.getElementById('drama-speaker');
-    this.dramaRole = document.getElementById('drama-role');
-    this.dramaQuote = document.getElementById('drama-quote');
-    this.heatPanel = document.getElementById('heat-panel');
-    this.heatRival = document.getElementById('heat-rival');
-    this.heatBarFill = document.getElementById('heat-bar-fill');
-
-    this.checklistPanel = document.getElementById('checklist-panel');
-    this.checklistToggle = document.getElementById('checklist-toggle');
-    this.checklistTitleEl = this.checklistToggle ? this.checklistToggle.querySelector('.cl-title') : null;
-    this.checklistItemsEl = document.getElementById('checklist-items');
-    this.checklistProgressEl = document.getElementById('cl-progress');
-
-    this.balanceWrap = document.getElementById('balance-wrap');
-    this.balanceNeedle = document.getElementById('balance-needle');
-    this.balanceNeedlePoly = this.balanceNeedle ? this.balanceNeedle.querySelector('polygon') : null;
-    this.comboTicker = document.getElementById('combo-ticker');
-    this.comboBaseEl = document.getElementById('combo-base');
-    this.comboMultEl = document.getElementById('combo-mult');
-    this.comboDramaTag = document.getElementById('combo-drama-tag');
-    this.comboTotalEl = document.getElementById('combo-total');
-    this.comboChainEl = document.getElementById('combo-chain');
-    this.linkBarWrap = document.getElementById('link-bar-wrap');
-    this.linkBar = document.getElementById('link-bar');
-    this.comboFlash = document.getElementById('combo-flash');
-    this.dramaBanner = document.getElementById('drama-banner');
-    this.dramaTag = document.getElementById('drama-tag');
-    this.dramaTitle = document.getElementById('drama-title');
-    this.dramaSub = document.getElementById('drama-sub');
+    this._bindDomRefs();
 
     // Extensible registries
     this.portraits = { ...DEFAULT_PORTRAITS };
@@ -206,21 +124,22 @@ export class HUD {
     this.runRanks = RUN_RANKS.slice();
     this._lastChatterIdx = -1;
 
-    // Pooled checklist rows (zero innerHTML thrash)
+    // Pooled checklist rows & notification queues
     this._checklistRows = new Map();
     this._lastChecklistProgress = '';
-
-    // Queues so back-to-back drama callouts & goal banners are never dropped
     this._bannerQueue = [];
     this._toastQueue = [];
     this._cleanupFns = [];
 
     this.minimalMode = false;
+    this._isPlaying = false;
     this.controlsCollapsed = false;
+    this._controlsTitleEl = null;
+    this._controlsCaret = null;
 
     this._mountSpecialMeter();
     this._mountNutsTracker();
-    this._setupControlsDeclutter();
+    this._setupMinimalControls();
 
     if (this.checklistToggle && this.checklistPanel) {
       this.checklistToggle.setAttribute('aria-expanded', String(!this.checklistPanel.classList.contains('collapsed')));
@@ -272,25 +191,104 @@ export class HUD {
     };
   }
 
+  _bindDomRefs() {
+    const byId = (id) => document.getElementById(id);
+
+    this.statePanel = document.querySelector('.state-panel');
+    this.stateBadge = byId('state-badge');
+    this.stateDot = byId('state-dot');
+    this.stateText = byId('state-text');
+    this.speedValue = byId('speed-value');
+    this.speedBarFill = byId('speed-bar-fill');
+    this.wallrunWrap = byId('wallrun-bar-wrap');
+    this.wallrunBar = byId('wallrun-bar');
+    this.chatterPop = byId('chatter-pop');
+    this.reticle = byId('reticle');
+    this.startOverlay = byId('start-overlay');
+    this.startBestLine = byId('start-best-line');
+    this.totalScoreEl = byId('total-score');
+    this.bestScoreEl = byId('best-score');
+    this.acornCountEl = byId('acorn-count');
+    this.acornTotalEl = byId('acorn-total');
+
+    this.brandBlock = document.querySelector('.brand-block');
+    this.brandSub = document.querySelector('.brand-sub');
+    this.quickPills = document.querySelector('.quick-pills');
+    this.controlsCard = document.querySelector('.controls-card');
+    this.themeMeta = document.querySelector('meta[name="theme-color"]');
+
+    this.muteBtn = byId('mute-btn');
+    this.muteIcon = byId('mute-icon');
+    this.muteLabel = byId('mute-label');
+    this.camBtn = byId('cam-btn');
+    this.camLabel = byId('cam-label');
+    this.lightBtn = byId('light-btn');
+    this.lightLabel = byId('light-label');
+    this.modeBtn = byId('mode-btn');
+    this.modeLabel = byId('mode-label');
+    this.parkBtn = byId('park-btn');
+    this.parkLabel = byId('park-label');
+
+    this.timerPill = byId('timer-pill');
+    this.timerValue = byId('timer-value');
+    this.runModal = byId('run-complete-modal');
+    this.runBadge = byId('run-badge');
+    this.runFinalScore = byId('run-final-score');
+    this.runHighScore = byId('run-high-score');
+
+    this.dramaToast = byId('drama-toast');
+    this.dramaPortrait = byId('drama-portrait');
+    this.dramaSpeaker = byId('drama-speaker');
+    this.dramaRole = byId('drama-role');
+    this.dramaQuote = byId('drama-quote');
+    this.heatPanel = byId('heat-panel');
+    this.heatRival = byId('heat-rival');
+    this.heatBarFill = byId('heat-bar-fill');
+
+    this.checklistPanel = byId('checklist-panel');
+    this.checklistToggle = byId('checklist-toggle');
+    this.checklistTitleEl = this.checklistToggle ? this.checklistToggle.querySelector('.cl-title') : null;
+    this.checklistItemsEl = byId('checklist-items');
+    this.checklistProgressEl = byId('cl-progress');
+
+    this.balanceWrap = byId('balance-wrap');
+    this.balanceNeedle = byId('balance-needle');
+    this.balanceNeedlePoly = this.balanceNeedle ? this.balanceNeedle.querySelector('polygon') : null;
+    this.comboTicker = byId('combo-ticker');
+    this.comboBaseEl = byId('combo-base');
+    this.comboMultEl = byId('combo-mult');
+    this.comboDramaTag = byId('combo-drama-tag');
+    this.comboTotalEl = byId('combo-total');
+    this.comboChainEl = byId('combo-chain');
+    this.linkBarWrap = byId('link-bar-wrap');
+    this.linkBar = byId('link-bar');
+    this.comboFlash = byId('combo-flash');
+    this.dramaBanner = byId('drama-banner');
+    this.dramaTag = byId('drama-tag');
+    this.dramaTitle = byId('drama-title');
+    this.dramaSub = byId('drama-sub');
+  }
+
   _on(target, type, fn) {
     if (!target) return;
     target.addEventListener(type, fn);
     this._cleanupFns.push(() => target.removeEventListener(type, fn));
   }
 
-  _setupControlsDeclutter() {
-    // Allow clicking the desktop Controls card header to fold it into a sleek 1-line pill
+  _setupMinimalControls() {
+    // Fold the desktop Controls card into a sleek 1-line pill by default for cleaner sightlines!
     if (this.controlsCard) {
       const title = this.controlsCard.querySelector('.controls-title');
       if (title) {
+        this._controlsTitleEl = title;
         title.style.cursor = 'pointer';
         title.style.display = 'flex';
         title.style.justifyContent = 'space-between';
         title.style.alignItems = 'center';
-        title.title = 'Click to collapse/expand Controls';
+        title.style.gap = '10px';
+        title.title = 'Click to expand/collapse Controls';
 
         const caret = document.createElement('span');
-        caret.textContent = '▼';
         caret.style.fontSize = '9px';
         title.appendChild(caret);
         this._controlsCaret = caret;
@@ -299,39 +297,59 @@ export class HUD {
           e.stopPropagation();
           this.toggleControlsCard();
         });
+
+        // Start compact so the right half of the park stays wide open
+        this._setControlsCollapsed(true);
       }
     }
 
-    // Pressing H toggles Minimal HUD Mode (hides non-essential panels for clean sightlines!)
+    // Pressing H toggles Zen Minimal HUD Mode (keeps only Score, Combo, Balance & Speed!)
     this._on(window, 'keydown', (e) => {
       if (e.code !== 'KeyH' || e.repeat) return;
-      const tag = e.target && e.target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const target = e.target;
+      const tag = target && target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
       const wardrobe = document.getElementById('wardrobe-modal');
       if (wardrobe && wardrobe.classList.contains('visible')) return;
       this.setMinimalMode(!this.minimalMode);
     });
   }
 
-  toggleControlsCard() {
+  _setControlsCollapsed(collapsed) {
     if (!this.controlsCard) return;
-    this.controlsCollapsed = !this.controlsCollapsed;
+    this.controlsCollapsed = Boolean(collapsed);
     const rows = this.controlsCard.querySelectorAll('.ctrl-row');
     for (let i = 0; i < rows.length; i++) {
       rows[i].style.display = this.controlsCollapsed ? 'none' : '';
+    }
+    if (this._controlsTitleEl) {
+      this._controlsTitleEl.style.marginBottom = this.controlsCollapsed ? '0' : '3px';
     }
     if (this._controlsCaret) {
       this._controlsCaret.textContent = this.controlsCollapsed ? '▶' : '▼';
     }
   }
 
+  toggleControlsCard() {
+    this._setControlsCollapsed(!this.controlsCollapsed);
+  }
+
+  _syncChromeVisibility() {
+    const hideMinimal = this.minimalMode ? 'none' : '';
+    // Keep the top-left crisp during active play by hiding the static title banner once playing
+    if (this.brandBlock) {
+      this.brandBlock.style.display = (this.minimalMode || this._isPlaying) ? 'none' : '';
+    }
+    if (this.checklistPanel) this.checklistPanel.style.display = hideMinimal;
+    if (this.controlsCard) this.controlsCard.style.display = hideMinimal;
+    if (this.quickPills) this.quickPills.style.display = hideMinimal;
+    if (this.nutsTracker) this.nutsTracker.style.display = hideMinimal;
+    if (this.statePanel) this.statePanel.style.display = hideMinimal;
+  }
+
   setMinimalMode(flag) {
     this.minimalMode = Boolean(flag);
-    const hide = this.minimalMode ? 'none' : '';
-    if (this.brandBlock) this.brandBlock.style.display = hide;
-    if (this.checklistPanel) this.checklistPanel.style.display = hide;
-    if (this.controlsCard) this.controlsCard.style.display = hide;
-    if (this.quickPills) this.quickPills.style.display = hide;
+    this._syncChromeVisibility();
   }
 
   registerPortrait(id, svgMarkup) {
@@ -480,6 +498,9 @@ export class HUD {
     document.body.classList.toggle('theme-christmas', xmas);
     this.clearTransientNotifications();
 
+    if (this.themeMeta) {
+      this.themeMeta.setAttribute('content', xmas ? '#0d1736' : '#67c5ff');
+    }
     if (this.brandSub) {
       this.brandSub.textContent = xmas
         ? 'WINTER WONDERLAND // CHRISTMAS TOWN'
@@ -502,9 +523,11 @@ export class HUD {
   }
 
   setPointerLocked(locked) {
+    this._isPlaying = Boolean(locked);
     const modalVisible = Boolean(this.runModal && this.runModal.classList.contains('visible'));
-    if (this.startOverlay) this.startOverlay.classList.toggle('hidden', Boolean(locked) || modalVisible);
-    if (this.reticle) this.reticle.classList.toggle('visible', Boolean(locked));
+    if (this.startOverlay) this.startOverlay.classList.toggle('hidden', this._isPlaying || modalVisible);
+    if (this.reticle) this.reticle.classList.toggle('visible', this._isPlaying);
+    this._syncChromeVisibility();
   }
 
   setMuted(muted) {
@@ -590,13 +613,19 @@ export class HUD {
     }
     if (this.runFinalScore) this.runFinalScore.textContent = score.toLocaleString();
     if (this.runHighScore) this.runHighScore.textContent = Math.round(highScore || 0).toLocaleString();
-    if (this.runModal) this.runModal.classList.add('visible');
+    if (this.runModal) {
+      this.runModal.classList.add('visible');
+      this.runModal.setAttribute('aria-hidden', 'false');
+    }
     if (this.startOverlay) this.startOverlay.classList.add('hidden');
   }
 
   hideRunComplete() {
     this.clearTransientNotifications();
-    if (this.runModal) this.runModal.classList.remove('visible');
+    if (this.runModal) {
+      this.runModal.classList.remove('visible');
+      this.runModal.setAttribute('aria-hidden', 'true');
+    }
   }
 
   toggleChecklist() {
@@ -683,10 +712,8 @@ export class HUD {
         const subEl = document.createElement('span');
         subEl.className = 'cl-sub';
 
-        wrap.appendChild(nameEl);
-        wrap.appendChild(subEl);
-        li.appendChild(box);
-        li.appendChild(wrap);
+        wrap.append(nameEl, subEl);
+        li.append(box, wrap);
         this.checklistItemsEl.appendChild(li);
 
         entry = { li, box, nameEl, subEl, done: null, title: '', sub: '' };
@@ -796,8 +823,9 @@ export class HUD {
   showBankFlash(points) {
     const pts = Math.round(points || 0);
     let flair = '';
-    if (pts >= 20000) flair = ' ★ CANOPY GOD!';
-    else if (pts >= 8000) flair = ' ★ UNHINGED!';
+    if (pts >= 25000) flair = ' ★ SSS GODLIKE!';
+    else if (pts >= 15000) flair = ' ★ SS UNHINGED!';
+    else if (pts >= 8000) flair = ' ★ S RANK!';
     else if (pts >= 3000) flair = ' ★ SICK!';
     this._triggerComboFlash('bank', `BANKED +${pts.toLocaleString()}!${flair}`, 1.2);
   }
@@ -1110,8 +1138,7 @@ export class HUD {
       this.dramaTimer -= dt;
       if (this.dramaTimer <= 0 && this.dramaBanner) {
         if (this._bannerQueue.length > 0) {
-          const nextBanner = this._bannerQueue.shift();
-          this._displayBanner(nextBanner);
+          this._displayBanner(this._bannerQueue.shift());
         } else {
           this.dramaBanner.classList.remove('active');
         }
@@ -1122,8 +1149,7 @@ export class HUD {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0 && this.dramaToast) {
         if (this._toastQueue.length > 0) {
-          const nextToast = this._toastQueue.shift();
-          this._displayDramaToast(nextToast);
+          this._displayDramaToast(this._toastQueue.shift());
         } else {
           this.dramaToast.classList.remove('active');
         }
@@ -1137,8 +1163,16 @@ export class HUD {
     }
     this._cleanupFns.length = 0;
 
+    this._isPlaying = false;
     this.setMinimalMode(false);
+    this._setControlsCollapsed(false);
+    if (this._controlsCaret && this._controlsCaret.parentNode) {
+      this._controlsCaret.parentNode.removeChild(this._controlsCaret);
+      this._controlsCaret = null;
+    }
+
     this.clearTransientNotifications();
+    if (this.checklistItemsEl) this.checklistItemsEl.textContent = '';
     this._checklistRows.clear();
     document.body.classList.remove('theme-christmas');
 
