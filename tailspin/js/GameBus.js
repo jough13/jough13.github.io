@@ -11,8 +11,10 @@
  *  - prop:smashed           { id, category, label, points, position }
  *  - chaos:blast            { origin, radius, power, upPower, filter, awardBonus }
  *  - combo:ended            {}
- *  - combo:banked           { payout, totalScore, uniqueTricks }
+ *  - combo:banked           { payout, rank, totalScore, uniqueTricks }
  *  - combo:bailed           { reason }
+ *  - special:activated      {}
+ *  - special:ended          {}
  *  - trick:insuranceFraud   { targetType, bonus }
  *  - drama:chaseStart       { rivalId, name }
  *  - drama:chaseEnd         { rivalId }
@@ -30,6 +32,7 @@
  *  - run:reset              { mode }
  */
 const MAX_EMIT_DEPTH = 12;
+const MAX_FLUSH_PASSES = 8;
 
 export class GameBus {
   constructor() {
@@ -42,9 +45,13 @@ export class GameBus {
     this._prefixEmitting = 0;
     this._nextOrder = 0;
 
-    // Deferred batch queue
+    // Zero-allocation double-buffered deferred queue
     this._deferred = [];
+    this._deferredSwap = [];
     this._flushing = false;
+
+    // Rate-limiting timestamps for emitThrottled()
+    this._lastThrottleEmit = new Map();
 
     // Active waitFor() cleanup hooks (prevents dangling timers on clear())
     this._pendingWaits = new Set();
@@ -299,21 +306,51 @@ export class GameBus {
   }
 
   /**
-   * Dispatch all queued deferred events in FIFO order.
+   * Dispatch all queued deferred events in FIFO order (zero-alloc buffer swap + cascade cap).
    */
   flush() {
     if (this._flushing || this._deferred.length === 0) return;
     this._flushing = true;
     try {
+      let passes = 0;
       while (this._deferred.length > 0) {
-        const batch = this._deferred.splice(0, this._deferred.length);
+        if (passes >= MAX_FLUSH_PASSES) {
+          console.warn(`[GameBus] Max flush passes (${MAX_FLUSH_PASSES}) reached. Dropping ${this._deferred.length} deferred events.`);
+          this._deferred.length = 0;
+          break;
+        }
+        passes += 1;
+
+        const batch = this._deferred;
+        this._deferred = this._deferredSwap;
+        this._deferred.length = 0;
+        this._deferredSwap = batch;
+
         for (let i = 0; i < batch.length; i++) {
           this.emit(batch[i].event, batch[i].payload);
         }
+        batch.length = 0;
       }
     } finally {
       this._flushing = false;
     }
+  }
+
+  /**
+   * Emit an event at most once per `minIntervalMs` milliseconds.
+   * @param {string} event
+   * @param {*} payload
+   * @param {number} [minIntervalMs=100]
+   * @returns {boolean} True if emitted
+   */
+  emitThrottled(event, payload, minIntervalMs = 100) {
+    if (typeof event !== 'string' || !event) return false;
+    const now = performance.now();
+    const prev = this._lastThrottleEmit.get(event) ?? -Infinity;
+    if (now - prev < minIntervalMs) return false;
+    this._lastThrottleEmit.set(event, now);
+    this.emit(event, payload);
+    return true;
   }
 
   /**
@@ -503,13 +540,21 @@ export class GameBus {
       this._listeners.delete(event);
       this._emitting.delete(event);
       this._muted.delete(event);
+      this._lastThrottleEmit.delete(event);
+      if (this._deferred.length > 0) {
+        for (let i = this._deferred.length - 1; i >= 0; i--) {
+          if (this._deferred[i].event === event) this._deferred.splice(i, 1);
+        }
+      }
     } else {
       for (const cancel of this._pendingWaits) cancel();
       this._pendingWaits.clear();
       this._listeners.clear();
       this._emitting.clear();
       this._muted.clear();
+      this._lastThrottleEmit.clear();
       this._deferred.length = 0;
+      this._deferredSwap.length = 0;
       this._prefixes = [];
       this._any = [];
       this._stats.clear();
