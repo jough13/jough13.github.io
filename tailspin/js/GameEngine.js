@@ -37,6 +37,7 @@ const ENGINE_CONFIG = {
 };
 
 const COUNTDOWN_MARKS = new Set([10, 5, 3, 2, 1]);
+const TOON_PRESET_CYCLE = ['borderlands', 'anime', 'noir', 'soft'];
 
 const DEFAULT_LIGHTING_MOODS = [
   {
@@ -44,7 +45,7 @@ const DEFAULT_LIGHTING_MOODS = [
     name: '☀️ MORNING',
     sky: 0x76ceff,
     fog: 0xa4e0ff,
-    fogDensity: 0.0026,
+    fogDensity: 0.0024,
     hemiSky: 0xbbeeff,
     hemiGround: 0x5ca844,
     hemiInt: 0.88,
@@ -54,7 +55,7 @@ const DEFAULT_LIGHTING_MOODS = [
     rimInt: 0.85,
     sunOffset: new THREE.Vector3(36, 56, 28),
     sunDiscColor: 0xfff3b0,
-    sunDiscPos: new THREE.Vector3(110, 130, 85),
+    sunDiscPos: new THREE.Vector3(135, 148, 105),
     exposure: 1.08,
     storm: false,
     snowIntensity: 0
@@ -64,7 +65,7 @@ const DEFAULT_LIGHTING_MOODS = [
     name: '🌸 SAKURA DAWN',
     sky: 0xffb3c6,
     fog: 0xffd6e0,
-    fogDensity: 0.0029,
+    fogDensity: 0.0027,
     hemiSky: 0xffd6e8,
     hemiGround: 0x6ea862,
     hemiInt: 0.94,
@@ -74,7 +75,7 @@ const DEFAULT_LIGHTING_MOODS = [
     rimInt: 1.0,
     sunOffset: new THREE.Vector3(-52, 34, 42),
     sunDiscColor: 0xffe5ec,
-    sunDiscPos: new THREE.Vector3(-135, 80, 110),
+    sunDiscPos: new THREE.Vector3(-155, 92, 125),
     exposure: 1.1,
     storm: false,
     snowIntensity: 0
@@ -84,7 +85,7 @@ const DEFAULT_LIGHTING_MOODS = [
     name: '🌅 SUNSET',
     sky: 0xff8c5a,
     fog: 0xffb17a,
-    fogDensity: 0.0034,
+    fogDensity: 0.0031,
     hemiSky: 0xffb38a,
     hemiGround: 0x6b4a6e,
     hemiInt: 0.92,
@@ -94,7 +95,7 @@ const DEFAULT_LIGHTING_MOODS = [
     rimInt: 1.05,
     sunOffset: new THREE.Vector3(62, 24, -36),
     sunDiscColor: 0xffcc66,
-    sunDiscPos: new THREE.Vector3(155, 48, -95),
+    sunDiscPos: new THREE.Vector3(175, 58, -110),
     exposure: 1.12,
     storm: false,
     snowIntensity: 0
@@ -104,7 +105,7 @@ const DEFAULT_LIGHTING_MOODS = [
     name: '🌙 TWILIGHT',
     sky: 0x1b2348,
     fog: 0x352c5c,
-    fogDensity: 0.0036,
+    fogDensity: 0.0034,
     hemiSky: 0x7b8cde,
     hemiGround: 0x26333d,
     hemiInt: 0.78,
@@ -114,7 +115,7 @@ const DEFAULT_LIGHTING_MOODS = [
     rimInt: 1.1,
     sunOffset: new THREE.Vector3(-42, 46, -24),
     sunDiscColor: 0xf4f7ff,
-    sunDiscPos: new THREE.Vector3(-125, 118, -78),
+    sunDiscPos: new THREE.Vector3(-145, 132, -92),
     exposure: 1.14,
     storm: false,
     snowIntensity: 0
@@ -124,7 +125,7 @@ const DEFAULT_LIGHTING_MOODS = [
     name: '⛈️ STORM',
     sky: 0x304254,
     fog: 0x3e5266,
-    fogDensity: 0.0046,
+    fogDensity: 0.0044,
     hemiSky: 0x89a9c7,
     hemiGround: 0x2a4538,
     hemiInt: 0.72,
@@ -134,7 +135,7 @@ const DEFAULT_LIGHTING_MOODS = [
     rimInt: 0.9,
     sunOffset: new THREE.Vector3(-28, 48, 30),
     sunDiscColor: 0x9ab4cc,
-    sunDiscPos: new THREE.Vector3(-85, 115, 95),
+    sunDiscPos: new THREE.Vector3(-105, 130, 115),
     exposure: 0.96,
     storm: true,
     snowIntensity: 0
@@ -147,7 +148,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     name: '🎄 XMAS EVE',
     sky: 0x0d1736,
     fog: 0x16254a,
-    fogDensity: 0.0029,
+    fogDensity: 0.0027,
     hemiSky: 0x6f8fe8,
     hemiGround: 0x2d3b59,
     hemiInt: 0.92,
@@ -157,7 +158,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     rimInt: 1.15,
     sunOffset: new THREE.Vector3(-38, 52, -32),
     sunDiscColor: 0xf6f9ff,
-    sunDiscPos: new THREE.Vector3(-120, 122, -95),
+    sunDiscPos: new THREE.Vector3(-140, 136, -110),
     exposure: 1.18,
     storm: false,
     snowIntensity: 1.0
@@ -167,7 +168,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     name: '🕯️ CANDLELIGHT',
     sky: 0x241634,
     fog: 0x3b2242,
-    fogDensity: 0.0031,
+    fogDensity: 0.0029,
     hemiSky: 0xffbe76,
     hemiGround: 0x472836,
     hemiInt: 0.96,
@@ -177,7 +178,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     rimInt: 1.25,
     sunOffset: new THREE.Vector3(46, 32, 34),
     sunDiscColor: 0xffe08a,
-    sunDiscPos: new THREE.Vector3(128, 72, 92),
+    sunDiscPos: new THREE.Vector3(148, 84, 108),
     exposure: 1.16,
     storm: false,
     snowIntensity: 0.85
@@ -187,7 +188,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     name: '🌌 AURORA',
     sky: 0x0c2838,
     fog: 0x194252,
-    fogDensity: 0.0032,
+    fogDensity: 0.003,
     hemiSky: 0x52f2c8,
     hemiGround: 0x3b2c5c,
     hemiInt: 0.95,
@@ -197,7 +198,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     rimInt: 1.2,
     sunOffset: new THREE.Vector3(44, 48, -36),
     sunDiscColor: 0xc8ffef,
-    sunDiscPos: new THREE.Vector3(120, 118, -95),
+    sunDiscPos: new THREE.Vector3(140, 130, -110),
     exposure: 1.18,
     storm: false,
     snowIntensity: 0.75
@@ -207,7 +208,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     name: '❄️ BLIZZARD',
     sky: 0x223348,
     fog: 0x3a5270,
-    fogDensity: 0.0052,
+    fogDensity: 0.0049,
     hemiSky: 0xa6c8e8,
     hemiGround: 0x526b85,
     hemiInt: 0.88,
@@ -217,7 +218,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     rimInt: 1.0,
     sunOffset: new THREE.Vector3(-28, 48, 30),
     sunDiscColor: 0xb5cee6,
-    sunDiscPos: new THREE.Vector3(-85, 115, 95),
+    sunDiscPos: new THREE.Vector3(-105, 130, 115),
     exposure: 1.04,
     storm: false,
     snowIntensity: 2.35
@@ -227,7 +228,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     name: '⛄ SNOW DAY',
     sky: 0x86ccff,
     fog: 0xc2e6ff,
-    fogDensity: 0.0023,
+    fogDensity: 0.0021,
     hemiSky: 0xdff5ff,
     hemiGround: 0x99b8d4,
     hemiInt: 1.05,
@@ -237,7 +238,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     rimInt: 0.85,
     sunOffset: new THREE.Vector3(38, 54, 28),
     sunDiscColor: 0xfff6bd,
-    sunDiscPos: new THREE.Vector3(110, 130, 85),
+    sunDiscPos: new THREE.Vector3(135, 148, 105),
     exposure: 1.1,
     storm: false,
     snowIntensity: 1.15
@@ -248,7 +249,7 @@ function cloneMoodList(source) {
   return source.map((m) => ({
     ...m,
     sunOffset: m.sunOffset ? m.sunOffset.clone() : new THREE.Vector3(36, 56, 28),
-    sunDiscPos: m.sunDiscPos ? m.sunDiscPos.clone() : new THREE.Vector3(110, 130, 85)
+    sunDiscPos: m.sunDiscPos ? m.sunDiscPos.clone() : new THREE.Vector3(135, 148, 105)
   }));
 }
 
@@ -272,7 +273,7 @@ export class GameEngine {
     if (this.container) this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(66, window.innerWidth / window.innerHeight, 0.08, 380);
+    this.camera = new THREE.PerspectiveCamera(66, window.innerWidth / window.innerHeight, 0.08, 460);
     this.camYaw = 0;
     this.camPitch = 0.25;
     this.camZoomOffset = 0;
@@ -286,6 +287,7 @@ export class GameEngine {
     this.mouseDragging = false;
     this.photoMode = false;
     this._photoSavedFirstPerson = false;
+    this._photoSavedMinimal = false;
     this._photoPanOffset = new THREE.Vector3();
     this._photoDutchRoll = 0;
     this._photoKeys = {
@@ -335,7 +337,7 @@ export class GameEngine {
     this._skyColor = new THREE.Color(0x76ceff);
     this._flashSkyColor = new THREE.Color(0xcce6ff);
     this._fogColor = new THREE.Color(0xa4e0ff);
-    this._sceneFog = new THREE.FogExp2(0xa4e0ff, 0.0026);
+    this._sceneFog = new THREE.FogExp2(0xa4e0ff, 0.0024);
     this.scene.background = this._skyColor;
     this.scene.fog = this._sceneFog;
 
@@ -377,11 +379,16 @@ export class GameEngine {
     this.squirrel = new SquirrelController(this.ctx);
     this.ctx.squirrel = this.squirrel;
 
-    // Modular Expansion Registry
+    // Modular Expansion Registry (batch-registered with a single bucket rebuild & HUD sync)
     this.expansions = new ExpansionManager(this.ctx);
-    this.chaosProps = this.expansions.register('chaosProps', new ChaosProps());
-    this.drama = this.expansions.register('drama', new DramaDirector());
-    this.backyardEvents = this.expansions.register('backyardEvents', new BackyardEvents());
+    const [chaosProps, drama, backyardEvents] = this.expansions.registerMany([
+      ['chaosProps', new ChaosProps()],
+      ['drama', new DramaDirector()],
+      ['backyardEvents', new BackyardEvents()]
+    ]);
+    this.chaosProps = chaosProps;
+    this.drama = drama;
+    this.backyardEvents = backyardEvents;
 
     // Borderlands 4 Cel-Shading, Hand-Inked Textures & Post-Processing Pipeline
     this.styleKit = new StyleKit();
@@ -446,9 +453,14 @@ export class GameEngine {
       createSplines: (scene, world) => new SplineNetwork(scene, world),
       mountExpansions: (engine) => {
         engine.christmasEvents = null;
-        engine.chaosProps = engine.expansions.register('chaosProps', new ChaosProps());
-        engine.drama = engine.expansions.register('drama', new DramaDirector());
-        engine.backyardEvents = engine.expansions.register('backyardEvents', new BackyardEvents());
+        const [chaosProps, drama, backyardEvents] = engine.expansions.registerMany([
+          ['chaosProps', new ChaosProps()],
+          ['drama', new DramaDirector()],
+          ['backyardEvents', new BackyardEvents()]
+        ]);
+        engine.chaosProps = chaosProps;
+        engine.drama = drama;
+        engine.backyardEvents = backyardEvents;
       }
     });
 
@@ -504,6 +516,15 @@ export class GameEngine {
     this.switchPark(nextId);
   }
 
+  cycleToonPreset() {
+    if (!this.styleKit || typeof this.styleKit.setToonPreset !== 'function') return null;
+    const idx = TOON_PRESET_CYCLE.indexOf(this.styleKit.presetId);
+    const nextId = TOON_PRESET_CYCLE[(idx + 1) % TOON_PRESET_CYCLE.length];
+    this.styleKit.setToonPreset(nextId, this.scene);
+    this.juice.spawnComicText(`TOON: ${nextId.toUpperCase()}`, '#c77dff', 50, 26);
+    return nextId;
+  }
+
   _on(target, type, handler, options) {
     if (!target) return;
     target.addEventListener(type, handler, options);
@@ -527,7 +548,7 @@ export class GameEngine {
       name: String(mood.name),
       sky: mood.sky ?? 0x76ceff,
       fog: mood.fog ?? 0xa4e0ff,
-      fogDensity: mood.fogDensity ?? 0.0028,
+      fogDensity: mood.fogDensity ?? 0.0026,
       hemiSky: mood.hemiSky ?? 0xbbeeff,
       hemiGround: mood.hemiGround ?? 0x5ca844,
       hemiInt: mood.hemiInt ?? 0.85,
@@ -537,7 +558,7 @@ export class GameEngine {
       rimInt: mood.rimInt ?? 0.9,
       sunOffset: mood.sunOffset ? mood.sunOffset.clone() : new THREE.Vector3(36, 56, 28),
       sunDiscColor: mood.sunDiscColor ?? 0xfff3b0,
-      sunDiscPos: mood.sunDiscPos ? mood.sunDiscPos.clone() : new THREE.Vector3(110, 130, 85),
+      sunDiscPos: mood.sunDiscPos ? mood.sunDiscPos.clone() : new THREE.Vector3(135, 148, 105),
       exposure: mood.exposure ?? 1.08,
       storm: Boolean(mood.storm),
       snowIntensity: Number.isFinite(mood.snowIntensity) ? mood.snowIntensity : 1.0
@@ -570,9 +591,7 @@ export class GameEngine {
 
     // Chunky hand-inked Borderlands silhouettes on the Hero Squirrel & any expansion rivals!
     this.styleKit.addHeroInkOutlines(this.squirrel.rig.torsoGroup, 1.08);
-    const expIds = this.expansions.list();
-    for (let i = 0; i < expIds.length; i++) {
-      const mod = this.expansions.get(expIds[i]);
+    this.expansions.forEach((mod) => {
       if (mod && Array.isArray(mod.rivals)) {
         for (let j = 0; j < mod.rivals.length; j++) {
           if (mod.rivals[j] && mod.rivals[j].mesh) {
@@ -580,7 +599,7 @@ export class GameEngine {
           }
         }
       }
-    }
+    });
 
     if (this.composer) {
       this.composer.setParkTuning(Boolean(isChristmas));
@@ -599,7 +618,6 @@ export class GameEngine {
     const spec = this._parks.get(targetPark);
     this._exitPhotoModeIfActive();
 
-    // If swapping parks after finishing a Score Attack run, cleanly dismiss the finished modal
     if (this.runFinished) {
       this.runFinished = false;
       this.hud.hideRunComplete();
@@ -609,15 +627,10 @@ export class GameEngine {
     this.currentPark = targetPark;
     const isXmas = spec.isChristmas;
 
-    // 1. Unregister & dispose current park expansions cleanly via ExpansionManager
-    if (typeof this.expansions.clearAll === 'function') {
-      this.expansions.clearAll();
-    } else {
-      const activeIds = this.expansions.list();
-      for (let i = 0; i < activeIds.length; i++) {
-        this.expansions.unregister(activeIds[i]);
-      }
-    }
+    // 1. Clear transient FX, old compass markers & park expansions cleanly
+    if (typeof this.juice.clearTransientFX === 'function') this.juice.clearTransientFX();
+    if (typeof this.compass.clearTargetNodes === 'function') this.compass.clearTargetNodes();
+    this.expansions.clearAll();
 
     // 2. Dispose old splines & world geometry/materials cleanly
     if (this.splines && typeof this.splines.dispose === 'function') this.splines.dispose();
@@ -748,8 +761,8 @@ export class GameEngine {
     this.scene.add(this.rimLight);
 
     this.sunDiscMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0 });
-    this.sunDisc = new THREE.Mesh(new THREE.IcosahedronGeometry(6.5, 1), this.sunDiscMat);
-    this.sunDisc.position.set(110, 130, 85);
+    this.sunDisc = new THREE.Mesh(new THREE.IcosahedronGeometry(7.5, 1), this.sunDiscMat);
+    this.sunDisc.position.set(135, 148, 105);
     this.scene.add(this.sunDisc);
   }
 
@@ -781,7 +794,6 @@ export class GameEngine {
     this.sunDisc.position.copy(m.sunDiscPos);
     this.renderer.toneMappingExposure = m.exposure;
 
-    // Drive snowfall intensity on winter worlds while reserving rain+lightning for storm moods
     if (this.world && typeof this.world.setSnowIntensity === 'function') {
       this.world.setSnowIntensity(m.snowIntensity ?? 1.0);
     }
@@ -828,24 +840,31 @@ export class GameEngine {
 
     if (this.photoMode) {
       this._photoSavedFirstPerson = this.isFirstPerson;
+      this._photoSavedMinimal = Boolean(this.hud && this.hud.minimalMode);
       this._photoPanOffset.set(0, 0, 0);
       this._photoDutchRoll = 0;
       this._clearPhotoKeys();
+
       if (this.isFirstPerson) {
         this.isFirstPerson = false;
         this.squirrel.setFirstPerson(false);
         this.juice.setFirstPersonVisible(false);
       }
-      this.juice.spawnComicText('📸 PHOTO MODE [WASD/F SNAP]', '#7ee8fa', 50, 22);
+      if (this.hud) this.hud.setMinimalMode(true);
+      if (this.compass) this.compass.setVisible(false);
+      this.juice.spawnComicText('📸 PHOTO [WASD • Z TOON • F SNAP]', '#7ee8fa', 50, 18);
     } else {
       this._photoPanOffset.set(0, 0, 0);
       this._photoDutchRoll = 0;
       this._clearPhotoKeys();
+
       if (this._photoSavedFirstPerson) {
         this.isFirstPerson = true;
         this.squirrel.setFirstPerson(true);
         this.juice.setFirstPersonVisible(true);
       }
+      if (this.hud) this.hud.setMinimalMode(this._photoSavedMinimal);
+      if (this.compass) this.compass.setVisible(true);
       this.juice.spawnComicText('PLAY!', '#a8ff78', 50, 22);
     }
 
@@ -858,11 +877,14 @@ export class GameEngine {
     this._photoPanOffset.set(0, 0, 0);
     this._photoDutchRoll = 0;
     this._clearPhotoKeys();
+
     if (this._photoSavedFirstPerson) {
       this.isFirstPerson = true;
       this.squirrel.setFirstPerson(true);
       this.juice.setFirstPersonVisible(true);
     }
+    if (this.hud) this.hud.setMinimalMode(this._photoSavedMinimal);
+    if (this.compass) this.compass.setVisible(true);
     this.bus.emit('photoMode:changed', { active: false });
   }
 
@@ -885,7 +907,7 @@ export class GameEngine {
       if (typeof this.juice.triggerImpactFlash === 'function') {
         this.juice.triggerImpactFlash('255, 255, 255', 0.32);
       }
-      this.juice.spawnComicText('📸 SNAP SAVED!', '#fff35c', 50, 26);
+      this.juice.spawnComicText('📸 SNAP SAVED!', '#fff35c', 50, 24);
     } catch (err) {
       console.warn('[GameEngine] Screenshot capture failed:', err);
     }
@@ -983,7 +1005,6 @@ export class GameEngine {
     this.gameActive = true;
     this.hud.setPointerLocked(true);
 
-    // On touch/mobile devices, skip Pointer Lock and immediately enter gameplay
     if (this.mobile.enabled) {
       return;
     }
@@ -1107,7 +1128,6 @@ export class GameEngine {
       this.applyLookDelta(e.movementX, e.movementY);
     });
 
-    // Smooth mouse-wheel 3rd-person camera zoom (also works in Photo Mode)
     this._on(window, 'wheel', (e) => {
       if (this.wardrobe.isOpen() || this.isFirstPerson || !this.gameActive) return;
       this.camZoomOffset = THREE.MathUtils.clamp(
@@ -1155,6 +1175,10 @@ export class GameEngine {
           this.captureScreenshot();
           return;
         }
+        if (e.code === 'KeyZ' && !e.repeat) {
+          this.cycleToonPreset();
+          return;
+        }
         this._setPhotoKey(e.code, true);
         return;
       }
@@ -1187,13 +1211,11 @@ export class GameEngine {
   }
 
   _clampThirdPersonCamera(desiredPos, anchor) {
-    // Keep camera cleanly inside the perimeter fence
     const camBound = this.world.worldHalf - 1.4;
     desiredPos.x = THREE.MathUtils.clamp(desiredPos.x, -camBound, camBound);
     desiredPos.z = THREE.MathUtils.clamp(desiredPos.z, -camBound, camBound);
     if (desiredPos.y < 0.7) desiredPos.y = 0.7;
 
-    // Prevent clipping inside large solid boxes (shed, gazebo, chalets, workshop, fountain)
     const boxes = this.world.boxes;
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
@@ -1251,12 +1273,10 @@ export class GameEngine {
     if (this.photoMode) {
       this._updatePhotoControls(dt);
     } else if (!this._hasStartedOnce && !this.gameActive) {
-      // Gentle scenic orbit on the initial title screen before first play
       this.camYaw += dt * 0.14;
       this.camPitch = 0.28;
     } else if (this.gameActive) {
       this._manualLookIdleTime += dt;
-      // Subtle hands-free chase alignment while grinding or gliding
       const autoState = this.squirrel.state === 'GRIND' || this.squirrel.state === 'GLIDE';
       if (autoState && speed > 6.5 && this._manualLookIdleTime > ENGINE_CONFIG.autoFollowDelay) {
         const travelYaw = this.squirrel.facingYaw + Math.PI;
@@ -1410,7 +1430,11 @@ export class GameEngine {
         const secLeft = Math.ceil(this.scoreAttackTime);
         if (secLeft !== this._lastCountdownSec && COUNTDOWN_MARKS.has(secLeft)) {
           this._lastCountdownSec = secLeft;
-          this.sound.playJump(secLeft <= 3 ? 1.45 : 1.15);
+          if (typeof this.sound.playCountdownTick === 'function') {
+            this.sound.playCountdownTick(secLeft <= 3);
+          } else {
+            this.sound.playJump(secLeft <= 3 ? 1.45 : 1.15);
+          }
           this.juice.spawnComicText(
             secLeft === 10 ? '10 SECONDS!!' : `${secLeft}!!`,
             secLeft <= 3 ? '#ff2e63' : '#fff35c',
@@ -1442,6 +1466,7 @@ export class GameEngine {
       );
       this.squirrel.syncVisuals(rawDt);
       this.world.update(rawDt);
+      this.bus.flush();
 
       this.progressSyncTimer += rawDt;
       if (this.progressSyncTimer >= ENGINE_CONFIG.progressSyncInterval) {
