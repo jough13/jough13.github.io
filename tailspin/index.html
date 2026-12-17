@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="description" content="TAILSPIN — 3D open-world squirrel parkour, trick combos, backyard chaos, and Christmas Town Winter Wonderland built with Three.js." />
+  <meta name="description" content="TAILSPIN — 3D open-world squirrel parkour, trick combos, expanded backyard chaos, and Christmas Town Winter Wonderland built with Three.js." />
   <meta name="theme-color" content="#67c5ff" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -42,7 +42,7 @@
     <div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#101a24;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:24px;z-index:999;">
       <div style="max-width:420px;border:2px solid #ffba42;border-radius:16px;padding:24px;background:#182636;">
         <h1 style="color:#ffba42;margin-bottom:10px;letter-spacing:2px;">TAILSPIN</h1>
-        <p style="line-height:1.5;color:#dbe9f6;">JavaScript and WebGL are required to run TAILSPIN. Please enable JavaScript and reload the page.</p>
+        <p style="line-height:1.5;color:#dbe9f6;">JavaScript and WebGL 2 are required to run TAILSPIN. Please enable JavaScript and reload the page.</p>
       </div>
     </div>
   </noscript>
@@ -174,9 +174,10 @@
           <div class="ctrl-row"><span class="kbd">F / C</span><span class="ctrl-desc">Spline Grind / Ground Manual</span></div>
           <div class="ctrl-row"><span class="kbd">Q / C / LMB / RMB</span><span class="ctrl-desc">Whip / Tuck / Flip / Roll</span></div>
           <div class="ctrl-row"><span class="kbd">1 / 2 (SPECIAL)</span><span class="ctrl-desc">900 Vortex / Superman T-Pose</span></div>
-          <div class="ctrl-row"><span class="kbd">R / E</span><span class="ctrl-desc">Ragdoll / Scream Shockwave</span></div>
+          <div class="ctrl-row"><span class="kbd">R / E</span><span class="ctrl-desc">Ragdoll / Scream &amp; Parry</span></div>
           <div class="ctrl-row"><span class="kbd">T / K / U / V / L</span><span class="ctrl-desc">Park / Ink / Wardrobe / Cam / Mood</span></div>
-          <div class="ctrl-row"><span class="kbd">TAB / G / M</span><span class="ctrl-desc">Goals / Score Attack / Audio</span></div>
+          <div class="ctrl-row"><span class="kbd">P / H / N / B</span><span class="ctrl-desc">Photo (+F Snap) / HUD / Music</span></div>
+          <div class="ctrl-row"><span class="kbd">TAB / G / M / F3</span><span class="ctrl-desc">Goals / Attack / Audio / Perf</span></div>
           <div class="ctrl-row"><span class="kbd">BACKSPACE</span><span class="ctrl-desc">Quick Respawn to Plaza</span></div>
         </div>
       </div>
@@ -242,7 +243,7 @@
   </div>
 
   <!-- Acorn Wardrobe & Mutators Dark-Glass Modal -->
-  <div id="wardrobe-modal" role="dialog" aria-modal="true" aria-labelledby="wardrobe-modal-title">
+  <div id="wardrobe-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="wardrobe-modal-title">
     <div class="wardrobe-card-shell">
       <div class="wardrobe-top">
         <div>
@@ -268,13 +269,13 @@
   <!-- Start / Pause Overlay -->
   <div id="start-overlay" role="dialog" aria-modal="true" aria-labelledby="start-title">
     <div class="start-card">
-      <div class="start-badge">DEFINITIVE EDITION • 2 PARKS</div>
+      <div class="start-badge">DEFINITIVE EDITION • 2 MASSIVE PARKS</div>
       <h1 id="start-title">TAILSPIN</h1>
       <p>
-        Shred the sunny <strong>Backyard Park</strong> or explore the snowy twilight magic of
-        <strong>🎄 Christmas Town</strong> — grind the <strong>Alpen-Blitz Coaster</strong> &amp;
-        <strong>Skyride Gondolas</strong>, vault the <strong>Holiday Express Train</strong>,
-        and get put on <strong>Santa's Naughty List</strong>!
+        Shred the expanded <strong>Backyard Park</strong> — Treehouse Fort, Pool Oasis, Skate Bowl &amp;
+        Greenhouse — or explore snowy <strong>🎄 Christmas Town</strong> to grind the
+        <strong>Alpen-Blitz Coaster</strong> &amp; <strong>Skyride Gondolas</strong>, vault the
+        <strong>Holiday Express Train</strong>, and get put on <strong>Santa's Naughty List</strong>!
       </p>
       <div class="start-actions">
         <button id="btn-play-freeroam" class="play-btn" type="button">☀️ BACKYARD PARK</button>
@@ -283,12 +284,12 @@
         <button id="btn-open-wardrobe" class="play-btn wardrobe-cta" type="button">🎩 WARDROBE</button>
       </div>
       <div id="start-best-line" class="start-best">ALL-TIME HIGH SCORE: 0</div>
-      <div class="start-hint">Desktop: Mouse + WASD (T = Swap Park • K = Ink Quality) • Mobile: Thumbstick + Drag Look</div>
+      <div class="start-hint">Desktop: Mouse + WASD (T = Park • K = Ink • P = Photo) • Mobile: Stick + Drag / Pinch / Double-Tap Look</div>
     </div>
   </div>
 
   <!-- Score Attack Finish Modal -->
-  <div id="run-complete-modal" role="dialog" aria-modal="true" aria-labelledby="run-complete-title">
+  <div id="run-complete-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="run-complete-title">
     <div class="start-card">
       <div id="run-badge" class="start-badge">TIME'S UP!</div>
       <h1 id="run-complete-title">RUN COMPLETE</h1>
