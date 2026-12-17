@@ -1,10 +1,9 @@
 import { GameEngine } from './GameEngine.js';
 
-function hasWebGLSupport() {
+function hasWebGL2Support() {
   try {
     const testCanvas = document.createElement('canvas');
-    const gl = window.WebGLRenderingContext &&
-      (testCanvas.getContext('webgl2') || testCanvas.getContext('webgl'));
+    const gl = window.WebGL2RenderingContext && testCanvas.getContext('webgl2');
     if (!gl) return false;
 
     // Immediately release the temporary probe context so we don't hold a GPU slot
@@ -123,6 +122,9 @@ function setContextLostBanner(visible) {
 function releaseHeldInputs(engine) {
   if (!engine) return;
   engine.mouseDragging = false;
+  if (typeof engine._clearPhotoKeys === 'function') {
+    engine._clearPhotoKeys();
+  }
 
   const sq = engine.squirrel;
   if (sq) {
@@ -175,16 +177,29 @@ function createPerfOverlay(engine) {
   const refresh = () => {
     if (!visible || !engine || engine._disposed) return;
     if (typeof engine.getPerformanceStats !== 'function') return;
+
     const s = engine.getPerformanceStats();
-    const park = engine.currentPark === 'christmas' ? 'XMAS TOWN' : 'BACKYARD';
+    const park = engine.currentPark === 'christmas'
+      ? 'XMAS TOWN'
+      : String(engine.currentPark || 'backyard').toUpperCase();
     const ink = engine.composer && typeof engine.composer.getQualityMode === 'function'
       ? engine.composer.getQualityMode().id.toUpperCase()
       : 'STD';
+    const voices = engine.sound && typeof engine.sound.getAudioStats === 'function'
+      ? engine.sound.getAudioStats().activeVoices
+      : 0;
+    const pos = engine.squirrel && engine.squirrel.position;
+    const posStr = pos
+      ? `${pos.x.toFixed(0)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(0)}`
+      : '0, 0, 0';
+
     el.textContent =
       `FPS:  ${s.fps}\n` +
       `CALL: ${s.calls}\n` +
       `TRIS: ${s.triangles.toLocaleString()}\n` +
-      `GEOS: ${s.geometries}\n` +
+      `GEOS: ${s.geometries}  TEX: ${s.textures}\n` +
+      `SFX:  ${voices} voices\n` +
+      `POS:  ${posStr}\n` +
       `PARK: ${park}\n` +
       `GFX:  ${ink} [F3]`;
   };
@@ -220,9 +235,10 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
     return;
   }
 
-  const park = (params.get('park') || '').toLowerCase();
-  if ((park === 'christmas' || park === 'xmas' || park === 'winter') && typeof engine.switchPark === 'function') {
-    engine.switchPark('christmas');
+  const rawPark = (params.get('park') || '').toLowerCase();
+  if (rawPark && typeof engine.switchPark === 'function') {
+    const resolvedPark = (rawPark === 'xmas' || rawPark === 'winter') ? 'christmas' : rawPark;
+    engine.switchPark(resolvedPark);
   }
 
   const mood = params.get('mood');
@@ -230,8 +246,52 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
     engine.setLightingMood(mood);
   }
 
+  const gfx = (params.get('gfx') || '').toLowerCase();
+  if (gfx && engine.composer && typeof engine.composer.setQualityMode === 'function') {
+    if (engine.composer.setQualityMode(gfx)) {
+      const lbl = document.getElementById('style-label');
+      if (lbl) lbl.textContent = engine.composer.getQualityMode().label;
+    }
+  }
+
+  const toon = (params.get('toon') || '').toLowerCase();
+  if (toon && engine.styleKit && typeof engine.styleKit.setToonPreset === 'function') {
+    engine.styleKit.setToonPreset(toon, engine.scene);
+  }
+
+  const touch = params.get('touch');
+  if (engine.mobile && typeof engine.mobile.setEnabled === 'function') {
+    if (touch === '1' || touch === 'true') engine.mobile.setEnabled(true);
+    else if (touch === '0' || touch === 'false') engine.mobile.setEnabled(false);
+  }
+
+  if ((params.get('sandbox') === '1' || params.get('sandbox') === 'true') && engine.wardrobe && engine.wardrobe.state) {
+    engine.wardrobe.state.sandboxUnlockAll = true;
+    engine.wardrobe.render();
+  }
+
   if (params.get('perf') === '1' || params.get('perf') === 'true') {
     perfOverlay.setVisible(true);
+  }
+}
+
+const installedPlugins = new WeakSet();
+
+function installSinglePlugin(engine, plugin, label = 'plugin') {
+  if (!engine || !plugin) return;
+  if ((typeof plugin === 'object' || typeof plugin === 'function') && installedPlugins.has(plugin)) {
+    return;
+  }
+  try {
+    if (typeof plugin === 'function') {
+      plugin(engine);
+      installedPlugins.add(plugin);
+    } else if (typeof plugin.install === 'function') {
+      plugin.install(engine);
+      installedPlugins.add(plugin);
+    }
+  } catch (err) {
+    console.error(`[TAILSPIN] ${label} failed to initialize:`, err);
   }
 }
 
@@ -240,16 +300,7 @@ function runQueuedPlugins(engine) {
   if (!Array.isArray(queue) || queue.length === 0) return;
 
   for (let i = 0; i < queue.length; i++) {
-    const plugin = queue[i];
-    try {
-      if (typeof plugin === 'function') {
-        plugin(engine);
-      } else if (plugin && typeof plugin.install === 'function') {
-        plugin.install(engine);
-      }
-    } catch (err) {
-      console.error(`[TAILSPIN] Plugin #${i} failed to initialize:`, err);
-    }
+    installSinglePlugin(engine, queue[i], `Plugin #${i}`);
   }
 }
 
@@ -317,10 +368,10 @@ let detachGuards = null;
 function bootTailspin() {
   if (window.__TAILSPIN__) return window.__TAILSPIN__;
 
-  if (!hasWebGLSupport()) {
+  if (!hasWebGL2Support()) {
     showBootError(
-      'WEBGL REQUIRED',
-      'Your browser or device currently has WebGL disabled. Enable hardware acceleration or try a modern WebGL-capable browser to play TAILSPIN.'
+      'WEBGL 2 REQUIRED',
+      'Your browser or device currently has WebGL 2 disabled. Enable hardware acceleration or try a modern WebGL 2-capable browser to play TAILSPIN.'
     );
     return null;
   }
@@ -347,6 +398,10 @@ function bootTailspin() {
 }
 
 function rebootTailspin() {
+  setContextLostBanner(false);
+  const bootErr = document.getElementById('tailspin-boot-error');
+  if (bootErr) bootErr.remove();
+
   if (detachGuards) {
     detachGuards();
     detachGuards = null;
@@ -368,17 +423,30 @@ window.__TAILSPIN_API__ = {
   reboot: rebootTailspin,
   releaseInputs: () => releaseHeldInputs(window.__TAILSPIN__),
   togglePerfOverlay: () => activePerfOverlay && activePerfOverlay.toggle(),
+  switchPark: (parkId) => window.__TAILSPIN__ && window.__TAILSPIN__.switchPark(parkId),
+  setMood: (mood) => window.__TAILSPIN__ && window.__TAILSPIN__.setLightingMood(mood),
+  setQuality: (mode) => {
+    const eng = window.__TAILSPIN__;
+    if (!eng || !eng.composer || typeof eng.composer.setQualityMode !== 'function') return false;
+    const ok = eng.composer.setQualityMode(mode);
+    if (ok) {
+      const lbl = document.getElementById('style-label');
+      if (lbl) lbl.textContent = eng.composer.getQualityMode().label;
+    }
+    return ok;
+  },
+  setToonPreset: (preset) => {
+    const eng = window.__TAILSPIN__;
+    return Boolean(eng && eng.styleKit && eng.styleKit.setToonPreset(preset, eng.scene));
+  },
+  screenshot: () => window.__TAILSPIN__ && window.__TAILSPIN__.captureScreenshot(),
   registerPlugin: (plugin) => {
     if (!Array.isArray(window.TAILSPIN_PLUGINS)) window.TAILSPIN_PLUGINS = [];
-    window.TAILSPIN_PLUGINS.push(plugin);
-    const eng = window.__TAILSPIN__;
-    if (eng) {
-      try {
-        if (typeof plugin === 'function') plugin(eng);
-        else if (plugin && typeof plugin.install === 'function') plugin.install(eng);
-      } catch (err) {
-        console.error('[TAILSPIN] Live plugin failed:', err);
-      }
+    if (window.TAILSPIN_PLUGINS.indexOf(plugin) === -1) {
+      window.TAILSPIN_PLUGINS.push(plugin);
+    }
+    if (window.__TAILSPIN__) {
+      installSinglePlugin(window.__TAILSPIN__, plugin, 'Live plugin');
     }
   }
 };
