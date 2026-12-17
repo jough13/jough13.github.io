@@ -10,6 +10,8 @@
  *  - init(ctx)                 Called once on registration
  *  - update(dt, ctx)           Called once per gameplay frame when enabled
  *  - onReset(ctx)              Called on fresh Score Attack / run resets
+ *  - onEnable(ctx)             Optional hook when re-enabled via setEnabled(id, true)
+ *  - onDisable(ctx)            Optional hook when paused via setEnabled(id, false)
  *  - getGoals()                Optional -> Array<{ id, title, bonus, done, progressText }>
  *  - getCompassTargets()       Optional -> Array<{ id, icon, color, pos, chasing?, annoyed?, clampAtEdges? }>
  *  - getHeatInfo()             Optional -> { maxHeat, chaseActive, rivalName }
@@ -38,6 +40,10 @@ export class ExpansionManager {
 
     // Rate-limit repeated runtime error logs per expansion
     this._loggedErrors = new Set();
+
+    // Optional lightweight DevTools profiler (zero cost when disabled)
+    this._profiling = false;
+    this._profileMs = new Map();
 
     this._goalsDirty = true;
     this._goalRefreshTimer = 0;
@@ -81,14 +87,7 @@ export class ExpansionManager {
     }
   }
 
-  /**
-   * Register and initialize an expansion module.
-   * Supports `register('id', mod)` or `register(mod)` (using `mod.id`).
-   * @param {string|Object} idOrModule
-   * @param {Object} [maybeModule]
-   * @returns {Object} The registered module
-   */
-  register(idOrModule, maybeModule) {
+  _registerInternal(idOrModule, maybeModule, deferSync = false) {
     let id;
     let module;
 
@@ -126,18 +125,54 @@ export class ExpansionManager {
       try {
         module.init(this.ctx);
       } catch (err) {
+        entry.enabled = false;
         this._reportError(id, 'init', err);
       }
     }
 
-    this._rebuildBuckets();
-    this._goalsDirty = true;
-    this.syncChecklistUI();
+    if (!deferSync) {
+      this._rebuildBuckets();
+      this._goalsDirty = true;
+      this.syncChecklistUI();
+    }
 
     if (this.ctx.bus) {
       this.ctx.bus.emit('expansion:registered', { id, module });
     }
     return module;
+  }
+
+  /**
+   * Register and initialize an expansion module.
+   * Supports `register('id', mod)` or `register(mod)` (using `mod.id`).
+   * @param {string|Object} idOrModule
+   * @param {Object} [maybeModule]
+   * @returns {Object} The registered module
+   */
+  register(idOrModule, maybeModule) {
+    return this._registerInternal(idOrModule, maybeModule, false);
+  }
+
+  /**
+   * Batch-register multiple expansions (`Array<module | [id, module]>`) with a single rebuild & UI sync.
+   * @param {Array} items
+   * @returns {Array<Object>}
+   */
+  registerMany(items) {
+    if (!Array.isArray(items) || items.length === 0) return [];
+    const results = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (Array.isArray(item)) {
+        results.push(this._registerInternal(item[0], item[1], true));
+      } else {
+        results.push(this._registerInternal(item, undefined, true));
+      }
+    }
+    this._rebuildBuckets();
+    this._goalsDirty = true;
+    this.syncChecklistUI();
+    return results;
   }
 
   /**
@@ -157,10 +192,10 @@ export class ExpansionManager {
     }
 
     this._byId.delete(id);
+    this._profileMs.delete(id);
     const idx = this._entries.indexOf(entry);
     if (idx !== -1) this._entries.splice(idx, 1);
 
-    // Clear rate-limited error keys for this expansion
     for (const key of this._loggedErrors) {
       if (key.startsWith(`${id}:`)) this._loggedErrors.delete(key);
     }
@@ -185,6 +220,16 @@ export class ExpansionManager {
     const next = Boolean(enabled);
     if (entry.enabled === next) return;
     entry.enabled = next;
+
+    const hook = next ? 'onEnable' : 'onDisable';
+    if (typeof entry.module[hook] === 'function') {
+      try {
+        entry.module[hook](this.ctx);
+      } catch (err) {
+        this._reportError(id, hook, err);
+      }
+    }
+
     this._rebuildBuckets();
     this._goalsDirty = true;
     this.syncChecklistUI();
@@ -207,6 +252,18 @@ export class ExpansionManager {
     return this._entries.map((e) => e.id);
   }
 
+  getAll() {
+    return this._entries.map((e) => e.module);
+  }
+
+  forEach(fn) {
+    if (typeof fn !== 'function') return;
+    for (let i = 0; i < this._entries.length; i++) {
+      const e = this._entries[i];
+      fn(e.module, e.id, e.enabled);
+    }
+  }
+
   /**
    * Retrieve a registered expansion by id.
    * @param {string} id
@@ -215,6 +272,19 @@ export class ExpansionManager {
   get(id) {
     const entry = this._byId.get(id);
     return entry ? entry.module : null;
+  }
+
+  enableProfiling(flag = true) {
+    this._profiling = Boolean(flag);
+    if (!this._profiling) this._profileMs.clear();
+  }
+
+  getProfileStats() {
+    const out = {};
+    for (const [id, ms] of this._profileMs.entries()) {
+      out[id] = Number(ms.toFixed(3));
+    }
+    return out;
   }
 
   /**
@@ -228,13 +298,20 @@ export class ExpansionManager {
     scratch.length = len;
     for (let i = 0; i < len; i++) scratch[i] = updaters[i];
 
+    const prof = this._profiling;
     for (let i = 0; i < len; i++) {
       const entry = scratch[i];
       if (!entry.enabled || !this._byId.has(entry.id)) continue;
+      const t0 = prof ? performance.now() : 0;
       try {
         entry.module.update(dt, this.ctx);
       } catch (err) {
         this._reportError(entry.id, 'update', err);
+      }
+      if (prof) {
+        const elapsed = performance.now() - t0;
+        const prev = this._profileMs.get(entry.id) || elapsed;
+        this._profileMs.set(entry.id, prev * 0.85 + elapsed * 0.15);
       }
     }
     scratch.length = 0;
@@ -273,11 +350,38 @@ export class ExpansionManager {
   }
 
   /**
-   * Unregister all active expansions while keeping ExpansionManager alive (ideal for park swaps).
+   * Unregister all active expansions in a single clean batch while keeping ExpansionManager alive (ideal for park swaps).
    */
   clearAll() {
+    if (this._entries.length === 0) return;
+
+    const removedIds = [];
     for (let i = this._entries.length - 1; i >= 0; i--) {
-      this.unregister(this._entries[i].id);
+      const entry = this._entries[i];
+      removedIds.push(entry.id);
+      if (typeof entry.module.dispose === 'function') {
+        try {
+          entry.module.dispose(this.ctx);
+        } catch (err) {
+          this._reportError(entry.id, 'dispose', err);
+        }
+      }
+    }
+
+    this._entries.length = 0;
+    this._byId.clear();
+    this._loggedErrors.clear();
+    this._profileMs.clear();
+    this._goalsCache.length = 0;
+    this._compassCache.length = 0;
+    this._rebuildBuckets();
+    this._goalsDirty = true;
+    this.syncChecklistUI();
+
+    if (this.ctx.bus) {
+      for (let i = 0; i < removedIds.length; i++) {
+        this.ctx.bus.emit('expansion:unregistered', { id: removedIds[i] });
+      }
     }
   }
 
@@ -392,10 +496,15 @@ export class ExpansionManager {
         }
       }
     }
+
     this._entries.length = 0;
     this._byId.clear();
     this._rebuildBuckets();
     this._loggedErrors.clear();
+    this._profileMs.clear();
+    this._goalsCache.length = 0;
+    this._compassCache.length = 0;
+    this._iterScratch.length = 0;
 
     if (this._unsubGoalDone) {
       this._unsubGoalDone();
