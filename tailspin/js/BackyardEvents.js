@@ -18,10 +18,19 @@ export class BackyardEvents {
     this.time = 0;
     this.mower = null;
     this.updrafts = [];
+    this.boostRings = [];
     this.letters = [];
     this.letterState = { N: false, U: false, T: false, S: false };
 
     this.nutsGoal = this._createFreshNutsGoal();
+
+    // Shared caches & zero-GC scratch objects
+    this._matCache = new Map();
+    this._sharedGeos = [];
+    this._compassCache = [];
+    this._v1 = new THREE.Vector3();
+    this._v2 = new THREE.Vector3();
+    this._v3 = new THREE.Vector3();
   }
 
   _createFreshNutsGoal() {
@@ -47,18 +56,35 @@ export class BackyardEvents {
 
     this._buildHOAMower();
     this._buildLeafBlowerUpdrafts();
+    this._buildAerialBoostRings();
     this._buildNUTSLetters();
 
     this.hud.setNutsLetters(this.letterState);
   }
 
+  _trackGeo(geo) {
+    this._sharedGeos.push(geo);
+    return geo;
+  }
+
   _mat(color, roughness = 0.72, metalness = 0.08, emissive = null) {
-    const opts = { color, roughness, metalness, flatShading: true };
     if (emissive !== null) {
-      opts.emissive = new THREE.Color(emissive);
-      opts.emissiveIntensity = 0.45;
+      return new THREE.MeshStandardMaterial({
+        color,
+        roughness,
+        metalness,
+        emissive: new THREE.Color(emissive),
+        emissiveIntensity: 0.45,
+        flatShading: true
+      });
     }
-    return new THREE.MeshStandardMaterial(opts);
+    const key = `${color}_${roughness}_${metalness}`;
+    let mat = this._matCache.get(key);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true });
+      this._matCache.set(key, mat);
+    }
+    return mat;
   }
 
   /* =========================================================================
@@ -82,46 +108,46 @@ export class BackyardEvents {
       flatShading: true
     });
 
-    // Main low-poly angry red chassis
     const hull = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.72, 3.2), redBody);
     hull.position.y = 0.62;
     hull.castShadow = true;
     hull.receiveShadow = true;
     shellGroup.add(hull);
 
-    // Sloped hood top (bouncy landing deck!)
     const hood = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.36, 2.3), redBody);
     hood.position.set(0, 1.12, -0.2);
     hood.castShadow = true;
     shellGroup.add(hood);
 
-    // Heavy front bumper guard
     const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.34, 0.42), darkTrim);
     bumper.position.set(0, 0.46, 1.65);
     bumper.castShadow = true;
     shellGroup.add(bumper);
 
-    // Angry robot eyes + furrowed brows on the front!
+    const eyeGeo = this._trackGeo(new THREE.BoxGeometry(0.42, 0.22, 0.1));
+    const pupGeo = this._trackGeo(new THREE.BoxGeometry(0.16, 0.16, 0.12));
+    const browGeo = this._trackGeo(new THREE.BoxGeometry(0.56, 0.1, 0.14));
+
     for (const s of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.1), eyeWhite);
+      const eye = new THREE.Mesh(eyeGeo, eyeWhite);
       eye.position.set(s * 0.56, 0.86, 1.62);
       shellGroup.add(eye);
 
-      const pup = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.12), pupilMat);
+      const pup = new THREE.Mesh(pupGeo, pupilMat);
       pup.position.set(s * 0.52, 0.84, 1.64);
       shellGroup.add(pup);
 
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.1, 0.14), darkTrim);
+      const brow = new THREE.Mesh(browGeo, darkTrim);
       brow.position.set(s * 0.56, 1.0, 1.64);
       brow.rotation.z = s * 0.34;
       shellGroup.add(brow);
     }
 
-    // Chunky side wheels
     const wheels = [];
+    const wheelGeo = this._trackGeo(new THREE.CylinderGeometry(0.42, 0.42, 0.32, 8));
     for (const wx of [-1.32, 1.32]) {
       for (const wz of [-1.0, 1.0]) {
-        const w = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.32, 8), darkTrim);
+        const w = new THREE.Mesh(wheelGeo, darkTrim);
         w.rotation.z = Math.PI / 2;
         w.position.set(wx, 0.42, wz);
         w.castShadow = true;
@@ -130,7 +156,6 @@ export class BackyardEvents {
       }
     }
 
-    // Underneath spinning rotary blades (visibly slicing just above the path!)
     const bladeGroup = new THREE.Group();
     bladeGroup.position.set(0, 0.24, 0.15);
     const bladeA = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.06, 0.24), bladeSteel);
@@ -138,7 +163,6 @@ export class BackyardEvents {
     bladeGroup.add(bladeA, bladeB);
     root.add(bladeGroup);
 
-    // Blinking orange HOA warning beacon on top
     const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.16, 8), darkTrim);
     beaconBase.position.set(0, 1.38, -0.45);
     shellGroup.add(beaconBase);
@@ -149,111 +173,214 @@ export class BackyardEvents {
 
     this.scene.add(root);
 
+    const pos = new THREE.Vector3(57.6, 0, 0);
     this.mower = {
       root,
       shellGroup,
       bladeGroup,
       wheels,
       beaconMat,
-      pos: new THREE.Vector3(57.6, 0, 0),
+      pos,
       angle: 0,
-      orbitRadius: 57.6, // Rides cleanly along the outer gravel loop!
+      orbitRadius: 57.6, // Rides cleanly along the gravel loop!
       angularSpeed: 0.21,
       hitCooldown: 0,
       squish: 0,
       squishVel: 0,
       clipTimer: 0
     };
+
+    this._compassCache = [{
+      id: 'hoa_mower',
+      icon: '🤖',
+      color: '#d62828',
+      pos,
+      chasing: false,
+      annoyed: false,
+      clampAtEdges: false
+    }];
   }
 
   /* =========================================================================
-   * 2. BACKYARD LEAF-BLOWER UPDRAFTS (Garden Shed & Gazebo)
+   * 2. BACKYARD LEAF-BLOWER UPDRAFTS (Core + Expanded Outer Districts!)
    * ========================================================================= */
-  _buildLeafBlowerUpdrafts() {
-    const spots = [
-      { x:  38, z: -40, height: 22, label: 'SHED THERMAL' },   // Near Garden Shed
-      { x: -34, z:  -5, height: 22, label: 'GAZEBO THERMAL' }  // Near Gazebo
-    ];
+  addUpdraft(cfg) {
+    if (!this._updraftGeos) {
+      this._updraftGeos = {
+        housing: this._trackGeo(new THREE.DodecahedronGeometry(0.95, 0)),
+        tube: this._trackGeo(new THREE.CylinderGeometry(0.68, 0.45, 1.25, 9)),
+        leaf: this._trackGeo(new THREE.BoxGeometry(0.46, 0.08, 0.22)),
+        rings: [
+          this._trackGeo(new THREE.TorusGeometry(2.1, 0.08, 5, 18)),
+          this._trackGeo(new THREE.TorusGeometry(2.65, 0.08, 5, 18)),
+          this._trackGeo(new THREE.TorusGeometry(3.2, 0.08, 5, 18))
+        ]
+      };
+    }
 
     const blowerYellow = this._mat(0xffba08, 0.55, 0.2);
     const nozzleDark = this._mat(0x2b323a, 0.65, 0.35);
     const leafColors = [0x4fd153, 0x8ac926, 0xffe066, 0x7ee8fa];
 
-    for (const s of spots) {
-      const root = new THREE.Group();
-      root.position.set(s.x, 0, s.z);
+    const root = new THREE.Group();
+    root.position.set(cfg.x, 0, cfg.z);
 
-      // Stylized upturned backyard leaf-blower unit on ground
-      const housing = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 0), blowerYellow);
-      housing.position.set(0, 0.62, 0);
-      housing.scale.set(1.25, 0.72, 1.25);
-      housing.castShadow = true;
-      housing.receiveShadow = true;
-      root.add(housing);
+    const housing = new THREE.Mesh(this._updraftGeos.housing, blowerYellow);
+    housing.position.set(0, 0.62, 0);
+    housing.scale.set(1.25, 0.72, 1.25);
+    housing.castShadow = true;
+    housing.receiveShadow = true;
+    root.add(housing);
 
-      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.45, 1.25, 9), nozzleDark);
-      tube.position.y = 1.2;
-      tube.castShadow = true;
-      root.add(tube);
+    const tube = new THREE.Mesh(this._updraftGeos.tube, nozzleDark);
+    tube.position.y = 1.2;
+    tube.castShadow = true;
+    root.add(tube);
 
-      // Pulsing glowing wind base rings
-      const rings = [];
-      for (let r = 0; r < 3; r++) {
-        const ring = new THREE.Mesh(
-          new THREE.TorusGeometry(2.1 + r * 0.55, 0.08, 5, 18),
-          new THREE.MeshBasicMaterial({ color: 0xb8f5ff, transparent: true, opacity: 0.55 })
-        );
-        ring.rotation.x = Math.PI / 2;
-        ring.position.y = 1.2 + r * 5.5;
-        root.add(ring);
-        rings.push({ mesh: ring, offset: r * 0.33 });
-      }
+    const rings = [];
+    for (let r = 0; r < 3; r++) {
+      const ring = new THREE.Mesh(
+        this._updraftGeos.rings[r],
+        new THREE.MeshBasicMaterial({ color: 0xb8f5ff, transparent: true, opacity: 0.55 })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 1.2 + r * 5.5;
+      root.add(ring);
+      rings.push({ mesh: ring, offset: r * 0.33 });
+    }
 
-      // Rising swirling low-poly leaf ribbons spiraling up the wind tunnel
-      const ribbons = [];
-      for (let i = 0; i < 18; i++) {
-        const mat = this._mat(leafColors[i % leafColors.length], 0.75);
-        const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.22), mat);
-        root.add(leaf);
-        ribbons.push({
-          mesh: leaf,
-          phase: (i / 18) * Math.PI * 2,
-          heightFrac: Math.random(),
-          radius: 1.1 + (i % 4) * 0.58,
-          speed: 0.32 + (i % 3) * 0.09
-        });
-      }
-
-      this.scene.add(root);
-      this.updrafts.push({
-        root,
-        x: s.x,
-        z: s.z,
-        radius: 4.3,
-        height: s.height,
-        rings,
-        ribbons,
-        boostCooldown: 0
+    const ribbons = [];
+    for (let i = 0; i < 16; i++) {
+      const leaf = new THREE.Mesh(this._updraftGeos.leaf, this._mat(leafColors[i % leafColors.length], 0.75));
+      root.add(leaf);
+      ribbons.push({
+        mesh: leaf,
+        phase: (i / 16) * Math.PI * 2,
+        heightFrac: Math.random(),
+        radius: 1.1 + (i % 4) * 0.58,
+        speed: 0.32 + (i % 3) * 0.09
       });
+    }
+
+    this.scene.add(root);
+    const entry = {
+      root,
+      x: cfg.x,
+      z: cfg.z,
+      radius: cfg.radius ?? 4.3,
+      height: cfg.height ?? 22,
+      rings,
+      ribbons,
+      boostCooldown: 0
+    };
+    this.updrafts.push(entry);
+    return entry;
+  }
+
+  _buildLeafBlowerUpdrafts() {
+    const spots = [
+      { x:  38, z: -40, height: 22 }, // Garden Shed thermal
+      { x: -34, z:  -5, height: 22 }  // Gazebo thermal
+    ];
+
+    // Add outer-district wind tunnels when using the expanded 256x256 Backyard map!
+    if (this.world && this.world.worldHalf >= 115) {
+      spots.push(
+        { x: -92, z: -104, height: 25 }, // NW Treehouse Fort thermal
+        { x:  92, z:  100, height: 25 }  // SE Skate Bowl thermal
+      );
+    }
+
+    for (let i = 0; i < spots.length; i++) {
+      this.addUpdraft(spots[i]);
     }
   }
 
   /* =========================================================================
-   * 3. CLASSIC TONY HAWK "N - U - T - S" LETTER HUNT
+   * 3. FLOATING AERIAL BOOST RINGS (GLIDE & LAUNCH FLOW HOOPS!)
+   * ========================================================================= */
+  addBoostRing(cfg) {
+    if (!this._ringGeo) {
+      this._ringGeo = this._trackGeo(new THREE.TorusGeometry(2.3, 0.18, 8, 26));
+      this._ringInnerGeo = this._trackGeo(new THREE.TorusGeometry(1.9, 0.06, 6, 22));
+    }
+
+    const group = new THREE.Group();
+    group.position.set(cfg.x, cfg.y, cfg.z);
+    group.rotation.y = cfg.yaw || 0;
+
+    const outerMat = new THREE.MeshStandardMaterial({
+      color: 0x38e8ff,
+      emissive: new THREE.Color(0x00b4d8),
+      emissiveIntensity: 0.95,
+      roughness: 0.2,
+      metalness: 0.5,
+      flatShading: false
+    });
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xfff35c,
+      transparent: true,
+      opacity: 0.8
+    });
+
+    const outer = new THREE.Mesh(this._ringGeo, outerMat);
+    const inner = new THREE.Mesh(this._ringInnerGeo, innerMat);
+    group.add(outer, inner);
+    this.scene.add(group);
+
+    const entry = {
+      group,
+      inner,
+      outerMat,
+      innerMat,
+      pos: new THREE.Vector3(cfg.x, cfg.y, cfg.z),
+      baseY: cfg.y,
+      radius: cfg.radius ?? 2.65,
+      cooldown: 0,
+      phase: Math.random() * Math.PI * 2
+    };
+    this.boostRings.push(entry);
+    return entry;
+  }
+
+  _buildAerialBoostRings() {
+    const rings = [
+      { x:   0, y: 12.8, z:   0, yaw: 0.0 },        // Above Central Fountain Geyser
+      { x:   6, y: 11.2, z: -32, yaw: Math.PI / 2 } // Over Shed-to-Gazebo Zipline
+    ];
+
+    if (this.world && this.world.worldHalf >= 115) {
+      rings.push(
+        { x:  104, y: 13.5, z: -100, yaw: 0.6 }, // Above NE Pool Floatie
+        { x:  104, y: 15.5, z:  100, yaw: -0.6 } // Above SE Skate Bowl Mega Trampoline
+      );
+    }
+
+    for (let i = 0; i < rings.length; i++) {
+      this.addBoostRing(rings[i]);
+    }
+  }
+
+  /* =========================================================================
+   * 4. CLASSIC TONY HAWK "N - U - T - S" LETTER HUNT
    * ========================================================================= */
   _createBlockLetterMesh(char) {
     const group = new THREE.Group();
-    const goldMat = new THREE.MeshStandardMaterial({
-      color: 0xffd700,
-      emissive: new THREE.Color(0xff7b00),
-      emissiveIntensity: 0.55,
-      roughness: 0.22,
-      metalness: 0.72,
-      flatShading: true
-    });
+    if (!this._letterGoldMat) {
+      this._letterGoldMat = new THREE.MeshStandardMaterial({
+        color: 0xffd700,
+        emissive: new THREE.Color(0xff7b00),
+        emissiveIntensity: 0.55,
+        roughness: 0.22,
+        metalness: 0.72,
+        flatShading: true
+      });
+      this._letterHaloGeo = this._trackGeo(new THREE.TorusGeometry(1.22, 0.06, 6, 20));
+      this._letterHaloMat = new THREE.MeshBasicMaterial({ color: 0xfff35c, transparent: true, opacity: 0.68 });
+    }
 
     const addBar = (w, h, x, y, rotZ = 0) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.36), goldMat);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.36), this._letterGoldMat);
       m.position.set(x, y, 0);
       m.rotation.z = rotZ;
       m.castShadow = true;
@@ -279,34 +406,25 @@ export class BackyardEvents {
       addBar(0.30, 0.76,  0.47, -0.34);
     }
 
-    // Glowing halo ring around each floating letter for crisp visibility
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(1.22, 0.06, 6, 20),
-      new THREE.MeshBasicMaterial({ color: 0xfff35c, transparent: true, opacity: 0.68 })
-    );
+    const ring = new THREE.Mesh(this._letterHaloGeo, this._letterHaloMat);
     group.add(ring);
-
     return group;
   }
 
   _buildNUTSLetters() {
-    // 1. N — Above the central ramp-to-fence wall-run
     const posN = new THREE.Vector3(0.4, 4.9, -24);
 
-    // 2. U — Midpoint of a Mid-Layer Clothesline
     const clothesline = this.splines.splines.find((s) => s.type === 'clothesline');
     const posU = clothesline
       ? clothesline.curve.getPointAt(0.5).clone().add(new THREE.Vector3(0, 1.2, 0))
       : new THREE.Vector3(-66, 7.8, -20);
 
-    // 3. T — High above a cross-park Oak Branch spline over the central park
     const highBranch = this.splines.splines.find((s) => s.type === 'branch' && s.id === 6)
       || this.splines.splines.find((s) => s.type === 'branch');
     const posT = highBranch
       ? highBranch.curve.getPointAt(0.5).clone().add(new THREE.Vector3(0, 1.35, 0))
       : new THREE.Vector3(0, 14.5, 4);
 
-    // 4. S — Along the Perimeter Powerline Loop
     const loop = this.splines.perimeterLoopSpline;
     const posS = loop
       ? loop.curve.getPointAt(0.18).clone().add(new THREE.Vector3(0, 1.3, 0))
@@ -319,7 +437,8 @@ export class BackyardEvents {
       { char: 'S', pos: posS }
     ];
 
-    for (const d of defs) {
+    for (let i = 0; i < defs.length; i++) {
+      const d = defs[i];
       const mesh = this._createBlockLetterMesh(d.char);
       mesh.position.copy(d.pos);
       this.scene.add(mesh);
@@ -337,6 +456,10 @@ export class BackyardEvents {
     return [this.nutsGoal];
   }
 
+  getCompassTargets() {
+    return this._compassCache;
+  }
+
   /* =========================================================================
    * PER-FRAME SIMULATION
    * ========================================================================= */
@@ -345,6 +468,7 @@ export class BackyardEvents {
     this.time += dt;
     this._updateMower(dt, squirrel);
     this._updateUpdrafts(dt, squirrel);
+    this._updateBoostRings(dt, squirrel);
     this._updateLetters(dt, squirrel);
   }
 
@@ -366,12 +490,10 @@ export class BackyardEvents {
     m.root.position.copy(m.pos);
     m.root.rotation.y = heading;
 
-    // Spin blades, wheels & blink angry orange beacon!
     m.bladeGroup.rotation.y += 28.0 * dt;
-    for (const w of m.wheels) w.rotation.x += 11.0 * dt;
+    for (let i = 0; i < m.wheels.length; i++) m.wheels[i].rotation.x += 11.0 * dt;
     m.beaconMat.emissiveIntensity = Math.sin(this.time * 14.0) > 0 ? 2.2 : 0.25;
 
-    // Spring-squish animation after Mower Vault
     const acc = -150 * m.squish - 10 * m.squishVel;
     m.squishVel += acc * dt;
     m.squish += m.squishVel * dt;
@@ -379,21 +501,13 @@ export class BackyardEvents {
     const sxz = 1 - m.squish * 0.22;
     m.shellGroup.scale.set(sxz, sy, sxz);
 
-    // Subtle grass clippings flying out the side
     m.clipTimer -= dt;
     if (m.clipTimer <= 0) {
       m.clipTimer = 0.22;
-      this.world.spawnParticles(
-        new THREE.Vector3(m.pos.x, 0.35, m.pos.z),
-        1,
-        0x4fd153,
-        2.8,
-        0.35,
-        0.6
-      );
+      this._v1.set(m.pos.x, 0.35, m.pos.z);
+      this.world.spawnParticles(this._v1, 1, 0x4fd153, 2.8, 0.35, 0.6);
     }
 
-    // Squirrel interaction with the HOA Robotic Lawnmower!
     const sqPos = squirrel.position;
     const dx = sqPos.x - m.pos.x;
     const dz = sqPos.z - m.pos.z;
@@ -401,23 +515,23 @@ export class BackyardEvents {
 
     if (horizDist < 2.35 && m.hitCooldown <= 0) {
       if (squirrel.state === 'RAGDOLL' && sqPos.y <= 2.45) {
-        // RAGDOLLING INTO/ONTO THE MOWER -> BOUNCE + INSURANCE FRAUD!
         m.hitCooldown = 0.65;
         m.squishVel = -9.5;
 
-        const out = new THREE.Vector3(dx, 0, dz);
-        if (out.lengthSq() < 0.01) out.set(moveX, 0, moveZ);
-        out.normalize();
+        this._v1.set(dx, 0, dz);
+        if (this._v1.lengthSq() < 0.01) this._v1.set(moveX, 0, moveZ);
+        this._v1.normalize();
 
-        squirrel.position.x = m.pos.x + out.x * 2.45;
-        squirrel.position.z = m.pos.z + out.z * 2.45;
+        squirrel.position.x = m.pos.x + this._v1.x * 2.45;
+        squirrel.position.z = m.pos.z + this._v1.z * 2.45;
         squirrel.position.y = Math.max(squirrel.position.y, 1.1);
-        squirrel.velocity.set(out.x * 16.5, Math.max(squirrel.velocity.y, 11.5), out.z * 16.5);
+        squirrel.velocity.set(this._v1.x * 16.5, Math.max(squirrel.velocity.y, 11.5), this._v1.z * 16.5);
         squirrel.ragdollAngVel.set(18, 14, -18);
 
         const fraudTriggered = this.tricks.onRagdollImpact('mower');
         if (fraudTriggered) {
-          this.world.spawnParticles(m.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), 22, 0xfff35c, 9.0, 0.7, 1.3);
+          this._v2.set(m.pos.x, m.pos.y + 1.2, m.pos.z);
+          this.world.spawnParticles(this._v2, 22, 0xfff35c, 9.0, 0.7, 1.3);
           this.world.spawnShockwave(m.pos);
           this.hud.showDramaToast(
             'hoa',
@@ -432,7 +546,6 @@ export class BackyardEvents {
           if (this.juice) this.juice.addScreenShake(0.32);
         }
       } else if (sqPos.y >= 0.85 && sqPos.y <= 2.45 && squirrel.velocity.y <= 3.5) {
-        // LANDING ON TOP -> MOWER VAULT (+500 pts) + LAUNCH NEARBY LAWN GNOMES!
         m.hitCooldown = 0.45;
         m.squishVel = -12.0;
 
@@ -444,14 +557,14 @@ export class BackyardEvents {
 
         this.sound.playBounce(1.08);
         this.tricks.addTrick('MOWER VAULT', 500, true, true);
-        this.world.spawnParticles(m.pos.clone().add(new THREE.Vector3(0, 1.3, 0)), 14, 0xffe066, 7.5, 0.5, 1.1);
+        this._v2.set(m.pos.x, m.pos.y + 1.3, m.pos.z);
+        this.world.spawnParticles(this._v2, 14, 0xffe066, 7.5, 0.5, 1.1);
         if (this.juice) {
           this.juice.triggerHitStop(0.04);
           this.juice.addScreenShake(0.3);
           this.juice.spawnComicText('MOWER VAULT!!', '#ffe066');
         }
 
-        // Send nearby lawn gnomes & props flying via GameBus!
         this.bus.emit('chaos:blast', {
           origin: m.pos.clone(),
           radius: 18.0,
@@ -461,13 +574,13 @@ export class BackyardEvents {
           awardBonus: false
         });
       } else if (sqPos.y < 0.95) {
-        // BUMPED FROM FRONT/SIDE ON FOOT -> HOA VIOLATION RAGDOLL!
         m.hitCooldown = 1.25;
-        const pushDir = new THREE.Vector3(moveX, 0, moveZ).normalize();
-        pushDir.add(new THREE.Vector3(dx, 0, dz).normalize().multiplyScalar(0.6)).normalize();
+        this._v1.set(moveX, 0, moveZ).normalize();
+        this._v2.set(dx, 0, dz).normalize();
+        this._v1.addScaledVector(this._v2, 0.6).normalize();
 
         this.bus.emit('player:launchRagdoll', {
-          dir: pushDir,
+          dir: this._v1.clone(),
           horizontalSpeed: 23.0,
           upSpeed: 13.8,
           reason: 'HOA VIOLATION!'
@@ -494,11 +607,12 @@ export class BackyardEvents {
   _updateUpdrafts(dt, squirrel) {
     const sqPos = squirrel.position;
 
-    for (const u of this.updrafts) {
+    for (let i = 0; i < this.updrafts.length; i++) {
+      const u = this.updrafts[i];
       u.boostCooldown = Math.max(0, u.boostCooldown - dt);
 
-      // Animate pulsing wind rings
-      for (const r of u.rings) {
+      for (let rIdx = 0; rIdx < u.rings.length; rIdx++) {
+        const r = u.rings[rIdx];
         const p = (this.time * 0.65 + r.offset) % 1;
         r.mesh.position.y = 1.0 + p * (u.height - 2.0);
         const sc = 0.75 + p * 0.65;
@@ -506,8 +620,8 @@ export class BackyardEvents {
         r.mesh.material.opacity = Math.sin(p * Math.PI) * 0.55;
       }
 
-      // Animate rising swirling leaf ribbons
-      for (const lf of u.ribbons) {
+      for (let lIdx = 0; lIdx < u.ribbons.length; lIdx++) {
+        const lf = u.ribbons[lIdx];
         lf.heightFrac = (lf.heightFrac + lf.speed * dt) % 1;
         const y = 1.2 + lf.heightFrac * u.height;
         const ang = this.time * 4.2 + lf.phase + lf.heightFrac * Math.PI * 4.5;
@@ -516,7 +630,6 @@ export class BackyardEvents {
         lf.mesh.rotation.set(ang * 0.7, ang, ang * 0.5);
       }
 
-      // Apply thermal updraft lift to the squirrel!
       const distXZ = Math.hypot(sqPos.x - u.x, sqPos.z - u.z);
       if (distXZ < u.radius && sqPos.y < u.height + 1.5 && squirrel.state !== 'GRIND' && squirrel.state !== 'CLIMB') {
         const targetLift = squirrel.state === 'GLIDE' ? 23.5 : 21.0;
@@ -541,12 +654,61 @@ export class BackyardEvents {
     }
   }
 
+  _updateBoostRings(dt, squirrel) {
+    const sqPos = squirrel.position;
+
+    for (let i = 0; i < this.boostRings.length; i++) {
+      const ring = this.boostRings[i];
+      ring.group.position.y = ring.baseY + Math.sin(this.time * 2.2 + ring.phase) * 0.32;
+      ring.inner.rotation.z += 2.6 * dt;
+
+      if (ring.cooldown > 0) {
+        ring.cooldown = Math.max(0, ring.cooldown - dt);
+        const readyScale = ring.cooldown <= 0 ? 1.0 : 0.72;
+        ring.group.scale.setScalar(readyScale);
+        ring.innerMat.opacity = ring.cooldown <= 0 ? 0.8 : 0.18;
+        continue;
+      }
+
+      const rSq = ring.radius * ring.radius;
+      if (ring.group.position.distanceToSquared(sqPos) <= rSq) {
+        ring.cooldown = 8.0;
+        ring.group.scale.setScalar(0.72);
+        ring.innerMat.opacity = 0.18;
+
+        // Forward + upward air-stream boost along travel heading!
+        const horiz = Math.hypot(squirrel.velocity.x, squirrel.velocity.z);
+        const boostSpd = Math.max(22.0, horiz + 6.5);
+        const dirX = horiz > 1.5 ? squirrel.velocity.x / horiz : Math.sin(squirrel.facingYaw);
+        const dirZ = horiz > 1.5 ? squirrel.velocity.z / horiz : Math.cos(squirrel.facingYaw);
+
+        squirrel.velocity.x = dirX * boostSpd;
+        squirrel.velocity.z = dirZ * boostSpd;
+        squirrel.velocity.y = Math.max(squirrel.velocity.y, 12.0);
+        squirrel.grounded = false;
+        squirrel.canGlide = true;
+        squirrel.airDashAvailable = true;
+
+        if (typeof this.sound.playSwoop === 'function') this.sound.playSwoop();
+        else this.sound.playJump(1.45);
+
+        this.tricks.addTrick('SKY RING BOOST', 350, true, true);
+        this.world.spawnParticles(ring.group.position, 16, 0x38e8ff, 8.2, 0.55, 1.05);
+        if (this.juice) {
+          this.juice.addScreenShake(0.2);
+          this.juice.spawnComicText('RING BOOST!!', '#38e8ff');
+        }
+      }
+    }
+  }
+
   _updateLetters(dt, squirrel) {
     const sqPos = squirrel.position;
     const pickupRadius = 2.35 * (squirrel.getKaijuScale ? Math.min(1.6, squirrel.getKaijuScale()) : 1);
     const rSq = pickupRadius * pickupRadius;
 
-    for (const l of this.letters) {
+    for (let i = 0; i < this.letters.length; i++) {
+      const l = this.letters[i];
       if (l.collected) continue;
 
       l.mesh.rotation.y += 2.1 * dt;
@@ -583,9 +745,9 @@ export class BackyardEvents {
             bonus: this.nutsGoal.bonus
           });
 
-          // Celebratory rainbow confetti burst for completing N-U-T-S!
-          for (const col of CONFETTI_COLORS) {
-            this.world.spawnParticles(sqPos.clone().add(new THREE.Vector3(0, 1.0, 0)), 9, col, 10.5, 1.15, 1.15);
+          this._v3.set(sqPos.x, sqPos.y + 1.0, sqPos.z);
+          for (let cIdx = 0; cIdx < CONFETTI_COLORS.length; cIdx++) {
+            this.world.spawnParticles(this._v3, 9, CONFETTI_COLORS[cIdx], 10.5, 1.15, 1.15);
           }
           if (this.juice) {
             this.juice.triggerHitStop(0.04);
@@ -611,12 +773,19 @@ export class BackyardEvents {
       this.mower.shellGroup.scale.set(1, 1, 1);
     }
 
-    for (const u of this.updrafts) {
-      u.boostCooldown = 0;
+    for (let i = 0; i < this.updrafts.length; i++) {
+      this.updrafts[i].boostCooldown = 0;
+    }
+
+    for (let i = 0; i < this.boostRings.length; i++) {
+      this.boostRings[i].cooldown = 0;
+      this.boostRings[i].group.scale.setScalar(1);
+      this.boostRings[i].innerMat.opacity = 0.8;
     }
 
     this.letterState = { N: false, U: false, T: false, S: false };
-    for (const l of this.letters) {
+    for (let i = 0; i < this.letters.length; i++) {
+      const l = this.letters[i];
       l.collected = false;
       l.mesh.visible = true;
       l.mesh.position.y = l.baseY;
@@ -626,18 +795,58 @@ export class BackyardEvents {
     this.hud.setNutsLetters(this.letterState);
   }
 
+  _collectDisposable(obj, geos, mats) {
+    if (!obj) return;
+    obj.traverse((child) => {
+      if (child.userData && child.userData.isInkOutline) return;
+      if (child.geometry) geos.add(child.geometry);
+      if (child.material) {
+        const list = Array.isArray(child.material) ? child.material : [child.material];
+        for (let i = 0; i < list.length; i++) {
+          const m = list[i];
+          if (m && !(m.userData && m.userData.sharedStyleAsset)) mats.add(m);
+        }
+      }
+    });
+  }
+
   dispose() {
+    const geos = new Set(this._sharedGeos);
+    const mats = new Set(this._matCache.values());
+
     if (this.mower && this.mower.root) {
       this.scene.remove(this.mower.root);
+      this._collectDisposable(this.mower.root, geos, mats);
       this.mower = null;
     }
-    for (const u of this.updrafts) {
-      if (u.root) this.scene.remove(u.root);
+    for (let i = 0; i < this.updrafts.length; i++) {
+      if (this.updrafts[i].root) {
+        this.scene.remove(this.updrafts[i].root);
+        this._collectDisposable(this.updrafts[i].root, geos, mats);
+      }
     }
     this.updrafts.length = 0;
-    for (const l of this.letters) {
-      this.scene.remove(l.mesh);
+
+    for (let i = 0; i < this.boostRings.length; i++) {
+      this.scene.remove(this.boostRings[i].group);
+      this._collectDisposable(this.boostRings[i].group, geos, mats);
+    }
+    this.boostRings.length = 0;
+
+    for (let i = 0; i < this.letters.length; i++) {
+      this.scene.remove(this.letters[i].mesh);
+      this._collectDisposable(this.letters[i].mesh, geos, mats);
     }
     this.letters.length = 0;
+
+    if (this._letterGoldMat) { mats.add(this._letterGoldMat); this._letterGoldMat = null; }
+    if (this._letterHaloMat) { mats.add(this._letterHaloMat); this._letterHaloMat = null; }
+
+    for (const g of geos) g.dispose();
+    for (const m of mats) m.dispose();
+
+    this._sharedGeos.length = 0;
+    this._matCache.clear();
+    this._compassCache.length = 0;
   }
 }
