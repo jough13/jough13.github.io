@@ -1,16 +1,21 @@
 import * as THREE from 'three';
 
 const WINTER_CONFIG = {
-  worldHalf: 110, // Huge 220x220 Busch Gardens-style Christmas Town park!
-  maxParticles: 360,
+  worldHalf: 124, // Expanded 248x248 Busch Gardens-style Christmas Town park!
+  maxParticles: 380,
   shockwavePoolSize: 16,
-  snowCount: 520,
-  twinkleCount: 280,
-  luminariaCount: 44
+  snowCount: 620,
+  twinkleCount: 320,
+  luminariaCount: 48
 };
 
 const LIGHT_COLORS = [0xffd166, 0xff4d6d, 0x38e8ff, 0x4fd153, 0xff924c, 0xc77dff];
 const GIFT_COLORS = [0xe63946, 0x2a9d8f, 0x457b9d, 0x9b5de5, 0xffba08];
+
+function wrapRange(val, min, span) {
+  const rel = (val - min) % span;
+  return (rel < 0 ? rel + span : rel) + min;
+}
 
 export class ChristmasWorld {
   constructor(scene) {
@@ -66,7 +71,9 @@ export class ChristmasWorld {
       bavaria: new THREE.Vector3(-44, 0, 22),
       clocktower: new THREE.Vector3(52, 0, -38),
       coasterStation: new THREE.Vector3(58, 0, -10),
-      dropTower: new THREE.Vector3(50, 0, 56)
+      dropTower: new THREE.Vector3(50, 0, 56),
+      iglooPavilion: new THREE.Vector3(-96, 0, 92),
+      gingerbreadHouse: new THREE.Vector3(-96, 0, -92)
     };
 
     this.time = 0;
@@ -87,7 +94,12 @@ export class ChristmasWorld {
     this._rootConeGeo = this._trackGeo(new THREE.ConeGeometry(0.48, 1.7, 8));
 
     // Procedural soft glowing sprite textures for snow & stars (zero external image requests)
-    this._softDotTex = this._createRadialSpriteTexture(64, 'rgba(255,255,255,1)', 'rgba(220,242,255,0.55)', 'rgba(200,230,255,0)');
+    this._softDotTex = this._createRadialSpriteTexture(
+      64,
+      'rgba(255,255,255,1)',
+      'rgba(220,242,255,0.55)',
+      'rgba(200,230,255,0)'
+    );
 
     // Smooth high-poly Frosted Golden Ornament-Acorn collectible assets
     this._acornNutGeo = this._trackGeo(new THREE.SphereGeometry(0.38, 14, 12));
@@ -110,7 +122,7 @@ export class ChristmasWorld {
     this._shockwaveGeo = this._trackGeo(new THREE.TorusGeometry(0.65, 0.095, 8, 28));
     this._initShockwavePool();
 
-    // Build Christmas Town!
+    // Build Core Christmas Town (preserving exact deck & tree indices!)
     this._buildSnowTerrainAndPerimeter();
     this._buildOTannenbaumPlaza();
     this._buildSantasWorkshopVillage();
@@ -123,6 +135,10 @@ export class ChristmasWorld {
     this._buildHolidayBouncers();
     this._buildCandyCaneFencesAndSkiRamps();
     this._buildSnowyAlpinePines();
+
+    // Expanded Outer Winter Attractions (Igloo Pavilion & Gingerbread Bakery!)
+    this._buildOuterWinterAttractions();
+
     this._buildTwinklingLightsAndSnowfall();
     this._buildFloorAndMidAcorns();
     this._buildHolidayPointLights();
@@ -147,7 +163,8 @@ export class ChristmasWorld {
     this.snowIntensity = clamped;
     if (this.snowPoints) {
       this.snowPoints.visible = clamped > 0.02;
-      this.snowPoints.material.opacity = Math.min(0.95, 0.86 * Math.min(1.2, clamped));
+      this.snowPoints.material.opacity = Math.min(0.96, 0.84 * Math.min(1.25, clamped));
+      this.snowPoints.material.size = clamped > 1.5 ? 0.78 : 0.62;
     }
   }
 
@@ -315,8 +332,10 @@ export class ChristmasWorld {
    * 1. SNOW-BLANKETED TERRAIN, COBBLESTONE PLAZAS & IRON PARK PERIMETER
    * ========================================================================= */
   _buildSnowTerrainAndPerimeter() {
+    const H = this.worldHalf;
+
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(300, 300),
+      new THREE.PlaneGeometry(340, 340),
       this._mat(0xe6f2ff, 0.92)
     );
     ground.rotation.x = -Math.PI / 2;
@@ -348,13 +367,13 @@ export class ChristmasWorld {
     iceRim.position.y = 0.12;
     this._addToScene(iceRim);
 
-    // Main European Village Cobblestone Boulevards + Outer Train / Promenade Loop
-    const walkNS = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.05, 210), cobbleMat);
+    const walkLen = H * 2 - 12;
+    const walkNS = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.05, walkLen), cobbleMat);
     walkNS.position.y = 0.02;
     walkNS.receiveShadow = true;
     this._addToScene(walkNS);
 
-    const walkEW = new THREE.Mesh(new THREE.BoxGeometry(210, 0.05, 6.5), cobbleMat);
+    const walkEW = new THREE.Mesh(new THREE.BoxGeometry(walkLen, 0.05, 6.5), cobbleMat);
     walkEW.position.y = 0.02;
     walkEW.receiveShadow = true;
     this._addToScene(walkEW);
@@ -366,12 +385,12 @@ export class ChristmasWorld {
     this._addToScene(outerLoop);
 
     // Soft rolling snow drifts across the park grounds (InstancedMesh)
-    const driftGeo = new THREE.SphereGeometry(4.2, 12, 8);
-    const driftInst = new THREE.InstancedMesh(driftGeo, snowDriftMat, 30);
+    const driftGeo = this._trackGeo(new THREE.SphereGeometry(4.2, 12, 8));
+    const driftInst = new THREE.InstancedMesh(driftGeo, snowDriftMat, 36);
     driftInst.receiveShadow = true;
-    for (let i = 0; i < 30; i++) {
-      const a = (i / 30) * Math.PI * 2;
-      const dist = 24 + (i % 5) * 18;
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const dist = 24 + (i % 5) * 20;
       this._dummy.position.set(Math.cos(a) * dist, -1.65, Math.sin(a) * dist);
       this._dummy.rotation.set(0, a * 1.7, 0);
       this._dummy.scale.set(1.5, 0.45, 1.2);
@@ -382,7 +401,6 @@ export class ChristmasWorld {
     this._addToScene(driftInst);
 
     // Decorative Snow-Capped Stone & Wrought-Iron Amusement Park Perimeter Wall
-    const H = this.worldHalf;
     const stoneMat = this._mat(0x5b6778, 0.9);
     const ironMat = this._mat(0x1f252e, 0.5, 0.65);
     const lanternGlow = this._glowMat(0xffe194, 1.35);
@@ -447,15 +465,15 @@ export class ChristmasWorld {
     // Distant Snowy Mountain Horizon (reusing single unit cone geometry -> 2 InstancedMeshes!)
     const mtnMat = this._mat(0x3a4e6c, 0.92);
     const mtnPeakMat = this._mat(0xdceeff, 0.92);
-    const mtnCount = 16;
+    const mtnCount = 18;
     const mtnBaseInst = new THREE.InstancedMesh(this._unitCone7, mtnMat, mtnCount);
     const mtnCapInst = new THREE.InstancedMesh(this._unitCone7, mtnPeakMat, mtnCount);
 
     for (let i = 0; i < mtnCount; i++) {
       const a = (i / mtnCount) * Math.PI * 2;
-      const dist = 146 + (i % 3) * 14;
-      const h = 34 + (i % 4) * 12;
-      const r = 24 + (i % 3) * 6;
+      const dist = H + 42 + (i % 3) * 14;
+      const h = 36 + (i % 4) * 12;
+      const r = 26 + (i % 3) * 6;
       const mx = Math.cos(a) * dist;
       const mz = Math.sin(a) * dist;
 
@@ -478,7 +496,7 @@ export class ChristmasWorld {
     // Soft Moonlit Evening Winter Clouds
     const cloudMat = this._mat(0x526487, 1.0);
     const puffGeo = this._trackGeo(new THREE.SphereGeometry(4.4, 10, 8));
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 16; i++) {
       const group = new THREE.Group();
       for (let j = 0; j < 4; j++) {
         const puff = new THREE.Mesh(puffGeo, cloudMat);
@@ -486,7 +504,7 @@ export class ChristmasWorld {
         puff.scale.set(1.4, 0.65, 1.0);
         group.add(puff);
       }
-      group.position.set((Math.random() - 0.5) * 240, 52 + Math.random() * 18, (Math.random() - 0.5) * 240);
+      group.position.set((Math.random() - 0.5) * 260, 52 + Math.random() * 18, (Math.random() - 0.5) * 260);
       this._addToScene(group);
       this.clouds.push({
         mesh: group,
@@ -598,7 +616,7 @@ export class ChristmasWorld {
     group.add(starGroup);
     this.tannenbaumStar = starGroup;
 
-    // Stacked decorative giant gift boxes around the base stage (reusing unit box/bow geos!)
+    // Stacked decorative giant gift boxes around the base stage
     const unitBoxGeo = this._trackGeo(new THREE.BoxGeometry(1, 1, 1));
     const unitBowGeo = this._trackGeo(new THREE.TorusGeometry(0.26, 0.09, 8, 16));
     const ribbonMat = this._glowMat(0xffd700, 0.4);
@@ -639,6 +657,7 @@ export class ChristmasWorld {
       type: 'tannenbaum',
       x: 0,
       z: 0,
+      baseY: 1.1,
       radius: 1.85,
       height: 23.5,
       canopyY: 25.2,
@@ -708,7 +727,6 @@ export class ChristmasWorld {
     chimney.castShadow = true;
     group.add(chimney);
 
-    // Giant Illuminated Candy-Cane Entrance Archway (shared segment geometry!)
     const archGroup = new THREE.Group();
     archGroup.position.set(0, 0, 14);
     const whiteMat = this._mat(0xffffff, 0.65);
@@ -728,7 +746,6 @@ export class ChristmasWorld {
     archTop.position.set(0, 7.2, 0);
     archGroup.add(archTop);
 
-    // Illuminated North Pole Marquee Sign + Warm Bulbs
     const archSign = new THREE.Mesh(new THREE.BoxGeometry(5.4, 1.25, 0.42), goldMat);
     archSign.position.set(0, 12.6, 0);
     archGroup.add(archSign);
@@ -750,7 +767,7 @@ export class ChristmasWorld {
   }
 
   /* =========================================================================
-   * 4. FESTA ITALIA — SPINNING GRAND CAROUSEL (SHARED SLICE GEOMETRY!)
+   * 4. FESTA ITALIA — SPINNING GRAND CAROUSEL
    * ========================================================================= */
   _buildGrandCarousel() {
     const cx = 34;
@@ -813,7 +830,6 @@ export class ChristmasWorld {
       this.carouselHorses.push({ mesh: horseGroup, phase: i * (Math.PI / 2) });
     }
 
-    // Smooth 20-slice striped Carousel Canopy Roof (1 shared slice geometry!)
     const canopyGroup = new THREE.Group();
     canopyGroup.position.y = 5.8;
     const slices = 20;
@@ -860,7 +876,7 @@ export class ChristmasWorld {
   }
 
   /* =========================================================================
-   * 5. ALPINE RIDE ZONE — 26M GLOWING HOLIDAY FERRIS WHEEL (HIGH-POLY RIMS!)
+   * 5. ALPINE RIDE ZONE — 26M GLOWING HOLIDAY FERRIS WHEEL
    * ========================================================================= */
   _buildHolidayFerrisWheel() {
     const fx = -48;
@@ -1078,7 +1094,6 @@ export class ChristmasWorld {
     this._addBox(tx, 14.5, tz, 3.85, 0.35, 3.85, 0);
     this.decks.push({ x: tx, y: 15.2, z: tz, deckTopY: 14.85 });
 
-    // Alpine Coaster Boarding Station (east side)
     const sx = 58;
     const sz = -10;
     const stGroup = new THREE.Group();
@@ -1105,7 +1120,7 @@ export class ChristmasWorld {
   }
 
   /* =========================================================================
-   * 8. "FROSTBITE DROP" TOWER (SHARED SEGMENT GEOMETRY + BOUNCY CARRIAGE!)
+   * 8. "FROSTBITE DROP" TOWER
    * ========================================================================= */
   _buildFrostbiteDropTower() {
     const dx = 50;
@@ -1164,6 +1179,47 @@ export class ChristmasWorld {
   /* =========================================================================
    * 9. WINTER MARKET COCOA TABLES, HANGING WREATHS & SNOWMAN SPOTS
    * ========================================================================= */
+  _addMarketTable(cfg) {
+    if (!this._tableGeos) {
+      this._tableGeos = {
+        top: this._trackGeo(new THREE.BoxGeometry(3.8, 0.24, 1.9)),
+        runner: this._trackGeo(new THREE.BoxGeometry(3.86, 0.05, 0.6)),
+        leg: this._trackGeo(new THREE.BoxGeometry(0.2, 1.15, 0.2))
+      };
+    }
+
+    const woodMat = this._mat(0x8d562d, 0.88);
+    const clothMat = this._mat(0xc1121f, 0.78);
+    const snowMat = this._mat(0xf2f8ff, 0.92);
+
+    const g = new THREE.Group();
+    g.position.set(cfg.x, 0, cfg.z);
+    g.rotation.y = cfg.rot;
+
+    const top = new THREE.Mesh(this._tableGeos.top, clothMat);
+    top.position.y = 1.15;
+    top.castShadow = true;
+    top.receiveShadow = true;
+    g.add(top);
+
+    const runner = new THREE.Mesh(this._tableGeos.runner, snowMat);
+    runner.position.y = 1.28;
+    g.add(runner);
+
+    for (const lx of [-1.5, 1.5]) {
+      for (const lz of [-0.65, 0.65]) {
+        const leg = new THREE.Mesh(this._tableGeos.leg, woodMat);
+        leg.position.set(lx, 0.58, lz);
+        leg.castShadow = true;
+        g.add(leg);
+      }
+    }
+
+    this._addToScene(g);
+    this._addBox(cfg.x, 0.62, cfg.z, 1.92, 0.65, 0.98, cfg.rot);
+    this.picnicTables.push({ x: cfg.x, y: 1.3, z: cfg.z, rot: cfg.rot });
+  }
+
   _buildMarketTablesAndOrnamentHooks() {
     const tableConfigs = [
       { x: -24, z:  22, rot:  0.2 },
@@ -1174,41 +1230,7 @@ export class ChristmasWorld {
       { x:  22, z: -32, rot: -0.2 }
     ];
 
-    const woodMat = this._mat(0x8d562d, 0.88);
-    const clothMat = this._mat(0xc1121f, 0.78);
-    const snowMat = this._mat(0xf2f8ff, 0.92);
-    const topGeo = this._trackGeo(new THREE.BoxGeometry(3.8, 0.24, 1.9));
-    const runnerGeo = this._trackGeo(new THREE.BoxGeometry(3.86, 0.05, 0.6));
-    const legGeo = this._trackGeo(new THREE.BoxGeometry(0.2, 1.15, 0.2));
-
-    for (const cfg of tableConfigs) {
-      const g = new THREE.Group();
-      g.position.set(cfg.x, 0, cfg.z);
-      g.rotation.y = cfg.rot;
-
-      const top = new THREE.Mesh(topGeo, clothMat);
-      top.position.y = 1.15;
-      top.castShadow = true;
-      top.receiveShadow = true;
-      g.add(top);
-
-      const runner = new THREE.Mesh(runnerGeo, snowMat);
-      runner.position.y = 1.28;
-      g.add(runner);
-
-      for (const lx of [-1.5, 1.5]) {
-        for (const lz of [-0.65, 0.65]) {
-          const leg = new THREE.Mesh(legGeo, woodMat);
-          leg.position.set(lx, 0.58, lz);
-          leg.castShadow = true;
-          g.add(leg);
-        }
-      }
-
-      this._addToScene(g);
-      this._addBox(cfg.x, 0.62, cfg.z, 1.92, 0.65, 0.98, cfg.rot);
-      this.picnicTables.push({ x: cfg.x, y: 1.3, z: cfg.z, rot: cfg.rot });
-    }
+    for (const cfg of tableConfigs) this._addMarketTable(cfg);
 
     const hookSpots = [
       { x: -18, z:  -8 },
@@ -1247,7 +1269,7 @@ export class ChristmasWorld {
   }
 
   /* =========================================================================
-   * 10. FESTIVE HOLIDAY BOUNCERS (HIGH-POLY SMOOTH ORNAMENTS & GIFT PADS!)
+   * 10. FESTIVE HOLIDAY BOUNCERS
    * ========================================================================= */
   addBouncer(cfg) {
     const root = new THREE.Group();
@@ -1401,6 +1423,67 @@ export class ChristmasWorld {
     return ramp;
   }
 
+  _addCandyCaneFence(cfg) {
+    if (!this._fencePostGeo) {
+      this._fencePostGeo = this._trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 3.9, 12));
+    }
+
+    const timberMat = this._mat(0x6e3f23, 0.88);
+    const snowMat = this._mat(0xf2f8ff, 0.9);
+    const candyRed = this._mat(0xd62828, 0.65);
+
+    const group = new THREE.Group();
+    group.position.set(cfg.x, 0, cfg.z);
+    group.rotation.y = cfg.yaw;
+
+    const mainBody = new THREE.Mesh(new THREE.BoxGeometry(cfg.thickness, cfg.height, cfg.length), timberMat);
+    mainBody.position.y = cfg.height * 0.5;
+    mainBody.castShadow = true;
+    mainBody.receiveShadow = true;
+    group.add(mainBody);
+
+    const visionMat = this._mat(0xff4d6d, 0.55, 0.05, 0xff5a00, 0);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(cfg.thickness + 0.06, 0.46, cfg.length - 0.3), visionMat);
+    stripe.position.y = cfg.height * 0.62;
+    group.add(stripe);
+
+    const postCount = Math.max(3, Math.round(cfg.length / 2.8) + 1);
+    for (let i = 0; i < postCount; i++) {
+      const zOff = -cfg.length * 0.5 + (i / (postCount - 1)) * cfg.length;
+      const post = new THREE.Mesh(this._fencePostGeo, i % 2 === 0 ? candyRed : snowMat);
+      post.position.set(0, (cfg.height + 0.3) * 0.5, zOff);
+      post.castShadow = true;
+      group.add(post);
+    }
+
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(cfg.thickness + 0.2, 0.24, cfg.length + 0.2), snowMat);
+    topRail.position.y = cfg.height + 0.08;
+    topRail.castShadow = true;
+    group.add(topRail);
+
+    this._addToScene(group);
+
+    const cos = Math.cos(cfg.yaw);
+    const sin = Math.sin(cfg.yaw);
+    const fence = {
+      id: this.fences.length,
+      x: cfg.x,
+      z: cfg.z,
+      halfX: cfg.thickness * 0.5,
+      halfY: cfg.height * 0.5,
+      height: cfg.height,
+      halfZ: cfg.length * 0.5,
+      yaw: cfg.yaw,
+      cos,
+      sin,
+      normalPosX: new THREE.Vector3(cos, 0, -sin),
+      tangentPosZ: new THREE.Vector3(sin, 0, cos),
+      visionMat
+    };
+    this.fences.push(fence);
+    return fence;
+  }
+
   _buildCandyCaneFencesAndSkiRamps() {
     const fenceConfigs = [
       { x:   0, z: -26, length: 16, height: 3.6, thickness: 0.48, yaw: 0.05 },
@@ -1411,61 +1494,7 @@ export class ChristmasWorld {
       { x:  52, z: -24, length: 15, height: 3.6, thickness: 0.48, yaw: -0.3 }
     ];
 
-    const timberMat = this._mat(0x6e3f23, 0.88);
-    const snowMat = this._mat(0xf2f8ff, 0.9);
-    const candyRed = this._mat(0xd62828, 0.65);
-    const postGeo = this._trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 3.9, 12));
-
-    for (const cfg of fenceConfigs) {
-      const group = new THREE.Group();
-      group.position.set(cfg.x, 0, cfg.z);
-      group.rotation.y = cfg.yaw;
-
-      const mainBody = new THREE.Mesh(new THREE.BoxGeometry(cfg.thickness, cfg.height, cfg.length), timberMat);
-      mainBody.position.y = cfg.height * 0.5;
-      mainBody.castShadow = true;
-      mainBody.receiveShadow = true;
-      group.add(mainBody);
-
-      const visionMat = this._mat(0xff4d6d, 0.55, 0.05, 0xff5a00, 0);
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(cfg.thickness + 0.06, 0.46, cfg.length - 0.3), visionMat);
-      stripe.position.y = cfg.height * 0.62;
-      group.add(stripe);
-
-      const postCount = Math.max(3, Math.round(cfg.length / 2.8) + 1);
-      for (let i = 0; i < postCount; i++) {
-        const zOff = -cfg.length * 0.5 + (i / (postCount - 1)) * cfg.length;
-        const post = new THREE.Mesh(postGeo, i % 2 === 0 ? candyRed : snowMat);
-        post.position.set(0, (cfg.height + 0.3) * 0.5, zOff);
-        post.castShadow = true;
-        group.add(post);
-      }
-
-      const topRail = new THREE.Mesh(new THREE.BoxGeometry(cfg.thickness + 0.2, 0.24, cfg.length + 0.2), snowMat);
-      topRail.position.y = cfg.height + 0.08;
-      topRail.castShadow = true;
-      group.add(topRail);
-
-      this._addToScene(group);
-
-      const cos = Math.cos(cfg.yaw);
-      const sin = Math.sin(cfg.yaw);
-      this.fences.push({
-        id: this.fences.length,
-        x: cfg.x,
-        z: cfg.z,
-        halfX: cfg.thickness * 0.5,
-        halfY: cfg.height * 0.5,
-        height: cfg.height,
-        halfZ: cfg.length * 0.5,
-        yaw: cfg.yaw,
-        cos,
-        sin,
-        normalPosX: new THREE.Vector3(cos, 0, -sin),
-        tangentPosZ: new THREE.Vector3(sin, 0, cos),
-        visionMat
-      });
-    }
+    for (const cfg of fenceConfigs) this._addCandyCaneFence(cfg);
 
     const rampConfigs = [
       { x:   0, z:  16, width: 4.6, length: 6.8, height: 2.5, yaw: Math.PI },
@@ -1482,7 +1511,7 @@ export class ChristmasWorld {
   }
 
   /* =========================================================================
-   * 12. 17 CLIMBABLE ALPINE EVERGREENS (UNIT-GEOMETRY SHARED + EXTENSIBLE!)
+   * 12. CLIMBABLE ALPINE EVERGREENS (UNIT-GEOMETRY SHARED + EXTENSIBLE!)
    * ========================================================================= */
   addTree(cfg, idx = this.trees.length) {
     const barkMat = this._mat(0x54321c, 0.95);
@@ -1495,7 +1524,6 @@ export class ChristmasWorld {
     const group = new THREE.Group();
     group.position.set(cfg.x, 0, cfg.z);
 
-    // Reuses shared unit trunk & cone geometries (zero extra GPU buffer allocations!)
     const trunk = new THREE.Mesh(this._unitTrunk14, barkMat);
     trunk.scale.set(radius, height, radius);
     trunk.position.y = height * 0.5;
@@ -1586,10 +1614,113 @@ export class ChristmasWorld {
   }
 
   /* =========================================================================
+   * 12B. EXPANDED OUTER WINTER ATTRACTIONS (IGLOO PAVILION & GINGERBREAD HOUSE)
+   * ========================================================================= */
+  _buildOuterWinterAttractions() {
+    // 1. SW Frozen Igloo & Ice-Slide Pavilion (-96, 92)
+    const ix = -96;
+    const iz = 92;
+    const igloo = new THREE.Group();
+    igloo.position.set(ix, 0, iz);
+
+    const iceBlockMat = this._mat(0xb8ecff, 0.28, 0.14, 0x38e8ff, 0.18);
+    const iceGlow = this._glowMat(0x7ee8fa, 0.9);
+
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(6.2, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      iceBlockMat
+    );
+    dome.castShadow = true;
+    dome.receiveShadow = true;
+    igloo.add(dome);
+
+    const tunnel = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.2, 4.2, 14, 1, false, 0, Math.PI), iceBlockMat);
+    tunnel.rotation.set(0, Math.PI * 0.5, Math.PI * 0.5);
+    tunnel.position.set(5.4, 0, 0);
+    igloo.add(tunnel);
+
+    const crystalSpire = new THREE.Mesh(new THREE.OctahedronGeometry(1.1, 0), iceGlow);
+    crystalSpire.position.y = 7.2;
+    igloo.add(crystalSpire);
+
+    this._addToScene(igloo);
+    this._addBox(ix, 2.4, iz, 5.2, 2.4, 5.2, 0);
+    this._addBox(ix, 5.2, iz, 3.0, 0.9, 3.0, 0);
+
+    this.addBouncer({
+      kind: 'ornament',
+      name: 'PEPPERMINT BOING',
+      x: ix + 12,
+      z: iz + 6,
+      r: 3.0,
+      colorA: 0xff2e63,
+      colorB: 0xffffff,
+      bounceVel: 28.5
+    });
+    this.addRamp({ x: ix + 14, z: iz - 6, width: 4.4, length: 6.8, height: 2.7, yaw: -Math.PI * 0.5 });
+    this._addCandyCaneFence({ x: ix, z: iz + 14, length: 16, height: 3.6, thickness: 0.48, yaw: Math.PI * 0.5 });
+
+    // 2. NW Giant Gingerbread Bakery (-96, -92)
+    const gx = -96;
+    const gz = -92;
+    const gHouse = new THREE.Group();
+    gHouse.position.set(gx, 0, gz);
+
+    const cookieWall = this._mat(0xa85f2e, 0.85);
+    const icingMat = this._mat(0xfff9f2, 0.82);
+    const winWarm = this._glowMat(0xffe082, 1.45);
+
+    const gBody = new THREE.Mesh(new THREE.BoxGeometry(11.5, 5.6, 9.2), cookieWall);
+    gBody.position.y = 2.8;
+    gBody.castShadow = true;
+    gBody.receiveShadow = true;
+    gHouse.add(gBody);
+
+    const gRoof = new THREE.Mesh(new THREE.ConeGeometry(8.8, 3.8, 4), icingMat);
+    gRoof.position.y = 7.5;
+    gRoof.rotation.y = Math.PI / 4;
+    gRoof.scale.set(1.18, 1.0, 0.92);
+    gRoof.castShadow = true;
+    gHouse.add(gRoof);
+
+    // Colorful Glowing Gumdrop Roof Buttons!
+    const gumGeo = this._trackGeo(new THREE.SphereGeometry(0.42, 10, 8));
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const gum = new THREE.Mesh(gumGeo, this._glowMat(LIGHT_COLORS[i % LIGHT_COLORS.length], 0.9));
+      gum.position.set(Math.cos(a) * 4.5, 6.2, Math.sin(a) * 3.8);
+      gHouse.add(gum);
+    }
+
+    const gWinGeo = this._trackGeo(new THREE.BoxGeometry(2.0, 1.9, 0.22));
+    for (const wx of [-3.0, 3.0]) {
+      const w = new THREE.Mesh(gWinGeo, winWarm);
+      w.position.set(wx, 3.0, 4.66);
+      gHouse.add(w);
+    }
+
+    this._addToScene(gHouse);
+    this._addBox(gx, 2.8, gz, 5.85, 2.8, 4.7, 0);
+    this._addBox(gx, 6.3, gz, 4.2, 0.9, 3.4, 0);
+
+    this.addRamp({ x: gx + 12, z: gz + 4, width: 4.4, length: 7.0, height: 2.7, yaw: 0.65 });
+    this._addMarketTable({ x: gx + 2, z: gz + 12, rot: 0.14 });
+    this.gnomeSpots.push({ x: gx - 9, z: gz + 8 }, { x: ix - 8, z: iz - 8 });
+
+    // 4 Extra Outer Alpine Pines (trees[18..21] — automatically bridged by ChristmasSplines!)
+    this.addTree({ x: -108, z: -64, radius: 1.25, height: 24.5, canopyRadius: 5.8, leafColor: 0x175e34 });
+    this.addTree({ x: -108, z:  64, radius: 1.25, height: 25.0, canopyRadius: 5.9, leafColor: 0x1c6e3c });
+    this.addTree({ x:  106, z: -88, radius: 1.25, height: 25.5, canopyRadius: 5.9, leafColor: 0x165830 });
+    this.addTree({ x:  106, z:  92, radius: 1.25, height: 24.5, canopyRadius: 5.8, leafColor: 0x1f7641 });
+
+    this.addGoldenAcorn(new THREE.Vector3(ix, 8.8, iz));
+    this.addGoldenAcorn(new THREE.Vector3(gx, 10.6, gz));
+  }
+
+  /* =========================================================================
    * 13. PATHWAY LUMINARIAS, LANTERNS, FAIRY BULBS & SOFT FALLING SNOW!
    * ========================================================================= */
   _buildTwinklingLightsAndSnowfall() {
-    // 1. Victorian Wrought-Iron Lamp Posts
     const lampSpots = [
       { x:  11, z:  11 }, { x: -11, z:  11 }, { x:  11, z: -11 }, { x: -11, z: -11 },
       { x:  -5, z:  28 }, { x:   5, z:  28 }, { x:  -5, z: -38 }, { x:   5, z: -38 },
@@ -1616,12 +1747,11 @@ export class ChristmasWorld {
       this._addToScene(g);
     }
 
-    // 2. 44 Glowing Busch Gardens Pathway Luminarias (1 single InstancedMesh draw call!)
     const lumSpots = [];
-    for (const dist of [20, 30, 40, 50, 60, 82]) {
+    for (const dist of [20, 30, 40, 50, 60, 82, 98]) {
       for (const side of [-3.9, 3.9]) {
         lumSpots.push({ x: side, z: dist });
-        if (dist !== 50 && dist !== 60) lumSpots.push({ x: side, z: -dist }); // keep archway clear
+        if (dist !== 50 && dist !== 60) lumSpots.push({ x: side, z: -dist });
         lumSpots.push({ x: dist, z: side });
         lumSpots.push({ x: -dist, z: side });
       }
@@ -1640,7 +1770,6 @@ export class ChristmasWorld {
     lumInst.instanceMatrix.needsUpdate = true;
     this._addToScene(lumInst);
 
-    // 3. Single-draw-call InstancedMesh of all Twinkling Fairy-Light Bulbs!
     const bulbCount = this.twinkleMeta.length;
     if (bulbCount > 0) {
       const bGeo = this._trackGeo(new THREE.SphereGeometry(0.24, 8, 6));
@@ -1661,13 +1790,13 @@ export class ChristmasWorld {
       this._addToScene(this.twinkleInst);
     }
 
-    // 4. Soft-Sprite Falling Snow across Christmas Town (1 draw call!)
     const snowCount = WINTER_CONFIG.snowCount;
+    const snowSpan = this.worldHalf * 2;
     const snowPos = new Float32Array(snowCount * 3);
     for (let i = 0; i < snowCount; i++) {
-      snowPos[i * 3]     = (Math.random() - 0.5) * 210;
+      snowPos[i * 3]     = (Math.random() - 0.5) * snowSpan;
       snowPos[i * 3 + 1] = Math.random() * 34;
-      snowPos[i * 3 + 2] = (Math.random() - 0.5) * 210;
+      snowPos[i * 3 + 2] = (Math.random() - 0.5) * snowSpan;
     }
     const snowGeo = new THREE.BufferGeometry();
     snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
@@ -1686,7 +1815,7 @@ export class ChristmasWorld {
   }
 
   /* =========================================================================
-   * 14. 4 BUDGETED HERO HOLIDAY POINT LIGHTS (WARM GOLDEN & NEON CYAN GLOW!)
+   * 14. 4 BUDGETED HERO HOLIDAY POINT LIGHTS
    * ========================================================================= */
   _buildHolidayPointLights() {
     this.heroLights = [];
@@ -1715,7 +1844,7 @@ export class ChristmasWorld {
     for (let i = 0; i < starCount; i++) {
       const theta = Math.random() * Math.PI * 2;
       const phi = 0.18 + Math.random() * 1.15;
-      const r = 175 + Math.random() * 25;
+      const r = 185 + Math.random() * 25;
       starPos[i * 3]     = Math.cos(theta) * Math.cos(phi) * r;
       starPos[i * 3 + 1] = Math.sin(phi) * r;
       starPos[i * 3 + 2] = Math.sin(theta) * Math.cos(phi) * r;
@@ -1737,9 +1866,9 @@ export class ChristmasWorld {
     this._addToScene(stars);
 
     const auroraSpecs = [
-      { color: 0x48e5c2, x:   0, y: 66, z: -125, rotY:  0.05, phase: 0.0 },
-      { color: 0x7ee8fa, x: -75, y: 72, z:  -95, rotY:  0.55, phase: 2.1 },
-      { color: 0xc77dff, x:  80, y: 70, z:  -90, rotY: -0.52, phase: 4.2 }
+      { color: 0x48e5c2, x:   0, y: 66, z: -135, rotY:  0.05, phase: 0.0 },
+      { color: 0x7ee8fa, x: -78, y: 72, z: -102, rotY:  0.55, phase: 2.1 },
+      { color: 0xc77dff, x:  82, y: 70, z:  -98, rotY: -0.52, phase: 4.2 }
     ];
 
     for (const s of auroraSpecs) {
@@ -1996,11 +2125,12 @@ export class ChristmasWorld {
     }
 
     // 7. Drifting winter clouds
+    const cloudLimit = this.worldHalf + 24;
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
       c.mesh.position.x += c.speed * dt;
       c.mesh.position.y = c.baseY + Math.sin(this.time * 0.4 + c.phase) * 0.5;
-      if (c.mesh.position.x > 130) c.mesh.position.x = -130;
+      if (c.mesh.position.x > cloudLimit) c.mesh.position.x = -cloudLimit;
     }
 
     // 8. Gentle Twinkling Fairy-Light Bulbs on Alpine Pines (throttled to ~20 Hz!)
@@ -2019,19 +2149,30 @@ export class ChristmasWorld {
       this.twinkleInst.instanceMatrix.needsUpdate = true;
     }
 
-    // 9. Continuous Falling Snowflakes (scaled by snowIntensity)
+    // 9. Continuous Falling Snowflakes (with sideways blizzard wind gusts when snowIntensity > 1.35!)
     if (this.snowPoints && this.snowPoints.visible) {
       const attr = this.snowPoints.geometry.attributes.position;
       const arr = attr.array;
       const fallStep = 3.2 * this.snowIntensity * dt;
       const driftScale = 0.85 * this.snowIntensity * dt;
+      const blizzardWind = this.snowIntensity > 1.35 ? (this.snowIntensity - 1.0) * 6.5 * dt : 0;
+      const half = this.worldHalf;
+      const span = half * 2;
+
       for (let i = 0; i < arr.length; i += 3) {
-        arr[i] += Math.sin(this.time * 0.9 + i) * driftScale;
-        arr[i + 1] -= fallStep;
-        arr[i + 2] += Math.cos(this.time * 0.7 + i) * (0.55 * dt);
-        if (arr[i + 1] < 0.1) {
-          arr[i + 1] = 34.0;
+        let sx = arr[i] + Math.sin(this.time * 0.9 + i) * driftScale + blizzardWind;
+        let sy = arr[i + 1] - fallStep;
+        let sz = arr[i + 2] + Math.cos(this.time * 0.7 + i) * (0.55 * dt) + blizzardWind * 0.35;
+
+        if (sy < 0.1) sy = 34.0;
+        if (blizzardWind > 0) {
+          sx = wrapRange(sx, -half, span);
+          sz = wrapRange(sz, -half, span);
         }
+
+        arr[i] = sx;
+        arr[i + 1] = sy;
+        arr[i + 2] = sz;
       }
       attr.needsUpdate = true;
     }
@@ -2127,18 +2268,23 @@ export class ChristmasWorld {
   dispose() {
     const geos = new Set(this._sharedGeos);
     const mats = new Set(this._matCache.values());
-    if (this._acornGoldMat) mats.add(this._acornGoldMat);
+    if (this._acornGoldMat && !(this._acornGoldMat.userData && this._acornGoldMat.userData.sharedStyleAsset)) {
+      mats.add(this._acornGoldMat);
+    }
 
     for (let i = 0; i < this._rootObjects.length; i++) {
       const obj = this._rootObjects[i];
       this.scene.remove(obj);
       obj.traverse((child) => {
+        if (child.userData && child.userData.isInkOutline) return;
         if (child.geometry) geos.add(child.geometry);
         if (child.material) {
-          if (Array.isArray(child.material)) {
-            for (let j = 0; j < child.material.length; j++) mats.add(child.material[j]);
-          } else {
-            mats.add(child.material);
+          const list = Array.isArray(child.material) ? child.material : [child.material];
+          for (let j = 0; j < list.length; j++) {
+            const m = list[j];
+            if (m && !(m.userData && m.userData.sharedStyleAsset)) {
+              mats.add(m);
+            }
           }
         }
       });
