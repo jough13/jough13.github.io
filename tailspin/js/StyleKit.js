@@ -46,6 +46,7 @@ export class StyleKit {
 
     this.presetId = 'borderlands';
     this.toonGradient = this._gradients.get(this.presetId);
+    this._lastConvertedCount = 0;
 
     this.textures = {
       inkPaper:   this._createInkHatchTexture('#ffffff', '#cfd8e3', 0.16, 18, 2, 2),
@@ -62,7 +63,7 @@ export class StyleKit {
     this._outlineMats = new Map();
     this.heroOutlineMat = this._getOutlineMaterial(DEFAULT_OUTLINE_HEX);
 
-    // Custom material rules for future parks/plugins: Array<(mat, hsl, meshInfo, textures) => Texture|null|undefined>
+    // Custom material rules for future parks/plugins: Array<(mat, hsl, scaleClass, textures) => Texture|null|undefined>
     this._customRules = [];
 
     // Reusable scratch objects (zero per-material GC churn)
@@ -125,7 +126,6 @@ export class StyleKit {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, size, size);
 
-    // Subtle paper grain variation
     ctx.fillStyle = 'rgba(20, 26, 40, 0.035)';
     for (let i = 0; i < 240; i++) {
       const x = (i * 73) % size;
@@ -133,7 +133,6 @@ export class StyleKit {
       ctx.fillRect(x, y, 3, 2);
     }
 
-    // Hand-inked comic hatch strokes
     ctx.strokeStyle = stroke;
     ctx.globalAlpha = alpha;
     ctx.lineWidth = 1.6;
@@ -145,7 +144,6 @@ export class StyleKit {
       ctx.stroke();
     }
 
-    // Accent short cross-scuffs
     ctx.globalAlpha = alpha * 0.7;
     ctx.lineWidth = 1.4;
     for (let k = 0; k < 28; k++) {
@@ -162,7 +160,7 @@ export class StyleKit {
   }
 
   /**
-   * High-tiling comic grass/snow stipple for giant 260m-300m terrain planes (never stretches!).
+   * High-tiling comic grass/snow stipple for giant 340m terrain planes (never stretches!).
    */
   _createTerrainStippleTexture() {
     const size = 256;
@@ -174,7 +172,6 @@ export class StyleKit {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, size, size);
 
-    // Soft painterly tonal patches
     for (let i = 0; i < 18; i++) {
       const x = (i * 67 + 19) % size;
       const y = (i * 113 + 31) % size;
@@ -185,7 +182,6 @@ export class StyleKit {
       ctx.fill();
     }
 
-    // Crisp hand-inked tuft / snow-drift micro-strokes
     ctx.strokeStyle = 'rgba(22, 30, 44, 0.14)';
     ctx.lineWidth = 1.8;
     ctx.lineCap = 'round';
@@ -222,7 +218,6 @@ export class StyleKit {
       ctx.fillStyle = i % 2 === 0 ? 'rgba(20, 14, 10, 0.05)' : 'rgba(255, 255, 255, 0.0)';
       ctx.fillRect(0, i * ph, size, ph);
 
-      // Bold comic ink plank seam
       ctx.strokeStyle = 'rgba(20, 14, 10, 0.32)';
       ctx.lineWidth = 2.2;
       ctx.beginPath();
@@ -230,7 +225,6 @@ export class StyleKit {
       ctx.lineTo(size, i * ph + 1);
       ctx.stroke();
 
-      // Grain ink wisps
       ctx.strokeStyle = 'rgba(25, 18, 12, 0.14)';
       ctx.lineWidth = 1.2;
       for (let g = 0; g < 3; g++) {
@@ -405,7 +399,7 @@ export class StyleKit {
   }
 
   /* =========================================================================
-   * PUBLIC EXTENSIBILITY API
+   * PUBLIC EXTENSIBILITY & RUNTIME STYLING API
    * ========================================================================= */
   registerTexture(name, texture) {
     if (typeof name === 'string' && name && texture) {
@@ -416,6 +410,32 @@ export class StyleKit {
   registerMaterialRule(ruleFn) {
     if (typeof ruleFn === 'function') {
       this._customRules.push(ruleFn);
+    }
+  }
+
+  getToonPresets() {
+    return Array.from(this._gradients.keys());
+  }
+
+  getStats() {
+    return {
+      presetId: this.presetId,
+      lastConvertedCount: this._lastConvertedCount,
+      textureCount: Object.keys(this.textures).length,
+      outlineMaterialCount: this._outlineMats.size
+    };
+  }
+
+  setOutlineColor(colorHex) {
+    if (this.heroOutlineMat) {
+      this.heroOutlineMat.color.set(colorHex);
+    }
+  }
+
+  setOutlineVisible(visible) {
+    const flag = Boolean(visible);
+    for (const mat of this._outlineMats.values()) {
+      mat.visible = flag;
     }
   }
 
@@ -441,6 +461,9 @@ export class StyleKit {
     return true;
   }
 
+  /**
+   * Orientation-independent mesh scale classification (handles both XY PlaneGeometry & XZ BoxGeometry!).
+   */
   _classifyMeshScale(mesh) {
     if (!mesh || !mesh.geometry) return 'std';
     if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
@@ -448,20 +471,26 @@ export class StyleKit {
     if (!bb) return 'std';
 
     bb.getSize(this._boxSizeScratch);
-    const sx = this._boxSizeScratch.x * Math.abs(mesh.scale.x);
-    const sy = this._boxSizeScratch.y * Math.abs(mesh.scale.y);
-    const sz = this._boxSizeScratch.z * Math.abs(mesh.scale.z);
-    const maxDim = Math.max(sx, sy, sz);
+    let a = this._boxSizeScratch.x * Math.abs(mesh.scale.x);
+    let b = this._boxSizeScratch.y * Math.abs(mesh.scale.y);
+    let c = this._boxSizeScratch.z * Math.abs(mesh.scale.z);
 
-    // Huge 260m-300m terrain ground planes get dedicated high-tiling terrain stipple
-    if (maxDim >= 95 && Math.min(sx, sy, sz) < 1.0 && Math.max(sx, sz) / Math.max(0.01, Math.min(sx, sz)) < 2.0) {
+    // Sort ascending: thin <= mid <= large (zero array allocations)
+    if (a > b) { const t = a; a = b; b = t; }
+    if (b > c) { const t = b; b = c; c = t; }
+    if (a > b) { const t = a; a = b; b = t; }
+
+    const thin = a;
+    const mid = b;
+    const large = c;
+
+    // Giant flat ground planes / large circular rings (e.g. 340x340 PlaneGeometry) -> 38x38 terrainInk
+    if (large >= 95 && thin < 1.0 && large / Math.max(0.01, mid) < 2.0) {
       return 'terrain';
     }
 
-    // Long narrow boulevards/walkways (e.g. 6.5m x 210m) or huge rings skip stretched uniform tiling
-    const horizMax = Math.max(sx, sz);
-    const horizMin = Math.max(0.01, Math.min(sx, sz));
-    if (horizMax >= 45 && (horizMax / horizMin > 4.5 || sy < 0.25)) {
+    // Long narrow boulevards, fence rails & strips -> skip stretched uniform tiling
+    if (large >= 45 && large / Math.max(0.01, mid) > 4.2) {
       return 'strip';
     }
 
@@ -469,7 +498,6 @@ export class StyleKit {
   }
 
   _pickInkMapForMaterial(mat, scaleClass = 'std') {
-    // Keep glowing lights and ultra-clean flat strips spotless
     if ((mat.emissiveIntensity || 0) > 0.35) {
       return null;
     }
@@ -477,7 +505,6 @@ export class StyleKit {
     const hsl = this._hslScratch;
     mat.color.getHSL(hsl);
 
-    // Let custom park/plugin rules override first
     for (let i = 0; i < this._customRules.length; i++) {
       const customTex = this._customRules[i](mat, hsl, scaleClass, this.textures);
       if (customTex !== undefined) return customTex;
@@ -490,32 +517,26 @@ export class StyleKit {
       return null;
     }
 
-    // Brushed metallic steel / brass
     if ((mat.metalness || 0) > 0.45) {
       return (mat.metalness || 0) > 0.72 ? null : this.textures.metalInk;
     }
 
-    // Crisp bright snow / frost roofs & drifts
     if (hsl.l > 0.87 && hsl.s < 0.38) {
       return this.textures.snowInk;
     }
 
-    // Vibrant green tree foliage & hedges
     if (hsl.h >= 0.24 && hsl.h <= 0.46 && hsl.s > 0.22 && hsl.l < 0.66) {
       return this.textures.foliageInk;
     }
 
-    // Grayish stone / plaza cobble
     if (hsl.s < 0.18 && hsl.l > 0.25 && hsl.l < 0.72) {
       return this.textures.cobbleInk;
     }
 
-    // Brown wood / tree bark
     if (hsl.h > 0.04 && hsl.h < 0.13 && hsl.s > 0.25 && hsl.l < 0.52) {
       return hsl.l < 0.32 ? this.textures.barkInk : this.textures.woodInk;
     }
 
-    // Everything else gets subtle Borderlands ink-hatch paper texture
     return this.textures.inkPaper;
   }
 
@@ -537,7 +558,6 @@ export class StyleKit {
       vertexColors: oldMat.vertexColors
     });
 
-    // Slight saturation boost for punchy Borderlands graphic-novel vibrancy
     if (!isGlowing && oldMat !== particleMat) {
       const hsl = this._hslScratch;
       toon.color.getHSL(hsl);
@@ -554,7 +574,8 @@ export class StyleKit {
    */
   upgradeObject(rootObj) {
     if (!rootObj) return;
-    const localMap = new Map();
+    const variantRemap = new Map();
+    const originals = new Set();
 
     rootObj.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
@@ -562,13 +583,21 @@ export class StyleKit {
 
       const isInst = Boolean(obj.isInstancedMesh);
       const scaleClass = isInst ? 'std' : this._classifyMeshScale(obj);
+      const vKey = isInst ? 'inst' : scaleClass;
 
       const swap = (m) => {
         if (!m || !m.isMeshStandardMaterial) return m;
         if (m.userData && m.userData.skipToon) return m;
-        if (localMap.has(m)) return localMap.get(m);
+        let variants = variantRemap.get(m);
+        if (variants && variants.has(vKey)) return variants.get(vKey);
+
         const toon = this._createToonFromStandard(m, isInst, scaleClass, null);
-        localMap.set(m, toon);
+        if (!variants) {
+          variants = new Map();
+          variantRemap.set(m, variants);
+        }
+        variants.set(vKey, toon);
+        originals.add(m);
         return toon;
       };
 
@@ -576,12 +605,12 @@ export class StyleKit {
       else obj.material = swap(obj.material);
     });
 
-    for (const oldMat of localMap.keys()) oldMat.dispose();
+    for (const oldMat of originals) oldMat.dispose();
   }
 
   /**
    * Converts MeshStandardMaterials in a scene into crisp Borderlands MeshToonMaterials
-   * while cleanly re-linking all dynamic vision, cache & ride material references!
+   * while cleanly re-linking all dynamic vision, cache, expansion & ride material references!
    */
   upgradeSceneToBorderlands({ scene, world, splines, expansions }) {
     if (!scene) return;
@@ -608,7 +637,6 @@ export class StyleKit {
       }
       variants.set(variantKey, toon);
 
-      // Prefer the standard variant as the canonical replacement for runtime handles & caches
       if (!primaryRemap.has(oldMat) || variantKey === 'std') {
         primaryRemap.set(oldMat, toon);
       }
@@ -639,13 +667,17 @@ export class StyleKit {
       }
     };
 
-    // Re-link all dynamic runtime material handles & caches so Runner's Vision, rides,
-    // and dynamic runtime spawners stay 100% live and never reference disposed materials!
+    const remapSingle = (holder, prop) => {
+      if (holder && holder[prop] && primaryRemap.has(holder[prop])) {
+        holder[prop] = primaryRemap.get(holder[prop]);
+      }
+    };
+
+    // Re-link all dynamic runtime material handles & caches
     if (splines) {
       if (splines.splines) {
         for (let i = 0; i < splines.splines.length; i++) {
-          const s = splines.splines[i];
-          if (primaryRemap.has(s.material)) s.material = primaryRemap.get(s.material);
+          remapSingle(splines.splines[i], 'material');
         }
       }
       remapMapCache(splines._matCache);
@@ -654,8 +686,7 @@ export class StyleKit {
     if (world) {
       if (world.fences) {
         for (let i = 0; i < world.fences.length; i++) {
-          const f = world.fences[i];
-          if (f.visionMat && primaryRemap.has(f.visionMat)) f.visionMat = primaryRemap.get(f.visionMat);
+          remapSingle(world.fences[i], 'visionMat');
         }
       }
       if (world.bouncers) {
@@ -668,16 +699,11 @@ export class StyleKit {
       }
       if (world.tannenbaumRings) {
         for (let i = 0; i < world.tannenbaumRings.length; i++) {
-          const r = world.tannenbaumRings[i];
-          if (r.mat && primaryRemap.has(r.mat)) r.mat = primaryRemap.get(r.mat);
+          remapSingle(world.tannenbaumRings[i], 'mat');
         }
       }
-      if (world._acornGoldMat && primaryRemap.has(world._acornGoldMat)) {
-        world._acornGoldMat = primaryRemap.get(world._acornGoldMat);
-      }
-      if (world._acornCapMat && primaryRemap.has(world._acornCapMat)) {
-        world._acornCapMat = primaryRemap.get(world._acornCapMat);
-      }
+      remapSingle(world, '_acornGoldMat');
+      remapSingle(world, '_acornCapMat');
       remapMapCache(world._matCache);
     }
 
@@ -685,14 +711,24 @@ export class StyleKit {
       const ids = typeof expansions.list === 'function'
         ? expansions.list()
         : (expansions._entries ? expansions._entries.map((e) => e.id) : []);
+
       for (let i = 0; i < ids.length; i++) {
         const mod = typeof expansions.get === 'function'
           ? expansions.get(ids[i])
           : expansions._entries[i].module;
         if (!mod) continue;
-        if (mod.mower && mod.mower.beaconMat && primaryRemap.has(mod.mower.beaconMat)) {
-          mod.mower.beaconMat = primaryRemap.get(mod.mower.beaconMat);
+
+        remapMapCache(mod._matCache);
+        remapSingle(mod, '_letterGoldMat');
+        remapSingle(mod, '_snowLetterMat');
+        if (mod.mower) remapSingle(mod.mower, 'beaconMat');
+
+        if (Array.isArray(mod.boostRings)) {
+          for (let j = 0; j < mod.boostRings.length; j++) {
+            remapSingle(mod.boostRings[j], 'outerMat');
+          }
         }
+
         if (mod._projMat && mod._projMat.isMeshStandardMaterial) {
           if (primaryRemap.has(mod._projMat)) {
             mod._projMat = primaryRemap.get(mod._projMat);
@@ -704,6 +740,8 @@ export class StyleKit {
         }
       }
     }
+
+    this._lastConvertedCount = primaryRemap.size;
 
     // Dispose replaced standard materials cleanly
     for (const oldMat of primaryRemap.keys()) {
