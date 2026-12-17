@@ -2,18 +2,22 @@ const STORAGE_KEY = 'tailspin_wardrobe_v1';
 const DEFAULT_TOTAL_GOALS = 6;
 
 const DEFAULT_COSMETIC_CATALOG = [
-  { id: 'default', icon: '🐿️', name: 'Park Menace',       reqAcorns: 0,  desc: 'Classic chaotic ginger fur' },
-  { id: 'bandana', icon: '🧣', name: 'Tiny Red Bandana',  reqAcorns: 5,  desc: 'Trailing rebel knot behind head' },
-  { id: 'goggles', icon: '🥽', name: 'Aviator Goggles',   reqAcorns: 10, desc: 'Glossy cyan canopy lenses' },
-  { id: 'tophat',  icon: '🎩', name: "Barnaby's Top Hat", reqAcorns: 15, desc: 'Golden monocle & dapper hat' },
-  { id: 'royal',   icon: '👑', name: "Duchess's Regalia", reqAcorns: 25, desc: 'Royal tiara + fluttering cape' }
+  { id: 'default',    icon: '🐿️', name: 'Park Menace',        reqAcorns: 0,  desc: 'Classic chaotic ginger fur' },
+  { id: 'bandana',    icon: '🧣', name: 'Tiny Red Bandana',   reqAcorns: 5,  desc: 'Trailing rebel knot behind head' },
+  { id: 'goggles',    icon: '🥽', name: 'Aviator Goggles',    reqAcorns: 10, desc: 'Glossy cyan canopy lenses' },
+  { id: 'tophat',     icon: '🎩', name: "Barnaby's Top Hat",  reqAcorns: 15, desc: 'Golden monocle & dapper hat' },
+  { id: 'santaHat',   icon: '🎅', name: "Santa's Pom Hat",    reqAcorns: 20, desc: 'Festive red velvet hat & fluffy pom' },
+  { id: 'royal',      icon: '👑', name: "Duchess's Regalia",  reqAcorns: 25, desc: 'Royal tiara + fluttering cape' },
+  { id: 'cyberVisor', icon: '🕶️', name: 'Borderlands Visor',  reqAcorns: 35, desc: 'Neon cyan cyber-shades & holo-crest' }
 ];
 
 const DEFAULT_MUTATOR_CATALOG = [
-  { id: 'moonCanopy',    icon: '🌙', name: 'MOON CANOPY',          reqGoals: 1, desc: '45% gravity for absurd hang-time' },
-  { id: 'megaTail',      icon: '🌀', name: 'MEGA-FLUFF TAIL',      reqGoals: 2, desc: '2.5× giant 6-segment tail' },
-  { id: 'ragdollCannon', icon: '💥', name: 'TURBO RAGDOLL CANNON', reqGoals: 3, desc: 'Press R to launch like a bouncy cannonball' },
-  { id: 'giantKaiju',    icon: '🦖', name: 'GIANT KAIJU SQUIRREL', reqGoals: 4, desc: '2.2× giant rig & 2× prop blast radius' }
+  { id: 'moonCanopy',     icon: '🌙', name: 'MOON CANOPY',          reqGoals: 1, desc: '45% gravity for absurd hang-time' },
+  { id: 'megaTail',       icon: '🌀', name: 'MEGA-FLUFF TAIL',      reqGoals: 2, desc: '2.5× giant 6-segment tail' },
+  { id: 'ragdollCannon',  icon: '💥', name: 'TURBO RAGDOLL CANNON', reqGoals: 3, desc: 'Press R to launch like a bouncy cannonball' },
+  { id: 'giantKaiju',     icon: '🦖', name: 'GIANT KAIJU SQUIRREL', reqGoals: 4, desc: '2.2× giant rig & 2× prop blast radius' },
+  { id: 'turboJet',       icon: '🚀', name: 'HYPER TURBO BOOST',    reqGoals: 5, desc: '1.35× top speed & infinite midair Air Dashes' },
+  { id: 'bouncySquirrel', icon: '🏀', name: 'SUPER BOUNCE PAWS',    reqGoals: 6, desc: '1.35× jump power & springy parkour hops' }
 ];
 
 export class WardrobeSystem {
@@ -46,9 +50,14 @@ export class WardrobeSystem {
     this._cleanupFns = [];
     this._extraFooterBtns = [];
 
+    if (this.modal) {
+      this.modal.setAttribute('aria-hidden', 'true');
+    }
+
     this._mountFooterHelpers();
     this._bindUI();
     this.render();
+    this._syncPillBadge();
   }
 
   _on(target, type, handler) {
@@ -137,16 +146,13 @@ export class WardrobeSystem {
         ? parsed.equipped
         : 'default';
 
-      const hydrated = {
+      this.state = {
         bestAcorns,
         bestGoals,
         sandboxUnlockAll,
         equipped: validEquipped,
         mutators: loadedMutators
       };
-
-      // Ensure saved loadout obeys unlock constraints if sandbox mode is off
-      this.state = hydrated;
       this._enforceLockConstraints();
       return this.state;
     } catch {
@@ -173,18 +179,29 @@ export class WardrobeSystem {
     randBtn.type = 'button';
     randBtn.id = 'wardrobe-randomize-btn';
     randBtn.className = 'sandbox-btn';
-    randBtn.textContent = '🎲 RANDOMIZE';
+    randBtn.textContent = '🎲 RANDOMIZE [R]';
     randBtn.title = 'Equip a random unlocked hat & mutator loadout';
     this._on(randBtn, 'click', (e) => {
       e.stopPropagation();
       this.randomizeLoadout();
     });
 
+    const allMutsBtn = document.createElement('button');
+    allMutsBtn.type = 'button';
+    allMutsBtn.id = 'wardrobe-all-muts-btn';
+    allMutsBtn.className = 'sandbox-btn';
+    allMutsBtn.textContent = '⚡ ALL MUTATORS';
+    allMutsBtn.title = 'Enable every unlocked mutator at once';
+    this._on(allMutsBtn, 'click', (e) => {
+      e.stopPropagation();
+      this.enableAllUnlockedMutators();
+    });
+
     const resetBtn = document.createElement('button');
     resetBtn.type = 'button';
     resetBtn.id = 'wardrobe-reset-btn';
     resetBtn.className = 'sandbox-btn';
-    resetBtn.textContent = '↺ RESET LOADOUT';
+    resetBtn.textContent = '↺ RESET';
     resetBtn.title = 'Revert to Park Menace with all mutators off';
     this._on(resetBtn, 'click', (e) => {
       e.stopPropagation();
@@ -192,8 +209,9 @@ export class WardrobeSystem {
     });
 
     this.footerEl.insertBefore(randBtn, this.closeBtn || null);
+    this.footerEl.insertBefore(allMutsBtn, this.closeBtn || null);
     this.footerEl.insertBefore(resetBtn, this.closeBtn || null);
-    this._extraFooterBtns.push(randBtn, resetBtn);
+    this._extraFooterBtns.push(randBtn, allMutsBtn, resetBtn);
   }
 
   _bindUI() {
@@ -210,12 +228,22 @@ export class WardrobeSystem {
       }
       this._saveState();
       this.render();
+      this._syncPillBadge();
       this._emitChange();
     });
 
     // Clicking dark backdrop outside card closes modal cleanly
     this._on(this.modal, 'click', (e) => {
       if (e.target === this.modal) this.close(true);
+    });
+
+    // Handy keyboard shortcuts while Wardrobe modal is open (R = Randomize)
+    this._on(window, 'keydown', (e) => {
+      if (!this.openState || e.repeat) return;
+      if (e.code === 'KeyR') {
+        e.preventDefault();
+        this.randomizeLoadout();
+      }
     });
   }
 
@@ -225,12 +253,30 @@ export class WardrobeSystem {
     }
   }
 
-  _syncUnreadBadge() {
-    if (!this.wardrobePill || !this.wardrobePillLabel) return;
-    this.wardrobePill.classList.toggle('active', this._hasUnreadUnlock);
-    this.wardrobePillLabel.textContent = this._hasUnreadUnlock ? '🎩 WARDROBE ★' : '🎩 WARDROBE';
+  _getActiveMutatorCount() {
+    let count = 0;
+    for (let i = 0; i < this.mutatorCatalog.length; i++) {
+      if (this.state.mutators[this.mutatorCatalog[i].id]) count += 1;
+    }
+    return count;
   }
 
+  _syncPillBadge() {
+    if (!this.wardrobePill || !this.wardrobePillLabel) return;
+    const activeMuts = this._getActiveMutatorCount();
+    this.wardrobePill.classList.toggle('active', this._hasUnreadUnlock || activeMuts > 0);
+    if (this._hasUnreadUnlock) {
+      this.wardrobePillLabel.textContent = '🎩 WARDROBE ★';
+    } else if (activeMuts > 0) {
+      this.wardrobePillLabel.textContent = `🎩 WARDROBE (${activeMuts})`;
+    } else {
+      this.wardrobePillLabel.textContent = '🎩 WARDROBE';
+    }
+  }
+
+  /* =========================================================================
+   * EXTENSIBILITY & LOADOUT API
+   * ========================================================================= */
   registerCosmetic(item) {
     if (!item || !item.id) return;
     const entry = {
@@ -263,6 +309,44 @@ export class WardrobeSystem {
       this.state.mutators[entry.id] = false;
     }
     this.render();
+  }
+
+  equipCosmetic(id) {
+    const item = this.cosmetics.find((c) => c.id === id);
+    if (!item || !this._isCosmeticUnlocked(item)) return false;
+    this.state.equipped = item.id;
+    this._saveState();
+    this.render();
+    this._emitChange();
+    return true;
+  }
+
+  setMutator(id, enabled) {
+    const mut = this.mutatorCatalog.find((m) => m.id === id);
+    if (!mut || (enabled && !this._isMutatorUnlocked(mut))) return false;
+    this.state.mutators[mut.id] = Boolean(enabled);
+    this._saveState();
+    this.render();
+    this._syncPillBadge();
+    this._emitChange();
+    return true;
+  }
+
+  enableAllUnlockedMutators() {
+    let anyChanged = false;
+    for (let i = 0; i < this.mutatorCatalog.length; i++) {
+      const m = this.mutatorCatalog[i];
+      if (this._isMutatorUnlocked(m) && !this.state.mutators[m.id]) {
+        this.state.mutators[m.id] = true;
+        anyChanged = true;
+      }
+    }
+    if (anyChanged) {
+      this._saveState();
+      this.render();
+      this._syncPillBadge();
+      this._emitChange();
+    }
   }
 
   getCatalog() {
@@ -305,7 +389,6 @@ export class WardrobeSystem {
       }
     }
 
-    // Ensure at least one fun mutator toggles on when any are unlocked
     if (!anyActive && unlockedMuts.length > 0) {
       const chosen = unlockedMuts[Math.floor(Math.random() * unlockedMuts.length)];
       this.state.mutators[chosen.id] = true;
@@ -313,6 +396,7 @@ export class WardrobeSystem {
 
     this._saveState();
     this.render();
+    this._syncPillBadge();
     this._emitChange();
   }
 
@@ -323,6 +407,7 @@ export class WardrobeSystem {
     }
     this._saveState();
     this.render();
+    this._syncPillBadge();
     this._emitChange();
   }
 
@@ -333,7 +418,7 @@ export class WardrobeSystem {
   open() {
     this.openState = true;
     this._hasUnreadUnlock = false;
-    this._syncUnreadBadge();
+    this._syncPillBadge();
     this.totalGoals = Math.max(this.totalGoals, this._detectTotalGoals());
     this.render();
     if (this.modal) {
@@ -349,6 +434,9 @@ export class WardrobeSystem {
     if (this.modal) {
       this.modal.classList.remove('visible');
       this.modal.setAttribute('aria-hidden', 'true');
+    }
+    if (document.activeElement && this.modal && this.modal.contains(document.activeElement)) {
+      document.activeElement.blur();
     }
     if (resumePlay && this.onCloseRequest) this.onCloseRequest();
   }
@@ -407,7 +495,7 @@ export class WardrobeSystem {
 
     if (newlyUnlocked && !this.openState) {
       this._hasUnreadUnlock = true;
-      this._syncUnreadBadge();
+      this._syncPillBadge();
     }
 
     if (changed) {
@@ -448,6 +536,7 @@ export class WardrobeSystem {
       }
       this._saveState();
       this.render();
+      this._syncPillBadge();
       this._emitChange();
     };
     this._on(card, 'click', onClick);
@@ -567,7 +656,12 @@ export class WardrobeSystem {
     }
     this._extraFooterBtns.length = 0;
 
+    if (this.hatsGrid) this.hatsGrid.textContent = '';
+    if (this.mutatorsGrid) this.mutatorsGrid.textContent = '';
+
     this._cosmeticCards.clear();
     this._mutatorCards.clear();
+    this._hasUnreadUnlock = false;
+    this._syncPillBadge();
   }
 }
