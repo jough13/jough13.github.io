@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 
-function smoothMat(color, roughness = 0.72, metalness = 0.04, emissive = null, emissiveInt = 0) {
+function smoothMat(color, roughness = 0.72, metalness = 0.04, emissive = null, emissiveInt = 0, side = THREE.FrontSide) {
   const opts = {
     color,
     roughness,
     metalness,
-    flatShading: false
+    flatShading: false,
+    side
   };
   if (emissive !== null) {
     opts.emissive = new THREE.Color(emissive);
@@ -304,6 +305,12 @@ export function createSquirrelRig() {
   );
   monoGlass.position.set(0.132, 0.054, 0.195);
   tophatGroup.add(noOutline(monoGlass));
+
+  const monoChain = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.11, 5), goldMetal);
+  monoChain.position.set(0.188, -0.004, 0.165);
+  monoChain.rotation.set(0.45, 0, -0.28);
+  tophatGroup.add(noOutline(monoChain));
+
   tophatGroup.visible = false;
   headGroup.add(tophatGroup);
 
@@ -348,8 +355,10 @@ export function createSquirrelRig() {
   tiaraBase.position.set(0, 0.205, 0.03);
   royalHeadGroup.add(tiaraBase);
 
+  const tiaraSideSpikeGeo = new THREE.ConeGeometry(0.036, 0.1, 8);
+  const tiaraMidSpikeGeo = new THREE.ConeGeometry(0.036, 0.15, 8);
   for (let i = -1; i <= 1; i++) {
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.036, i === 0 ? 0.15 : 0.1, 8), goldMetal);
+    const spike = new THREE.Mesh(i === 0 ? tiaraMidSpikeGeo : tiaraSideSpikeGeo, goldMetal);
     spike.position.set(i * 0.078, 0.255 + (i === 0 ? 0.025 : 0), 0.115 - Math.abs(i) * 0.03);
     royalHeadGroup.add(spike);
   }
@@ -382,7 +391,7 @@ export function createSquirrelRig() {
   // 6. Borderlands Neon Cyber-Visor & Holo-Crest (35 Acorns)
   const cyberVisorGroup = new THREE.Group();
   const techDark = smoothMat(0x1b2230, 0.35, 0.72);
-  const holoCyan = smoothMat(0x38e8ff, 0.1, 0.4, 0x00d4ff, 1.35);
+  const holoCyan = smoothMat(0x38e8ff, 0.1, 0.4, 0x00d4ff, 1.35, THREE.DoubleSide);
   const holoPink = smoothMat(0xff2e63, 0.15, 0.4, 0xff2e63, 1.25);
 
   const visorBand = new THREE.Mesh(
@@ -392,14 +401,19 @@ export function createSquirrelRig() {
   visorBand.position.set(0, 0.056, 0.02);
   cyberVisorGroup.add(noOutline(visorBand));
 
-  const visorFrameTop = new THREE.Mesh(
-    new THREE.TorusGeometry(0.218, 0.016, 6, 18, Math.PI * 0.88),
-    techDark
-  );
+  // Front-aligned upper & lower cyber-visor tech rims (arc centered cleanly on +Z)
+  const visorFrameGeo = new THREE.TorusGeometry(0.218, 0.014, 6, 18, Math.PI * 0.88);
+  const visorFrameTop = new THREE.Mesh(visorFrameGeo, techDark);
   visorFrameTop.rotation.x = Math.PI / 2;
-  visorFrameTop.rotation.z = -Math.PI * 0.94;
+  visorFrameTop.rotation.z = Math.PI * 0.06;
   visorFrameTop.position.set(0, 0.102, 0.02);
   cyberVisorGroup.add(noOutline(visorFrameTop));
+
+  const visorFrameBot = new THREE.Mesh(visorFrameGeo, techDark);
+  visorFrameBot.rotation.x = Math.PI / 2;
+  visorFrameBot.rotation.z = Math.PI * 0.06;
+  visorFrameBot.position.set(0, 0.012, 0.02);
+  cyberVisorGroup.add(noOutline(visorFrameBot));
 
   const earPodGeo = new THREE.CylinderGeometry(0.042, 0.042, 0.038, 10);
   for (const s of [-1, 1]) {
@@ -525,6 +539,20 @@ export function createSquirrelRig() {
     cosmetics[id] = object3D;
   };
 
+  /**
+   * Runtime fur palette helper (works both before and after StyleKit toon upgrade!).
+   */
+  const setFurPalette = (mainHex, richHex, darkHex, creamHex) => {
+    const recolor = (oldMat, hex) => {
+      if (hex === undefined || hex === null) return;
+      oldMat.color.set(hex);
+    };
+    recolor(furMain, mainHex);
+    recolor(furRich, richHex);
+    recolor(furDark, darkHex);
+    recolor(furCream, creamHex);
+  };
+
   return {
     root,
     bodyPivot,
@@ -544,6 +572,7 @@ export function createSquirrelRig() {
     bandanaRibbonPivot,
     santaPomPivot,
     cosmetics,
-    attachCosmetic
+    attachCosmetic,
+    setFurPalette
   };
 }
