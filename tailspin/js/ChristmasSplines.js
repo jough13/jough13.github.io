@@ -290,7 +290,7 @@ export class ChristmasSplines {
     if (!cfg || !Array.isArray(cfg.controlPoints) || cfg.controlPoints.length < 2) {
       return null;
     }
-    return this._addSpline(
+    const spline = this._addSpline(
       cfg.name || 'HOLIDAY RAIL',
       cfg.type || 'rail',
       cfg.controlPoints,
@@ -300,6 +300,17 @@ export class ChristmasSplines {
       Boolean(cfg.closed),
       cfg.emissiveHex ?? 0x38e8ff
     );
+
+    if (cfg.addAcorns && this.world && typeof this.world.addGoldenAcorn === 'function') {
+      const count = Math.max(1, Number(cfg.acornCount) || 3);
+      for (let i = 1; i <= count; i++) {
+        const pt = spline.curve.getPointAt(i / (count + 1)).clone();
+        pt.y += 1.0;
+        this.world.addGoldenAcorn(pt);
+      }
+    }
+
+    return spline;
   }
 
   removeSpline(id) {
@@ -394,8 +405,10 @@ export class ChristmasSplines {
       const t = i / supportCount;
       const pt = this.perimeterLoopSpline.curve.getPointAt(t);
 
-      // Keep the Coaster Station building footprint clean
+      // Keep the Coaster Station footprint & Holiday Express Train track (r=68..74.5) clear!
       if (Math.hypot(pt.x - 58, pt.z + 10) < 9.5) continue;
+      const radialDist = Math.hypot(pt.x, pt.z);
+      if (radialDist > 68.0 && radialDist < 74.5) continue;
 
       const h = Math.max(2.0, pt.y - 0.45);
       const col = new THREE.Mesh(this._geoSupportUnit, supportMat);
@@ -651,6 +664,51 @@ export class ChristmasSplines {
     this.garlandSplines.push(plazaLine);
     this._queueGarlandFoliageAndBulbs(plazaLine, 20, 2);
     this._hangHolidayDecorAlongSpline(plazaLine, 12, 1);
+
+    // Outer winter attraction festoon connectors (NW Gingerbread Bakery & SW Frozen Igloo!)
+    if (this.world.landmarks) {
+      const gb = this.world.landmarks.gingerbreadHouse;
+      if (gb) {
+        const gbLine = this._addSpline(
+          'GINGERBREAD GARLAND',
+          'clothesline',
+          [
+            new THREE.Vector3(gb.x, 9.5, gb.z),
+            new THREE.Vector3(gb.x + 12, 12.2, gb.z + 10),
+            new THREE.Vector3(-76, 21.5, -56)
+          ],
+          0.1,
+          0x1f7a44,
+          44,
+          false,
+          0xffd166
+        );
+        this.garlandSplines.push(gbLine);
+        this._queueGarlandFoliageAndBulbs(gbLine, 12, 4);
+        this._hangHolidayDecorAlongSpline(gbLine, 7, 3);
+      }
+
+      const igloo = this.world.landmarks.iglooPavilion;
+      if (igloo) {
+        const iglooLine = this._addSpline(
+          'IGLOO FROST GARLAND',
+          'clothesline',
+          [
+            new THREE.Vector3(igloo.x, 7.6, igloo.z),
+            new THREE.Vector3(igloo.x + 14, 12.6, igloo.z - 12),
+            new THREE.Vector3(-68, 19.5, 66)
+          ],
+          0.1,
+          0x1f7a44,
+          44,
+          false,
+          0x7ee8fa
+        );
+        this.garlandSplines.push(iglooLine);
+        this._queueGarlandFoliageAndBulbs(iglooLine, 12, 5);
+        this._hangHolidayDecorAlongSpline(iglooLine, 7, 4);
+      }
+    }
   }
 
   /* =========================================================================
@@ -671,11 +729,22 @@ export class ChristmasSplines {
       [1, 8, 0.76, -1.8], [2, 9, 0.76, -1.8], [4, 14, 0.76, -1.8], [6, 17, 0.76, -1.8]
     ];
 
-    // Automatically connect any extra outer alpine trees if ChristmasWorld expands!
+    // Connect any extra outer alpine trees to their true nearest outer-ring neighbor!
+    const ringEnd = Math.min(18, t.length);
     if (t.length > 18) {
       for (let i = 18; i < t.length; i++) {
-        const nearestCore = 7 + ((i - 18) % 11);
-        links.push([i, nearestCore, 0.74, -1.8]);
+        let bestIdx = 7;
+        let bestDistSq = Infinity;
+        for (let j = 7; j < ringEnd; j++) {
+          const dx = t[i].x - t[j].x;
+          const dz = t[i].z - t[j].z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestIdx = j;
+          }
+        }
+        links.push([i, bestIdx, 0.74, -1.8]);
       }
     }
 
@@ -686,12 +755,12 @@ export class ChristmasSplines {
 
       const p0 = new THREE.Vector3(a.x, a.height * hFrac, a.z);
       const p3 = new THREE.Vector3(b.x, b.height * hFrac, b.z);
-      const dir = p3.clone().sub(p0);
-      const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+      this._vA.copy(p3).sub(p0);
+      this._vB.set(-this._vA.z, 0, this._vA.x).normalize();
 
-      const p1 = p0.clone().lerp(p3, 0.33).addScaledVector(perp, 1.5);
+      const p1 = p0.clone().lerp(p3, 0.33).addScaledVector(this._vB, 1.5);
       p1.y += droop * 0.75;
-      const p2 = p0.clone().lerp(p3, 0.67).addScaledVector(perp, -1.2);
+      const p2 = p0.clone().lerp(p3, 0.67).addScaledVector(this._vB, -1.2);
       p2.y += droop;
 
       // Rich organic cedar bark core adorned with frosted evergreen tufts & icicles!
@@ -1000,6 +1069,7 @@ export class ChristmasSplines {
     const sqX = squirrelPos.x;
     const sqY = squirrelPos.y;
     const sqZ = squirrelPos.z;
+    const whooshRad = SPLINE_CONFIG.decorWhooshRadius;
     const whooshRadSq = SPLINE_CONFIG.decorWhooshRadiusSq;
 
     for (let i = 0; i < this.hangingDecor.length; i++) {
@@ -1008,12 +1078,16 @@ export class ChristmasSplines {
 
       if (speed > 4.0 && item.whooshCooldown <= 0) {
         const dx = sqX - item.x;
-        const dy = sqY - item.y;
-        const dz = sqZ - item.z;
-        if (dx * dx + dy * dy + dz * dz < whooshRadSq) {
-          item.whooshCooldown = 0.25;
-          const dir = (i % 2 === 0 ? 1 : -1) * (Math.random() < 0.5 ? 1 : -1);
-          item.swingVel += dir * Math.min(18.0, 6.5 + speed * 0.55);
+        if (Math.abs(dx) < whooshRad) {
+          const dz = sqZ - item.z;
+          if (Math.abs(dz) < whooshRad) {
+            const dy = sqY - item.y;
+            if (dx * dx + dy * dy + dz * dz < whooshRadSq) {
+              item.whooshCooldown = 0.25;
+              const dir = (i % 2 === 0 ? 1 : -1) * (Math.random() < 0.5 ? 1 : -1);
+              item.swingVel += dir * Math.min(18.0, 6.5 + speed * 0.55);
+            }
+          }
         }
       }
 
@@ -1113,7 +1187,13 @@ export class ChristmasSplines {
 
   dispose() {
     const geos = new Set(this._sharedGeos);
-    const mats = new Set(this._matCache.values());
+    const mats = new Set();
+
+    for (const m of this._matCache.values()) {
+      if (m && !(m.userData && m.userData.sharedStyleAsset)) {
+        mats.add(m);
+      }
+    }
 
     for (let i = 0; i < this._rootObjects.length; i++) {
       const obj = this._rootObjects[i];
