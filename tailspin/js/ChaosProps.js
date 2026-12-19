@@ -7,7 +7,8 @@ const CATEGORY_PARTICLE_COLORS = {
   acorn:     0xffd700,
   beachball: 0xff924c,
   flowerpot: 0x57cc47,
-  flamingo:  0xff6b9d
+  flamingo:  0xff6b9d,
+  ducky:     0xffe066
 };
 
 export class ChaosProps {
@@ -46,6 +47,7 @@ export class ChaosProps {
     this._spawnBeachBalls();
     this._spawnFlowerPots();
     this._spawnLawnFlamingos();
+    this._spawnRubberDuckies();
 
     if (this.bus) {
       this._unsubs.push(
@@ -325,7 +327,7 @@ export class ChaosProps {
       { x: -24, z:  -6 },
       { x:  28, z: -14 },
       { x: -46, z: -28 },
-      { x:  44, z:  36 }
+      { x:  38, z:  30 }
     ];
 
     if (this.world && this.world.worldHalf >= 115) {
@@ -484,6 +486,70 @@ export class ChaosProps {
     }
   }
 
+  _spawnRubberDuckies() {
+    const spots = [
+      { x:  5.8, y: 0.26, z:  2.2, rot: -0.9 },
+      { x: -5.8, y: 0.26, z: -2.4, rot:  1.7 }
+    ];
+
+    if (this.world && this.world.worldHalf >= 115) {
+      spots.push(
+        { x:  95.5, y: 0.56, z: -104.5, rot:  0.8 },
+        { x: 108.0, y: 0.56, z:  -93.0, rot: -1.6 },
+        { x: 102.0, y: 0.56, z: -107.0, rot:  2.5 }
+      );
+    }
+
+    const yellowMat = this._mat(0xffe066, 0.32, 0.08);
+    const billMat = this._mat(0xff6b35, 0.45, 0.05);
+    const eyeMat = this._mat(0x141820, 0.15, 0.1);
+
+    const bodyGeo = this._trackGeo(new THREE.SphereGeometry(0.28, 10, 8));
+    const headGeo = this._trackGeo(new THREE.SphereGeometry(0.18, 10, 8));
+    const billGeo = this._trackGeo(new THREE.BoxGeometry(0.14, 0.06, 0.18));
+    const wingGeo = this._trackGeo(new THREE.SphereGeometry(0.12, 6, 6));
+    const eyeGeo = this._trackGeo(new THREE.SphereGeometry(0.03, 5, 5));
+
+    for (let i = 0; i < spots.length; i++) {
+      const s = spots[i];
+      const g = new THREE.Group();
+
+      const body = new THREE.Mesh(bodyGeo, yellowMat);
+      body.scale.set(1.0, 0.8, 1.32);
+      body.castShadow = true;
+      g.add(body);
+
+      const head = new THREE.Mesh(headGeo, yellowMat);
+      head.position.set(0, 0.26, 0.2);
+      head.castShadow = true;
+      g.add(head);
+
+      const bill = new THREE.Mesh(billGeo, billMat);
+      bill.position.set(0, 0.23, 0.38);
+      g.add(bill);
+
+      for (const side of [-1, 1]) {
+        const wing = new THREE.Mesh(wingGeo, yellowMat);
+        wing.scale.set(0.45, 0.8, 1.35);
+        wing.position.set(side * 0.26, 0.04, -0.02);
+        g.add(wing);
+
+        const eye = new THREE.Mesh(eyeGeo, eyeMat);
+        eye.position.set(side * 0.11, 0.3, 0.31);
+        eye.userData.hasInkOutline = true;
+        g.add(eye);
+      }
+
+      this._registerProp(g, new THREE.Vector3(s.x, s.y, s.z), 0.34, 'RUBBER DUCKY PUNT', 175, 'ducky', false, {
+        homeRotY: s.rot,
+        restitution: 0.78,
+        gravity: 18.5,
+        drag: 2.0,
+        particleColor: 0xffe066
+      });
+    }
+  }
+
   blastFromScream(origin, radius = 12.0) {
     let blasted = 0;
     const rSq = radius * radius;
@@ -504,7 +570,9 @@ export class ChaosProps {
         p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
         blasted += 1;
 
-        this.world.spawnParticles(p.pos, 3, p.particleColor, 4.2, 0.35, 0.65);
+        if (blasted <= 14) {
+          this.world.spawnParticles(p.pos, 3, p.particleColor, 4.2, 0.35, 0.65);
+        }
 
         this.bus.emit('prop:smashed', {
           id: p.id,
@@ -551,6 +619,10 @@ export class ChaosProps {
         p.vel.set((dx / dist) * power, upPower + Math.random() * 5.0, (dz / dist) * power);
         p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 22);
         blasted += 1;
+
+        if (blasted <= 12) {
+          this.world.spawnParticles(p.pos, 3, p.particleColor, 4.5, 0.35, 0.65);
+        }
 
         if (awardBonus && this.bus) {
           this.bus.emit('prop:smashed', {
@@ -614,6 +686,7 @@ export class ChaosProps {
 
         let awardLabel = p.label;
         let awardPoints = p.points;
+        let isJuggle = false;
         const bounceBias = p.category === 'beachball' ? 1.35 : 1.0;
 
         // Playful midair bounce-juggle when landing onto a beach ball from above!
@@ -623,6 +696,7 @@ export class ChaosProps {
           squirrel.airDashAvailable = true;
           awardLabel = 'BEACH BALL JUGGLE';
           awardPoints = 220;
+          isJuggle = true;
         }
 
         if (useKaijuHit) {
@@ -642,14 +716,23 @@ export class ChaosProps {
         }
 
         this.tricks.addChaosBonus(awardLabel, awardPoints);
-        this.sound.playChaosPop();
+        if (isJuggle && typeof this.sound.playBounce === 'function') {
+          this.sound.playBounce(1.35);
+        } else {
+          this.sound.playChaosPop();
+        }
         this.world.spawnParticles(p.pos, p.category === 'feeder' ? 10 : 6, p.particleColor, 4.8, 0.38, 0.72);
 
-        if (this.juice && (sqSpeed > 13.5 || sqState === 'RAGDOLL' || p.category === 'gnome' || p.category === 'feeder' || p.category === 'flamingo')) {
-          this.juice.triggerHitStop(0.04);
-          this.juice.addScreenShake(0.26);
-          if (p.category === 'gnome' || p.category === 'feeder' || p.category === 'flamingo') {
-            this.juice.spawnComicText(p.category === 'flamingo' ? 'PINKED!!' : 'NUTS!', p.category === 'flamingo' ? '#ff6b9d' : '#ffba42');
+        if (this.juice) {
+          if (isJuggle) {
+            this.juice.addScreenShake(0.16);
+            this.juice.spawnComicText('BOOP!!', '#38e8ff');
+          } else if (sqSpeed > 13.5 || sqState === 'RAGDOLL' || p.category === 'gnome' || p.category === 'feeder' || p.category === 'flamingo' || p.category === 'ducky') {
+            this.juice.triggerHitStop(0.04);
+            this.juice.addScreenShake(0.26);
+            if (p.category === 'flamingo') this.juice.spawnComicText('PINKED!!', '#ff6b9d');
+            else if (p.category === 'ducky') this.juice.spawnComicText('QUACK!!', '#ffe066');
+            else if (p.category === 'gnome' || p.category === 'feeder') this.juice.spawnComicText('NUTS!', '#ffba42');
           }
         }
 
@@ -695,10 +778,12 @@ export class ChaosProps {
           const q = props[j];
           if (q.hitCooldown > 0) continue;
 
-          const qdx = q.pos.x - p.pos.x;
-          const qdy = q.pos.y - p.pos.y;
-          const qdz = q.pos.z - p.pos.z;
           const sumR = p.radius + q.radius;
+          const qdx = q.pos.x - p.pos.x;
+          if (Math.abs(qdx) > sumR) continue;
+          const qdz = q.pos.z - p.pos.z;
+          if (Math.abs(qdz) > sumR) continue;
+          const qdy = q.pos.y - p.pos.y;
           const qdSq = qdx * qdx + qdy * qdy + qdz * qdz;
           if (qdSq < sumR * sumR) {
             const qDist = Math.max(0.1, Math.sqrt(qdSq));
@@ -756,6 +841,12 @@ export class ChaosProps {
 
     const geos = new Set(this._sharedGeos);
     const mats = new Set();
+
+    for (const m of this._matCache.values()) {
+      if (m && !(m.userData && m.userData.sharedStyleAsset)) {
+        mats.add(m);
+      }
+    }
 
     for (let i = 0; i < this.props.length; i++) {
       const mesh = this.props[i].mesh;
