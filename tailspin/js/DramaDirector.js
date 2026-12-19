@@ -49,6 +49,7 @@ export class DramaDirector {
     this._projGeo = null;
     this._projMat = null;
     this._deflectMat = null;
+    this._matCache = new Map();
 
     this.goals = [];
     this._goalById = new Map();
@@ -132,12 +133,27 @@ export class DramaDirector {
   }
 
   _mat(color, roughness = 0.82, metalness = 0.04) {
-    return new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true });
+    const key = `${color}_${roughness}_${metalness}`;
+    let mat = this._matCache.get(key);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true });
+      this._matCache.set(key, mat);
+    }
+    return mat;
   }
 
   /* =========================================================================
    * EXTENSIBILITY API (Register Custom Rivals & Goals at Runtime)
    * ========================================================================= */
+  getRival(id) {
+    return this._rivalById.get(id) || null;
+  }
+
+  triggerChase(id) {
+    const r = this._rivalById.get(id);
+    if (r) this._addPettiness(r, 1.0);
+  }
+
   registerGoal(goalSpec) {
     if (!goalSpec || !goalSpec.id) return null;
     const entry = {
@@ -288,7 +304,7 @@ export class DramaDirector {
     if (hasTiara) {
       const tiara = new THREE.Mesh(
         new THREE.ConeGeometry(0.14, 0.18, 5),
-        new THREE.MeshStandardMaterial({ color: 0xffd700, metalness: 0.7, roughness: 0.25, flatShading: true })
+        this._mat(0xffd700, 0.25, 0.7)
       );
       tiara.position.set(0, 1.09, 0.2);
       group.add(tiara);
@@ -297,7 +313,7 @@ export class DramaDirector {
     if (hasMonocle) {
       const monocle = new THREE.Mesh(
         new THREE.TorusGeometry(0.075, 0.016, 5, 10),
-        new THREE.MeshStandardMaterial({ color: 0xffd700, metalness: 0.8, roughness: 0.2 })
+        this._mat(0xffd700, 0.2, 0.8)
       );
       monocle.position.set(0.13, 0.86, 0.4);
       group.add(noOutline(monocle));
@@ -373,7 +389,7 @@ export class DramaDirector {
     const stripe = this._mat(0xb8530b, 0.85);
     const cream = this._mat(0xfff1d6, 0.85);
     const collar = this._mat(0x38b000, 0.5);
-    const bell = new THREE.MeshStandardMaterial({ color: 0xffd700, metalness: 0.7, roughness: 0.2 });
+    const bell = this._mat(0xffd700, 0.2, 0.7);
     const eyeBg = this._mat(0xd9ed92, 0.2);
     const pupil = this._mat(0x111111, 0.1);
 
@@ -438,7 +454,7 @@ export class DramaDirector {
     tailPivot.add(tail);
     group.add(tailPivot);
 
-    group.userData = { swatPaw: paws[1], tailPivot, swatAnim: 0 };
+    group.userData = { swatPaw: paws[1], tailPivot, swatAnim: 0, stridePhase: 0 };
     return group;
   }
 
@@ -745,7 +761,8 @@ export class DramaDirector {
 
     if (deflected > 0) {
       this.tricks.addTrick('ACORN PARRY', 450 * deflected, true, true);
-      this.sound.playGrindSnap();
+      if (typeof this.sound.playParry === 'function') this.sound.playParry();
+      else this.sound.playGrindSnap();
       this.world.spawnParticles(pos, 14, 0x38e8ff, 8.0, 0.45, 0.95);
       if (this.juice) {
         this.juice.triggerHitStop(0.04);
@@ -863,6 +880,7 @@ export class DramaDirector {
     this.mittensSwatCooldown = Math.max(0, this.mittensSwatCooldown - dt);
 
     const sqPos = squirrel.position;
+    const bound = this.world.worldHalf - 1.5;
 
     if (this.barnabyAcorn && !this.barnabyAcornStolen) {
       this.barnabyAcorn.rotation.y += 2.6 * dt;
@@ -947,8 +965,8 @@ export class DramaDirector {
         const dz = sqPos.z - r.pos.z;
         const horizDist = Math.hypot(dx, dz);
         if (horizDist > 5.5) {
-          r.pos.x += (dx / horizDist) * chaseSpeed * dt;
-          r.pos.z += (dz / horizDist) * chaseSpeed * dt;
+          r.pos.x = THREE.MathUtils.clamp(r.pos.x + (dx / horizDist) * chaseSpeed * dt, -bound, bound);
+          r.pos.z = THREE.MathUtils.clamp(r.pos.z + (dz / horizDist) * chaseSpeed * dt, -bound, bound);
         }
         r.pos.y += (targetY - r.pos.y) * Math.min(1, dt * 8.0);
         r.mesh.rotation.y = Math.atan2(dx, dz);
@@ -960,21 +978,37 @@ export class DramaDirector {
             this._spawnRivalAcorn(r, sqPos);
           }
         }
+      } else if (r.id === 'barnaby') {
+        // Smoothly jog back to Gazebo orbital patrol point (no post-chase snap teleport!)
+        const orbitX = r.home.x + Math.cos(this.time * 1.4) * 2.8;
+        const orbitZ = r.home.z + Math.sin(this.time * 1.4) * 2.8;
+        const distHome = Math.hypot(r.pos.x - r.home.x, r.pos.z - r.home.z);
+        const orbitY = distHome <= 6.8 ? r.home.y : 0;
+
+        this._v1.set(orbitX, orbitY, orbitZ);
+        const prevX = r.pos.x;
+        const prevZ = r.pos.z;
+        r.pos.lerp(this._v1, Math.min(1, dt * (distHome > 4.5 ? 2.4 : 6.0)));
+
+        if (distHome > 4.5) {
+          r.mesh.rotation.y = Math.atan2(r.pos.x - prevX, r.pos.z - prevZ);
+        } else {
+          r.mesh.rotation.y = -this.time * 1.4;
+        }
       } else {
         r.pos.lerp(r.home, Math.min(1, dt * 2.2));
-        if (r.id === 'barnaby') {
-          r.pos.x = r.home.x + Math.cos(this.time * 1.4) * 2.8;
-          r.pos.z = r.home.z + Math.sin(this.time * 1.4) * 2.8;
-          r.mesh.rotation.y = -this.time * 1.4;
-        } else {
-          r.mesh.rotation.y = Math.atan2(sqPos.x - r.pos.x, sqPos.z - r.pos.z);
-        }
+        r.mesh.rotation.y = Math.atan2(sqPos.x - r.pos.x, sqPos.z - r.pos.z);
       }
 
       // Expressive procedural animation per rival
+      let strideBob = 0;
+      if (r.id === 'mittens' && r.stunTimer <= 0) {
+        const udM = r.mesh.userData;
+        strideBob = Math.abs(Math.sin(udM.stridePhase || 0)) * (r.chasing ? 0.16 : 0.08);
+      }
       const hopY = (!r.canFlyChase && r.chasing && r.id !== 'mittens' && r.stunTimer <= 0)
         ? Math.abs(Math.sin(this.time * 12.0 + i)) * 0.35
-        : 0;
+        : strideBob;
       const hoverY = r.canFlyChase ? Math.sin(this.time * (r.chasing ? 7.5 : 4.0) + i) * 0.25 : 0;
 
       r.mesh.position.set(r.pos.x, r.pos.y + hopY + hoverY, r.pos.z);
@@ -988,6 +1022,9 @@ export class DramaDirector {
         ud.wingR.rotation.z = 0.18 + flap;
       } else if (ud && ud.tail && r.id !== 'mittens') {
         ud.tail.rotation.z = Math.sin(this.time * (r.chasing ? 14.0 : 4.5) + i) * 0.18;
+        if (ud.head) {
+          ud.head.rotation.x = Math.sin(this.time * (r.chasing ? 10.0 : 2.8) + i) * 0.08;
+        }
       }
 
       this._updateRivalMarker(r, dt, dist);
@@ -1094,6 +1131,7 @@ export class DramaDirector {
   _updateMittens(mittens, dt, squirrel, dist) {
     const ud = mittens.mesh.userData;
     const sqPos = squirrel.position;
+    const bound = this.world.worldHalf - 1.5;
 
     const stalking = mittens.chasing || (dist < 14.0 && sqPos.y < 3.5);
     ud.tailPivot.rotation.z = Math.sin(this.time * (stalking ? 9.5 : 5.2)) * (stalking ? 0.52 : 0.38);
@@ -1122,8 +1160,10 @@ export class DramaDirector {
     } else if (goalDist > 0.2) {
       this._v2.multiplyScalar(1 / goalDist);
       const spd = mittens.chasing ? 11.4 : (stalking ? 8.2 : 4.2);
-      mittens.pos.addScaledVector(this._v2, spd * dt);
+      mittens.pos.x = THREE.MathUtils.clamp(mittens.pos.x + this._v2.x * spd * dt, -bound, bound);
+      mittens.pos.z = THREE.MathUtils.clamp(mittens.pos.z + this._v2.z * spd * dt, -bound, bound);
       mittens.mesh.rotation.y = Math.atan2(this._v2.x, this._v2.z);
+      ud.stridePhase = (ud.stridePhase || 0) + dt * (mittens.chasing ? 15.0 : 8.5);
     }
 
     const horizDist = Math.hypot(sqPos.x - mittens.pos.x, sqPos.z - mittens.pos.z);
@@ -1131,13 +1171,26 @@ export class DramaDirector {
       this.mittensSwatCooldown = 1.6;
       ud.swatAnim = 1.0;
 
-      if (squirrel.state === 'RAGDOLL' && squirrel.launchedFromHighBranch) {
+      const isHighBranchFraud = squirrel.state === 'RAGDOLL' && squirrel.launchedFromHighBranch;
+      const isIntentionalFraud = squirrel.state === 'RAGDOLL' && this.tricks.dramaEligible;
+
+      if (isHighBranchFraud || isIntentionalFraud) {
+        const wasHighBranch = squirrel.launchedFromHighBranch;
         squirrel.launchedFromHighBranch = false;
+
+        this._v3.set(sqPos.x - mittens.pos.x, 0, sqPos.z - mittens.pos.z);
+        if (this._v3.lengthSq() < 0.01) this._v3.set(1, 0, 0);
+        this._v3.normalize();
+        squirrel.velocity.set(this._v3.x * 16.0, Math.max(squirrel.velocity.y, 12.0), this._v3.z * 16.0);
+
         this.tricks.onRagdollImpact('mittens');
         this._speak(mittens, 'fraud', true);
         this.world.spawnParticles(mittens.pos, 26, 0xfff35c, 10.0, 0.75, 1.35);
         this.world.spawnShockwave(mittens.pos);
-        this._completeGoal('fraud');
+
+        if (wasHighBranch) {
+          this._completeGoal('fraud');
+        }
       } else {
         this._v3.set(sqPos.x - mittens.pos.x, 0, sqPos.z - mittens.pos.z);
         if (this._v3.lengthSq() < 0.01) this._v3.set(1, 0, 0);
@@ -1189,6 +1242,7 @@ export class DramaDirector {
       r.stunTimer = 0;
       if (r.mesh.userData && r.mesh.userData.swatAnim !== undefined) {
         r.mesh.userData.swatAnim = 0;
+        r.mesh.userData.stridePhase = 0;
       }
     }
 
@@ -1227,6 +1281,12 @@ export class DramaDirector {
     const geos = new Set();
     const mats = new Set();
 
+    for (const m of this._matCache.values()) {
+      if (m && !(m.userData && m.userData.sharedStyleAsset)) {
+        mats.add(m);
+      }
+    }
+
     for (let i = 0; i < this.rivals.length; i++) {
       const r = this.rivals[i];
       if (r.mesh) {
@@ -1255,10 +1315,14 @@ export class DramaDirector {
     this.projectiles.length = 0;
 
     if (this._projGeo) { geos.add(this._projGeo); this._projGeo = null; }
-    if (this._projMat) { mats.add(this._projMat); this._projMat = null; }
+    if (this._projMat && !(this._projMat.userData && this._projMat.userData.sharedStyleAsset)) {
+      mats.add(this._projMat);
+    }
+    this._projMat = null;
     if (this._deflectMat) { mats.add(this._deflectMat); this._deflectMat = null; }
 
     for (const g of geos) g.dispose();
     for (const m of mats) m.dispose();
+    this._matCache.clear();
   }
 }
