@@ -32,6 +32,7 @@ export class SplineNetwork {
     this.splines = [];
     this.poles = [];
     this.laundryItems = [];
+    this.perimeterLoopSpline = null;
     this.time = 0;
 
     this._nextSplineId = 0;
@@ -321,6 +322,7 @@ export class SplineNetwork {
     }
     const rootIdx = this._rootObjects.indexOf(s.mesh);
     if (rootIdx !== -1) this._rootObjects.splice(rootIdx, 1);
+    if (this.perimeterLoopSpline === s) this.perimeterLoopSpline = null;
     this.splines.splice(idx, 1);
     return true;
   }
@@ -354,12 +356,12 @@ export class SplineNetwork {
 
       const p0 = new THREE.Vector3(a.x, a.height * heightFrac, a.z);
       const p3 = new THREE.Vector3(b.x, b.height * heightFrac, b.z);
-      const dir = p3.clone().sub(p0);
-      const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+      this._vA.copy(p3).sub(p0);
+      this._vB.set(-this._vA.z, 0, this._vA.x).normalize();
 
-      const p1 = p0.clone().lerp(p3, 0.33).addScaledVector(perp, 1.6);
+      const p1 = p0.clone().lerp(p3, 0.33).addScaledVector(this._vB, 1.6);
       p1.y += droop * 0.75;
-      const p2 = p0.clone().lerp(p3, 0.67).addScaledVector(perp, -1.3);
+      const p2 = p0.clone().lerp(p3, 0.67).addScaledVector(this._vB, -1.3);
       p2.y += droop;
 
       this._addSpline('OAK BRANCH GRIND', 'branch', [p0, p1, p2, p3], 0.33, 0x70462a, 44, false);
@@ -665,12 +667,12 @@ export class SplineNetwork {
 
       const p0 = new THREE.Vector3(a.x, a.height * heightFrac, a.z);
       const p3 = new THREE.Vector3(b.x, b.height * heightFrac, b.z);
-      const dir = p3.clone().sub(p0);
-      const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+      this._vA.copy(p3).sub(p0);
+      this._vB.set(-this._vA.z, 0, this._vA.x).normalize();
 
-      const p1 = p0.clone().lerp(p3, 0.33).addScaledVector(perp, 1.5);
+      const p1 = p0.clone().lerp(p3, 0.33).addScaledVector(this._vB, 1.5);
       p1.y += droop * 0.75;
-      const p2 = p0.clone().lerp(p3, 0.67).addScaledVector(perp, -1.3);
+      const p2 = p0.clone().lerp(p3, 0.67).addScaledVector(this._vB, -1.3);
       p2.y += droop;
 
       this._addSpline('OUTER CANOPY BRANCH', 'branch', [p0, p1, p2, p3], 0.31, 0x70462a, 42, false);
@@ -727,7 +729,7 @@ export class SplineNetwork {
       this._hangPennantsAlongSpline(skateZip, 14);
     }
 
-    // 5. SW Botanical Greenhouse Blooming Ivy Vine Arch!
+    // 5. SW Botanical Greenhouse Blooming Ivy Vine Arch + Direct SW Powerline Trellis Connector!
     if (t[25] && t[26]) {
       this._addSpline(
         'GREENHOUSE IVY VINE',
@@ -742,6 +744,20 @@ export class SplineNetwork {
         0.24,
         0x3b8c42,
         64,
+        false
+      );
+
+      this._addSpline(
+        'GREENHOUSE TRELLIS VINE',
+        'vine',
+        [
+          new THREE.Vector3(-84, 13.6, 84),
+          new THREE.Vector3(-94, 10.2, 92),
+          new THREE.Vector3(-104, 8.2, 100)
+        ],
+        0.22,
+        0x3b8c42,
+        40,
         false
       );
     }
@@ -1004,6 +1020,7 @@ export class SplineNetwork {
     const sqX = squirrelPos.x;
     const sqY = squirrelPos.y;
     const sqZ = squirrelPos.z;
+    const whooshRad = SPLINE_CONFIG.laundryWhooshRadius;
     const whooshRadSq = SPLINE_CONFIG.laundryWhooshRadiusSq;
 
     // 1. Breeze sway + squirrel slipstream spring physics on laundry & bunting pennants
@@ -1013,12 +1030,16 @@ export class SplineNetwork {
 
       if (speed > 4.0 && item.whooshCooldown <= 0) {
         const dx = sqX - item.x;
-        const dy = sqY - item.y;
-        const dz = sqZ - item.z;
-        if (dx * dx + dy * dy + dz * dz < whooshRadSq) {
-          item.whooshCooldown = 0.25;
-          const dir = (i % 2 === 0 ? 1 : -1) * (Math.random() < 0.5 ? 1 : -1);
-          item.swingVel += dir * Math.min(18.0, 6.5 + speed * 0.55);
+        if (Math.abs(dx) < whooshRad) {
+          const dz = sqZ - item.z;
+          if (Math.abs(dz) < whooshRad) {
+            const dy = sqY - item.y;
+            if (dx * dx + dy * dy + dz * dz < whooshRadSq) {
+              item.whooshCooldown = 0.25;
+              const dir = (i % 2 === 0 ? 1 : -1) * (Math.random() < 0.5 ? 1 : -1);
+              item.swingVel += dir * Math.min(18.0, 6.5 + speed * 0.55);
+            }
+          }
         }
       }
 
@@ -1118,7 +1139,13 @@ export class SplineNetwork {
 
   dispose() {
     const geos = new Set(this._sharedGeos);
-    const mats = new Set(this._matCache.values());
+    const mats = new Set();
+
+    for (const m of this._matCache.values()) {
+      if (m && !(m.userData && m.userData.sharedStyleAsset)) {
+        mats.add(m);
+      }
+    }
 
     for (let i = 0; i < this._rootObjects.length; i++) {
       const obj = this._rootObjects[i];
