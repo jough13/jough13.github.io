@@ -116,6 +116,7 @@ export class ChristmasTownEvents {
     this.letterState = { S: false, N: false, O: false, W: false };
     this.train = null;
     this.sleighGroup = null;
+    this.rudolphNose = null;
     this.toySack = null;
     this.toySackPos = new THREE.Vector3(-5.2, 0.9, -47);
     this.toySackStolen = false;
@@ -123,6 +124,7 @@ export class ChristmasTownEvents {
 
     this.toastCooldown = 0;
     this.guestToastCooldown = 0;
+    this._dominoBonusCooldown = 0;
     this.cocoaKnockedThisCombo = new Set();
     this.startledGuests = new Set();
     this.lavaTimer = 0;
@@ -149,6 +151,7 @@ export class ChristmasTownEvents {
     this._v1 = new THREE.Vector3();
     this._v2 = new THREE.Vector3();
     this._v3 = new THREE.Vector3();
+    this._v4 = new THREE.Vector3();
   }
 
   _resetGoals() {
@@ -318,6 +321,7 @@ export class ChristmasTownEvents {
       dHead.position.set(0, 1.68, 0.85);
       const nose = new THREE.Mesh(noseGeo, d === 0 ? redNose : this._mat(0x1b1b1e, 0.3));
       nose.position.set(0, 1.65, 1.24);
+      if (d === 0) this.rudolphNose = nose;
 
       for (const s of [-1, 1]) {
         const antler = new THREE.Mesh(antlerGeo, goldMat);
@@ -703,6 +707,7 @@ export class ChristmasTownEvents {
       shell,
       wheels,
       pos,
+      coachPos: new THREE.Vector3(71.2, 0, -5.8),
       angle: 0,
       orbitRadius: 71.2,
       angularSpeed: 0.16,
@@ -866,7 +871,7 @@ export class ChristmasTownEvents {
       }
     }
 
-    // 12 Knockable Snowmen
+    // Knockable Snowmen
     const snowMat = this._mat(0xf5fbff, 0.9);
     const carrotMat = this._mat(0xff6b35, 0.7);
     const hatMat = this._mat(0x1f252e, 0.75);
@@ -948,7 +953,8 @@ export class ChristmasTownEvents {
     const spots = [
       { x: -36, z: -26, height: 25 }, // Ferris Wheel & Skyride launch
       { x: -32, z:  34, height: 24 }, // Bavaria Village thermal
-      { x:  46, z: -12, height: 25 }  // Coaster Station & Clocktower launch
+      { x:  46, z: -12, height: 25 }, // Coaster Station & Clocktower launch
+      { x: -82, z: -78, height: 25 }  // NW Gingerbread Bakery thermal
     ];
 
     const cannonBlue = this._mat(0x1982c4, 0.45, 0.3);
@@ -1019,11 +1025,16 @@ export class ChristmasTownEvents {
   }
 
   _buildFestiveBoostRings() {
+    const dropAnchor = this.world && this.world.landmarks && this.world.landmarks.dropTower;
+    const dropX = dropAnchor ? dropAnchor.x : 52;
+    const dropZ = dropAnchor ? dropAnchor.z : 58;
+
     const configs = [
-      { x:   0, y: 15.5, z:  14, yaw: 0.0 },        // Above South O' Tannenbaum approach
-      { x:  34, y: 15.5, z:  24, yaw: -0.5 },       // Above Grand Carousel Canopy
-      { x: -36, y: 18.0, z:  -6, yaw: Math.PI / 2 },// Between Ferris Wheel & Bavaria
-      { x:  50, y: 20.5, z:  56, yaw: 0.4 }         // Above Frostbite Drop Tower
+      { x:   0,   y: 15.5, z:  14,   yaw: 0.0 },        // Above South O' Tannenbaum approach
+      { x:  34,   y: 15.5, z:  24,   yaw: -0.5 },       // Above Grand Carousel Canopy
+      { x: -36,   y: 18.0, z:  -6,   yaw: Math.PI / 2 },// Between Ferris Wheel & Bavaria
+      { x: dropX, y: 20.5, z: dropZ, yaw: 0.4 },        // Above Frostbite Drop Tower
+      { x: -84,   y: 15.5, z:  98,   yaw: -0.6 }        // Above SW Frozen Igloo Peppermint Boing
     ];
 
     const outerGeo = this._trackGeo(new THREE.TorusGeometry(2.4, 0.18, 8, 26));
@@ -1176,6 +1187,7 @@ export class ChristmasTownEvents {
       rival.chaseTimer = 16.0;
       this._speak(rival, 'chase', true);
       if (this.juice) this.juice.spawnComicText('NAUGHTY LIST 2×!!', '#ff4d6d');
+      if (this.bus) this.bus.emit('drama:chaseStart', { rivalId: rival.id, name: rival.name });
     }
   }
 
@@ -1265,14 +1277,17 @@ export class ChristmasTownEvents {
         p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 22);
         blasted += 1;
 
-        if (awardBonus && this.bus) {
-          this.bus.emit('prop:smashed', {
-            id: p.id,
-            category: p.category,
-            label: p.label,
-            points: p.points,
-            position: p.pos.clone()
-          });
+        if (awardBonus) {
+          if (p.category === 'cocoa') this._onCocoaPropHit(p.id);
+          if (this.bus) {
+            this.bus.emit('prop:smashed', {
+              id: p.id,
+              category: p.category,
+              label: p.label,
+              points: p.points,
+              position: p.pos.clone()
+            });
+          }
         }
       }
     }
@@ -1337,6 +1352,7 @@ export class ChristmasTownEvents {
         this.juice.addScreenShake(0.24);
         this.juice.spawnComicText('RE-GIFTED!!', '#38e8ff');
       }
+      if (this.bus) this.bus.emit('drama:deflect', { count: deflected });
     }
 
     // 3. Startle nearby park guests
@@ -1462,6 +1478,11 @@ export class ChristmasTownEvents {
     this.time += dt;
     this.toastCooldown = Math.max(0, this.toastCooldown - dt);
     this.guestToastCooldown = Math.max(0, this.guestToastCooldown - dt);
+    this._dominoBonusCooldown = Math.max(0, this._dominoBonusCooldown - dt);
+
+    if (this.rudolphNose) {
+      this.rudolphNose.scale.setScalar(1.0 + Math.sin(this.time * 6.0) * 0.16);
+    }
 
     this._updateToySackAndLava(dt, squirrel);
     this._updateRivals(dt, squirrel);
@@ -1541,6 +1562,7 @@ export class ChristmasTownEvents {
         if (r.chaseTimer <= 0) {
           r.chasing = false;
           r.pettiness = 0;
+          if (this.bus) this.bus.emit('drama:chaseEnd', { rivalId: r.id });
         }
       }
 
@@ -1669,8 +1691,15 @@ export class ChristmasTownEvents {
 
     const moveX = tr.pos.x - prevX;
     const moveZ = tr.pos.z - prevZ;
+    const heading = Math.atan2(moveX, moveZ);
+    const fwdX = Math.sin(heading);
+    const fwdZ = Math.cos(heading);
+
     tr.root.position.copy(tr.pos);
-    tr.root.rotation.y = Math.atan2(moveX, moveZ);
+    tr.root.rotation.y = heading;
+
+    // World center of the trailing green passenger coach (-5.8m behind locomotive)
+    tr.coachPos.set(tr.pos.x - fwdX * 5.8, 0, tr.pos.z - fwdZ * 5.8);
 
     for (let i = 0; i < tr.wheels.length; i++) tr.wheels[i].rotation.x += 9.5 * dt;
 
@@ -1680,80 +1709,110 @@ export class ChristmasTownEvents {
     const sy = Math.max(0.65, 1 + tr.squish * 0.35);
     tr.shell.scale.set(1 - tr.squish * 0.15, sy, 1 - tr.squish * 0.15);
 
+    // Emit steam puffs straight out of the locomotive's smokestack (+1.65m forward)
     tr.steamTimer -= dt;
     if (tr.steamTimer <= 0) {
       tr.steamTimer = 0.16;
-      this._v1.set(tr.pos.x, 3.6, tr.pos.z);
+      this._v1.set(tr.pos.x + fwdX * 1.65, 3.65, tr.pos.z + fwdZ * 1.65);
       this.world.spawnParticles(this._v1, 2, 0xf2f8ff, 3.2, 0.75, 1.3);
     }
 
+    if (tr.hitCooldown > 0) return;
+
     const sqPos = squirrel.position;
-    const dx = sqPos.x - tr.pos.x;
-    const dz = sqPos.z - tr.pos.z;
-    const horizDist = Math.hypot(dx, dz);
 
-    if (horizDist < 3.2 && tr.hitCooldown <= 0) {
-      if (squirrel.state === 'RAGDOLL' && sqPos.y <= 3.6) {
-        tr.hitCooldown = 0.65;
-        tr.squishVel = -8.5;
-        this._v1.set(dx, 0, dz);
-        if (this._v1.lengthSq() < 0.01) this._v1.set(moveX, 0, moveZ);
-        this._v1.normalize();
-        squirrel.velocity.set(this._v1.x * 17.5, Math.max(squirrel.velocity.y, 12.5), this._v1.z * 17.5);
-        const fraud = this.tricks.onRagdollImpact('mower');
-        if (fraud) {
-          this._v2.set(tr.pos.x, 2.5, tr.pos.z);
-          this.world.spawnParticles(this._v2, 22, 0xfff35c, 9.5, 0.7, 1.3);
-          this.world.spawnShockwave(tr.pos);
-          this.hud.showDramaToast('train', 'HOLIDAY EXPRESS', 'NORTH POLE RAILWAY', '"ALL ABOARD— WAIT, YOU LEAPT IN FRONT OF THE COWCATCHER!!"', '#c1121f');
-        } else {
-          this.sound.playBonk(1.3);
-        }
-      } else if (sqPos.y >= 1.8 && sqPos.y <= 3.8 && squirrel.velocity.y <= 3.5) {
-        tr.hitCooldown = 0.45;
-        tr.squishVel = -11.0;
-        squirrel.position.y = 3.35;
-        squirrel.velocity.y = 24.5;
-        squirrel.grounded = false;
-        squirrel.canGlide = true;
-        squirrel.airDashAvailable = true;
+    // Check both locomotive (r=3.2m) and trailing passenger coach (r=2.85m)
+    const locoDx = sqPos.x - tr.pos.x;
+    const locoDz = sqPos.z - tr.pos.z;
+    const locoDist = Math.hypot(locoDx, locoDz);
 
-        this.sound.playBounce(1.12);
-        this.tricks.addTrick('POLAR EXPRESS VAULT', 500, true, true);
-        this._v2.set(tr.pos.x, 3.2, tr.pos.z);
-        this.world.spawnParticles(this._v2, 16, 0xffe066, 8.0, 0.55, 1.15);
-        if (this.juice) {
-          this.juice.triggerHitStop(0.04);
-          this.juice.addScreenShake(0.32);
-          this.juice.spawnComicText('EXPRESS VAULT!!', '#ffd166');
-        }
+    const coachDx = sqPos.x - tr.coachPos.x;
+    const coachDz = sqPos.z - tr.coachPos.z;
+    const coachDist = Math.hypot(coachDx, coachDz);
 
-        // Send nearby snowmen & gifts flying from the shockwave!
-        this.bus.emit('chaos:blast', {
-          origin: tr.pos.clone(),
-          radius: 18.0,
-          power: 15.0,
-          upPower: 11.0,
-          awardBonus: false
-        });
-      } else if (sqPos.y < 1.8) {
-        tr.hitCooldown = 1.25;
-        this._v1.set(moveX, 0, moveZ).normalize();
-        this._v2.set(dx, 0, dz).normalize();
-        this._v1.addScaledVector(this._v2, 0.6).normalize();
-        this.bus.emit('player:launchRagdoll', {
-          dir: this._v1.clone(),
-          horizontalSpeed: 24.0,
-          upSpeed: 14.5,
-          reason: 'NO TICKET!!'
-        });
-        this.sound.playBonk(1.5);
-        this.hud.showDramaToast('train', 'HOLIDAY EXPRESS', 'NORTH POLE RAILWAY', '"CHOO-CHOO! TICKETED PASSENGERS ONLY ON THE PROMENADE!"', '#c1121f');
-        if (this.juice) {
-          this.juice.triggerHitStop(0.04);
-          this.juice.addScreenShake(0.5);
-          this.juice.spawnComicText('NO TICKET!!', '#ff4d6d');
-        }
+    let hitPos = null;
+    let dx = 0;
+    let dz = 0;
+    let isCoach = false;
+
+    if (locoDist < 3.2) {
+      hitPos = tr.pos;
+      dx = locoDx;
+      dz = locoDz;
+    } else if (coachDist < 2.85) {
+      hitPos = tr.coachPos;
+      dx = coachDx;
+      dz = coachDz;
+      isCoach = true;
+    }
+
+    if (!hitPos) return;
+
+    const roofTopY = isCoach ? 3.05 : 3.35;
+    const roofMinY = isCoach ? 1.65 : 1.8;
+
+    if (squirrel.state === 'RAGDOLL' && sqPos.y <= roofTopY + 0.35) {
+      tr.hitCooldown = 0.65;
+      tr.squishVel = -8.5;
+      this._v1.set(dx, 0, dz);
+      if (this._v1.lengthSq() < 0.01) this._v1.set(fwdX, 0, fwdZ);
+      this._v1.normalize();
+      squirrel.velocity.set(this._v1.x * 17.5, Math.max(squirrel.velocity.y, 12.5), this._v1.z * 17.5);
+      const fraud = this.tricks.onRagdollImpact('mower');
+      if (fraud) {
+        this._v2.set(hitPos.x, 2.5, hitPos.z);
+        this.world.spawnParticles(this._v2, 22, 0xfff35c, 9.5, 0.7, 1.3);
+        this.world.spawnShockwave(hitPos);
+        this.hud.showDramaToast('train', 'HOLIDAY EXPRESS', 'NORTH POLE RAILWAY', '"ALL ABOARD— WAIT, YOU LEAPT IN FRONT OF THE COWCATCHER!!"', '#c1121f');
+      } else {
+        this.sound.playBonk(1.3);
+      }
+    } else if (sqPos.y >= roofMinY && sqPos.y <= roofTopY + 0.5 && squirrel.velocity.y <= 3.5) {
+      tr.hitCooldown = 0.45;
+      tr.squishVel = -11.0;
+      squirrel.position.y = roofTopY;
+      squirrel.velocity.y = 24.5;
+      squirrel.grounded = false;
+      squirrel.canGlide = true;
+      squirrel.airDashAvailable = true;
+
+      this.sound.playBounce(1.12);
+      if (typeof this.sound.playSleighChime === 'function') this.sound.playSleighChime();
+      this.tricks.addTrick('POLAR EXPRESS VAULT', 500, true, true);
+      this._v2.set(hitPos.x, roofTopY, hitPos.z);
+      this.world.spawnParticles(this._v2, 16, 0xffe066, 8.0, 0.55, 1.15);
+      if (this.juice) {
+        this.juice.triggerHitStop(0.04);
+        this.juice.addScreenShake(0.32);
+        this.juice.spawnComicText(isCoach ? 'CABOOSE VAULT!!' : 'EXPRESS VAULT!!', '#ffd166');
+      }
+
+      // Send nearby snowmen & gifts flying from the shockwave!
+      this.bus.emit('chaos:blast', {
+        origin: hitPos.clone(),
+        radius: 18.0,
+        power: 15.0,
+        upPower: 11.0,
+        awardBonus: false
+      });
+    } else if (sqPos.y < roofMinY) {
+      tr.hitCooldown = 1.25;
+      this._v1.set(fwdX, 0, fwdZ);
+      this._v2.set(dx, 0, dz);
+      if (this._v2.lengthSq() > 0.001) this._v2.normalize();
+      this._v1.addScaledVector(this._v2, 0.6).normalize();
+      this.bus.emit('player:launchRagdoll', {
+        dir: this._v1.clone(),
+        horizontalSpeed: 24.0,
+        upSpeed: 14.5,
+        reason: 'NO TICKET!!'
+      });
+      this.sound.playBonk(1.5);
+      this.hud.showDramaToast('train', 'HOLIDAY EXPRESS', 'NORTH POLE RAILWAY', '"CHOO-CHOO! TICKETED PASSENGERS ONLY ON THE PROMENADE!"', '#c1121f');
+      if (this.juice) {
+        this.juice.triggerHitStop(0.04);
+        this.juice.addScreenShake(0.5);
+        this.juice.spawnComicText('NO TICKET!!', '#ff4d6d');
       }
     }
   }
@@ -1800,8 +1859,11 @@ export class ChristmasTownEvents {
     const sqCenterOffsetY = useKaijuHit ? 0.7 : 0.35;
     const bound = this.world.worldHalf - 0.8;
 
-    for (let i = 0; i < this.props.length; i++) {
-      const p = this.props[i];
+    const props = this.props;
+    const count = props.length;
+
+    for (let i = 0; i < count; i++) {
+      const p = props[i];
       if (p.hitCooldown > 0) p.hitCooldown -= dt;
 
       if (p.hanging) {
@@ -1874,7 +1936,51 @@ export class ChristmasTownEvents {
       else if (p.pos.z < -bound) { p.pos.z = -bound; p.vel.z *= -0.6; }
 
       p.mesh.position.copy(p.pos);
-      if (p.pos.y <= p.radius + 0.02 && p.vel.lengthSq() < 0.08 && p.angVel.lengthSq() < 0.25) {
+
+      // Prop-to-prop festive domino chain collisions!
+      const speedSq = p.vel.lengthSq();
+      if (speedSq > 22.0) {
+        for (let j = 0; j < count; j++) {
+          if (j === i) continue;
+          const q = props[j];
+          if (q.hitCooldown > 0) continue;
+
+          const qdx = q.pos.x - p.pos.x;
+          const qdy = q.pos.y - p.pos.y;
+          const qdz = q.pos.z - p.pos.z;
+          const sumR = p.radius + q.radius;
+          const qdSq = qdx * qdx + qdy * qdy + qdz * qdz;
+          if (qdSq < sumR * sumR) {
+            const qDist = Math.max(0.1, Math.sqrt(qdSq));
+            const transfer = Math.min(14.0, Math.sqrt(speedSq) * 0.72);
+            q.hanging = false;
+            q.awake = true;
+            q.hitCooldown = 0.45;
+            q.vel.set((qdx / qDist) * transfer, 4.2 + transfer * 0.35, (qdz / qDist) * transfer);
+            q.angVel.set((Math.random() - 0.5) * 16, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 16);
+
+            if (q.category === 'cocoa') this._onCocoaPropHit(q.id);
+            if (this._dominoBonusCooldown <= 0) {
+              this._dominoBonusCooldown = 0.12;
+              this.tricks.addChaosBonus('DOMINO CHAOS', 120);
+              this.sound.playChaosPop();
+            }
+            this.world.spawnParticles(q.pos, 4, q.particleColor, 4.0, 0.32, 0.65);
+
+            if (this.bus) {
+              this.bus.emit('prop:smashed', {
+                id: q.id,
+                category: q.category,
+                label: q.label,
+                points: q.points,
+                position: q.pos.clone()
+              });
+            }
+          }
+        }
+      }
+
+      if (p.pos.y <= p.radius + 0.02 && speedSq < 0.08 && p.angVel.lengthSq() < 0.25) {
         p.vel.set(0, 0, 0);
         p.angVel.set(0, 0, 0);
         p.awake = false;
@@ -2035,6 +2141,7 @@ export class ChristmasTownEvents {
   onReset() {
     this.toastCooldown = 0;
     this.guestToastCooldown = 0;
+    this._dominoBonusCooldown = 0;
     this.toySackStolen = false;
     this.santaScreamedAt = false;
     if (this.toySack) this.toySack.visible = true;
@@ -2055,6 +2162,7 @@ export class ChristmasTownEvents {
       r.chaseTimer = 0;
       r.turfGreeted = false;
       r.dialogCooldown = 0;
+      r.throwCooldown = 1.0;
       r.stunTimer = 0;
     }
 
@@ -2087,7 +2195,11 @@ export class ChristmasTownEvents {
     if (this.train) {
       this.train.angle = 0;
       this.train.pos.set(this.train.orbitRadius, 0, 0);
+      this.train.coachPos.set(this.train.orbitRadius, 0, -5.8);
       this.train.hitCooldown = 0;
+      this.train.squish = 0;
+      this.train.squishVel = 0;
+      this.train.shell.scale.set(1, 1, 1);
     }
 
     this.letterState = { S: false, N: false, O: false, W: false };
@@ -2148,6 +2260,7 @@ export class ChristmasTownEvents {
     this._deflectMat = null;
     this._snowLetterMat = null;
     this._letterHaloMat = null;
+    this.rudolphNose = null;
 
     this._rootObjects.length = 0;
     this._sharedGeos.length = 0;
