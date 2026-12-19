@@ -32,7 +32,14 @@ const DEFAULT_BOUNCER_TRICKS = [
   'CAROUSEL CANOPY BOING',
   'FROSTBITE DROP LAUNCH',
   'GIANT ORNAMENT BOING',
-  'GIFT BOX LAUNCH'
+  'GIFT BOX LAUNCH',
+  'PEPPERMINT BOING',
+  'PAW BOUNCE'
+];
+
+const DEFAULT_PARRY_TRICKS = [
+  'ACORN PARRY',
+  'GIFT PARRY'
 ];
 
 const VAULT_TRICK_NAMES = new Set([
@@ -43,6 +50,16 @@ const VAULT_TRICK_NAMES = new Set([
 const UPDRAFT_TRICK_NAMES = new Set([
   'THERMAL BOOST',
   'SNOW-CANNON BOOST'
+]);
+
+const RING_BOOST_TRICKS = new Set([
+  'SKY RING BOOST',
+  'STAR RING BOOST'
+]);
+
+const RECOVERY_TRICK_NAMES = new Set([
+  'TECH ROLL',
+  'TECH RECOVERY'
 ]);
 
 const TRANSFER_TRICK_NAMES = new Set([
@@ -68,10 +85,10 @@ const GRIND_KEYWORDS = [
 ];
 
 const MILESTONE_CALLOUTS = {
-  5:  { text: '5× HOT STREAK!',        color: '#ffba42' },
-  10: { text: '10× UNHINGED!!',        color: '#7ee8fa' },
-  15: { text: '15× LEGENDARY!!',       color: '#c77dff' },
-  20: { text: '20× CANOPY GOD!!',      color: '#ff2e63' },
+  5:  { text: '5× HOT STREAK!',         color: '#ffba42' },
+  10: { text: '10× UNHINGED!!',         color: '#7ee8fa' },
+  15: { text: '15× LEGENDARY!!',        color: '#c77dff' },
+  20: { text: '20× CANOPY GOD!!',       color: '#ff2e63' },
   25: { text: '25× MYTHICAL SQUIRREL!', color: '#ffd700' },
   30: { text: '30× BREAKING REALITY!!', color: '#48e5c2' }
 };
@@ -110,6 +127,7 @@ export class TrickEngine {
       Object.values(DEFAULT_AIR_TRICKS).filter((t) => t.special).map((t) => t.name)
     );
     this._bouncerTrickNames = new Set(DEFAULT_BOUNCER_TRICKS);
+    this._parryTrickNames = new Set(DEFAULT_PARRY_TRICKS);
 
     this.synergies = this._createDefaultSynergies();
 
@@ -197,6 +215,14 @@ export class TrickEngine {
         match: (prev, curr) => UPDRAFT_TRICK_NAMES.has(prev) && curr === 'SWOOP BOOST'
       },
       {
+        id: 'ring_master',
+        label: 'RING MASTER',
+        points: 400,
+        comic: 'RING MASTER!!',
+        color: '#38e8ff',
+        match: (prev, curr) => RING_BOOST_TRICKS.has(prev) && (this._airTrickNames.has(curr) || isGrindTrickName(curr))
+      },
+      {
         id: 'parkour_flow',
         label: 'PARKOUR FLOW',
         points: 350,
@@ -226,7 +252,7 @@ export class TrickEngine {
         points: 450,
         comic: 'COUNTER!!',
         color: '#38e8ff',
-        match: (prev, curr) => prev === 'ACORN PARRY' && (this._airTrickNames.has(curr) || isGrindTrickName(curr))
+        match: (prev, curr) => this._parryTrickNames.has(prev) && (this._airTrickNames.has(curr) || isGrindTrickName(curr))
       },
       {
         id: 'tarzan_transfer',
@@ -235,6 +261,14 @@ export class TrickEngine {
         comic: 'STYLISH TRANSFER!!',
         color: '#ffe066',
         match: (prev, curr) => TRANSFER_TRICK_NAMES.has(prev) && this._airTrickNames.has(curr)
+      },
+      {
+        id: 'clean_recovery',
+        label: 'CLEAN RECOVERY',
+        points: 300,
+        comic: 'CLEAN!!',
+        color: '#48e5c2',
+        match: (prev, curr) => RECOVERY_TRICK_NAMES.has(prev) && (this._airTrickNames.has(curr) || isGrindTrickName(curr))
       }
     ];
   }
@@ -261,6 +295,12 @@ export class TrickEngine {
     }
   }
 
+  registerParryTrick(name) {
+    if (typeof name === 'string' && name) {
+      this._parryTrickNames.add(name);
+    }
+  }
+
   registerSynergy(def) {
     if (!def || !def.id || typeof def.match !== 'function') return;
     this.synergies.push({
@@ -282,12 +322,13 @@ export class TrickEngine {
   }
 
   getComboRank(payout) {
-    if (payout >= 25000) return 'SSS';
-    if (payout >= 15000) return 'SS';
-    if (payout >= 8000) return 'S';
-    if (payout >= 4000) return 'A';
-    if (payout >= 2000) return 'B';
-    if (payout >= 800) return 'C';
+    const val = Number(payout) || 0;
+    if (val >= 25000) return 'SSS';
+    if (val >= 15000) return 'SS';
+    if (val >= 8000) return 'S';
+    if (val >= 4000) return 'A';
+    if (val >= 2000) return 'B';
+    if (val >= 800) return 'C';
     return 'D';
   }
 
@@ -466,7 +507,10 @@ export class TrickEngine {
     this.basePoints += Math.round(safePts * decay);
     this.chain.push(chainLabel);
     this.lastTrickName = name;
-    this._lastRawTrick = name;
+    // Keep _lastRawTrick on real stunts so midair Golden Acorns / letters never break synergies!
+    if (!isCollectible) {
+      this._lastRawTrick = name;
+    }
     this.stats.totalTricksLanded += 1;
 
     if (!isCollectible) {
@@ -497,7 +541,9 @@ export class TrickEngine {
     }
 
     // Check back-to-back parkour chain synergies
-    this._checkSynergies(prevRaw, name);
+    if (!isCollectible) {
+      this._checkSynergies(prevRaw, name);
+    }
   }
 
   addChaosBonus(label, points) {
@@ -505,7 +551,7 @@ export class TrickEngine {
   }
 
   addContinuousPoints(pts) {
-    if (!this.active || pts <= 0) return;
+    if (!this.active || !Number.isFinite(pts) || pts <= 0) return;
     this.basePoints += pts;
     this.graceTimer = this.graceWindow;
     // Grinds, wall-runs & manuals steadily charge the Going Nuts Special Meter
@@ -578,11 +624,12 @@ export class TrickEngine {
       targetType === 'tree' ||
       targetType === 'fence' ||
       targetType === 'mittens' ||
-      targetType === 'mower';
+      targetType === 'mower' ||
+      targetType === 'train';
 
     if (this.dramaEligible && validTarget) {
-      const mult = targetType === 'mittens' ? 1.75 : (targetType === 'mower' ? 1.5 : 1.25);
-      const flatBonus = targetType === 'mittens' ? 1000 : (targetType === 'mower' ? 750 : 500);
+      const mult = targetType === 'mittens' ? 1.75 : ((targetType === 'mower' || targetType === 'train') ? 1.5 : 1.25);
+      const flatBonus = targetType === 'mittens' ? 1000 : ((targetType === 'mower' || targetType === 'train') ? 750 : 500);
       const bonus = Math.round(this.dramaPendingPoints * mult) + flatBonus;
 
       this.totalScore += bonus;
@@ -593,7 +640,9 @@ export class TrickEngine {
 
       const quip = targetType === 'mittens'
         ? 'MITTENS HIT ME FIRST!!'
-        : (targetType === 'mower' ? 'SUE THE HOA!!' : this._pickFraudQuip());
+        : (targetType === 'train'
+          ? 'NO TICKET, NO PROBLEM!!'
+          : (targetType === 'mower' ? 'SUE THE HOA!!' : this._pickFraudQuip()));
 
       if (this.hud) this.hud.showInsuranceFraud(bonus, quip);
       if (this.sound) this.sound.playFraudJackpot();
@@ -636,6 +685,7 @@ export class TrickEngine {
     this.dramaPendingPoints = 0;
     this.dramaTimer = 0;
     this.activeTrick = null;
+    this.trickCooldown = 0;
   }
 
   bankCombo() {
