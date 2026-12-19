@@ -8,7 +8,7 @@ const AUDIO_CONFIG = {
   ragdollFilterHz: 680
 };
 
-// Drop matching MP3 files into assets/audio/music/ (missing files are skipped silently)
+// Point these URLs to your music files inside assets/ (missing files are skipped cleanly)
 const DEFAULT_MUSIC_TRACKS = [
   { id: 'skate_punk', title: 'Canopy Skate Punk',   url: 'assets/audio/music/canopy_skate_punk.mp3' },
   { id: 'ska_sprint', title: 'Suburban Ska Sprint', url: 'assets/audio/music/suburban_ska_sprint.mp3' },
@@ -69,6 +69,10 @@ export class SoundEngine {
     this._duckTimer = 0;
     this._duckFactor = 1.0;
 
+    // Lightweight self-contained Now-Playing toast
+    this._musicToastEl = null;
+    this._musicToastTimer = 0;
+
     // Custom procedural sound registry (extensible by parks & plugins)
     this._customSounds = new Map();
     this.chimeScale = [1.0, 1.122, 1.26, 1.498, 1.682, 2.0, 2.245, 2.52, 2.997, 3.364];
@@ -99,6 +103,48 @@ export class SoundEngine {
       this.ctx.state === 'running' &&
       this._activeVoices < this.maxVoices
     );
+  }
+
+  _showMusicToast(text) {
+    if (this._disposed || typeof document === 'undefined' || !document.body) return;
+    if (!this._musicToastEl) {
+      const el = document.createElement('div');
+      el.id = 'tailspin-music-toast';
+      el.setAttribute('role', 'status');
+      el.style.cssText = [
+        'position:fixed',
+        'left:18px',
+        'bottom:74px',
+        'z-index:26',
+        'pointer-events:none',
+        'background:rgba(13,21,31,0.88)',
+        'border:2px solid #7ee8fa',
+        'border-radius:10px',
+        'padding:6px 12px',
+        'color:#fffbe6',
+        'font:800 11px/1.25 "Segoe UI",system-ui,sans-serif',
+        'letter-spacing:0.8px',
+        'box-shadow:0 4px 16px rgba(0,0,0,0.35)',
+        'opacity:0',
+        'transform:translateY(8px)',
+        'transition:opacity 0.18s ease, transform 0.2s ease'
+      ].join(';');
+      document.body.appendChild(el);
+      this._musicToastEl = el;
+    }
+
+    this._musicToastEl.textContent = text;
+    this._musicToastEl.style.opacity = '1';
+    this._musicToastEl.style.transform = 'translateY(0)';
+
+    if (this._musicToastTimer) clearTimeout(this._musicToastTimer);
+    this._musicToastTimer = window.setTimeout(() => {
+      if (this._musicToastEl) {
+        this._musicToastEl.style.opacity = '0';
+        this._musicToastEl.style.transform = 'translateY(8px)';
+      }
+      this._musicToastTimer = 0;
+    }, 2600);
   }
 
   unlock() {
@@ -178,10 +224,21 @@ export class SoundEngine {
 
     if (e.code === 'KeyN') {
       this.unlock();
-      this.nextTrack();
+      const track = e.shiftKey ? this.prevTrack() : this.nextTrack();
+      if (track) {
+        this._showMusicToast(`🎵 ${track.title.toUpperCase()} [N/B]`);
+      } else {
+        this._showMusicToast('🎵 NO MUSIC FILES FOUND IN assets/audio/music/');
+      }
     } else if (e.code === 'KeyB') {
       this.unlock();
-      this.toggleMusic();
+      const isOff = this.toggleMusic();
+      const cur = this.getCurrentTrack();
+      this._showMusicToast(
+        isOff
+          ? '🎵 MUSIC: OFF [B]'
+          : (cur ? `🎵 MUSIC: ON — ${cur.title.toUpperCase()}` : '🎵 MUSIC: ON [B]')
+      );
     }
   }
 
@@ -191,6 +248,9 @@ export class SoundEngine {
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.masterVolume, this.ctx.currentTime, 0.025);
     }
     this._syncFallbackMusicVolume();
+    if (!this.muted && !this.musicMuted && this._musicAudio && this._musicAudio.paused && !this._musicExhausted && this._musicStarted) {
+      this._musicAudio.play().catch(() => {});
+    }
     return this.muted;
   }
 
@@ -200,7 +260,7 @@ export class SoundEngine {
       this.musicGain.gain.setTargetAtTime(this.musicMuted ? 0 : this.musicVolume, this.ctx.currentTime, 0.04);
     }
     this._syncFallbackMusicVolume();
-    if (!this.musicMuted && this._musicAudio && this._musicAudio.paused && !this._musicExhausted) {
+    if (!this.musicMuted && !this.muted && this._musicAudio && this._musicAudio.paused && !this._musicExhausted) {
       this._musicAudio.play().catch(() => {});
     }
     return this.musicMuted;
@@ -286,6 +346,19 @@ export class SoundEngine {
   /* =========================================================================
    * ADAPTIVE MP3 MUSIC JUKEBOX (Graceful fallback if MP3s are not added yet)
    * ========================================================================= */
+  setTracks(trackList) {
+    if (!Array.isArray(trackList)) return;
+    this.tracks = trackList
+      .filter((t) => t && t.url)
+      .map((t, i) => ({ id: t.id || `track_${i}`, title: t.title || t.id || `Track ${i + 1}`, url: t.url }));
+    this.currentTrackIdx = 0;
+    this._failedTracks.clear();
+    this._musicExhausted = this.tracks.length === 0;
+    if (this._musicStarted && !this._musicExhausted) {
+      this._startMusicTrack(0);
+    }
+  }
+
   registerTrack(track) {
     if (!track || !track.url) return;
     const id = track.id || `track_${this.tracks.length}`;
@@ -353,6 +426,12 @@ export class SoundEngine {
       audio.crossOrigin = 'anonymous';
     }
 
+    audio.addEventListener('playing', () => {
+      if (this._disposed || this.muted || this.musicMuted) return;
+      const cur = this.getCurrentTrack();
+      if (cur) this._showMusicToast(`🎵 ${cur.title.toUpperCase()} [N/B]`);
+    });
+
     audio.addEventListener('ended', () => {
       if (this._disposed || this._musicExhausted) return;
       this.nextTrack();
@@ -363,7 +442,7 @@ export class SoundEngine {
       const current = this.tracks[this.currentTrackIdx];
       if (current) this._failedTracks.add(current.url);
 
-      // Find the next track that hasn't failed yet; if all are missing, go quietly idle
+      // Find the next track that hasn't failed yet; if all are missing, log a clear hint once
       for (let step = 1; step <= this.tracks.length; step++) {
         const candidateIdx = (this.currentTrackIdx + step) % this.tracks.length;
         if (!this._failedTracks.has(this.tracks[candidateIdx].url)) {
@@ -372,6 +451,9 @@ export class SoundEngine {
         }
       }
       this._musicExhausted = true;
+      console.info(
+        '[SoundEngine] No music tracks loaded. Update DEFAULT_MUSIC_TRACKS URLs in SoundEngine.js or place MP3s in assets/audio/music/.'
+      );
     });
 
     // Route through Web Audio filter & ducking bus when served over http(s)
@@ -414,7 +496,7 @@ export class SoundEngine {
     audio.src = track.url;
     this._syncFallbackMusicVolume();
 
-    if (!this.musicMuted) {
+    if (!this.musicMuted && !this.muted) {
       const playPromise = audio.play();
       if (playPromise && typeof playPromise.catch === 'function') {
         playPromise.catch(() => {
@@ -1047,6 +1129,15 @@ export class SoundEngine {
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
     window.removeEventListener('keydown', this._onKeyDown);
     this._customSounds.clear();
+
+    if (this._musicToastTimer) {
+      clearTimeout(this._musicToastTimer);
+      this._musicToastTimer = 0;
+    }
+    if (this._musicToastEl && this._musicToastEl.parentNode) {
+      this._musicToastEl.parentNode.removeChild(this._musicToastEl);
+      this._musicToastEl = null;
+    }
 
     if (this._musicAudio) {
       this._musicAudio.pause();
