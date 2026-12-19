@@ -158,6 +158,7 @@ export class HUD {
     this._cache = {
       speedInt: -1,
       speedBarW: '',
+      speedTurbo: false,
       scoreInt: -1,
       bestInt: -1,
       acornCollected: -1,
@@ -303,15 +304,21 @@ export class HUD {
       }
     }
 
-    // Pressing H toggles Zen Minimal HUD Mode (keeps only Score, Combo, Balance & Speed!)
+    // Pressing H during active play toggles Zen Minimal HUD Mode (keeps only Score, Combo, Balance & Speed!)
     this._on(window, 'keydown', (e) => {
       if (e.code !== 'KeyH' || e.repeat) return;
+      if (!this._isPlaying) return;
       const target = e.target;
       const tag = target && target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
       const wardrobe = document.getElementById('wardrobe-modal');
       if (wardrobe && wardrobe.classList.contains('visible')) return;
+      if (this.runModal && this.runModal.classList.contains('visible')) return;
+
       this.setMinimalMode(!this.minimalMode);
+      if (this.flashTimer <= 0) {
+        this._triggerComboFlash('bank', this.minimalMode ? 'MINIMAL HUD [H]' : 'FULL HUD [H]', 0.85);
+      }
     });
   }
 
@@ -385,6 +392,7 @@ export class HUD {
   }
 
   _mountSpecialMeter() {
+    const speedPanel = document.querySelector('.speed-panel');
     const existing = document.getElementById('special-panel');
     if (existing) {
       this.specialPanel = existing;
@@ -392,10 +400,10 @@ export class HUD {
       this.specialPct = document.getElementById('special-pct');
       this.specialBarFill = document.getElementById('special-bar-fill');
       this._rightTelemetryWrap = existing.parentElement;
+      this._speedPanelEl = speedPanel;
       return;
     }
 
-    const speedPanel = document.querySelector('.speed-panel');
     if (!speedPanel || !speedPanel.parentElement) return;
 
     const wrap = document.createElement('div');
@@ -623,6 +631,9 @@ export class HUD {
   hideRunComplete() {
     this.clearTransientNotifications();
     if (this.runModal) {
+      if (document.activeElement && this.runModal.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
       this.runModal.classList.remove('visible');
       this.runModal.setAttribute('aria-hidden', 'true');
     }
@@ -892,6 +903,17 @@ export class HUD {
     if (speedInt !== c.speedInt) {
       c.speedInt = speedInt;
       if (this.speedValue) this.speedValue.textContent = String(speedInt);
+    }
+
+    const isTurboSpeed = speedInt >= 35;
+    if (isTurboSpeed !== c.speedTurbo) {
+      c.speedTurbo = isTurboSpeed;
+      if (this.speedValue) {
+        this.speedValue.style.color = isTurboSpeed ? '#fff35c' : '';
+        this.speedValue.style.textShadow = isTurboSpeed
+          ? '0 0 16px rgba(255, 243, 92, 0.72), 0 2px 10px rgba(126, 232, 250, 0.45)'
+          : '';
+      }
     }
 
     const speedBarW = `${Math.min(100, (this.displaySpeed / 48) * 100).toFixed(1)}%`;
