@@ -63,6 +63,10 @@ export class MobileControls {
     this.lookSensitivity = 1.0;
     this.mirrored = false;
 
+    // Runtime-tunable thumbstick thresholds
+    this.deadzone = MOBILE_CONFIG.deadzone;
+    this.sprintThreshold = MOBILE_CONFIG.sprintThreshold;
+
     // Thumbstick tracking (supports both Touch and Mouse preview)
     this.joyTouchId = null;
     this.joyMouseActive = false;
@@ -232,6 +236,15 @@ export class MobileControls {
     }
   }
 
+  setJoystickConfig(opts = {}) {
+    if (Number.isFinite(opts.deadzone)) {
+      this.deadzone = Math.max(0.05, Math.min(0.45, opts.deadzone));
+    }
+    if (Number.isFinite(opts.sprintThreshold)) {
+      this.sprintThreshold = Math.max(0.45, Math.min(0.95, opts.sprintThreshold));
+    }
+  }
+
   setHapticsEnabled(flag) {
     this.hapticsEnabled = Boolean(flag);
   }
@@ -309,7 +322,7 @@ export class MobileControls {
     const nx = dx / maxR; // -1..+1
     const ny = dy / maxR; // -1..+1 (up is negative)
     const mag = Math.min(1, dist / maxR);
-    const dead = MOBILE_CONFIG.deadzone;
+    const dead = this.deadzone;
 
     const k = this.squirrel.keys;
     k.left     = nx < -dead;
@@ -317,7 +330,9 @@ export class MobileControls {
     k.forward  = ny < -dead;
     k.backward = ny > dead;
 
-    const wantSprint = mag > MOBILE_CONFIG.sprintThreshold;
+    // Avoid firing sprint haptics/glow when counter-steering balance on a rail or manual
+    const isBalancing = this.squirrel.state === 'GRIND' || this.squirrel.state === 'MANUAL';
+    const wantSprint = !isBalancing && mag > this.sprintThreshold;
     if (wantSprint && !this._joySprinting) {
       this._vibrate(8);
     }
@@ -468,19 +483,28 @@ export class MobileControls {
           this._releaseJoystick();
         }
         if (id === this.lookTouchId) {
-          if (!this._lookMoved && this.pinchTouchId === null && !this._isGameplayBlocked()) {
-            const now = performance.now();
-            if (now - this._lastCanvasTapTime <= MOBILE_CONFIG.doubleTapWindowMs) {
-              this._lastCanvasTapTime = 0;
-              this._centerCameraBehindSquirrel();
-            } else {
-              this._lastCanvasTapTime = now;
+          if (this.pinchTouchId !== null) {
+            // Seamlessly hand off remaining pinch finger to camera look
+            this.lookTouchId = this.pinchTouchId;
+            this.pinchTouchId = null;
+            this.lastLook.x = this._pinchPos.x;
+            this.lastLook.y = this._pinchPos.y;
+            this._lookMoved = true;
+            this._lastPinchDist = 0;
+          } else {
+            if (!this._lookMoved && !this._isGameplayBlocked()) {
+              const now = performance.now();
+              if (now - this._lastCanvasTapTime <= MOBILE_CONFIG.doubleTapWindowMs) {
+                this._lastCanvasTapTime = 0;
+                this._centerCameraBehindSquirrel();
+              } else {
+                this._lastCanvasTapTime = now;
+              }
             }
+            this.lookTouchId = null;
+            this._lastPinchDist = 0;
           }
-          this.lookTouchId = null;
-          this._lastPinchDist = 0;
-        }
-        if (id === this.pinchTouchId) {
+        } else if (id === this.pinchTouchId) {
           this.pinchTouchId = null;
           this._lastPinchDist = 0;
         }
@@ -504,8 +528,12 @@ export class MobileControls {
     this._on(window, 'touchend', endTouch);
     this._on(window, 'touchcancel', endTouch);
 
-    // Auto-clear held touch inputs on window blur / tab switch
+    // Auto-clear held touch inputs on window blur, tab switch, or screen rotation
     this._on(window, 'blur', () => this._releaseAllInputs());
+    this._on(window, 'orientationchange', () => this._releaseJoystick());
+    this._on(window, 'resize', () => {
+      if (this.joyTouchId !== null || this.joyMouseActive) this._releaseJoystick();
+    });
     this._on(document, 'visibilitychange', () => {
       if (document.hidden) this._releaseAllInputs();
     });
@@ -548,8 +576,9 @@ export class MobileControls {
         e.stopPropagation();
         this.engine.sound.unlock();
 
-        const t = e.changedTouches[0];
-        if (t) this._actionTouchIds.set(t.identifier, { btn, act });
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          this._actionTouchIds.set(e.changedTouches[i].identifier, { btn, act });
+        }
         this._pressActionButton(btn, act);
       }, { passive: false });
 
@@ -663,7 +692,9 @@ export class MobileControls {
       if (state === 'RAGDOLL') jumpBtn.textContent = 'HOP OUT';
       else if (state === 'WALLRUN') jumpBtn.textContent = 'WALL-KICK';
       else if (state === 'CLIMB') jumpBtn.textContent = 'TRUNK KICK';
-      else if (state === 'AIRBORNE' || state === 'GLIDE') jumpBtn.textContent = 'HOLD GLIDE';
+      else if (state === 'GRIND') jumpBtn.textContent = 'RAIL HOP';
+      else if (state === 'GLIDE') jumpBtn.textContent = 'GLIDING';
+      else if (state === 'AIRBORNE') jumpBtn.textContent = 'HOLD GLIDE';
       else jumpBtn.textContent = 'JUMP / GLIDE';
     }
 
@@ -721,7 +752,10 @@ export class MobileControls {
       if (specialReady) this._vibrate(20);
     }
 
-    const dashReady = Boolean(this.squirrel && this.squirrel.airDashAvailable);
+    const sq = this.squirrel;
+    const dashReady = Boolean(
+      sq && (sq.mutators && sq.mutators.turboJet ? (sq.airDashCooldown || 0) <= 0 : sq.airDashAvailable)
+    );
     if (state !== this._lastState || dashReady !== this._lastDashReady) {
       this._lastState = state;
       this._lastDashReady = dashReady;
