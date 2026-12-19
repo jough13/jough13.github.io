@@ -10,10 +10,10 @@ const AUDIO_CONFIG = {
 
 // Point these URLs to your music files inside assets/ (missing files are skipped cleanly)
 const DEFAULT_MUSIC_TRACKS = [
-  { id: 'skate_punk', title: 'Canopy Skate Punk',   url: 'assets/audio/music/canopy_skate_punk.mp3' },
-  { id: 'ska_sprint', title: 'Suburban Ska Sprint', url: 'assets/audio/music/suburban_ska_sprint.mp3' },
-  { id: 'heist_funk', title: 'Acorn Heist Funk',    url: 'assets/audio/music/acorn_heist_funk.mp3' },
-  { id: 'lofi_glide', title: 'Sunset Lo-Fi Glide',  url: 'assets/audio/music/sunset_lofi_glide.mp3' }
+  { id: 'skate_punk', title: 'Canopy Skate Punk',   url: 'assets/audio/music/Concrete_and_Kickflips.mp3' },
+  { id: 'ska_sprint', title: 'Suburban Ska Sprint', url: 'assets/audio/music/Half_Pipe_High_Score.mp3' },
+  { id: 'heist_funk', title: 'Acorn Heist Funk',    url: 'assets/audio/music/Over_the_Lawn.mp3' },
+  { id: 'lofi_glide', title: 'Sunset Lo-Fi Glide',  url: 'assets/audio/music/Sundial_Promenade.mp3' }
 ];
 
 export class SoundEngine {
