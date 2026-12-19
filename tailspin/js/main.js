@@ -128,16 +128,20 @@ function releaseHeldInputs(engine) {
 
   const sq = engine.squirrel;
   if (sq) {
-    sq.jumpHeld = false;
-    sq.doubleTapSprint = false;
-    if (sq.keys) {
-      sq.keys.forward = false;
-      sq.keys.backward = false;
-      sq.keys.left = false;
-      sq.keys.right = false;
-      sq.keys.sprint = false;
-      sq.keys.jump = false;
-      sq.keys.manual = false;
+    if (typeof sq.resetInputs === 'function') {
+      sq.resetInputs();
+    } else {
+      sq.jumpHeld = false;
+      sq.doubleTapSprint = false;
+      if (sq.keys) {
+        sq.keys.forward = false;
+        sq.keys.backward = false;
+        sq.keys.left = false;
+        sq.keys.right = false;
+        sq.keys.sprint = false;
+        sq.keys.jump = false;
+        sq.keys.manual = false;
+      }
     }
   }
 
@@ -217,11 +221,18 @@ function createPerfOverlay(engine) {
     }
   };
 
+  const unsubPhoto = engine && engine.bus
+    ? engine.bus.on('photoMode:changed', ({ active }) => {
+      el.style.visibility = active ? 'hidden' : '';
+    })
+    : null;
+
   return {
     toggle: () => setVisible(!visible),
     setVisible,
     dispose: () => {
       setVisible(false);
+      if (unsubPhoto) unsubPhoto();
       if (el.parentNode) el.parentNode.removeChild(el);
     }
   };
@@ -265,6 +276,11 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
     else if (touch === '0' || touch === 'false') engine.mobile.setEnabled(false);
   }
 
+  const hudFlag = params.get('hud');
+  if ((hudFlag === '0' || hudFlag === 'false') && engine.hud && typeof engine.hud.setMinimalMode === 'function') {
+    engine.hud.setMinimalMode(true);
+  }
+
   if ((params.get('sandbox') === '1' || params.get('sandbox') === 'true') && engine.wardrobe && engine.wardrobe.state) {
     engine.wardrobe.state.sandboxUnlockAll = true;
     engine.wardrobe.render();
@@ -275,7 +291,7 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
   }
 }
 
-const installedPlugins = new WeakSet();
+let installedPlugins = new WeakSet();
 
 function installSinglePlugin(engine, plugin, label = 'plugin') {
   if (!engine || !plugin) return;
@@ -346,8 +362,19 @@ function attachRuntimeGuards(engine, perfOverlay) {
       if (engine.renderer) {
         engine.renderer.setSize(window.innerWidth, window.innerHeight);
       }
+      if (engine.styleKit) {
+        if (engine.styleKit.toonGradient) engine.styleKit.toonGradient.needsUpdate = true;
+        if (engine.styleKit.textures) {
+          for (const tex of Object.values(engine.styleKit.textures)) {
+            if (tex) tex.needsUpdate = true;
+          }
+        }
+      }
       if (engine.composer && typeof engine.composer.resize === 'function') {
         engine.composer.resize(window.innerWidth, window.innerHeight);
+      }
+      if (engine.juice && typeof engine.juice.resize === 'function') {
+        engine.juice.resize();
       }
       if (engine.clock && typeof engine.clock.getDelta === 'function') {
         engine.clock.getDelta();
@@ -414,6 +441,7 @@ function rebootTailspin() {
     window.__TAILSPIN__.dispose();
   }
   window.__TAILSPIN__ = null;
+  installedPlugins = new WeakSet();
   return bootTailspin();
 }
 
