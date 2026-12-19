@@ -45,15 +45,17 @@ export class GameBus {
     this._prefixEmitting = 0;
     this._nextOrder = 0;
 
-    // Zero-allocation double-buffered deferred queue
-    this._deferred = [];
-    this._deferredSwap = [];
+    // Truly zero-allocation double-buffered parallel deferred queues
+    this._defEvents = [];
+    this._defPayloads = [];
+    this._defEventsSwap = [];
+    this._defPayloadsSwap = [];
     this._flushing = false;
 
     // Rate-limiting timestamps for emitThrottled()
     this._lastThrottleEmit = new Map();
 
-    // Active waitFor() cleanup hooks (prevents dangling timers on clear())
+    // Active waitFor() entries ({ event, cancel }) to prevent dangling timers on clear()
     this._pendingWaits = new Set();
 
     // Optional DevTools history ring buffer & emit counter
@@ -256,8 +258,25 @@ export class GameBus {
   }
 
   /**
+   * Fast check for whether any direct, prefix, or wildcard listener will receive `event`.
+   * Useful for skipping payload allocations when nothing is subscribed.
+   * @param {string} event
+   * @returns {boolean}
+   */
+  hasListeners(event) {
+    if (typeof event !== 'string' || !event || this._muted.has(event)) return false;
+    const list = this._listeners.get(event);
+    if (list && list.length > 0) return true;
+    if (this._any.length > 0) return true;
+    for (let i = 0; i < this._prefixes.length; i++) {
+      if (event.startsWith(this._prefixes[i].prefix)) return true;
+    }
+    return false;
+  }
+
+  /**
    * Promise helper that resolves on the next firing of `event` (with optional timeout).
-   * Safe against `clear()` teardown (cancels pending timers cleanly).
+   * Safe against `clear()` and `clear(event)` teardown (cancels pending timers cleanly).
    * @param {string} event
    * @param {number} [timeoutMs=0]
    * @returns {Promise<*>}
@@ -275,15 +294,17 @@ export class GameBus {
           timerId = 0;
         }
         unsub();
-        this._pendingWaits.delete(cancel);
+        this._pendingWaits.delete(waitEntry);
       };
+
+      const waitEntry = { event, cancel };
 
       const unsub = this.once(event, (payload) => {
         cancel();
         resolve(payload);
       });
 
-      this._pendingWaits.add(cancel);
+      this._pendingWaits.add(waitEntry);
 
       if (timeoutMs > 0) {
         timerId = setTimeout(() => {
@@ -296,40 +317,49 @@ export class GameBus {
   }
 
   /**
-   * Queue an event to be dispatched when `flush()` is called.
+   * Queue an event to be dispatched when `flush()` is called (zero-allocation).
    * @param {string} event
    * @param {*} payload
    */
   defer(event, payload) {
     if (typeof event !== 'string' || !event) return;
-    this._deferred.push({ event, payload });
+    this._defEvents.push(event);
+    this._defPayloads.push(payload);
   }
 
   /**
    * Dispatch all queued deferred events in FIFO order (zero-alloc buffer swap + cascade cap).
    */
   flush() {
-    if (this._flushing || this._deferred.length === 0) return;
+    if (this._flushing || this._defEvents.length === 0) return;
     this._flushing = true;
     try {
       let passes = 0;
-      while (this._deferred.length > 0) {
+      while (this._defEvents.length > 0) {
         if (passes >= MAX_FLUSH_PASSES) {
-          console.warn(`[GameBus] Max flush passes (${MAX_FLUSH_PASSES}) reached. Dropping ${this._deferred.length} deferred events.`);
-          this._deferred.length = 0;
+          console.warn(`[GameBus] Max flush passes (${MAX_FLUSH_PASSES}) reached. Dropping ${this._defEvents.length} deferred events.`);
+          this._defEvents.length = 0;
+          this._defPayloads.length = 0;
           break;
         }
         passes += 1;
 
-        const batch = this._deferred;
-        this._deferred = this._deferredSwap;
-        this._deferred.length = 0;
-        this._deferredSwap = batch;
+        const evBatch = this._defEvents;
+        const plBatch = this._defPayloads;
 
-        for (let i = 0; i < batch.length; i++) {
-          this.emit(batch[i].event, batch[i].payload);
+        this._defEvents = this._defEventsSwap;
+        this._defPayloads = this._defPayloadsSwap;
+        this._defEvents.length = 0;
+        this._defPayloads.length = 0;
+
+        this._defEventsSwap = evBatch;
+        this._defPayloadsSwap = plBatch;
+
+        for (let i = 0; i < evBatch.length; i++) {
+          this.emit(evBatch[i], plBatch[i]);
         }
-        batch.length = 0;
+        evBatch.length = 0;
+        plBatch.length = 0;
       }
     } finally {
       this._flushing = false;
@@ -433,8 +463,10 @@ export class GameBus {
           }
         }
       } finally {
-        if (currentDepth === 0) this._emitting.delete(event);
-        else this._emitting.set(event, currentDepth);
+        if (this._emitting.has(event)) {
+          if (currentDepth === 0) this._emitting.delete(event);
+          else this._emitting.set(event, currentDepth);
+        }
       }
     }
 
@@ -480,28 +512,34 @@ export class GameBus {
    */
   createScope() {
     const unsubs = [];
+    let disposed = false;
     return {
       on: (event, fn, opts) => {
+        if (disposed) return () => {};
         const u = this.on(event, fn, opts);
         unsubs.push(u);
         return u;
       },
       once: (event, fn, opts) => {
+        if (disposed) return () => {};
         const u = this.once(event, fn, opts);
         unsubs.push(u);
         return u;
       },
       onPrefix: (prefix, fn) => {
+        if (disposed) return () => {};
         const u = this.onPrefix(prefix, fn);
         unsubs.push(u);
         return u;
       },
       onAny: (fn) => {
+        if (disposed) return () => {};
         const u = this.onAny(fn);
         unsubs.push(u);
         return u;
       },
       dispose: () => {
+        disposed = true;
         for (let i = 0; i < unsubs.length; i++) unsubs[i]();
         unsubs.length = 0;
       }
@@ -537,24 +575,32 @@ export class GameBus {
    */
   clear(event) {
     if (event !== undefined) {
+      for (const entry of Array.from(this._pendingWaits)) {
+        if (entry.event === event) entry.cancel();
+      }
       this._listeners.delete(event);
       this._emitting.delete(event);
       this._muted.delete(event);
       this._lastThrottleEmit.delete(event);
-      if (this._deferred.length > 0) {
-        for (let i = this._deferred.length - 1; i >= 0; i--) {
-          if (this._deferred[i].event === event) this._deferred.splice(i, 1);
+      if (this._defEvents.length > 0) {
+        for (let i = this._defEvents.length - 1; i >= 0; i--) {
+          if (this._defEvents[i] === event) {
+            this._defEvents.splice(i, 1);
+            this._defPayloads.splice(i, 1);
+          }
         }
       }
     } else {
-      for (const cancel of this._pendingWaits) cancel();
+      for (const entry of Array.from(this._pendingWaits)) entry.cancel();
       this._pendingWaits.clear();
       this._listeners.clear();
       this._emitting.clear();
       this._muted.clear();
       this._lastThrottleEmit.clear();
-      this._deferred.length = 0;
-      this._deferredSwap.length = 0;
+      this._defEvents.length = 0;
+      this._defPayloads.length = 0;
+      this._defEventsSwap.length = 0;
+      this._defPayloadsSwap.length = 0;
       this._prefixes = [];
       this._any = [];
       this._stats.clear();
