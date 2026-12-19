@@ -38,6 +38,7 @@ const ENGINE_CONFIG = {
 
 const COUNTDOWN_MARKS = new Set([10, 5, 3, 2, 1]);
 const TOON_PRESET_CYCLE = ['borderlands', 'anime', 'noir', 'soft'];
+const PHOTO_HIDE_IDS = ['hud', 'reticle', 'timer-pill', 'drama-toast', 'drama-banner', 'mobile-controls'];
 
 const DEFAULT_LIGHTING_MOODS = [
   {
@@ -261,11 +262,11 @@ export class GameEngine {
     const isCoarsePointer = Boolean(
       window.matchMedia && window.matchMedia('(pointer: coarse)').matches
     );
-    const maxDpr = isCoarsePointer ? 1.5 : 2;
+    this._maxDpr = isCoarsePointer ? 1.5 : 2;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this._maxDpr));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -797,6 +798,9 @@ export class GameEngine {
     if (this.world && typeof this.world.setSnowIntensity === 'function') {
       this.world.setSnowIntensity(m.snowIntensity ?? 1.0);
     }
+    if (this.world && typeof this.world.setNightSkyVisibility === 'function') {
+      this.world.setNightSkyVisibility(m.id === 'snow_day' ? 0 : 1);
+    }
     this.juice.setStormMode(Boolean(m.storm));
     this.hud.setLightingLabel(m.name);
 
@@ -834,6 +838,14 @@ export class GameEngine {
     pk.tiltR = false;
   }
 
+  _setPhotoViewportClean(active) {
+    const vis = active ? 'hidden' : '';
+    for (let i = 0; i < PHOTO_HIDE_IDS.length; i++) {
+      const el = document.getElementById(PHOTO_HIDE_IDS[i]);
+      if (el) el.style.visibility = vis;
+    }
+  }
+
   togglePhotoMode() {
     if (!this.gameActive || this.runFinished || this.wardrobe.isOpen()) return;
     this.photoMode = !this.photoMode;
@@ -845,6 +857,9 @@ export class GameEngine {
       this._photoDutchRoll = 0;
       this._clearPhotoKeys();
 
+      if (this.squirrel && typeof this.squirrel.resetInputs === 'function') {
+        this.squirrel.resetInputs();
+      }
       if (this.isFirstPerson) {
         this.isFirstPerson = false;
         this.squirrel.setFirstPerson(false);
@@ -852,7 +867,8 @@ export class GameEngine {
       }
       if (this.hud) this.hud.setMinimalMode(true);
       if (this.compass) this.compass.setVisible(false);
-      this.juice.spawnComicText('📸 PHOTO [WASD • Z TOON • F SNAP]', '#7ee8fa', 50, 18);
+      this._setPhotoViewportClean(true);
+      this.juice.spawnComicText('📸 PHOTO [WASD • Q/E TILT • Z TOON • R RESET • F SNAP]', '#7ee8fa', 50, 18);
     } else {
       this._photoPanOffset.set(0, 0, 0);
       this._photoDutchRoll = 0;
@@ -863,6 +879,7 @@ export class GameEngine {
         this.squirrel.setFirstPerson(true);
         this.juice.setFirstPersonVisible(true);
       }
+      this._setPhotoViewportClean(false);
       if (this.hud) this.hud.setMinimalMode(this._photoSavedMinimal);
       if (this.compass) this.compass.setVisible(true);
       this.juice.spawnComicText('PLAY!', '#a8ff78', 50, 22);
@@ -883,6 +900,7 @@ export class GameEngine {
       this.squirrel.setFirstPerson(true);
       this.juice.setFirstPersonVisible(true);
     }
+    this._setPhotoViewportClean(false);
     if (this.hud) this.hud.setMinimalMode(this._photoSavedMinimal);
     if (this.compass) this.compass.setVisible(true);
     this.bus.emit('photoMode:changed', { active: false });
@@ -1179,6 +1197,13 @@ export class GameEngine {
           this.cycleToonPreset();
           return;
         }
+        if (e.code === 'KeyR' && !e.repeat) {
+          this._photoPanOffset.set(0, 0, 0);
+          this._photoDutchRoll = 0;
+          this.camZoomOffset = 0;
+          this.juice.spawnComicText('CAMERA RESET', '#7ee8fa', 50, 22);
+          return;
+        }
         this._setPhotoKey(e.code, true);
         return;
       }
@@ -1204,6 +1229,7 @@ export class GameEngine {
     this._on(window, 'resize', () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this._maxDpr));
       this.renderer.setSize(window.innerWidth, window.innerHeight);
       if (this.composer) this.composer.resize(window.innerWidth, window.innerHeight);
       this.juice.resize();
@@ -1284,6 +1310,7 @@ export class GameEngine {
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         this.camYaw += diff * Math.min(1, dt * 1.15);
+        this.camPitch += (0.24 - this.camPitch) * Math.min(1, dt * 0.85);
       }
     }
 
@@ -1337,11 +1364,18 @@ export class GameEngine {
 
       this.juice.updateFirstPersonPaws(dt, this.squirrel.state, speed, this.squirrel.balance);
     } else {
+      const climbingGiantTree =
+        this.squirrel.state === 'CLIMB' &&
+        this.squirrel.climbTree &&
+        this.squirrel.climbTree.type === 'tannenbaum';
+
       const stateDist = this.photoMode
         ? 5.2
-        : (this.squirrel.state === 'GLIDE'
-          ? 7.2
-          : (this.squirrel.state === 'GRIND' ? 6.5 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8)));
+        : (climbingGiantTree
+          ? 8.8
+          : (this.squirrel.state === 'GLIDE'
+            ? 7.2
+            : (this.squirrel.state === 'GRIND' ? 6.5 : (this.squirrel.state === 'CLIMB' ? 6.6 : 5.8))));
       const baseDist = stateDist * (kaijuScale > 1 ? 1.42 : 1.0);
       const speedPull = this.photoMode ? 0 : Math.min(1.8, speed * 0.065);
       const armDist = Math.max(2.4, baseDist + speedPull + this.camZoomOffset);
@@ -1519,6 +1553,8 @@ export class GameEngine {
   dispose() {
     if (this._disposed) return;
     this._disposed = true;
+
+    this._setPhotoViewportClean(false);
 
     if (this._rafId) {
       cancelAnimationFrame(this._rafId);
