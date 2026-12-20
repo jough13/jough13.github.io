@@ -13,14 +13,22 @@
     }
   </script>
 </head>
-<body>
+<body data-theme="amber" data-text-size="normal">
   <div id="game-container"></div>
+
+  <!-- Floating 3D-Projected Hover Label -->
+  <div id="world-tooltip" class="hidden"></div>
 
   <!-- Top Status & Action Bar -->
   <header id="top-hud" class="panel">
+    <div class="stat-group zone-pill">
+      <span class="label">ZONE</span>
+      <span id="hud-zone" class="value">CEDAR LANE</span>
+    </div>
+
     <div class="stat-group">
       <span class="label">DAY</span>
-      <span id="hud-clock" class="value">1 // 16:30 DUSK</span>
+      <span id="hud-clock" class="value">1 // 08:30 DAY</span>
     </div>
     <div class="time-controls">
       <button class="btn-tiny" data-speed="0" title="Pause Time">II</button>
@@ -37,15 +45,13 @@
       <span class="label">SUPPLIES</span>
       <span id="hud-supplies" class="value">5</span>
     </div>
-    <div class="stat-group">
-      <span class="label">TRAITS</span>
-      <span id="hud-traits" class="value">EMP 2 | PRAG 2</span>
-    </div>
 
     <div class="hud-actions">
-      <button id="btn-camp" class="btn-hud">CAMP (<span id="hud-roster-count">2</span>)</button>
-      <button id="btn-radio" class="btn-hud">RADIO (<span id="hud-signal-count">0</span>)</button>
-      <button id="btn-saveload" class="btn-hud">SAVE / LOAD</button>
+      <button id="btn-journal" class="btn-hud" title="Character, Pack & Journal [J]">DOSSIER [J]</button>
+      <button id="btn-camp" class="btn-hud" title="Camp Roster [C]">CAMP (<span id="hud-roster-count">2</span>)</button>
+      <button id="btn-radio" class="btn-hud" title="Shortwave Radio [R]">RADIO (<span id="hud-signal-count">0</span>)</button>
+      <button id="btn-saveload" class="btn-hud">SAVE</button>
+      <button id="btn-settings" class="btn-hud" title="Menu & Settings [ESC]">MENU [ESC]</button>
     </div>
 
     <div class="stat-group right">
@@ -59,7 +65,7 @@
 
   <!-- Classic Fallout-Style Narrative Log -->
   <aside id="log-panel" class="panel">
-    <div class="panel-header">FIELD LOG // CLICK GROUND TO MOVE, OBJECTS TO INTERACT</div>
+    <div class="panel-header">FIELD LOG // LMB MOVE & INTERACT // SCROLL ZOOM // WASD PAN</div>
     <div id="narrative-log"></div>
   </aside>
 
@@ -75,8 +81,13 @@
     </div>
   </section>
 
-  <!-- Dynamic Mount Point for Expansion Modals (Camp, Radio, Save/Load, Future Modules) -->
+  <!-- Dynamic Mount Point for Expansion Modals (Title, Settings, Journal, Camp, Radio, Save/Load) -->
   <div id="expansion-modals"></div>
+
+  <!-- Zone Transition Curtain -->
+  <div id="zone-curtain" class="hidden">
+    <div id="zone-curtain-text">TRAVELING...</div>
+  </div>
 
   <script type="module" src="./js/main.js"></script>
 </body>
