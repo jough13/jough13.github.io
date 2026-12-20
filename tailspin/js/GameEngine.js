@@ -26,7 +26,8 @@ const HIGHSCORE_ATTACK_KEY = 'tailspin_highscore_attack_v1';
 const ENGINE_CONFIG = {
   scoreAttackDuration: 120.0,
   lookSensitivity: 0.0023,
-  shadowMapSize: 2048,
+  shadowMapSizeDesktop: 2048,
+  shadowMapSizeMobile: 1024,
   shadowExtent: 56,
   progressSyncInterval: 0.4,
   zoomMin: -1.8,
@@ -263,9 +264,15 @@ export class GameEngine {
       window.matchMedia && window.matchMedia('(pointer: coarse)').matches
     );
     this._maxDpr = isCoarsePointer ? 1.5 : 2;
+    this._shadowMapSize = isCoarsePointer
+      ? ENGINE_CONFIG.shadowMapSizeMobile
+      : ENGINE_CONFIG.shadowMapSizeDesktop;
+
+    const initW = Math.max(1, window.innerWidth);
+    const initH = Math.max(1, window.innerHeight);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setSize(initW, initH);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this._maxDpr));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -274,7 +281,7 @@ export class GameEngine {
     if (this.container) this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(66, window.innerWidth / window.innerHeight, 0.08, 460);
+    this.camera = new THREE.PerspectiveCamera(66, initW / initH, 0.08, 460);
     this.camYaw = 0;
     this.camPitch = 0.25;
     this.camZoomOffset = 0;
@@ -282,6 +289,9 @@ export class GameEngine {
     this.camLookTarget = new THREE.Vector3(0, 1.4, 22);
     this.camRoll = 0;
     this.camFov = 66;
+    this.lookSensitivity = ENGINE_CONFIG.lookSensitivity;
+    this.timeScale = 1.0;
+
     this.isFirstPerson = false;
     this.pointerLocked = false;
     this.gameActive = false;
@@ -326,8 +336,9 @@ export class GameEngine {
     this._runPrevAttackHigh = this.attackHighScore;
     this.progressSyncTimer = 0;
 
-    // Rolling FPS diagnostics
+    // Rolling FPS diagnostics & reusable stats snapshot
     this._fpsSmooth = 60;
+    this._perfStats = { fps: 60, calls: 0, triangles: 0, geometries: 0, textures: 0 };
 
     // Pre-allocated scratch math objects (zero allocations in 60 FPS loop)
     this._camAnchor = new THREE.Vector3();
@@ -347,6 +358,7 @@ export class GameEngine {
     this._rafId = 0;
     this._boundAnimate = this._animate.bind(this);
 
+    this._ui = this._cacheUiRefs();
     this._setupLighting();
 
     // Event Bus & Core Systems
@@ -447,9 +459,33 @@ export class GameEngine {
     this._rafId = requestAnimationFrame(this._boundAnimate);
   }
 
+  _cacheUiRefs() {
+    const byId = (id) => document.getElementById(id);
+    const photoHideEls = [];
+    for (let i = 0; i < PHOTO_HIDE_IDS.length; i++) {
+      const el = byId(PHOTO_HIDE_IDS[i]);
+      if (el) photoHideEls.push(el);
+    }
+    return {
+      menuTabs: Array.from(document.querySelectorAll('.menu-tab')),
+      menuPanels: Array.from(document.querySelectorAll('.menu-panel')),
+      photoHideEls,
+      resumeRow: byId('resume-row'),
+      menuBadge: byId('menu-badge'),
+      styleLabel: byId('style-label'),
+      musicToggleBtn: byId('music-toggle-btn'),
+      musicLabel: byId('music-label'),
+      settingsTouchBtn: byId('settings-touch-btn'),
+      settingsTouchLabel: byId('settings-touch-label'),
+      settingsHudBtn: byId('settings-hud-btn'),
+      settingsHudLabel: byId('settings-hud-label')
+    };
+  }
+
   _registerBuiltInParks() {
     this.registerPark('backyard', {
       name: '☀️ BACKYARD PARK!',
+      shortName: 'BACKYARD PARK',
       bannerColor: '#ffe066',
       isChristmas: false,
       huntWord: 'NUTS',
@@ -471,6 +507,7 @@ export class GameEngine {
 
     this.registerPark('christmas', {
       name: '🎄 CHRISTMAS TOWN!!',
+      shortName: 'CHRISTMAS TOWN',
       bannerColor: '#7ee8fa',
       isChristmas: true,
       huntWord: 'SNOW',
@@ -495,9 +532,14 @@ export class GameEngine {
     if (typeof id !== 'string' || !id || !config || typeof config.createWorld !== 'function') {
       return false;
     }
+    const displayName = String(config.name || id.toUpperCase());
+    const cleanShort = String(
+      config.shortName || displayName.replace(/^[^\w]+|[^\w\s-]+$/g, '').trim() || id.toUpperCase()
+    );
     this._parks.set(id, {
       id,
-      name: String(config.name || id.toUpperCase()),
+      name: displayName,
+      shortName: cleanShort,
       bannerColor: config.bannerColor || '#7ee8fa',
       isChristmas: Boolean(config.isChristmas),
       huntWord: config.huntWord || 'NUTS',
@@ -507,6 +549,23 @@ export class GameEngine {
       mountExpansions: config.mountExpansions || null
     });
     return true;
+  }
+
+  unregisterPark(id) {
+    if (id === this.currentPark || !this._parks.has(id)) return false;
+    return this._parks.delete(id);
+  }
+
+  getParkInfo(id = this.currentPark) {
+    const p = this._parks.get(id);
+    if (!p) return null;
+    return {
+      id: p.id,
+      name: p.name,
+      shortName: p.shortName,
+      isChristmas: p.isChristmas,
+      huntWord: p.huntWord
+    };
   }
 
   getRegisteredParks() {
@@ -530,6 +589,20 @@ export class GameEngine {
     return nextId;
   }
 
+  setLookSensitivity(value) {
+    const num = Number(value);
+    if (Number.isFinite(num)) {
+      this.lookSensitivity = THREE.MathUtils.clamp(num, 0.0006, 0.008);
+    }
+  }
+
+  setTimeScale(scale = 1.0) {
+    const num = Number(scale);
+    if (Number.isFinite(num)) {
+      this.timeScale = THREE.MathUtils.clamp(num, 0.05, 2.5);
+    }
+  }
+
   _on(target, type, handler, options) {
     if (!target) return;
     target.addEventListener(type, handler, options);
@@ -540,6 +613,27 @@ export class GameEngine {
     if (!target) return false;
     const tag = target.tagName;
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
+  }
+
+  _releaseActiveInputs() {
+    this.mouseDragging = false;
+    this._clearPhotoKeys();
+    if (this.squirrel && typeof this.squirrel.resetInputs === 'function') {
+      this.squirrel.resetInputs();
+    }
+    if (this.mobile && typeof this.mobile._releaseAllInputs === 'function') {
+      this.mobile._releaseAllInputs();
+    }
+  }
+
+  _syncOverlayVisibility() {
+    const wardrobeOpen = Boolean(this.wardrobe && this.wardrobe.isOpen());
+    const hideStartOverlay = this.gameActive || wardrobeOpen;
+    this.hud.setPointerLocked(hideStartOverlay);
+    // Never leave the center aiming reticle visible over the Wardrobe modal
+    if (wardrobeOpen && this.hud && this.hud.reticle) {
+      this.hud.reticle.classList.remove('visible');
+    }
   }
 
   registerExpansion(id, module) {
@@ -608,8 +702,9 @@ export class GameEngine {
 
     if (this.composer) {
       this.composer.setParkTuning(Boolean(isChristmas));
-      const lbl = document.getElementById('style-label');
-      if (lbl) lbl.textContent = this.composer.getQualityMode().label;
+      if (this._ui.styleLabel) {
+        this._ui.styleLabel.textContent = this.composer.getQualityMode().label;
+      }
     }
   }
 
@@ -622,11 +717,12 @@ export class GameEngine {
 
     const spec = this._parks.get(targetPark);
     this._exitPhotoModeIfActive();
+    this._releaseActiveInputs();
 
     if (this.runFinished) {
       this.runFinished = false;
       this.hud.hideRunComplete();
-      this.hud.setPointerLocked(this.gameActive || this.wardrobe.isOpen());
+      this._syncOverlayVisibility();
     }
 
     this.currentPark = targetPark;
@@ -701,18 +797,18 @@ export class GameEngine {
 
   getPerformanceStats() {
     const info = this.renderer && this.renderer.info ? this.renderer.info : null;
-    return {
-      fps: Math.round(this._fpsSmooth),
-      calls: info ? info.render.calls : 0,
-      triangles: info ? info.render.triangles : 0,
-      geometries: info ? info.memory.geometries : 0,
-      textures: info ? info.memory.textures : 0
-    };
+    const s = this._perfStats;
+    s.fps = Math.round(this._fpsSmooth);
+    s.calls = info ? info.render.calls : 0;
+    s.triangles = info ? info.render.triangles : 0;
+    s.geometries = info ? info.memory.geometries : 0;
+    s.textures = info ? info.memory.textures : 0;
+    return s;
   }
 
   applyLookDelta(dx, dy) {
     this._manualLookIdleTime = 0;
-    const sensitivity = ENGINE_CONFIG.lookSensitivity;
+    const sensitivity = this.lookSensitivity;
     this.camYaw -= dx * sensitivity;
     const minPitch = this.isFirstPerson ? -1.1 : -0.55;
     const maxPitch = this.isFirstPerson ? 1.05 : 1.18;
@@ -748,8 +844,8 @@ export class GameEngine {
     this.sun = new THREE.DirectionalLight(0xfff5dc, 1.85);
     this.sun.position.copy(this.sunOffset);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.width = ENGINE_CONFIG.shadowMapSize;
-    this.sun.shadow.mapSize.height = ENGINE_CONFIG.shadowMapSize;
+    this.sun.shadow.mapSize.width = this._shadowMapSize;
+    this.sun.shadow.mapSize.height = this._shadowMapSize;
     this.sun.shadow.camera.near = 5;
     this.sun.shadow.camera.far = 165;
     const d = ENGINE_CONFIG.shadowExtent;
@@ -778,6 +874,7 @@ export class GameEngine {
     const m = this.lightingMoods[this.moodIndex];
 
     this._lightningFlash = 0;
+    this.lightningTimer = 4.0 + Math.random() * 4.0;
     this._skyColor.setHex(m.sky);
     this._fogColor.setHex(m.fog);
     this._sceneFog.color.copy(this._fogColor);
@@ -817,8 +914,7 @@ export class GameEngine {
   _cycleGraphicsStyle() {
     if (!this.composer) return;
     const mode = this.composer.cycleQuality();
-    const lbl = document.getElementById('style-label');
-    if (lbl) lbl.textContent = mode.label;
+    if (this._ui.styleLabel) this._ui.styleLabel.textContent = mode.label;
     this.juice.spawnComicText(mode.label, '#7ee8fa', 50, 26);
   }
 
@@ -832,60 +928,52 @@ export class GameEngine {
   }
 
   _setMenuTab(tabName) {
-    const tabs = document.querySelectorAll('.menu-tab');
-    const panels = document.querySelectorAll('.menu-panel');
-    for (let i = 0; i < tabs.length; i++) {
-      const active = tabs[i].dataset.tab === tabName;
-      tabs[i].classList.toggle('active', active);
-      tabs[i].setAttribute('aria-selected', String(active));
+    const { menuTabs, menuPanels } = this._ui;
+    for (let i = 0; i < menuTabs.length; i++) {
+      const active = menuTabs[i].dataset.tab === tabName;
+      menuTabs[i].classList.toggle('active', active);
+      menuTabs[i].setAttribute('aria-selected', String(active));
     }
-    for (let i = 0; i < panels.length; i++) {
-      const active = panels[i].dataset.panel === tabName;
-      panels[i].classList.toggle('active', active);
-      panels[i].hidden = !active;
+    for (let i = 0; i < menuPanels.length; i++) {
+      const active = menuPanels[i].dataset.panel === tabName;
+      menuPanels[i].classList.toggle('active', active);
+      menuPanels[i].hidden = !active;
     }
   }
 
   _syncMenuUI() {
-    const resumeRow = document.getElementById('resume-row');
-    const menuBadge = document.getElementById('menu-badge');
+    const ui = this._ui;
     const showResume = this._hasStartedOnce && !this.runFinished;
 
-    if (resumeRow) resumeRow.hidden = !showResume;
-    if (menuBadge) {
+    if (ui.resumeRow) ui.resumeRow.hidden = !showResume;
+    if (ui.menuBadge) {
       if (showResume) {
-        menuBadge.textContent = this.currentPark === 'christmas'
-          ? 'PAUSED • CHRISTMAS TOWN'
-          : 'PAUSED • BACKYARD PARK';
+        const park = this._parks.get(this.currentPark);
+        const parkTitle = park ? park.shortName : this.currentPark.toUpperCase();
+        ui.menuBadge.textContent = `PAUSED • ${parkTitle}`;
       } else {
-        menuBadge.textContent = 'DEFINITIVE EDITION • 2 MASSIVE PARKS';
+        const count = this._parks.size;
+        ui.menuBadge.textContent = `DEFINITIVE EDITION • ${count} MASSIVE PARK${count === 1 ? '' : 'S'}`;
       }
     }
 
-    // Sync Settings Tiles
-    const musicBtn = document.getElementById('music-toggle-btn');
-    const musicLbl = document.getElementById('music-label');
-    if (musicBtn && musicLbl && this.sound) {
+    if (ui.musicToggleBtn && ui.musicLabel && this.sound) {
       const musicOff = Boolean(this.sound.musicMuted);
-      musicBtn.classList.toggle('muted', musicOff);
-      musicBtn.classList.toggle('active', !musicOff);
-      musicLbl.textContent = musicOff ? '🔇 OFF' : '🎵 ON';
+      ui.musicToggleBtn.classList.toggle('muted', musicOff);
+      ui.musicToggleBtn.classList.toggle('active', !musicOff);
+      ui.musicLabel.textContent = musicOff ? '🔇 OFF' : '🎵 ON';
     }
 
-    const touchBtn = document.getElementById('settings-touch-btn');
-    const touchLbl = document.getElementById('settings-touch-label');
-    if (touchBtn && touchLbl && this.mobile) {
+    if (ui.settingsTouchBtn && ui.settingsTouchLabel && this.mobile) {
       const touchOn = Boolean(this.mobile.enabled);
-      touchBtn.classList.toggle('active', touchOn);
-      touchLbl.textContent = touchOn ? '📱 TOUCH ON' : '🖥️ DESKTOP';
+      ui.settingsTouchBtn.classList.toggle('active', touchOn);
+      ui.settingsTouchLabel.textContent = touchOn ? '📱 TOUCH ON' : '🖥️ DESKTOP';
     }
 
-    const hudBtn = document.getElementById('settings-hud-btn');
-    const hudLbl = document.getElementById('settings-hud-label');
-    if (hudBtn && hudLbl && this.hud) {
+    if (ui.settingsHudBtn && ui.settingsHudLabel && this.hud) {
       const minOn = Boolean(this.hud.minimalMode);
-      hudBtn.classList.toggle('active', minOn);
-      hudLbl.textContent = minOn ? '✨ MINIMAL HUD' : '🖥️ FULL HUD';
+      ui.settingsHudBtn.classList.toggle('active', minOn);
+      ui.settingsHudLabel.textContent = minOn ? '✨ MINIMAL HUD' : '🖥️ FULL HUD';
     }
   }
 
@@ -894,20 +982,16 @@ export class GameEngine {
     this._exitPhotoModeIfActive();
     this.wardrobe.close(false);
     this.gameActive = false;
+    this._releaseActiveInputs();
 
-    if (this.squirrel && typeof this.squirrel.resetInputs === 'function') {
-      this.squirrel.resetInputs();
-    }
-    if (this.mobile && typeof this.mobile._releaseAllInputs === 'function') {
-      this.mobile._releaseAllInputs();
-    }
     if (document.pointerLockElement) {
       document.exitPointerLock();
     }
 
     if (initialTab) this._setMenuTab(initialTab);
     this._syncMenuUI();
-    this.hud.setPointerLocked(false);
+    this._syncOverlayVisibility();
+    this.bus.emit('menu:opened', { tab: initialTab });
   }
 
   _clearPhotoKeys() {
@@ -924,9 +1008,9 @@ export class GameEngine {
 
   _setPhotoViewportClean(active) {
     const vis = active ? 'hidden' : '';
-    for (let i = 0; i < PHOTO_HIDE_IDS.length; i++) {
-      const el = document.getElementById(PHOTO_HIDE_IDS[i]);
-      if (el) el.style.visibility = vis;
+    const els = this._ui.photoHideEls;
+    for (let i = 0; i < els.length; i++) {
+      els[i].style.visibility = vis;
     }
   }
 
@@ -939,11 +1023,8 @@ export class GameEngine {
       this._photoSavedMinimal = Boolean(this.hud && this.hud.minimalMode);
       this._photoPanOffset.set(0, 0, 0);
       this._photoDutchRoll = 0;
-      this._clearPhotoKeys();
+      this._releaseActiveInputs();
 
-      if (this.squirrel && typeof this.squirrel.resetInputs === 'function') {
-        this.squirrel.resetInputs();
-      }
       if (this.isFirstPerson) {
         this.isFirstPerson = false;
         this.squirrel.setFirstPerson(false);
@@ -1022,7 +1103,11 @@ export class GameEngine {
     const totalGoals = this.expansions.getGoals().length;
     this.wardrobe.syncProgress(this.world.collectedAcorns, completedGoals, null, totalGoals);
     this.wardrobe.toggle();
-    this.hud.setPointerLocked(this.gameActive || this.wardrobe.isOpen());
+    if (this.wardrobe.isOpen()) {
+      this._releaseActiveInputs();
+    }
+    this._syncMenuUI();
+    this._syncOverlayVisibility();
   }
 
   _quickRespawnToPlaza() {
@@ -1040,31 +1125,40 @@ export class GameEngine {
     this.juice.spawnComicText('RELOCATED!', '#7ee8fa', 50, 38);
   }
 
+  _resetParkSession(mode) {
+    this.tricks.resetRun();
+    this.squirrel.resetPosition();
+    this.world.resetAcorns();
+    this.hud.setAcornCount(0, this.world.acorns.length);
+    this.expansions.resetAll({ mode });
+    this.camYaw = 0;
+    this.camPitch = mode === 'scoreAttack' ? 0.22 : 0.24;
+    this.camRoll = 0;
+    this.camCurrentPos.set(0, 5, 29);
+    this.camLookTarget.set(0, 1.4, 22);
+  }
+
   _startMode(isScoreAttack) {
+    const leavingScoreAttack = this.scoreAttackMode || this.runFinished;
+
     this._exitPhotoModeIfActive();
     this.wardrobe.close(false);
-    this.scoreAttackMode = isScoreAttack;
+    this.scoreAttackMode = Boolean(isScoreAttack);
     this.runFinished = false;
     this._lastCountdownSec = -1;
     this.hud.hideRunComplete();
-    this.hud.setGameMode(isScoreAttack);
+    this.hud.setGameMode(this.scoreAttackMode);
     this.hud.setHighScore(this.getActiveHighScore());
 
-    if (isScoreAttack) {
+    if (this.scoreAttackMode) {
       this._runPrevAttackHigh = this.attackHighScore;
       this.scoreAttackTime = ENGINE_CONFIG.scoreAttackDuration;
       this.hud.updateTimer(this.scoreAttackTime);
-      this.tricks.resetRun();
-      this.squirrel.resetPosition();
-      this.world.resetAcorns();
-      this.hud.setAcornCount(0, this.world.acorns.length);
-      this.expansions.resetAll({ mode: 'scoreAttack' });
-      this.camYaw = 0;
-      this.camPitch = 0.22;
-      this.camRoll = 0;
-      this.camCurrentPos.set(0, 5, 29);
-      this.camLookTarget.set(0, 1.4, 22);
+      this._resetParkSession('scoreAttack');
       this.juice.spawnComicText('2:00 GO!!', '#7ee8fa', 50, 40);
+    } else if (leavingScoreAttack) {
+      // Prevent Score Attack points from carrying over and overwriting Free-Roam high score
+      this._resetParkSession('freeroam');
     } else if (!this._hasStartedOnce) {
       this.camYaw = 0;
       this.camPitch = 0.24;
@@ -1074,11 +1168,16 @@ export class GameEngine {
 
     this._hasStartedOnce = true;
     this._syncMenuUI();
+    this.bus.emit('run:started', {
+      mode: this.scoreAttackMode ? 'scoreAttack' : 'freeroam',
+      parkId: this.currentPark
+    });
     this._enterPlaySession();
   }
 
   _finishScoreAttack() {
     this._exitPhotoModeIfActive();
+    this._releaseActiveInputs();
     this.runFinished = true;
     this.gameActive = false;
     this.tricks.bankCombo();
@@ -1094,6 +1193,12 @@ export class GameEngine {
     if (document.pointerLockElement) document.exitPointerLock();
     this.sound.playGoalFanfare();
     this.hud.showRunComplete(finalScore, this.attackHighScore, isNewRecord);
+    this.bus.emit('run:finished', {
+      score: finalScore,
+      highScore: this.attackHighScore,
+      isNewRecord,
+      parkId: this.currentPark
+    });
   }
 
   _toggleMute() {
@@ -1105,10 +1210,15 @@ export class GameEngine {
 
   _enterPlaySession() {
     this.sound.unlock();
+    const wasActive = this.gameActive;
     this._hasStartedOnce = true;
     this.gameActive = true;
     this._syncMenuUI();
-    this.hud.setPointerLocked(true);
+    this._syncOverlayVisibility();
+
+    if (!wasActive) {
+      this.bus.emit('menu:closed', {});
+    }
 
     if (this.mobile.enabled) {
       return;
@@ -1117,9 +1227,9 @@ export class GameEngine {
     if (this.renderer.domElement.requestPointerLock) {
       try {
         const p = this.renderer.domElement.requestPointerLock();
-        if (p && p.catch) p.catch(() => this.hud.setPointerLocked(true));
+        if (p && p.catch) p.catch(() => this._syncOverlayVisibility());
       } catch {
-        this.hud.setPointerLocked(true);
+        this._syncOverlayVisibility();
       }
     }
   }
@@ -1137,32 +1247,33 @@ export class GameEngine {
   }
 
   _bindEvents() {
-    const menuBtn = document.getElementById('menu-btn');
-    const resumeBtn = document.getElementById('btn-resume-play');
-    const parkBtn = document.getElementById('park-btn');
-    const styleBtn = document.getElementById('style-btn');
-    const muteBtn = document.getElementById('mute-btn');
-    const camBtn = document.getElementById('cam-btn');
-    const lightBtn = document.getElementById('light-btn');
-    const modeBtn = document.getElementById('mode-btn');
-    const wardrobeBtn = document.getElementById('wardrobe-btn');
-    const startWardrobeBtn = document.getElementById('btn-open-wardrobe');
-    const checklistBtn = document.getElementById('checklist-toggle');
+    const byId = (id) => document.getElementById(id);
+    const menuBtn = byId('menu-btn');
+    const resumeBtn = byId('btn-resume-play');
+    const parkBtn = byId('park-btn');
+    const styleBtn = byId('style-btn');
+    const muteBtn = byId('mute-btn');
+    const camBtn = byId('cam-btn');
+    const lightBtn = byId('light-btn');
+    const modeBtn = byId('mode-btn');
+    const wardrobeBtn = byId('wardrobe-btn');
+    const startWardrobeBtn = byId('btn-open-wardrobe');
+    const checklistBtn = byId('checklist-toggle');
 
-    const musicToggleBtn = document.getElementById('music-toggle-btn');
-    const musicNextBtn = document.getElementById('music-next-btn');
-    const settingsTouchBtn = document.getElementById('settings-touch-btn');
-    const settingsHudBtn = document.getElementById('settings-hud-btn');
-    const respawnPlazaBtn = document.getElementById('btn-respawn-plaza');
+    const musicToggleBtn = this._ui.musicToggleBtn;
+    const musicNextBtn = byId('music-next-btn');
+    const settingsTouchBtn = this._ui.settingsTouchBtn;
+    const settingsHudBtn = this._ui.settingsHudBtn;
+    const respawnPlazaBtn = byId('btn-respawn-plaza');
 
-    const btnPlayFree = document.getElementById('btn-play-freeroam');
-    const btnPlayChristmas = document.getElementById('btn-play-christmas');
-    const btnPlayAttack = document.getElementById('btn-play-attack');
-    const btnRunAgain = document.getElementById('btn-run-again');
-    const btnRunFree = document.getElementById('btn-run-freeroam');
+    const btnPlayFree = byId('btn-play-freeroam');
+    const btnPlayChristmas = byId('btn-play-christmas');
+    const btnPlayAttack = byId('btn-play-attack');
+    const btnRunAgain = byId('btn-run-again');
+    const btnRunFree = byId('btn-run-freeroam');
 
     // Segmented Menu Tabs (Parks / Settings / Controls)
-    const menuTabs = document.querySelectorAll('.menu-tab');
+    const menuTabs = this._ui.menuTabs;
     for (let i = 0; i < menuTabs.length; i++) {
       const tab = menuTabs[i];
       this._on(tab, 'click', (e) => {
@@ -1255,10 +1366,17 @@ export class GameEngine {
       if (!this.mobile.enabled) {
         if (!this.pointerLocked) {
           this._exitPhotoModeIfActive();
+          this._releaseActiveInputs();
         }
         this.gameActive = this.pointerLocked;
         this._syncMenuUI();
-        this.hud.setPointerLocked(this.pointerLocked || this.wardrobe.isOpen());
+        this._syncOverlayVisibility();
+      }
+    });
+
+    this._on(document, 'pointerlockerror', () => {
+      if (!this.mobile.enabled && this.gameActive) {
+        this._syncOverlayVisibility();
       }
     });
 
@@ -1311,7 +1429,7 @@ export class GameEngine {
         if (this.wardrobe.isOpen()) {
           this.wardrobe.close(false);
           this._syncMenuUI();
-          this.hud.setPointerLocked(this.gameActive);
+          this._syncOverlayVisibility();
           return;
         }
         if (this.photoMode) {
@@ -1382,11 +1500,13 @@ export class GameEngine {
     });
 
     this._on(window, 'resize', () => {
-      this.camera.aspect = window.innerWidth / window.innerHeight;
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
+      this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this._maxDpr));
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
-      if (this.composer) this.composer.resize(window.innerWidth, window.innerHeight);
+      this.renderer.setSize(w, h);
+      if (this.composer) this.composer.resize(w, h);
       this.juice.resize();
     });
   }
@@ -1400,18 +1520,23 @@ export class GameEngine {
     const boxes = this.world.boxes;
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
+      const topY = b.y + b.hy;
+      const botY = b.y - b.hy;
+      if (desiredPos.y >= topY + 0.45 || desiredPos.y <= botY - 0.2) continue;
+
       const dx = desiredPos.x - b.x;
       const dz = desiredPos.z - b.z;
+      const maxSpan = b.hx + b.hz + 0.5;
+      if (Math.abs(dx) > maxSpan || Math.abs(dz) > maxSpan) continue;
+
       const cos = b.cos !== undefined ? b.cos : 1;
       const sin = b.sin !== undefined ? b.sin : 0;
       const lx = dx * cos - dz * sin;
       const lz = dx * sin + dz * cos;
       const rx = b.hx + 0.45;
       const rz = b.hz + 0.45;
-      const topY = b.y + b.hy;
-      const botY = b.y - b.hy;
 
-      if (Math.abs(lx) < rx && Math.abs(lz) < rz && desiredPos.y < topY + 0.45 && desiredPos.y > botY - 0.2) {
+      if (Math.abs(lx) < rx && Math.abs(lz) < rz) {
         if (topY - desiredPos.y < 1.8) {
           desiredPos.y = topY + 0.55;
         } else {
@@ -1439,6 +1564,20 @@ export class GameEngine {
       if (this._photoPanOffset.lengthSq() > maxD * maxD) {
         this._photoPanOffset.setLength(maxD);
       }
+
+      // Prevent photo anchor from sinking below the terrain or leaving the park fence
+      const sqPos = this.squirrel.position;
+      const baseAnchorY = sqPos.y + 1.15 * this.squirrel.getKaijuScale();
+      const minOffY = 0.5 - baseAnchorY;
+      if (this._photoPanOffset.y < minOffY) this._photoPanOffset.y = minOffY;
+
+      const bound = this.world.worldHalf - 2.0;
+      const absX = sqPos.x + this._photoPanOffset.x;
+      const absZ = sqPos.z + this._photoPanOffset.z;
+      if (absX > bound) this._photoPanOffset.x = bound - sqPos.x;
+      else if (absX < -bound) this._photoPanOffset.x = -bound - sqPos.x;
+      if (absZ > bound) this._photoPanOffset.z = bound - sqPos.z;
+      else if (absZ < -bound) this._photoPanOffset.z = -bound - sqPos.z;
     }
 
     if (tilt !== 0) {
@@ -1566,7 +1705,7 @@ export class GameEngine {
     }
 
     // Texel-snapped sun shadow follow prevents shadow-edge swimming
-    const texelSize = (ENGINE_CONFIG.shadowExtent * 2) / ENGINE_CONFIG.shadowMapSize;
+    const texelSize = (ENGINE_CONFIG.shadowExtent * 2) / this._shadowMapSize;
     const snapX = Math.round(sqPos.x / texelSize) * texelSize;
     const snapZ = Math.round(sqPos.z / texelSize) * texelSize;
     this.sun.target.position.set(snapX, 0, snapZ);
@@ -1610,6 +1749,7 @@ export class GameEngine {
 
     const inHitStop = this.juice.consumeHitStop(rawDt);
     const simRunning = !inHitStop && !this.runFinished && !this.wardrobe.isOpen() && this.gameActive && !this.photoMode;
+    const simDt = rawDt * this.timeScale;
 
     if (simRunning) {
       if (this.scoreAttackMode) {
@@ -1643,18 +1783,19 @@ export class GameEngine {
       // 1. Squirrel kinematics & collisions
       // 2. Modular expansions (Backyard, Christmas Town, or custom parks)
       // 3. Trick engine, Runner's Vision splines, continuous audio, rig visuals & world FX
-      this.squirrel.update(rawDt, this.camYaw);
-      this.expansions.update(rawDt);
-      this.tricks.update(rawDt, this.squirrel.state, this.squirrel.grounded);
-      this.splines.update(rawDt, this.squirrel.position, this.squirrel.velocity.length(), this.squirrel.state);
+      this.squirrel.update(simDt, this.camYaw);
+      this.expansions.update(simDt);
+      this.tricks.update(simDt, this.squirrel.state, this.squirrel.grounded);
+      const sqSpeed = this.squirrel.velocity.length();
+      this.splines.update(simDt, this.squirrel.position, sqSpeed, this.squirrel.state);
       this.sound.updateContinuous(
-        rawDt,
-        this.squirrel.velocity.length(),
+        simDt,
+        sqSpeed,
         this.squirrel.state,
         this.squirrel.activeSpline ? this.squirrel.activeSpline.type : null
       );
-      this.squirrel.syncVisuals(rawDt);
-      this.world.update(rawDt);
+      this.squirrel.syncVisuals(simDt);
+      this.world.update(simDt);
       this.bus.flush();
 
       this.progressSyncTimer += rawDt;
@@ -1673,7 +1814,8 @@ export class GameEngine {
       this.sound.updateContinuous(rawDt, 0, 'IDLE', null);
     }
 
-    this.juice.update(rawDt, this.squirrel.position, this.photoMode ? 0 : this.squirrel.getSpeedMph());
+    const speedMph = this.photoMode ? 0 : this.squirrel.getSpeedMph();
+    this.juice.update(rawDt, this.squirrel.position, speedMph);
     this._updateFlowCamera(rawDt);
 
     const wallRatio = this.squirrel.state === 'WALLRUN'
@@ -1684,7 +1826,7 @@ export class GameEngine {
     this.hud.update(
       rawDt,
       this.squirrel.state,
-      this.squirrel.getSpeedMph(),
+      speedMph,
       wallRatio,
       this.squirrel.getBalanceInfo(),
       trickState,
