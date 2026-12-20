@@ -61,10 +61,13 @@ export class ChristmasWorld {
     this.heroLights = [];
     this.auroraRibbons = [];
 
-    // Throttling accumulators for zero-waste animation updates
+    // Throttling accumulators & batch bake queues
     this._twinkleAccum = 0;
     this._auroraAccum = 0;
     this._customUpdaters = [];
+    this._queuedTreeRoots = [];
+    this._queuedSnowCaps = [];
+    this._treeDetailsBaked = false;
 
     // Named landmark anchors for ChristmasSplines & ChristmasTownEvents
     this.landmarks = {
@@ -143,6 +146,9 @@ export class ChristmasWorld {
     // Expanded Outer Winter Attractions (Igloo Pavilion & Gingerbread Bakery!)
     this._buildOuterWinterAttractions();
 
+    // Batch all 105 pine root buttresses & 84 pine snow caps into 2 InstancedMeshes!
+    this._bakeQueuedTreeDetails();
+
     this._buildTwinklingLightsAndSnowfall();
     this._buildFloorAndMidAcorns();
     this._buildHolidayPointLights();
@@ -150,7 +156,7 @@ export class ChristmasWorld {
   }
 
   /* =========================================================================
-   * EXTENSIBILITY API (Self-Contained Hooks for Future Attractions & Events)
+   * EXTENSIBILITY & QUERY API (Symmetric with CanopyWorld)
    * ========================================================================= */
   addLandmark(id, pos) {
     if (typeof id === 'string' && id && pos) {
@@ -190,6 +196,46 @@ export class ChristmasWorld {
   unregisterUpdater(fn) {
     const idx = this._customUpdaters.indexOf(fn);
     if (idx !== -1) this._customUpdaters.splice(idx, 1);
+  }
+
+  refreshProceduralTextures() {
+    for (let i = 0; i < this._sharedTextures.length; i++) {
+      this._sharedTextures[i].needsUpdate = true;
+    }
+  }
+
+  /**
+   * Query the highest walkable surface (ground, stage, roof, deck, or ski ramp) at (x, z) below maxY.
+   */
+  getSurfaceHeightAt(x, z, maxY = Infinity) {
+    let bestY = 0;
+
+    for (let i = 0; i < this.boxes.length; i++) {
+      const b = this.boxes[i];
+      const topY = b.y + b.hy;
+      if (topY > maxY || topY <= bestY) continue;
+      const dx = x - b.x;
+      const dz = z - b.z;
+      const lx = dx * b.cos - dz * b.sin;
+      const lz = dx * b.sin + dz * b.cos;
+      if (Math.abs(lx) <= b.hx && Math.abs(lz) <= b.hz) {
+        bestY = topY;
+      }
+    }
+
+    for (let i = 0; i < this.ramps.length; i++) {
+      const r = this.ramps[i];
+      const dx = x - r.x;
+      const dz = z - r.z;
+      const lx = dx * r.cos - dz * r.sin;
+      const lz = dx * r.sin + dz * r.cos;
+      if (Math.abs(lx) <= r.width * 0.5 && Math.abs(lz) <= r.length * 0.5) {
+        const surfY = ((lz + r.length * 0.5) / r.length) * r.height;
+        if (surfY <= maxY && surfY > bestY) bestY = surfY;
+      }
+    }
+
+    return bestY;
   }
 
   _trackGeo(geo) {
@@ -332,12 +378,18 @@ export class ChristmasWorld {
     }
   }
 
-  _addBox(x, y, z, hx, hy, hz, yaw = 0) {
-    this.boxes.push({
+  addBox(x, y, z, hx, hy, hz, yaw = 0) {
+    const box = {
       x, y, z, hx, hy, hz, yaw,
       cos: Math.cos(yaw),
       sin: Math.sin(yaw)
-    });
+    };
+    this.boxes.push(box);
+    return box;
+  }
+
+  _addBox(x, y, z, hx, hy, hz, yaw = 0) {
+    return this.addBox(x, y, z, hx, hy, hz, yaw);
   }
 
   /* =========================================================================
@@ -665,7 +717,7 @@ export class ChristmasWorld {
 
     this._addToScene(group);
 
-    this._addBox(0, 0.55, 0, 6.8, 0.55, 6.8, 0);
+    this.addBox(0, 0.55, 0, 6.8, 0.55, 6.8, 0);
     this.trees.push({
       type: 'tannenbaum',
       x: 0,
@@ -798,8 +850,8 @@ export class ChristmasWorld {
     group.add(archGroup);
     this._addToScene(group);
 
-    this._addBox(wx, 3.1, wz, 7.6, 3.1, 5.1, 0);
-    this._addBox(wx, 7.1, wz, 5.8, 1.1, 3.8, 0);
+    this.addBox(wx, 3.1, wz, 7.6, 3.1, 5.1, 0);
+    this.addBox(wx, 7.1, wz, 5.8, 1.1, 3.8, 0);
     this.decks.push({ x: wx, y: 9.8, z: wz + 5.2, deckTopY: 8.2 });
   }
 
@@ -896,7 +948,7 @@ export class ChristmasWorld {
     root.add(canopyGroup);
     this._addToScene(root);
 
-    this._addBox(cx, 0.45, cz, 6.8, 0.45, 6.8, 0);
+    this.addBox(cx, 0.45, cz, 6.8, 0.45, 6.8, 0);
     this.bouncers.push({
       name: 'CAROUSEL CANOPY BOING',
       x: cx,
@@ -1003,7 +1055,7 @@ export class ChristmasWorld {
     }
 
     this._addToScene(root);
-    this._addBox(fx, 0.7, fz, 5.2, 0.7, 3.2, 0.52);
+    this.addBox(fx, 0.7, fz, 5.2, 0.7, 3.2, 0.52);
     this.decks.push({ x: fx + 8, y: 12.2, z: fz + 8, deckTopY: 1.4 });
   }
 
@@ -1064,8 +1116,8 @@ export class ChristmasWorld {
       }
 
       this._addToScene(g);
-      this._addBox(c.x, c.h * 0.5, c.z, c.w * 0.5 + 0.1, c.h * 0.5, c.d * 0.5 + 0.1, c.yaw);
-      this._addBox(c.x, c.h + 1.0, c.z, c.w * 0.36, 0.85, c.d * 0.36, c.yaw);
+      this.addBox(c.x, c.h * 0.5, c.z, c.w * 0.5 + 0.1, c.h * 0.5, c.d * 0.5 + 0.1, c.yaw);
+      this.addBox(c.x, c.h + 1.0, c.z, c.w * 0.36, 0.85, c.d * 0.36, c.yaw);
       this.decks.push({ x: c.x, y: c.h + 3.4, z: c.z, deckTopY: c.h + 1.8 });
     }
   }
@@ -1129,8 +1181,8 @@ export class ChristmasWorld {
     this.clockHands = { hour: hourPivot, minute: minPivot };
 
     this._addToScene(tower);
-    this._addBox(tx, 7.25, tz, 2.95, 7.25, 2.95, 0);
-    this._addBox(tx, 14.5, tz, 3.65, 0.35, 3.65, 0);
+    this.addBox(tx, 7.25, tz, 2.95, 7.25, 2.95, 0);
+    this.addBox(tx, 14.5, tz, 3.65, 0.35, 3.65, 0);
     this.decks.push({ x: tx, y: 15.2, z: tz, deckTopY: 14.85 });
 
     const sx = 58;
@@ -1154,7 +1206,7 @@ export class ChristmasWorld {
     stGroup.add(stNeon);
 
     this._addToScene(stGroup);
-    this._addBox(sx, 2.45, sz, 5.4, 2.45, 7.3, 0);
+    this.addBox(sx, 2.45, sz, 5.4, 2.45, 7.3, 0);
     this.decks.push({ x: sx, y: 6.4, z: sz, deckTopY: 4.9 });
   }
 
@@ -1219,7 +1271,7 @@ export class ChristmasWorld {
   /* =========================================================================
    * 9. WINTER MARKET COCOA TABLES, HANGING WREATHS & SNOWMAN SPOTS
    * ========================================================================= */
-  _addMarketTable(cfg) {
+  addMarketTable(cfg) {
     if (!this._tableGeos) {
       this._tableGeos = {
         top: this._trackGeo(new THREE.BoxGeometry(3.8, 0.24, 1.9)),
@@ -1228,13 +1280,14 @@ export class ChristmasWorld {
       };
     }
 
+    const rot = cfg.rot || 0;
     const woodMat = this._mat(0x8d562d, 0.88);
     const clothMat = this._mat(0xc1121f, 0.78);
     const snowMat = this._mat(0xf2f8ff, 0.92);
 
     const g = new THREE.Group();
     g.position.set(cfg.x, 0, cfg.z);
-    g.rotation.y = cfg.rot;
+    g.rotation.y = rot;
 
     const top = new THREE.Mesh(this._tableGeos.top, clothMat);
     top.position.y = 1.15;
@@ -1256,8 +1309,37 @@ export class ChristmasWorld {
     }
 
     this._addToScene(g);
-    this._addBox(cfg.x, 0.62, cfg.z, 1.92, 0.65, 0.98, cfg.rot);
-    this.picnicTables.push({ x: cfg.x, y: 1.3, z: cfg.z, rot: cfg.rot });
+    this.addBox(cfg.x, 0.62, cfg.z, 1.92, 0.65, 0.98, rot);
+    const tbl = { x: cfg.x, y: 1.3, z: cfg.z, rot };
+    this.picnicTables.push(tbl);
+    return tbl;
+  }
+
+  _addMarketTable(cfg) {
+    return this.addMarketTable(cfg);
+  }
+
+  addShepherdHook(h) {
+    if (!this._hookGeos) {
+      this._hookGeos = {
+        staff: this._trackGeo(new THREE.CylinderGeometry(0.08, 0.1, 4.6, 10)),
+        arc: this._trackGeo(new THREE.TorusGeometry(0.55, 0.07, 8, 16, Math.PI))
+      };
+    }
+    const ironMat = this._mat(0x222933, 0.5, 0.65);
+    const g = new THREE.Group();
+    g.position.set(h.x, 0, h.z);
+    const staff = new THREE.Mesh(this._hookGeos.staff, ironMat);
+    staff.position.y = 2.3;
+    staff.castShadow = true;
+    const arc = new THREE.Mesh(this._hookGeos.arc, ironMat);
+    arc.position.set(0.55, 4.6, 0);
+    g.add(staff, arc);
+    this._addToScene(g);
+
+    const hook = { x: h.x + 1.1, y: 4.1, z: h.z };
+    this.feederHooks.push(hook);
+    return hook;
   }
 
   _buildMarketTablesAndOrnamentHooks() {
@@ -1270,7 +1352,7 @@ export class ChristmasWorld {
       { x:  22, z: -32, rot: -0.2 }
     ];
 
-    for (const cfg of tableConfigs) this._addMarketTable(cfg);
+    for (const cfg of tableConfigs) this.addMarketTable(cfg);
 
     const hookSpots = [
       { x: -18, z:  -8 },
@@ -1281,22 +1363,7 @@ export class ChristmasWorld {
       { x: -26, z:  54 }
     ];
 
-    const ironMat = this._mat(0x222933, 0.5, 0.65);
-    const staffGeo = this._trackGeo(new THREE.CylinderGeometry(0.08, 0.1, 4.6, 10));
-    const arcGeo = this._trackGeo(new THREE.TorusGeometry(0.55, 0.07, 8, 16, Math.PI));
-
-    for (const h of hookSpots) {
-      const g = new THREE.Group();
-      g.position.set(h.x, 0, h.z);
-      const staff = new THREE.Mesh(staffGeo, ironMat);
-      staff.position.y = 2.3;
-      staff.castShadow = true;
-      const arc = new THREE.Mesh(arcGeo, ironMat);
-      arc.position.set(0.55, 4.6, 0);
-      g.add(staff, arc);
-      this._addToScene(g);
-      this.feederHooks.push({ x: h.x + 1.1, y: 4.1, z: h.z });
-    }
+    for (const h of hookSpots) this.addShepherdHook(h);
 
     this.gnomeSpots.push(
       { x: -10, z: -44 }, { x:  10, z: -44 },
@@ -1463,7 +1530,7 @@ export class ChristmasWorld {
     return ramp;
   }
 
-  _addCandyCaneFence(cfg) {
+  addFence(cfg) {
     if (!this._fencePostGeo) {
       this._fencePostGeo = this._trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 3.9, 12));
     }
@@ -1524,6 +1591,10 @@ export class ChristmasWorld {
     return fence;
   }
 
+  _addCandyCaneFence(cfg) {
+    return this.addFence(cfg);
+  }
+
   _buildCandyCaneFencesAndSkiRamps() {
     const fenceConfigs = [
       { x:   0, z: -26, length: 16, height: 3.6, thickness: 0.48, yaw: 0.05 },
@@ -1534,7 +1605,7 @@ export class ChristmasWorld {
       { x:  52, z: -24, length: 15, height: 3.6, thickness: 0.48, yaw: -0.3 }
     ];
 
-    for (const cfg of fenceConfigs) this._addCandyCaneFence(cfg);
+    for (const cfg of fenceConfigs) this.addFence(cfg);
 
     const rampConfigs = [
       { x:   0, z:  16, width: 4.6, length: 6.8, height: 2.5, yaw: Math.PI },
@@ -1551,7 +1622,7 @@ export class ChristmasWorld {
   }
 
   /* =========================================================================
-   * 12. CLIMBABLE ALPINE EVERGREENS (UNIT-GEOMETRY SHARED + EXTENSIBLE!)
+   * 12. CLIMBABLE ALPINE EVERGREENS (UNIT-GEOMETRY + INSTANCED ROOTS/CAPS!)
    * ========================================================================= */
   addTree(cfg, idx = this.trees.length) {
     const barkMat = this._mat(0x54321c, 0.95);
@@ -1573,11 +1644,19 @@ export class ChristmasWorld {
 
     for (let r = 0; r < 5; r++) {
       const ang = (r / 5) * Math.PI * 2;
-      const root = new THREE.Mesh(this._rootConeGeo, barkMat);
-      root.position.set(Math.cos(ang) * radius * 0.95, 0.45, Math.sin(ang) * radius * 0.95);
-      root.rotation.z = -Math.cos(ang) * 0.65;
-      root.rotation.x = Math.sin(ang) * 0.65;
-      group.add(root);
+      const rx = Math.cos(ang) * radius * 0.95;
+      const rz = Math.sin(ang) * radius * 0.95;
+      const rotX = Math.sin(ang) * 0.65;
+      const rotZ = -Math.cos(ang) * 0.65;
+
+      if (!this._treeDetailsBaked) {
+        this._queuedTreeRoots.push({ x: cfg.x + rx, y: 0.45, z: cfg.z + rz, rotX, rotZ });
+      } else {
+        const root = new THREE.Mesh(this._rootConeGeo, barkMat);
+        root.position.set(rx, 0.45, rz);
+        root.rotation.set(rotX, 0, rotZ);
+        group.add(root);
+      }
     }
 
     for (let tier = 0; tier < 4; tier++) {
@@ -1593,10 +1672,17 @@ export class ChristmasWorld {
       cone.receiveShadow = true;
       group.add(cone);
 
-      const cap = new THREE.Mesh(this._unitCone14, snowMat);
-      cap.scale.set(coneR * 0.62, coneH * 0.4, coneR * 0.62);
-      cap.position.y = tierY + coneH * 0.32;
-      group.add(cap);
+      const capR = coneR * 0.62;
+      const capH = coneH * 0.4;
+      const capY = tierY + coneH * 0.32;
+      if (!this._treeDetailsBaked) {
+        this._queuedSnowCaps.push({ x: cfg.x, y: capY, z: cfg.z, r: capR, h: capH });
+      } else {
+        const cap = new THREE.Mesh(this._unitCone14, snowMat);
+        cap.scale.set(capR, capH, capR);
+        cap.position.y = capY;
+        group.add(cap);
+      }
 
       if (this.twinkleMeta.length < WINTER_CONFIG.twinkleCount - 8) {
         for (let b = 0; b < 3; b++) {
@@ -1624,6 +1710,47 @@ export class ChristmasWorld {
     };
     this.trees.push(treeObj);
     return treeObj;
+  }
+
+  _bakeQueuedTreeDetails() {
+    this._treeDetailsBaked = true;
+
+    const rootCount = this._queuedTreeRoots.length;
+    if (rootCount > 0) {
+      const barkMat = this._mat(0x54321c, 0.95);
+      const rootInst = new THREE.InstancedMesh(this._rootConeGeo, barkMat, rootCount);
+      rootInst.castShadow = true;
+      rootInst.receiveShadow = true;
+      for (let i = 0; i < rootCount; i++) {
+        const r = this._queuedTreeRoots[i];
+        this._dummy.position.set(r.x, r.y, r.z);
+        this._dummy.rotation.set(r.rotX, 0, r.rotZ);
+        this._dummy.scale.set(1, 1, 1);
+        this._dummy.updateMatrix();
+        rootInst.setMatrixAt(i, this._dummy.matrix);
+      }
+      rootInst.instanceMatrix.needsUpdate = true;
+      this._addToScene(rootInst);
+      this._queuedTreeRoots.length = 0;
+    }
+
+    const capCount = this._queuedSnowCaps.length;
+    if (capCount > 0) {
+      const snowMat = this._mat(0xeef6ff, 0.9);
+      const capInst = new THREE.InstancedMesh(this._unitCone14, snowMat, capCount);
+      capInst.receiveShadow = true;
+      for (let i = 0; i < capCount; i++) {
+        const c = this._queuedSnowCaps[i];
+        this._dummy.position.set(c.x, c.y, c.z);
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.set(c.r, c.h, c.r);
+        this._dummy.updateMatrix();
+        capInst.setMatrixAt(i, this._dummy.matrix);
+      }
+      capInst.instanceMatrix.needsUpdate = true;
+      this._addToScene(capInst);
+      this._queuedSnowCaps.length = 0;
+    }
   }
 
   _buildSnowyAlpinePines() {
@@ -1695,8 +1822,8 @@ export class ChristmasWorld {
     this.iglooSpire = crystalSpire;
 
     this._addToScene(igloo);
-    this._addBox(ix, 2.4, iz, 5.2, 2.4, 5.2, 0);
-    this._addBox(ix, 5.2, iz, 3.0, 0.9, 3.0, 0);
+    this.addBox(ix, 2.4, iz, 5.2, 2.4, 5.2, 0);
+    this.addBox(ix, 5.2, iz, 3.0, 0.9, 3.0, 0);
 
     this.addBouncer({
       kind: 'ornament',
@@ -1709,7 +1836,7 @@ export class ChristmasWorld {
       bounceVel: 28.5
     });
     this.addRamp({ x: ix + 14, z: iz - 6, width: 4.4, length: 6.8, height: 2.7, yaw: -Math.PI * 0.5 });
-    this._addCandyCaneFence({ x: ix, z: iz + 14, length: 16, height: 3.6, thickness: 0.48, yaw: Math.PI * 0.5 });
+    this.addFence({ x: ix, z: iz + 14, length: 16, height: 3.6, thickness: 0.48, yaw: Math.PI * 0.5 });
 
     // 2. NW Giant Gingerbread Bakery (-96, -92)
     const gx = -96;
@@ -1751,11 +1878,11 @@ export class ChristmasWorld {
     }
 
     this._addToScene(gHouse);
-    this._addBox(gx, 2.8, gz, 5.85, 2.8, 4.7, 0);
-    this._addBox(gx, 6.3, gz, 4.2, 0.9, 3.4, 0);
+    this.addBox(gx, 2.8, gz, 5.85, 2.8, 4.7, 0);
+    this.addBox(gx, 6.3, gz, 4.2, 0.9, 3.4, 0);
 
     this.addRamp({ x: gx + 12, z: gz + 4, width: 4.4, length: 7.0, height: 2.7, yaw: 0.65 });
-    this._addMarketTable({ x: gx + 2, z: gz + 12, rot: 0.14 });
+    this.addMarketTable({ x: gx + 2, z: gz + 12, rot: 0.14 });
     this.gnomeSpots.push({ x: gx - 9, z: gz + 8 }, { x: ix - 8, z: iz - 8 });
 
     // 4 Extra Outer Alpine Pines (trees[18..21] — automatically bridged by ChristmasSplines!)
@@ -1769,9 +1896,10 @@ export class ChristmasWorld {
   }
 
   /* =========================================================================
-   * 13. PATHWAY LUMINARIAS, LANTERNS, FAIRY BULBS & SOFT FALLING SNOW!
+   * 13. PATHWAY LUMINARIAS, BATCHED LANTERNS, FAIRY BULBS & SOFT FALLING SNOW!
    * ========================================================================= */
   _buildTwinklingLightsAndSnowfall() {
+    // 12 Festive Pathway Lamp Posts batched into 3 InstancedMeshes (3 draw calls instead of 36!)
     const lampSpots = [
       { x:  11, z:  11 }, { x: -11, z:  11 }, { x:  11, z: -11 }, { x: -11, z: -11 },
       { x:  -5, z:  28 }, { x:   5, z:  28 }, { x:  -5, z: -38 }, { x:   5, z: -38 },
@@ -1784,19 +1912,36 @@ export class ChristmasWorld {
     const headGeo = this._trackGeo(new THREE.SphereGeometry(0.36, 12, 10));
     const wreathGeo = this._trackGeo(new THREE.TorusGeometry(0.32, 0.1, 8, 16));
 
-    for (const s of lampSpots) {
-      const g = new THREE.Group();
-      g.position.set(s.x, 0, s.z);
-      const post = new THREE.Mesh(postGeo, ironMat);
-      post.position.y = 2.3;
-      post.castShadow = true;
-      const head = new THREE.Mesh(headGeo, bulbGlow);
-      head.position.y = 4.75;
-      const wr = new THREE.Mesh(wreathGeo, wreathMat);
-      wr.position.set(0, 3.6, 0.18);
-      g.add(post, head, wr);
-      this._addToScene(g);
+    const lCount = lampSpots.length;
+    const postInst = new THREE.InstancedMesh(postGeo, ironMat, lCount);
+    postInst.castShadow = true;
+    const headInst = new THREE.InstancedMesh(headGeo, bulbGlow, lCount);
+    const wreathInst = new THREE.InstancedMesh(wreathGeo, wreathMat, lCount);
+
+    for (let i = 0; i < lCount; i++) {
+      const s = lampSpots[i];
+      this._dummy.rotation.set(0, 0, 0);
+      this._dummy.scale.set(1, 1, 1);
+
+      this._dummy.position.set(s.x, 2.3, s.z);
+      this._dummy.updateMatrix();
+      postInst.setMatrixAt(i, this._dummy.matrix);
+
+      this._dummy.position.set(s.x, 4.75, s.z);
+      this._dummy.updateMatrix();
+      headInst.setMatrixAt(i, this._dummy.matrix);
+
+      this._dummy.position.set(s.x, 3.6, s.z + 0.18);
+      this._dummy.updateMatrix();
+      wreathInst.setMatrixAt(i, this._dummy.matrix);
     }
+
+    postInst.instanceMatrix.needsUpdate = true;
+    headInst.instanceMatrix.needsUpdate = true;
+    wreathInst.instanceMatrix.needsUpdate = true;
+    this._addToScene(postInst);
+    this._addToScene(headInst);
+    this._addToScene(wreathInst);
 
     const lumSpots = [];
     for (const dist of [20, 30, 40, 50, 60, 82, 98]) {
@@ -2386,10 +2531,39 @@ export class ChristmasWorld {
     this._sharedGeos.length = 0;
     this._sharedTextures.length = 0;
     this._matCache.clear();
+    this._customUpdaters.length = 0;
+    this._queuedTreeRoots.length = 0;
+    this._queuedSnowCaps.length = 0;
+
+    this.trees.length = 0;
+    this.fences.length = 0;
+    this.ramps.length = 0;
+    this.bouncers.length = 0;
+    this.boxes.length = 0;
+    this.decks.length = 0;
+    this.picnicTables.length = 0;
+    this.feederHooks.length = 0;
+    this.gnomeSpots.length = 0;
+    this.acorns.length = 0;
+    this.clouds.length = 0;
+    this.tannenbaumRings.length = 0;
+    this.carouselHorses.length = 0;
+    this.ferrisCabins.length = 0;
+    this.twinkleMeta.length = 0;
     this.heroLights.length = 0;
     this.auroraRibbons.length = 0;
-    this.starPoints = null;
+
+    this.tannenbaumStar = null;
+    this.carouselTurntable = null;
+    this.ferrisRotor = null;
+    this.ferrisHubStar = null;
+    this.dropCarriage = null;
+    this.dropBouncer = null;
+    this.dropCrown = null;
     this.iglooSpire = null;
-    this._customUpdaters.length = 0;
+    this.clockHands = { hour: null, minute: null };
+    this.snowPoints = null;
+    this.starPoints = null;
+    this.twinkleInst = null;
   }
 }
