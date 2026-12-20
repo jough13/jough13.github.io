@@ -2,6 +2,9 @@ import * as THREE from 'three';
 
 const CONFETTI_COLORS = [0xff4d6d, 0xffd166, 0x38e8ff, 0x4fd153, 0xffffff, 0xc77dff];
 const GUEST_COAT_COLORS = [0xe63946, 0x1982c4, 0x2a9d8f, 0x9b5de5, 0xff924c, 0xf72585, 0x3a86ff];
+const SNOW_CHARS = ['S', 'N', 'O', 'W'];
+const MAX_DOMINO_HITS_PER_FRAME = 6;
+
 const GUEST_QUOTES = [
   '"MY $14 HOT COCOA!!"',
   '"HONEY, THAT SQUIRREL JUST DID A 900 OVER THE CAROUSEL!!"',
@@ -125,6 +128,7 @@ export class ChristmasTownEvents {
     this.toastCooldown = 0;
     this.guestToastCooldown = 0;
     this._dominoBonusCooldown = 0;
+    this._nextPropId = 0;
     this.cocoaKnockedThisCombo = new Set();
     this.startledGuests = new Set();
     this.lavaTimer = 0;
@@ -134,6 +138,7 @@ export class ChristmasTownEvents {
 
     this.goals = [];
     this._goalById = new Map();
+    this._customGoals = [];
     this._resetGoals();
 
     this._rootObjects = [];
@@ -151,11 +156,13 @@ export class ChristmasTownEvents {
     this._v1 = new THREE.Vector3();
     this._v2 = new THREE.Vector3();
     this._v3 = new THREE.Vector3();
-    this._v4 = new THREE.Vector3();
   }
 
   _resetGoals() {
     this.goals = INITIAL_CHRISTMAS_GOALS.map((g) => ({ ...g, done: false }));
+    for (let i = 0; i < this._customGoals.length; i++) {
+      this.goals.push({ ...this._customGoals[i], done: false });
+    }
     this._goalById.clear();
     for (let i = 0; i < this.goals.length; i++) {
       this._goalById.set(this.goals[i].id, this.goals[i]);
@@ -197,6 +204,81 @@ export class ChristmasTownEvents {
       this._matCache.set(key, mat);
     }
     return mat;
+  }
+
+  _getSurfaceY(x, z, maxY = Infinity) {
+    if (this.world && typeof this.world.getSurfaceHeightAt === 'function') {
+      return this.world.getSurfaceHeightAt(x, z, maxY);
+    }
+    return 0;
+  }
+
+  /* =========================================================================
+   * PUBLIC EXTENSIBILITY API (Symmetric with BackyardEvents & DramaDirector)
+   * ========================================================================= */
+  getRival(id) {
+    return this._rivalById.get(id) || null;
+  }
+
+  triggerChase(id) {
+    const r = this._rivalById.get(id);
+    if (r) this._addPettiness(r, 1.0);
+  }
+
+  registerGoal(goalSpec) {
+    if (!goalSpec || !goalSpec.id) return null;
+    const entry = {
+      id: String(goalSpec.id),
+      title: String(goalSpec.title || goalSpec.id),
+      bonus: Math.max(0, Number(goalSpec.bonus) || 1000),
+      progressText: String(goalSpec.progressText || ''),
+      done: false
+    };
+    this._customGoals.push({ ...entry });
+    this.goals.push(entry);
+    this._goalById.set(entry.id, entry);
+    if (this.bus) this.bus.emit('goals:dirty', {});
+    return entry;
+  }
+
+  registerRival(spec) {
+    if (!spec || !spec.id || !spec.mesh || !spec.home) return null;
+    const home = spec.home.clone();
+    const pos = home.clone();
+    spec.mesh.position.copy(pos);
+    this._addToScene(spec.mesh);
+
+    const markerHeight = spec.markerHeight ?? 3.2;
+    const marker = this._buildFloatingMarker(spec.accentHex ?? 0xffd166, markerHeight);
+    marker.root.position.set(pos.x, pos.y + markerHeight, pos.z);
+    this._addToScene(marker.root);
+
+    const rival = {
+      ...spec,
+      home,
+      pos,
+      marker,
+      pettiness: 0,
+      chasing: false,
+      chaseTimer: 0,
+      turfGreeted: false,
+      dialogCooldown: 0,
+      throwCooldown: 1.0,
+      stunTimer: 0
+    };
+    this.rivals.push(rival);
+    this._rivalById.set(rival.id, rival);
+    this._compassCache.push({
+      id: rival.id,
+      icon: rival.compassIcon || '★',
+      color: rival.accent || '#ffd166',
+      pos: rival.pos,
+      chasing: false,
+      annoyed: false,
+      clampAtEdges: false,
+      _rivalRef: rival
+    });
+    return rival;
   }
 
   init(ctx) {
@@ -598,37 +680,7 @@ export class ChristmasTownEvents {
     ];
 
     for (let i = 0; i < specs.length; i++) {
-      const s = specs[i];
-      s.pos = s.home.clone();
-      s.mesh.position.copy(s.pos);
-      this._addToScene(s.mesh);
-
-      const marker = this._buildFloatingMarker(s.accentHex, s.markerHeight);
-      marker.root.position.set(s.pos.x, s.pos.y + s.markerHeight, s.pos.z);
-      this._addToScene(marker.root);
-
-      const rival = {
-        ...s,
-        marker,
-        pettiness: 0,
-        chasing: false,
-        chaseTimer: 0,
-        turfGreeted: false,
-        dialogCooldown: 0,
-        throwCooldown: 1.0,
-        stunTimer: 0
-      };
-      this.rivals.push(rival);
-      this._rivalById.set(rival.id, rival);
-      this._compassCache.push({
-        id: rival.id,
-        icon: rival.compassIcon,
-        color: rival.accent,
-        pos: rival.pos,
-        chasing: false,
-        annoyed: false,
-        clampAtEdges: false
-      });
+      this.registerRival(specs[i]);
     }
   }
 
@@ -702,6 +754,8 @@ export class ChristmasTownEvents {
 
     this._addToScene(root);
     const pos = new THREE.Vector3(71.2, 0, 0);
+    root.position.copy(pos);
+
     this.train = {
       root,
       shell,
@@ -794,12 +848,17 @@ export class ChristmasTownEvents {
   /* =========================================================================
    * 5. WINTER CHAOS PROPS (COCOA MUGS, GINGERBREAD, SNOWMEN, WREATHS, GIFTS)
    * ========================================================================= */
-  _registerProp(mesh, pos, radius, label, points, category, hanging = false, homeRotY = 0) {
+  registerProp(mesh, pos, opts = {}) {
+    const homeRotY = Number(opts.homeRotY) || 0;
+    const radius = opts.radius ?? 0.35;
+    const category = opts.category || 'misc';
+
     mesh.position.copy(pos);
     if (homeRotY) mesh.rotation.y = homeRotY;
     this._addToScene(mesh);
-    this.props.push({
-      id: this.props.length,
+
+    const prop = {
+      id: this._nextPropId++,
       mesh,
       pos: pos.clone(),
       homePos: pos.clone(),
@@ -807,15 +866,30 @@ export class ChristmasTownEvents {
       vel: new THREE.Vector3(),
       angVel: new THREE.Vector3(),
       radius,
+      restOffset: opts.restOffset ?? radius,
+      label: opts.label || 'FESTIVE SMASH',
+      points: opts.points ?? 120,
+      category,
+      hanging: Boolean(opts.hanging),
+      homeHanging: Boolean(opts.hanging),
+      swayPhase: Math.random() * Math.PI * 2,
+      particleColor: opts.particleColor ?? (PROP_PARTICLE_COLORS[category] || 0xfff35c),
+      awake: false,
+      hitCooldown: 0
+    };
+    this.props.push(prop);
+    return prop;
+  }
+
+  _registerProp(mesh, pos, radius, label, points, category, hanging = false, homeRotY = 0, restOffset = null) {
+    return this.registerProp(mesh, pos, {
+      radius,
+      restOffset: restOffset !== null ? restOffset : radius,
       label,
       points,
       category,
       hanging,
-      homeHanging: hanging,
-      swayPhase: Math.random() * Math.PI * 2,
-      particleColor: PROP_PARTICLE_COLORS[category] || 0xfff35c,
-      awake: false,
-      hitCooldown: 0
+      homeRotY
     });
   }
 
@@ -854,7 +928,10 @@ export class ChristmasTownEvents {
           0.22,
           'HOT COCOA SPILL',
           120,
-          'cocoa'
+          'cocoa',
+          false,
+          0,
+          0.16
         );
       }
 
@@ -863,11 +940,11 @@ export class ChristmasTownEvents {
         const lz = j === 0 ? -0.15 : 0.2;
         const pl = new THREE.Mesh(plateGeo, plateMat);
         pl.castShadow = true;
-        this._registerProp(pl, toWorld(lx, tbl.y + 0.05, lz), 0.3, 'GINGERBREAD SMASH', 130, 'cocoa');
+        this._registerProp(pl, toWorld(lx, tbl.y + 0.05, lz), 0.3, 'GINGERBREAD SMASH', 130, 'cocoa', false, 0, 0.06);
 
         const cookie = new THREE.Mesh(cookieGeo, gingerMat);
         cookie.castShadow = true;
-        this._registerProp(cookie, toWorld(lx, tbl.y + 0.12, lz), 0.24, 'COOKIE CHAOS', 150, 'cocoa', false, rot);
+        this._registerProp(cookie, toWorld(lx, tbl.y + 0.12, lz), 0.24, 'COOKIE CHAOS', 150, 'cocoa', false, rot, 0.1);
       }
     }
 
@@ -907,7 +984,8 @@ export class ChristmasTownEvents {
       top.position.y = 1.7;
 
       g.add(bot, mid, head, nose, scarf, brim, top);
-      this._registerProp(g, new THREE.Vector3(spot.x, 0.02, spot.z), 0.52, 'SNOWMAN PUNT', 180, 'snowman');
+      const surfY = this._getSurfaceY(spot.x, spot.z, 2.0);
+      this._registerProp(g, new THREE.Vector3(spot.x, surfY + 0.02, spot.z), 0.52, 'SNOWMAN PUNT', 180, 'snowman', false, 0, 0.24);
     }
 
     // Hanging Glowing Holiday Wreaths
@@ -924,7 +1002,7 @@ export class ChristmasTownEvents {
       const bow = new THREE.Mesh(bowGeo, bowMat);
       bow.position.y = -0.46;
       g.add(ring, bow);
-      this._registerProp(g, new THREE.Vector3(h.x, h.y, h.z), 0.55, 'WREATH SMASH', 220, 'wreath', true);
+      this._registerProp(g, new THREE.Vector3(h.x, h.y, h.z), 0.55, 'WREATH SMASH', 220, 'wreath', true, 0, 0.4);
     }
 
     // Loose Wrapped Mini-Presents
@@ -933,15 +1011,21 @@ export class ChristmasTownEvents {
     for (let i = 0; i < 18; i++) {
       const a = (i / 18) * Math.PI * 2;
       const r = i < 10 ? 9.5 : 28.0;
+      const gx = Math.cos(a) * r;
+      const gz = Math.sin(a) * r;
+      const surfY = this._getSurfaceY(gx, gz, 2.0);
       const box = new THREE.Mesh(giftGeo, this._mat(giftColors[i % giftColors.length], 0.5));
       box.castShadow = true;
       this._registerProp(
         box,
-        new THREE.Vector3(Math.cos(a) * r, 0.28, Math.sin(a) * r),
+        new THREE.Vector3(gx, surfY + 0.28, gz),
         0.34,
         'PRESENT SCATTER',
         100,
-        'gift'
+        'gift',
+        false,
+        0,
+        0.28
       );
     }
   }
@@ -949,6 +1033,77 @@ export class ChristmasTownEvents {
   /* =========================================================================
    * 6. SNOW-CANNON UPDRAFTS & FLOATING FESTIVE STAR BOOST RINGS
    * ========================================================================= */
+  addUpdraft(cfg) {
+    if (!this._updraftGeos) {
+      this._updraftGeos = {
+        base: this._trackGeo(new THREE.CylinderGeometry(0.95, 1.15, 0.9, 9)),
+        barrel: this._trackGeo(new THREE.CylinderGeometry(0.76, 0.55, 1.35, 10)),
+        flake: this._trackGeo(new THREE.OctahedronGeometry(0.24, 0)),
+        rings: [
+          this._trackGeo(new THREE.TorusGeometry(2.2, 0.08, 5, 18)),
+          this._trackGeo(new THREE.TorusGeometry(2.75, 0.08, 5, 18)),
+          this._trackGeo(new THREE.TorusGeometry(3.3, 0.08, 5, 18))
+        ]
+      };
+    }
+
+    const cannonBlue = this._mat(0x1982c4, 0.45, 0.3);
+    const nozzleWhite = this._mat(0xeef6ff, 0.55, 0.2);
+    const flakeColors = [0xffffff, 0xb8f5ff, 0x38e8ff, 0xffe066];
+
+    const root = new THREE.Group();
+    root.position.set(cfg.x, 0, cfg.z);
+
+    const base = new THREE.Mesh(this._updraftGeos.base, cannonBlue);
+    base.position.y = 0.45;
+    base.castShadow = true;
+    root.add(base);
+
+    const barrel = new THREE.Mesh(this._updraftGeos.barrel, nozzleWhite);
+    barrel.position.y = 1.35;
+    barrel.castShadow = true;
+    root.add(barrel);
+
+    const rings = [];
+    for (let r = 0; r < 3; r++) {
+      const ring = new THREE.Mesh(
+        this._updraftGeos.rings[r],
+        new THREE.MeshBasicMaterial({ color: 0xb8f5ff, transparent: true, opacity: 0.6 })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 1.2 + r * 6.0;
+      root.add(ring);
+      rings.push({ mesh: ring, offset: r * 0.33 });
+    }
+
+    const flakes = [];
+    for (let i = 0; i < 16; i++) {
+      const fl = new THREE.Mesh(this._updraftGeos.flake, this._glowMat(flakeColors[i % flakeColors.length], 0.8));
+      root.add(fl);
+      flakes.push({
+        mesh: fl,
+        phase: (i / 16) * Math.PI * 2,
+        heightFrac: Math.random(),
+        radius: 1.1 + (i % 4) * 0.58,
+        speed: 0.34 + (i % 3) * 0.09
+      });
+    }
+
+    this._addToScene(root);
+    const entry = {
+      root,
+      x: cfg.x,
+      z: cfg.z,
+      radius: cfg.radius ?? 4.5,
+      height: cfg.height ?? 25,
+      rings,
+      flakes,
+      boostCooldown: 0
+    };
+    this.updrafts.push(entry);
+    return entry;
+  }
+
   _buildSnowCannonUpdrafts() {
     const spots = [
       { x: -36, z: -26, height: 25 }, // Ferris Wheel & Skyride launch
@@ -957,71 +1112,42 @@ export class ChristmasTownEvents {
       { x: -82, z: -78, height: 25 }  // NW Gingerbread Bakery thermal
     ];
 
-    const cannonBlue = this._mat(0x1982c4, 0.45, 0.3);
-    const nozzleWhite = this._mat(0xeef6ff, 0.55, 0.2);
-    const flakeColors = [0xffffff, 0xb8f5ff, 0x38e8ff, 0xffe066];
-
-    const baseGeo = this._trackGeo(new THREE.CylinderGeometry(0.95, 1.15, 0.9, 9));
-    const barrelGeo = this._trackGeo(new THREE.CylinderGeometry(0.76, 0.55, 1.35, 10));
-    const flakeGeo = this._trackGeo(new THREE.OctahedronGeometry(0.24, 0));
-    const ringGeos = [
-      this._trackGeo(new THREE.TorusGeometry(2.2, 0.08, 5, 18)),
-      this._trackGeo(new THREE.TorusGeometry(2.75, 0.08, 5, 18)),
-      this._trackGeo(new THREE.TorusGeometry(3.3, 0.08, 5, 18))
-    ];
-
-    for (let sIdx = 0; sIdx < spots.length; sIdx++) {
-      const s = spots[sIdx];
-      const root = new THREE.Group();
-      root.position.set(s.x, 0, s.z);
-
-      const base = new THREE.Mesh(baseGeo, cannonBlue);
-      base.position.y = 0.45;
-      base.castShadow = true;
-      root.add(base);
-
-      const barrel = new THREE.Mesh(barrelGeo, nozzleWhite);
-      barrel.position.y = 1.35;
-      barrel.castShadow = true;
-      root.add(barrel);
-
-      const rings = [];
-      for (let r = 0; r < 3; r++) {
-        const ring = new THREE.Mesh(
-          ringGeos[r],
-          new THREE.MeshBasicMaterial({ color: 0xb8f5ff, transparent: true, opacity: 0.6 })
-        );
-        ring.rotation.x = Math.PI / 2;
-        ring.position.y = 1.2 + r * 6.0;
-        root.add(ring);
-        rings.push({ mesh: ring, offset: r * 0.33 });
-      }
-
-      const flakes = [];
-      for (let i = 0; i < 16; i++) {
-        const fl = new THREE.Mesh(flakeGeo, this._glowMat(flakeColors[i % flakeColors.length], 0.8));
-        root.add(fl);
-        flakes.push({
-          mesh: fl,
-          phase: (i / 16) * Math.PI * 2,
-          heightFrac: Math.random(),
-          radius: 1.1 + (i % 4) * 0.58,
-          speed: 0.34 + (i % 3) * 0.09
-        });
-      }
-
-      this._addToScene(root);
-      this.updrafts.push({
-        root,
-        x: s.x,
-        z: s.z,
-        radius: 4.5,
-        height: s.height,
-        rings,
-        flakes,
-        boostCooldown: 0
-      });
+    for (let i = 0; i < spots.length; i++) {
+      this.addUpdraft(spots[i]);
     }
+  }
+
+  addBoostRing(cfg) {
+    if (!this._ringOuterGeo) {
+      this._ringOuterGeo = this._trackGeo(new THREE.TorusGeometry(2.4, 0.18, 8, 26));
+      this._ringInnerGeo = this._trackGeo(new THREE.TorusGeometry(1.95, 0.06, 6, 22));
+    }
+
+    const group = new THREE.Group();
+    group.position.set(cfg.x, cfg.y, cfg.z);
+    group.rotation.y = cfg.yaw || 0;
+
+    const colorHex = cfg.color ?? (this.boostRings.length % 2 === 0 ? 0xffd166 : 0x38e8ff);
+    const outerMat = this._glowMat(colorHex, 1.05);
+    const innerMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
+
+    const outer = new THREE.Mesh(this._ringOuterGeo, outerMat);
+    const inner = new THREE.Mesh(this._ringInnerGeo, innerMat);
+    group.add(outer, inner);
+    this._addToScene(group);
+
+    const entry = {
+      group,
+      inner,
+      outerMat,
+      innerMat,
+      baseY: cfg.y,
+      radius: cfg.radius ?? 2.75,
+      cooldown: 0,
+      phase: Math.random() * Math.PI * 2
+    };
+    this.boostRings.push(entry);
+    return entry;
   }
 
   _buildFestiveBoostRings() {
@@ -1037,32 +1163,8 @@ export class ChristmasTownEvents {
       { x: -84,   y: 15.5, z:  98,   yaw: -0.6 }        // Above SW Frozen Igloo Peppermint Boing
     ];
 
-    const outerGeo = this._trackGeo(new THREE.TorusGeometry(2.4, 0.18, 8, 26));
-    const innerGeo = this._trackGeo(new THREE.TorusGeometry(1.95, 0.06, 6, 22));
-
     for (let i = 0; i < configs.length; i++) {
-      const c = configs[i];
-      const group = new THREE.Group();
-      group.position.set(c.x, c.y, c.z);
-      group.rotation.y = c.yaw;
-
-      const outerMat = this._glowMat(i % 2 === 0 ? 0xffd166 : 0x38e8ff, 1.05);
-      const innerMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
-
-      const outer = new THREE.Mesh(outerGeo, outerMat);
-      const inner = new THREE.Mesh(innerGeo, innerMat);
-      group.add(outer, inner);
-      this._addToScene(group);
-
-      this.boostRings.push({
-        group,
-        inner,
-        innerMat,
-        baseY: c.y,
-        radius: 2.75,
-        cooldown: 0,
-        phase: Math.random() * Math.PI * 2
-      });
+      this.addBoostRing(configs[i]);
     }
   }
 
@@ -1209,10 +1311,10 @@ export class ChristmasTownEvents {
       this._completeGoal('naughty');
     } else if (this.santaScreamedAt) {
       g.progressText = "Screamed! Now steal Santa's Golden Toy Sack!";
-      this.bus.emit('goals:dirty', {});
+      if (this.bus) this.bus.emit('goals:dirty', {});
     } else if (this.toySackStolen) {
       g.progressText = 'Toy Sack stolen! Now scream (E) at Santa!';
-      this.bus.emit('goals:dirty', {});
+      if (this.bus) this.bus.emit('goals:dirty', {});
     }
   }
 
@@ -1227,7 +1329,7 @@ export class ChristmasTownEvents {
     if (jingles) this._addPettiness(jingles, 0.16);
 
     if (count >= 8) this._completeGoal('cocoa');
-    else this.bus.emit('goals:dirty', {});
+    else if (this.bus) this.bus.emit('goals:dirty', {});
   }
 
   _startleGuest(guest) {
@@ -1253,7 +1355,7 @@ export class ChristmasTownEvents {
       const c = this.startledGuests.size;
       goal.progressText = `Startle 6 strolling park guests (${c}/6)`;
       if (c >= 6) this._completeGoal('tourists');
-      else this.bus.emit('goals:dirty', {});
+      else if (this.bus) this.bus.emit('goals:dirty', {});
     }
   }
 
@@ -1267,7 +1369,9 @@ export class ChristmasTownEvents {
     for (let i = 0; i < this.props.length; i++) {
       const p = this.props[i];
       const dx = p.pos.x - origin.x;
+      if (Math.abs(dx) > radius) continue;
       const dz = p.pos.z - origin.z;
+      if (Math.abs(dz) > radius) continue;
       const dSq = dx * dx + dz * dz;
       if (dSq < rSq) {
         const dist = Math.max(0.5, Math.sqrt(dSq));
@@ -1362,14 +1466,16 @@ export class ChristmasTownEvents {
       }
     }
 
-    // 4. Blast nearby winter chaos props
+    // 4. Blast nearby winter chaos props (broad-phase culled)
     let blasted = 0;
     const rSq = radius * radius;
     for (let i = 0; i < this.props.length; i++) {
       const p = this.props[i];
       const dx = p.pos.x - pos.x;
-      const dy = p.pos.y - pos.y;
+      if (Math.abs(dx) > radius) continue;
       const dz = p.pos.z - pos.z;
+      if (Math.abs(dz) > radius) continue;
+      const dy = p.pos.y - pos.y;
       const dSq = dx * dx + dy * dy + dz * dz;
       if (dSq < rSq) {
         const dist = Math.max(0.4, Math.sqrt(dSq));
@@ -1441,10 +1547,10 @@ export class ChristmasTownEvents {
   }
 
   getCompassTargets() {
-    for (let i = 0; i < this.rivals.length; i++) {
-      const r = this.rivals[i];
+    for (let i = 0; i < this._compassCache.length; i++) {
       const entry = this._compassCache[i];
-      if (!entry) continue;
+      const r = entry._rivalRef;
+      if (!r) continue;
       entry.chasing = r.chasing;
       entry.annoyed = !r.chasing && r.pettiness >= 0.25;
       entry.clampAtEdges = r.chasing;
@@ -1536,6 +1642,7 @@ export class ChristmasTownEvents {
 
   _updateRivals(dt, squirrel) {
     const sqPos = squirrel.position;
+    const bound = this.world.worldHalf - 1.5;
     let anyChasing = false;
 
     for (let i = 0; i < this.rivals.length; i++) {
@@ -1575,8 +1682,8 @@ export class ChristmasTownEvents {
         const dz = sqPos.z - r.pos.z;
         const horizDist = Math.hypot(dx, dz);
         if (horizDist > 5.8) {
-          r.pos.x += (dx / horizDist) * chaseSpeed * dt;
-          r.pos.z += (dz / horizDist) * chaseSpeed * dt;
+          r.pos.x = THREE.MathUtils.clamp(r.pos.x + (dx / horizDist) * chaseSpeed * dt, -bound, bound);
+          r.pos.z = THREE.MathUtils.clamp(r.pos.z + (dz / horizDist) * chaseSpeed * dt, -bound, bound);
         }
         r.pos.y += (targetY - r.pos.y) * Math.min(1, dt * 8.0);
         r.mesh.rotation.y = Math.atan2(dx, dz);
@@ -1758,7 +1865,7 @@ export class ChristmasTownEvents {
       if (this._v1.lengthSq() < 0.01) this._v1.set(fwdX, 0, fwdZ);
       this._v1.normalize();
       squirrel.velocity.set(this._v1.x * 17.5, Math.max(squirrel.velocity.y, 12.5), this._v1.z * 17.5);
-      const fraud = this.tricks.onRagdollImpact('mower');
+      const fraud = this.tricks.onRagdollImpact('train');
       if (fraud) {
         this._v2.set(hitPos.x, 2.5, hitPos.z);
         this.world.spawnParticles(this._v2, 22, 0xfff35c, 9.5, 0.7, 1.3);
@@ -1788,25 +1895,29 @@ export class ChristmasTownEvents {
       }
 
       // Send nearby snowmen & gifts flying from the shockwave!
-      this.bus.emit('chaos:blast', {
-        origin: hitPos.clone(),
-        radius: 18.0,
-        power: 15.0,
-        upPower: 11.0,
-        awardBonus: false
-      });
+      if (this.bus) {
+        this.bus.emit('chaos:blast', {
+          origin: hitPos.clone(),
+          radius: 18.0,
+          power: 15.0,
+          upPower: 11.0,
+          awardBonus: false
+        });
+      }
     } else if (sqPos.y < roofMinY) {
       tr.hitCooldown = 1.25;
       this._v1.set(fwdX, 0, fwdZ);
       this._v2.set(dx, 0, dz);
       if (this._v2.lengthSq() > 0.001) this._v2.normalize();
       this._v1.addScaledVector(this._v2, 0.6).normalize();
-      this.bus.emit('player:launchRagdoll', {
-        dir: this._v1.clone(),
-        horizontalSpeed: 24.0,
-        upSpeed: 14.5,
-        reason: 'NO TICKET!!'
-      });
+      if (this.bus) {
+        this.bus.emit('player:launchRagdoll', {
+          dir: this._v1.clone(),
+          horizontalSpeed: 24.0,
+          upSpeed: 14.5,
+          reason: 'NO TICKET!!'
+        });
+      }
       this.sound.playBonk(1.5);
       this.hud.showDramaToast('train', 'HOLIDAY EXPRESS', 'NORTH POLE RAILWAY', '"CHOO-CHOO! TICKETED PASSENGERS ONLY ON THE PROMENADE!"', '#c1121f');
       if (this.juice) {
@@ -1841,9 +1952,12 @@ export class ChristmasTownEvents {
       g.mesh.position.set(nx, hop, nz);
       g.mesh.rotation.y = Math.atan2(vx, vz);
 
-      const dSq = (sqPos.x - nx) * (sqPos.x - nx) + (sqPos.z - nz) * (sqPos.z - nz);
-      if (dSq < 6.25 && sqPos.y < 3.5 && sqSpeed > 6.5) {
-        this._startleGuest(g);
+      const dx = sqPos.x - nx;
+      if (Math.abs(dx) < 2.5) {
+        const dz = sqPos.z - nz;
+        if (dx * dx + dz * dz < 6.25 && sqPos.y < 3.5 && sqSpeed > 6.5) {
+          this._startleGuest(g);
+        }
       }
     }
   }
@@ -1852,15 +1966,21 @@ export class ChristmasTownEvents {
     const sqPos = squirrel.position;
     const sqVel = squirrel.velocity;
     const sqState = squirrel.state;
-    const isKaiju = Boolean(squirrel.mutators && squirrel.mutators.giantKaiju);
+    const muts = squirrel.mutators || null;
+    const isKaiju = Boolean(muts && muts.giantKaiju);
+    const moonGravMult = (muts && muts.moonCanopy) ? 0.55 : 1.0;
+
     const sqSpeed = sqVel.length();
     const useKaijuHit = isKaiju && sqSpeed >= 1.5;
     const sqRadius = useKaijuHit ? 1.95 : (sqState === 'RAGDOLL' ? 0.65 : 0.52);
-    const sqCenterOffsetY = useKaijuHit ? 0.7 : 0.35;
+    const sqCenterX = sqPos.x;
+    const sqCenterY = sqPos.y + (useKaijuHit ? 0.7 : 0.35);
+    const sqCenterZ = sqPos.z;
     const bound = this.world.worldHalf - 0.8;
 
     const props = this.props;
     const count = props.length;
+    let dominoHitsThisFrame = 0;
 
     for (let i = 0; i < count; i++) {
       const p = props[i];
@@ -1870,64 +1990,74 @@ export class ChristmasTownEvents {
         p.mesh.rotation.z = Math.sin(this.time * 2.5 + p.swayPhase) * 0.08;
       }
 
-      const dx = p.pos.x - sqPos.x;
-      const dy = p.pos.y - (sqPos.y + sqCenterOffsetY);
-      const dz = p.pos.z - sqPos.z;
-      const minD = p.radius + sqRadius;
-      const dSq = dx * dx + dy * dy + dz * dz;
+      // Fast axis-aligned broad-phase rejection before 3D distance check
+      if (p.hitCooldown <= 0) {
+        const minD = p.radius + sqRadius;
+        const dx = p.pos.x - sqCenterX;
+        if (Math.abs(dx) < minD) {
+          const dz = p.pos.z - sqCenterZ;
+          if (Math.abs(dz) < minD) {
+            const dy = p.pos.y - sqCenterY;
+            const dSq = dx * dx + dy * dy + dz * dz;
+            if (dSq < minD * minD) {
+              const dist = Math.max(0.1, Math.sqrt(dSq));
+              const nx = dx / dist;
+              const nz = dz / dist;
 
-      if (dSq < minD * minD && p.hitCooldown <= 0) {
-        const dist = Math.max(0.1, Math.sqrt(dSq));
-        const nx = dx / dist;
-        const nz = dz / dist;
+              p.hanging = false;
+              p.awake = true;
+              p.hitCooldown = 0.45;
 
-        p.hanging = false;
-        p.awake = true;
-        p.hitCooldown = 0.45;
+              const kick = Math.max(8.5, sqSpeed * 1.2) * (useKaijuHit ? 1.35 : 1.0);
+              p.vel.set(
+                nx * kick + sqVel.x * 0.45,
+                4.8 + Math.min(8.0, sqSpeed * 0.35) + Math.random() * 2.5,
+                nz * kick + sqVel.z * 0.45
+              );
+              p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
 
-        const kick = Math.max(8.5, sqSpeed * 1.2) * (useKaijuHit ? 1.35 : 1.0);
-        p.vel.set(
-          nx * kick + sqVel.x * 0.45,
-          4.8 + Math.min(8.0, sqSpeed * 0.35) + Math.random() * 2.5,
-          nz * kick + sqVel.z * 0.45
-        );
-        p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
+              const label = useKaijuHit ? `KAIJU ${p.label}` : p.label;
+              this.tricks.addChaosBonus(label, p.points);
+              this.sound.playChaosPop();
+              this.world.spawnParticles(p.pos, 6, p.particleColor, 4.8, 0.35, 0.72);
+              if (p.category === 'cocoa') this._onCocoaPropHit(p.id);
 
-        const label = useKaijuHit ? `KAIJU ${p.label}` : p.label;
-        this.tricks.addChaosBonus(label, p.points);
-        this.sound.playChaosPop();
-        this.world.spawnParticles(p.pos, 6, p.particleColor, 4.8, 0.35, 0.72);
-        if (p.category === 'cocoa') this._onCocoaPropHit(p.id);
+              if (this.juice && (sqSpeed > 13.5 || p.category === 'snowman' || p.category === 'wreath')) {
+                this.juice.triggerHitStop(0.04);
+                this.juice.addScreenShake(0.24);
+              }
 
-        if (this.juice && (sqSpeed > 13.5 || p.category === 'snowman' || p.category === 'wreath')) {
-          this.juice.triggerHitStop(0.04);
-          this.juice.addScreenShake(0.24);
-        }
-
-        if (this.bus) {
-          this.bus.emit('prop:smashed', {
-            id: p.id,
-            category: p.category,
-            label,
-            points: p.points,
-            position: p.pos.clone()
-          });
+              if (this.bus) {
+                this.bus.emit('prop:smashed', {
+                  id: p.id,
+                  category: p.category,
+                  label,
+                  points: p.points,
+                  position: p.pos.clone()
+                });
+              }
+            }
+          }
         }
       }
 
       if (!p.awake || p.hanging) continue;
 
-      p.vel.y -= 24.0 * dt;
+      p.vel.y -= 24.0 * moonGravMult * dt;
       p.pos.addScaledVector(p.vel, dt);
       p.mesh.rotation.x += p.angVel.x * dt;
       p.mesh.rotation.y += p.angVel.y * dt;
       p.mesh.rotation.z += p.angVel.z * dt;
 
-      if (p.pos.y < p.radius) {
-        p.pos.y = p.radius;
+      const surfaceY = this._getSurfaceY(p.pos.x, p.pos.z, p.pos.y + 0.65);
+      const floorY = surfaceY + p.restOffset;
+
+      if (p.pos.y < floorY) {
+        p.pos.y = floorY;
         p.vel.y = p.vel.y < -1.8 ? -p.vel.y * 0.52 : 0;
-        p.vel.x *= Math.exp(-3.4 * dt);
-        p.vel.z *= Math.exp(-3.4 * dt);
+        const groundDrag = Math.exp(-3.4 * dt);
+        p.vel.x *= groundDrag;
+        p.vel.z *= groundDrag;
         p.angVel.multiplyScalar(Math.exp(-3.2 * dt));
       }
       if (p.pos.x > bound) { p.pos.x = bound; p.vel.x *= -0.6; }
@@ -1937,18 +2067,20 @@ export class ChristmasTownEvents {
 
       p.mesh.position.copy(p.pos);
 
-      // Prop-to-prop festive domino chain collisions!
+      // Prop-to-prop festive domino chain collisions (broad-phase culled & frame-budgeted!)
       const speedSq = p.vel.lengthSq();
-      if (speedSq > 22.0) {
+      if (speedSq > 22.0 && dominoHitsThisFrame < MAX_DOMINO_HITS_PER_FRAME) {
         for (let j = 0; j < count; j++) {
           if (j === i) continue;
           const q = props[j];
           if (q.hitCooldown > 0) continue;
 
-          const qdx = q.pos.x - p.pos.x;
-          const qdy = q.pos.y - p.pos.y;
-          const qdz = q.pos.z - p.pos.z;
           const sumR = p.radius + q.radius;
+          const qdx = q.pos.x - p.pos.x;
+          if (Math.abs(qdx) > sumR) continue;
+          const qdz = q.pos.z - p.pos.z;
+          if (Math.abs(qdz) > sumR) continue;
+          const qdy = q.pos.y - p.pos.y;
           const qdSq = qdx * qdx + qdy * qdy + qdz * qdz;
           if (qdSq < sumR * sumR) {
             const qDist = Math.max(0.1, Math.sqrt(qdSq));
@@ -1958,6 +2090,7 @@ export class ChristmasTownEvents {
             q.hitCooldown = 0.45;
             q.vel.set((qdx / qDist) * transfer, 4.2 + transfer * 0.35, (qdz / qDist) * transfer);
             q.angVel.set((Math.random() - 0.5) * 16, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 16);
+            dominoHitsThisFrame += 1;
 
             if (q.category === 'cocoa') this._onCocoaPropHit(q.id);
             if (this._dominoBonusCooldown <= 0) {
@@ -1976,11 +2109,12 @@ export class ChristmasTownEvents {
                 position: q.pos.clone()
               });
             }
+            if (dominoHitsThisFrame >= MAX_DOMINO_HITS_PER_FRAME) break;
           }
         }
       }
 
-      if (p.pos.y <= p.radius + 0.02 && speedSq < 0.08 && p.angVel.lengthSq() < 0.25) {
+      if (p.pos.y <= floorY + 0.02 && speedSq < 0.08 && p.angVel.lengthSq() < 0.25) {
         p.vel.set(0, 0, 0);
         p.angVel.set(0, 0, 0);
         p.awake = false;
@@ -2113,9 +2247,19 @@ export class ChristmasTownEvents {
           this.juice.spawnComicText(`GOT "${l.char}"!`, '#7ee8fa');
         }
 
-        const chars = ['S', 'N', 'O', 'W'];
-        const count = chars.filter((c) => this.letterState[c]).length;
-        const display = chars.map((c) => (this.letterState[c] ? c : '_')).join('-');
+        let count = 0;
+        let display = '';
+        for (let k = 0; k < SNOW_CHARS.length; k++) {
+          const ch = SNOW_CHARS[k];
+          if (k > 0) display += '-';
+          if (this.letterState[ch]) {
+            count += 1;
+            display += ch;
+          } else {
+            display += '_';
+          }
+        }
+
         const g = this._goalById.get('snowhunt');
         if (g) {
           g.progressText = `Spell S-N-O-W: ${display} (${count}/4)`;
@@ -2130,7 +2274,7 @@ export class ChristmasTownEvents {
               this.juice.addScreenShake(0.42);
               this.juice.spawnComicText('S-N-O-W! +10,000!!', '#7ee8fa', 50, 28);
             }
-          } else {
+          } else if (this.bus) {
             this.bus.emit('goals:dirty', {});
           }
         }
@@ -2157,6 +2301,7 @@ export class ChristmasTownEvents {
       const r = this.rivals[i];
       r.pos.copy(r.home);
       r.mesh.position.copy(r.home);
+      r.mesh.rotation.y = 0;
       r.pettiness = 0;
       r.chasing = false;
       r.chaseTimer = 0;
@@ -2186,6 +2331,10 @@ export class ChristmasTownEvents {
       this.guests[i].cocoa.visible = true;
     }
 
+    for (let i = 0; i < this.updrafts.length; i++) {
+      this.updrafts[i].boostCooldown = 0;
+    }
+
     for (let i = 0; i < this.boostRings.length; i++) {
       this.boostRings[i].cooldown = 0;
       this.boostRings[i].group.scale.setScalar(1);
@@ -2196,6 +2345,8 @@ export class ChristmasTownEvents {
       this.train.angle = 0;
       this.train.pos.set(this.train.orbitRadius, 0, 0);
       this.train.coachPos.set(this.train.orbitRadius, 0, -5.8);
+      this.train.root.position.copy(this.train.pos);
+      this.train.root.rotation.y = 0;
       this.train.hitCooldown = 0;
       this.train.squish = 0;
       this.train.squishVel = 0;
