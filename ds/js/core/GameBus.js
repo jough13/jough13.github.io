@@ -1,7 +1,12 @@
 export class GameBus {
-  constructor() {
+  constructor({ debug = false } = {}) {
+    this.debug = debug;
     /** @type {Map<string, Array<{ handler: Function, priority: number, owner: string | null, once: boolean }>>} */
     this.listeners = new Map();
+  }
+
+  setDebug(enabled) {
+    this.debug = Boolean(enabled);
   }
 
   on(event, handler, { priority = 0, owner = null, once = false } = {}) {
@@ -43,10 +48,13 @@ export class GameBus {
   }
 
   emit(event, payload = {}) {
+    if (this.debug && event !== 'world:tick') {
+      console.debug(`[GameBus] ${event}`, payload);
+    }
+
     const list = this.listeners.get(event);
     if (!list || list.length === 0) return;
 
-    // Shallow copy prevents mutation issues if a handler unsubscribes mid-emit
     const snapshot = [...list];
     for (const entry of snapshot) {
       entry.handler(payload);
