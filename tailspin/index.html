@@ -134,51 +134,17 @@
         </div>
       </div>
 
+      <!-- Streamlined Top-Right Live HUD Actions -->
       <div class="top-right-stack">
         <div class="quick-pills">
-          <button id="park-btn" class="hud-pill" type="button" title="Switch Park: Backyard / Christmas Town (T)">
-            <span id="park-label">☀️ BACKYARD</span>
-            <span class="kbd">T</span>
-          </button>
-          <button id="style-btn" class="hud-pill" type="button" title="Cycle Borderlands Graphics Quality (K)">
-            <span id="style-label">🎨 INK+BLOOM</span>
-            <span class="kbd">K</span>
-          </button>
           <button id="wardrobe-btn" class="hud-pill wardrobe-pill" type="button" title="Acorn Wardrobe &amp; Mutators (U)">
             <span>🎩 WARDROBE</span>
             <span class="kbd">U</span>
           </button>
-          <button id="mode-btn" class="hud-pill" type="button" title="Toggle Game Mode (G)">
-            <span id="mode-label">FREE-ROAM</span>
-            <span class="kbd">G</span>
+          <button id="menu-btn" class="hud-pill menu-pill" type="button" title="Pause, Parks &amp; Settings (Esc)">
+            <span>⚙️ MENU</span>
+            <span class="kbd">ESC</span>
           </button>
-          <button id="light-btn" class="hud-pill" type="button" title="Cycle Lighting Mood (L)">
-            <span id="light-label">☀️ MORNING</span>
-            <span class="kbd">L</span>
-          </button>
-          <button id="cam-btn" class="hud-pill" type="button" title="Toggle Squirrel Cam (V)">
-            <span id="cam-label">🎥 3RD CAM</span>
-            <span class="kbd">V</span>
-          </button>
-          <button id="mute-btn" class="hud-pill" type="button" title="Toggle Audio (M)">
-            <span id="mute-icon" aria-hidden="true">🔊</span>
-            <span id="mute-label">ON</span>
-            <span class="kbd">M</span>
-          </button>
-        </div>
-
-        <div class="controls-card">
-          <div class="controls-title">Controls</div>
-          <div class="ctrl-row"><span class="kbd">W A S D</span><span class="ctrl-desc">Scurry / Climb / Balance</span></div>
-          <div class="ctrl-row"><span class="kbd">SHIFT / SPACE</span><span class="ctrl-desc">Sprint &amp; Air Dash / Jump &amp; Glide</span></div>
-          <div class="ctrl-row"><span class="kbd">F / C</span><span class="ctrl-desc">Spline Grind / Ground Manual</span></div>
-          <div class="ctrl-row"><span class="kbd">Q / C / LMB / RMB</span><span class="ctrl-desc">Whip / Tuck / Flip / Roll</span></div>
-          <div class="ctrl-row"><span class="kbd">1 / 2 (SPECIAL)</span><span class="ctrl-desc">900 Vortex / Superman T-Pose</span></div>
-          <div class="ctrl-row"><span class="kbd">R / E</span><span class="ctrl-desc">Ragdoll / Scream &amp; Parry</span></div>
-          <div class="ctrl-row"><span class="kbd">T / K / U / V / L</span><span class="ctrl-desc">Park / Ink / Wardrobe / Cam / Mood</span></div>
-          <div class="ctrl-row"><span class="kbd">P / H / N / B</span><span class="ctrl-desc">Photo (+F Snap) / HUD / Music</span></div>
-          <div class="ctrl-row"><span class="kbd">TAB / G / M / F3</span><span class="ctrl-desc">Goals / Attack / Audio / Perf</span></div>
-          <div class="ctrl-row"><span class="kbd">BACKSPACE</span><span class="ctrl-desc">Quick Respawn to Plaza</span></div>
         </div>
       </div>
     </div>
@@ -266,25 +232,125 @@
     </div>
   </div>
 
-  <!-- Start / Pause Overlay -->
+  <!-- Proper Game Title / Pause / Settings Overlay -->
   <div id="start-overlay" role="dialog" aria-modal="true" aria-labelledby="start-title">
-    <div class="start-card">
-      <div class="start-badge">DEFINITIVE EDITION • 2 MASSIVE PARKS</div>
-      <h1 id="start-title">TAILSPIN</h1>
-      <p>
-        Shred the expanded <strong>Backyard Park</strong> — Treehouse Fort, Pool Oasis, Skate Bowl &amp;
-        Greenhouse — or explore snowy <strong>🎄 Christmas Town</strong> to grind the
-        <strong>Alpen-Blitz Coaster</strong> &amp; <strong>Skyride Gondolas</strong>, vault the
-        <strong>Holiday Express Train</strong>, and get put on <strong>Santa's Naughty List</strong>!
-      </p>
-      <div class="start-actions">
-        <button id="btn-play-freeroam" class="play-btn" type="button">☀️ BACKYARD PARK</button>
-        <button id="btn-play-christmas" class="play-btn alt" type="button">🎄 CHRISTMAS TOWN</button>
-        <button id="btn-play-attack" class="play-btn" type="button">⏱ 2-MIN SCORE ATTACK</button>
-        <button id="btn-open-wardrobe" class="play-btn wardrobe-cta" type="button">🎩 WARDROBE</button>
+    <div class="start-card menu-shell">
+      <div class="menu-header">
+        <div id="menu-badge" class="start-badge">DEFINITIVE EDITION • 2 MASSIVE PARKS</div>
+        <h1 id="start-title">TAILSPIN</h1>
+        <div id="start-best-line" class="start-best">ALL-TIME HIGH SCORE: 0</div>
       </div>
-      <div id="start-best-line" class="start-best">ALL-TIME HIGH SCORE: 0</div>
-      <div class="start-hint">Desktop: Mouse + WASD (T = Park • K = Ink • P = Photo) • Mobile: Stick + Drag / Pinch / Double-Tap Look</div>
+
+      <!-- Contextual Resume Button (shown when paused mid-session) -->
+      <div id="resume-row" class="resume-row" hidden>
+        <button id="btn-resume-play" class="play-btn resume-cta" type="button">▶ RESUME PARK</button>
+      </div>
+
+      <!-- Main Menu Navigation Tabs -->
+      <div class="menu-tabs" role="tablist" aria-label="Game Menu Sections">
+        <button class="menu-tab active" type="button" role="tab" aria-selected="true" data-tab="parks">🗺️ PARKS</button>
+        <button class="menu-tab" type="button" role="tab" aria-selected="false" data-tab="settings">⚙️ SETTINGS</button>
+        <button class="menu-tab" type="button" role="tab" aria-selected="false" data-tab="controls">🎮 CONTROLS</button>
+      </div>
+
+      <!-- TAB 1: PARK SELECT & GAME MODES -->
+      <section class="menu-panel active" data-panel="parks" role="tabpanel">
+        <div class="park-select-grid">
+          <button id="btn-play-freeroam" class="park-card backyard" type="button">
+            <span class="park-card-icon" aria-hidden="true">☀️</span>
+            <span class="park-card-name">BACKYARD PARK</span>
+            <span class="park-card-desc">Treehouse Fort, Pool Oasis, Skate Bowl, Greenhouse &amp; HOA Mower Chaos</span>
+            <span class="park-card-cta">DROP IN</span>
+          </button>
+
+          <button id="btn-play-christmas" class="park-card christmas" type="button">
+            <span class="park-card-icon" aria-hidden="true">🎄</span>
+            <span class="park-card-name">CHRISTMAS TOWN</span>
+            <span class="park-card-desc">Alpen-Blitz Coaster, Skyride Gondolas, Holiday Express &amp; Santa's Naughty List</span>
+            <span class="park-card-cta">DROP IN</span>
+          </button>
+        </div>
+
+        <div class="start-actions">
+          <button id="btn-play-attack" class="play-btn" type="button">⏱ 2-MIN SCORE ATTACK</button>
+          <button id="btn-open-wardrobe" class="play-btn wardrobe-cta" type="button">🎩 WARDROBE &amp; MUTATORS</button>
+        </div>
+      </section>
+
+      <!-- TAB 2: LIVE GAME SETTINGS -->
+      <section class="menu-panel" data-panel="settings" role="tabpanel" hidden>
+        <div class="settings-grid">
+          <button id="park-btn" class="setting-tile" type="button" title="Switch Active Park (T)">
+            <span class="st-kicker">ACTIVE PARK</span>
+            <span id="park-label" class="st-val">☀️ BACKYARD</span>
+          </button>
+
+          <button id="mode-btn" class="setting-tile" type="button" title="Toggle Game Mode (G)">
+            <span class="st-kicker">GAME MODE</span>
+            <span id="mode-label" class="st-val">FREE-ROAM</span>
+          </button>
+
+          <button id="style-btn" class="setting-tile" type="button" title="Cycle Borderlands Graphics Style (K)">
+            <span class="st-kicker">GRAPHICS STYLE</span>
+            <span id="style-label" class="st-val">🎨 INK+BLOOM</span>
+          </button>
+
+          <button id="light-btn" class="setting-tile" type="button" title="Cycle Lighting Mood (L)">
+            <span class="st-kicker">LIGHTING MOOD</span>
+            <span id="light-label" class="st-val">☀️ MORNING</span>
+          </button>
+
+          <button id="cam-btn" class="setting-tile" type="button" title="Toggle Camera View (V)">
+            <span class="st-kicker">CAMERA VIEW</span>
+            <span id="cam-label" class="st-val">🎥 3RD CAM</span>
+          </button>
+
+          <button id="mute-btn" class="setting-tile" type="button" title="Toggle All Audio (M)">
+            <span class="st-kicker">MASTER AUDIO</span>
+            <span class="st-val"><span id="mute-icon" aria-hidden="true">🔊</span> <span id="mute-label">ON</span></span>
+          </button>
+
+          <button id="music-toggle-btn" class="setting-tile" type="button" title="Toggle Music (B)">
+            <span class="st-kicker">MUSIC JUKEBOX</span>
+            <span id="music-label" class="st-val">🎵 ON</span>
+          </button>
+
+          <button id="music-next-btn" class="setting-tile" type="button" title="Next Music Track (N)">
+            <span class="st-kicker">SKIP TRACK</span>
+            <span class="st-val">⏭ NEXT SONG</span>
+          </button>
+
+          <button id="settings-touch-btn" class="setting-tile" type="button" title="Toggle On-Screen Touch Controls">
+            <span class="st-kicker">TOUCH CONTROLS</span>
+            <span id="settings-touch-label" class="st-val">📱 AUTO</span>
+          </button>
+
+          <button id="settings-hud-btn" class="setting-tile" type="button" title="Toggle Minimal HUD (H)">
+            <span class="st-kicker">HUD DENSITY</span>
+            <span id="settings-hud-label" class="st-val">🖥️ FULL HUD</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- TAB 3: CONTROLS & QUICK ACTIONS -->
+      <section class="menu-panel" data-panel="controls" role="tabpanel" hidden>
+        <div class="controls-sheet">
+          <div class="ctrl-row"><span class="kbd">W A S D</span><span class="ctrl-desc">Scurry / Climb / Balance</span></div>
+          <div class="ctrl-row"><span class="kbd">SHIFT / SPACE</span><span class="ctrl-desc">Sprint &amp; Air Dash / Jump &amp; Glide</span></div>
+          <div class="ctrl-row"><span class="kbd">F / C</span><span class="ctrl-desc">Spline Grind / Hold Manual</span></div>
+          <div class="ctrl-row"><span class="kbd">Q / C / LMB / RMB</span><span class="ctrl-desc">Whip / Tuck / Flip / Roll</span></div>
+          <div class="ctrl-row"><span class="kbd">1 / 2 (SPECIAL)</span><span class="ctrl-desc">900 Vortex / Superman T-Pose</span></div>
+          <div class="ctrl-row"><span class="kbd">R / E</span><span class="ctrl-desc">Ragdoll Fraud / Scream &amp; Parry</span></div>
+          <div class="ctrl-row"><span class="kbd">P / H / N / B</span><span class="ctrl-desc">Photo (+F Snap) / HUD / Music</span></div>
+          <div class="ctrl-row"><span class="kbd">T / K / L / V / U</span><span class="ctrl-desc">Park / Ink / Mood / Cam / Wardrobe</span></div>
+          <div class="ctrl-row"><span class="kbd">BACKSPACE</span><span class="ctrl-desc">Quick Respawn to Plaza</span></div>
+        </div>
+        <div class="start-actions">
+          <button id="btn-respawn-plaza" class="play-btn alt" type="button">📍 RESPAWN TO PLAZA</button>
+        </div>
+      </section>
+
+      <div class="start-hint">Desktop: Mouse + WASD • Mobile: Stick + Drag Look + Pinch Zoom + Double-Tap Center</div>
     </div>
   </div>
 
