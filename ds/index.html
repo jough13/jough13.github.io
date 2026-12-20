@@ -16,23 +16,41 @@
 <body>
   <div id="game-container"></div>
 
-  <!-- Top Status Bar -->
+  <!-- Top Status & Action Bar -->
   <header id="top-hud" class="panel">
+    <div class="stat-group">
+      <span class="label">DAY</span>
+      <span id="hud-clock" class="value">1 // 16:30 DUSK</span>
+    </div>
+    <div class="time-controls">
+      <button class="btn-tiny" data-speed="0" title="Pause Time">II</button>
+      <button class="btn-tiny active" data-speed="1" title="Normal Speed">1x</button>
+      <button class="btn-tiny" data-speed="4" title="Fast Forward">4x</button>
+      <button class="btn-tiny" id="btn-wait" title="Advance 4 Hours">+4H</button>
+    </div>
+
     <div class="stat-group">
       <span class="label">MORALE</span>
       <span id="hud-morale" class="value">70%</span>
     </div>
     <div class="stat-group">
       <span class="label">SUPPLIES</span>
-      <span id="hud-supplies" class="value">3</span>
+      <span id="hud-supplies" class="value">5</span>
     </div>
     <div class="stat-group">
       <span class="label">TRAITS</span>
       <span id="hud-traits" class="value">EMP 2 | PRAG 2</span>
     </div>
+
+    <div class="hud-actions">
+      <button id="btn-camp" class="btn-hud">CAMP (<span id="hud-roster-count">2</span>)</button>
+      <button id="btn-radio" class="btn-hud">RADIO (<span id="hud-signal-count">0</span>)</button>
+      <button id="btn-saveload" class="btn-hud">SAVE / LOAD</button>
+    </div>
+
     <div class="stat-group right">
-      <span class="label">MODULES</span>
-      <span id="hud-expansions" class="value">0 loaded</span>
+      <span class="label">MODS</span>
+      <span id="hud-expansions" class="value">0</span>
     </div>
   </header>
 
@@ -56,6 +74,9 @@
       <div id="dialogue-choices"></div>
     </div>
   </section>
+
+  <!-- Dynamic Mount Point for Expansion Modals (Camp, Radio, Save/Load, Future Modules) -->
+  <div id="expansion-modals"></div>
 
   <script type="module" src="./js/main.js"></script>
 </body>
