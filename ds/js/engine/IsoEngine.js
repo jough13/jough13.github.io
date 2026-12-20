@@ -1,22 +1,31 @@
 import * as THREE from 'three';
+import { PrefabRegistry, createProceduralTexture, RainSystem } from './ProceduralAssets.js';
 
 export class IsoEngine {
   constructor(container, bus) {
     this.container = container;
     this.bus = bus;
-    this.frustumSize = 16;
+    this.frustumSize = 17;
+    this.minFrustum = 10;
+    this.maxFrustum = 28;
 
-    /** Tracks overlapping UI/dialogue locks so modals never conflict */
     this.inputLocks = new Set();
+    this.keysPressed = new Set();
+    this.panOffset = new THREE.Vector3(0, 0, 0);
+    this.showHoverLabels = true;
 
-    /** @type {Map<string, { id: string, name: string, mesh: THREE.Object3D, interactable: boolean, interactRadius: number, onInteract?: Function, dialogueId?: string }>} */
+    this.prefabs = new PrefabRegistry();
+    /** @type {Map<string, object>} */
     this.entities = new Map();
 
     this.moveTarget = null;
     this.pendingInteraction = null;
+    this.hoveredEntity = null;
     this.clock = new THREE.Clock();
+    this.elapsedTime = 0;
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
+    this.lastMouseScreen = { x: 0, y: 0 };
 
     this._initScene();
     this._initPlayer();
@@ -26,8 +35,8 @@ export class IsoEngine {
 
   _initScene() {
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x161916);
-    this.scene.fog = new THREE.Fog(0x161916, 28, 65);
+    this.scene.background = new THREE.Color(0x1f2521);
+    this.scene.fog = new THREE.Fog(0x1f2521, 30, 68);
 
     const aspect = window.innerWidth / window.innerHeight;
     this.camera = new THREE.OrthographicCamera(
@@ -36,9 +45,9 @@ export class IsoEngine {
       this.frustumSize / 2,
       -this.frustumSize / 2,
       0.1,
-      120
+      140
     );
-    this.cameraOffset = new THREE.Vector3(18, 18, 18);
+    this.cameraOffset = new THREE.Vector3(20, 20, 20);
     this.camera.position.copy(this.cameraOffset);
     this.camera.lookAt(0, 0, 0);
 
@@ -49,70 +58,118 @@ export class IsoEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(this.renderer.domElement);
 
-    // Dynamic lights controlled by TimeRadioSystem (or any weather/zone expansion)
-    this.ambientLight = new THREE.AmbientLight(0x8c9689, 0.55);
+    this.ambientLight = new THREE.AmbientLight(0x9ca69a, 0.65);
     this.scene.add(this.ambientLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xe6d2b5, 0.95);
-    this.sunLight.position.set(14, 24, 10);
+    this.sunLight = new THREE.DirectionalLight(0xf2eadc, 1.0);
+    this.sunLight.position.set(16, 26, 12);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.width = 1024;
     this.sunLight.shadow.mapSize.height = 1024;
     this.sunLight.shadow.camera.near = 1;
-    this.sunLight.shadow.camera.far = 65;
-    const d = 24;
+    this.sunLight.shadow.camera.far = 70;
+    const d = 26;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.scene.add(this.sunLight);
 
-    // Ground plane
-    const groundGeo = new THREE.PlaneGeometry(80, 80);
+    // Textured Ground Plane
+    const groundTex = createProceduralTexture('suburb_ground');
+    groundTex.repeat.set(16, 16);
+    const groundGeo = new THREE.PlaneGeometry(90, 90);
     const groundMat = new THREE.MeshStandardMaterial({
-      color: 0x2a2d26,
-      roughness: 0.95,
+      color: 0xffffff,
+      map: groundTex,
+      roughness: 0.96,
     });
     this.ground = new THREE.Mesh(groundGeo, groundMat);
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.receiveShadow = true;
     this.scene.add(this.ground);
 
-    // Tactical grid overlay
-    const grid = new THREE.GridHelper(80, 40, 0x3b4036, 0x232620);
-    grid.position.y = 0.01;
-    this.scene.add(grid);
+    // Toggleable Tactical Grid
+    this.grid = new THREE.GridHelper(90, 45, 0x424a3d, 0x272c24);
+    this.grid.position.y = 0.015;
+    this.grid.material.transparent = true;
+    this.grid.material.opacity = 0.25;
+    this.scene.add(this.grid);
 
-    // Click destination ring indicator
-    const ringGeo = new THREE.RingGeometry(0.25, 0.35, 24);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xd49a4a,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.75,
-    });
-    this.marker = new THREE.Mesh(ringGeo, ringMat);
+    // Click destination ring
+    this.marker = new THREE.Mesh(
+      new THREE.RingGeometry(0.26, 0.36, 24),
+      new THREE.MeshBasicMaterial({ color: 0xd49a4a, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+    );
     this.marker.rotation.x = -Math.PI / 2;
-    this.marker.position.y = 0.03;
+    this.marker.position.y = 0.04;
     this.marker.visible = false;
     this.scene.add(this.marker);
+
+    // Hover highlight ring beneath interactable objects
+    this.hoverRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.65, 0.82, 28),
+      new THREE.MeshBasicMaterial({ color: 0xe8b566, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+    );
+    this.hoverRing.rotation.x = -Math.PI / 2;
+    this.hoverRing.position.y = 0.045;
+    this.hoverRing.visible = false;
+    this.scene.add(this.hoverRing);
+
+    this.rain = new RainSystem(this.scene);
   }
 
   _initPlayer() {
-    const group = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.35, 0.9, 6, 12),
-      new THREE.MeshStandardMaterial({ color: 0x4f6d5a, roughness: 0.7 })
-    );
-    body.position.y = 0.85;
-    body.castShadow = true;
-    group.add(body);
-
+    const built = this.prefabs.build('humanoid', {
+      color: 0x456352,
+      accentColor: 0x7a5738,
+      hairColor: 0x2e231c,
+    });
     this.player = {
-      mesh: group,
-      speed: 5.5,
+      mesh: built.group,
+      updateFn: built.update,
+      speed: 5.8,
     };
-    this.scene.add(group);
+    this.scene.add(built.group);
+  }
+
+  registerPrefab(name, builderFn) {
+    this.prefabs.register(name, builderFn);
+  }
+
+  unregisterPrefab(name) {
+    this.prefabs.unregister(name);
+  }
+
+  configureZone({ groundPattern = 'suburb_ground', weather = 'clear', fogNear = 30, fogFar = 68 } = {}) {
+    const tex = createProceduralTexture(groundPattern);
+    tex.repeat.set(16, 16);
+    this.ground.material.map = tex;
+    this.ground.material.needsUpdate = true;
+    this.scene.fog.near = fogNear;
+    this.scene.fog.far = fogFar;
+    this.rain.setWeatherActive(weather === 'rain');
+  }
+
+  applySettings({ shadows, rainEnabled, gridVisible, showHoverLabels, cameraZoom } = {}) {
+    if (typeof shadows === 'boolean') {
+      this.renderer.shadowMap.enabled = shadows;
+      this.sunLight.castShadow = shadows;
+    }
+    if (typeof rainEnabled === 'boolean') {
+      this.rain.setEnabledBySetting(rainEnabled);
+    }
+    if (typeof gridVisible === 'boolean') {
+      this.grid.visible = gridVisible;
+    }
+    if (typeof showHoverLabels === 'boolean') {
+      this.showHoverLabels = showHoverLabels;
+      if (!showHoverLabels) this.bus.emit('world:hover', { entity: null });
+    }
+    if (typeof cameraZoom === 'number') {
+      this.frustumSize = Math.max(this.minFrustum, Math.min(this.maxFrustum, cameraZoom));
+      this._onResize();
+    }
   }
 
   getPlayerPosition() {
@@ -122,6 +179,7 @@ export class IsoEngine {
 
   setPlayerPosition({ x = 0, y = 0, z = 0 } = {}) {
     this.player.mesh.position.set(x, y, z);
+    this.panOffset.set(0, 0, 0);
     this.moveTarget = null;
     this.pendingInteraction = null;
     this.marker.visible = false;
@@ -143,59 +201,44 @@ export class IsoEngine {
     }
   }
 
-  addEntity({
-    id,
-    name,
-    position = [0, 0, 0],
-    color = 0x8a7d65,
-    shape = 'box',
-    scale = [1, 1, 1],
-    interactable = false,
-    interactRadius = 2.2,
-    dialogueId = null,
-    onInteract = null,
-    emissive = 0x000000,
-    lightColor = null,
-  }) {
+  addEntity(config) {
+    const {
+      id,
+      name,
+      subtitle = '',
+      prefab,
+      shape = 'box',
+      position = [0, 0, 0],
+      rotationY = 0,
+      interactable = false,
+      interactRadius = 2.4,
+      dialogueId = null,
+      onInteract = null,
+    } = config;
+
     if (this.entities.has(id)) {
       this.removeEntity(id);
     }
 
-    let geometry;
-    let yOffset = scale[1] / 2;
+    const prefabType = prefab || (shape === 'cylinder' ? 'barrel_fire' : shape);
+    const built = this.prefabs.build(prefabType, config);
+    const mesh = built.group;
 
-    if (shape === 'humanoid') {
-      geometry = new THREE.CapsuleGeometry(0.35, 0.9, 6, 12);
-      yOffset = 0.85;
-    } else if (shape === 'cylinder') {
-      geometry = new THREE.CylinderGeometry(scale[0] * 0.5, scale[0] * 0.5, scale[1], 12);
-    } else {
-      geometry = new THREE.BoxGeometry(scale[0], scale[1], scale[2]);
-    }
-
-    const material = new THREE.MeshStandardMaterial({
-      color,
-      roughness: 0.8,
-      emissive,
-    });
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(position[0], position[1] + yOffset, position[2]);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    mesh.position.set(position[0], position[1], position[2]);
+    mesh.rotation.y = rotationY;
     mesh.userData.entityId = id;
-
-    if (lightColor) {
-      const pointLight = new THREE.PointLight(lightColor, 8, 14);
-      pointLight.position.set(0, 1.2, 0);
-      mesh.add(pointLight);
-    }
+    mesh.traverse((child) => {
+      child.userData.entityId = id;
+    });
 
     this.scene.add(mesh);
 
     const entity = {
       id,
       name,
+      subtitle,
       mesh,
+      updateFn: built.update || null,
       interactable,
       interactRadius,
       dialogueId,
@@ -209,16 +252,19 @@ export class IsoEngine {
     const entity = this.entities.get(id);
     if (!entity) return;
 
+    if (this.hoveredEntity?.id === id) {
+      this._clearHover();
+    }
+
     this.scene.remove(entity.mesh);
-    // Thorough GPU memory disposal for long sessions / frequent zone streaming
     entity.mesh.traverse((child) => {
       if (child.geometry) child.geometry.dispose();
       if (child.material) {
-        if (Array.isArray(child.material)) {
-          child.material.forEach((m) => m.dispose());
-        } else {
-          child.material.dispose();
-        }
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        mats.forEach((m) => {
+          if (m.map && !m.map.userData?.shared) m.map.dispose();
+          m.dispose();
+        });
       }
     });
     this.entities.delete(id);
@@ -233,16 +279,44 @@ export class IsoEngine {
     this.moveTarget = null;
     this.pendingInteraction = null;
     this.marker.visible = false;
+    this._clearHover();
   }
 
   _unlockInput(source) {
     this.inputLocks.delete(source);
   }
 
+  _clearHover() {
+    this.hoveredEntity = null;
+    this.hoverRing.visible = false;
+    this.renderer.domElement.style.cursor = 'default';
+    this.bus.emit('world:hover', { entity: null });
+  }
+
+  _resolveEntityFromHit(object) {
+    let curr = object;
+    while (curr) {
+      if (curr.userData?.entityId) {
+        return this.entities.get(curr.userData.entityId) || null;
+      }
+      curr = curr.parent;
+    }
+    return null;
+  }
+
   _bindEvents() {
     window.addEventListener('resize', () => this._onResize());
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement?.tagName === 'INPUT') return;
+      this.keysPressed.add(e.key.toLowerCase());
+    });
+    window.addEventListener('keyup', (e) => {
+      this.keysPressed.delete(e.key.toLowerCase());
+    });
+
     this.renderer.domElement.addEventListener('pointerdown', (e) => this._onPointerDown(e));
     this.renderer.domElement.addEventListener('pointermove', (e) => this._onPointerMove(e));
+    this.renderer.domElement.addEventListener('wheel', (e) => this._onWheel(e), { passive: true });
 
     this.bus.on('dialogue:opened', () => this._lockInput('dialogue'));
     this.bus.on('dialogue:closed', () => this._unlockInput('dialogue'));
@@ -250,6 +324,8 @@ export class IsoEngine {
     this.bus.on('input:unlock', ({ source = 'modal' }) => this._unlockInput(source));
 
     this.bus.on('world:lighting:set', (params) => this.setLighting(params));
+    this.bus.on('world:zone:configure', (params) => this.configureZone(params));
+    this.bus.on('settings:updated', (settings) => this.applySettings(settings));
     this.bus.on('player:teleport', (pos) => this.setPlayerPosition(pos));
   }
 
@@ -257,6 +333,7 @@ export class IsoEngine {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    this.lastMouseScreen = { x: event.clientX, y: event.clientY };
   }
 
   _getInteractableMeshes() {
@@ -267,15 +344,46 @@ export class IsoEngine {
     return meshes;
   }
 
+  _onWheel(event) {
+    if (this.isInputLocked()) return;
+    this.frustumSize = Math.max(
+      this.minFrustum,
+      Math.min(this.maxFrustum, this.frustumSize + Math.sign(event.deltaY) * 1.4)
+    );
+    this._onResize();
+  }
+
   _onPointerMove(event) {
     if (this.isInputLocked()) {
-      this.renderer.domElement.style.cursor = 'default';
+      this._clearHover();
       return;
     }
     this._updatePointer(event);
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const hits = this.raycaster.intersectObjects(this._getInteractableMeshes(), false);
-    this.renderer.domElement.style.cursor = hits.length > 0 ? 'pointer' : 'crosshair';
+    const hits = this.raycaster.intersectObjects(this._getInteractableMeshes(), true);
+
+    if (hits.length > 0) {
+      const entity = this._resolveEntityFromHit(hits[0].object);
+      if (entity) {
+        this.hoveredEntity = entity;
+        this.renderer.domElement.style.cursor = 'pointer';
+        this.hoverRing.position.set(entity.mesh.position.x, 0.045, entity.mesh.position.z);
+        this.hoverRing.visible = true;
+        if (this.showHoverLabels) {
+          this.bus.emit('world:hover', {
+            entity: { name: entity.name, subtitle: entity.subtitle },
+            x: this.lastMouseScreen.x,
+            y: this.lastMouseScreen.y,
+          });
+        }
+        return;
+      }
+    }
+
+    if (this.hoveredEntity) {
+      this._clearHover();
+    }
+    this.renderer.domElement.style.cursor = 'crosshair';
   }
 
   _onPointerDown(event) {
@@ -283,14 +391,14 @@ export class IsoEngine {
     this._updatePointer(event);
     this.raycaster.setFromCamera(this.pointer, this.camera);
 
-    const entityHits = this.raycaster.intersectObjects(this._getInteractableMeshes(), false);
+    const entityHits = this.raycaster.intersectObjects(this._getInteractableMeshes(), true);
     if (entityHits.length > 0) {
-      const entityId = entityHits[0].object.userData.entityId;
-      const entity = this.entities.get(entityId);
+      const entity = this._resolveEntityFromHit(entityHits[0].object);
       if (entity) {
+        this.panOffset.set(0, 0, 0);
         this.pendingInteraction = entity;
         this.moveTarget = new THREE.Vector3(entity.mesh.position.x, 0, entity.mesh.position.z);
-        this.marker.position.set(this.moveTarget.x, 0.03, this.moveTarget.z);
+        this.marker.position.set(this.moveTarget.x, 0.04, this.moveTarget.z);
         this.marker.visible = true;
         return;
       }
@@ -299,9 +407,10 @@ export class IsoEngine {
     const groundHits = this.raycaster.intersectObject(this.ground);
     if (groundHits.length > 0) {
       const point = groundHits[0].point;
+      this.panOffset.set(0, 0, 0);
       this.pendingInteraction = null;
       this.moveTarget = new THREE.Vector3(point.x, 0, point.z);
-      this.marker.position.set(point.x, 0.03, point.z);
+      this.marker.position.set(point.x, 0.04, point.z);
       this.marker.visible = true;
     }
   }
@@ -329,22 +438,54 @@ export class IsoEngine {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   }
 
+  _updateCameraPan(dt) {
+    if (this.isInputLocked()) return;
+    const panSpeed = 12 * dt;
+    // Screen-aligned isometric WASD panning
+    if (this.keysPressed.has('w') || this.keysPressed.has('arrowup')) {
+      this.panOffset.x -= panSpeed;
+      this.panOffset.z -= panSpeed;
+    }
+    if (this.keysPressed.has('s') || this.keysPressed.has('arrowdown')) {
+      this.panOffset.x += panSpeed;
+      this.panOffset.z += panSpeed;
+    }
+    if (this.keysPressed.has('a') || this.keysPressed.has('arrowleft')) {
+      this.panOffset.x -= panSpeed;
+      this.panOffset.z += panSpeed;
+    }
+    if (this.keysPressed.has('d') || this.keysPressed.has('arrowright')) {
+      this.panOffset.x += panSpeed;
+      this.panOffset.z -= panSpeed;
+    }
+    this.panOffset.clampLength(0, 14);
+  }
+
   _animate() {
     requestAnimationFrame(() => this._animate());
     const dt = Math.min(this.clock.getDelta(), 0.1);
+    this.elapsedTime += dt;
 
-    // Emit frame tick for time/weather/AI expansions
     this.bus.emit('world:tick', { dt });
+    this._updateCameraPan(dt);
 
+    // Animate player & world prefabs
+    if (this.player.updateFn) this.player.updateFn(dt, this.elapsedTime);
+    for (const entity of this.entities.values()) {
+      if (entity.updateFn) entity.updateFn(dt, this.elapsedTime);
+    }
+
+    // Move player toward destination with subtle walk bob
     if (this.moveTarget) {
       const pos = this.player.mesh.position;
       const dx = this.moveTarget.x - pos.x;
       const dz = this.moveTarget.z - pos.z;
       const dist = Math.hypot(dx, dz);
 
-      const stopDist = this.pendingInteraction ? this.pendingInteraction.interactRadius : 0.12;
+      const stopDist = this.pendingInteraction ? this.pendingInteraction.interactRadius : 0.14;
 
       if (dist <= stopDist) {
+        pos.y = 0;
         if (this.pendingInteraction) {
           this._triggerInteraction(this.pendingInteraction);
         } else {
@@ -355,14 +496,17 @@ export class IsoEngine {
         const step = Math.min(dist, this.player.speed * dt);
         pos.x += (dx / dist) * step;
         pos.z += (dz / dist) * step;
+        pos.y = Math.abs(Math.sin(this.elapsedTime * 11)) * 0.08;
         this.player.mesh.rotation.y = Math.atan2(dx, dz);
       }
     }
 
-    const desiredCamPos = this.player.mesh.position.clone().add(this.cameraOffset);
-    this.camera.position.lerp(desiredCamPos, 0.08);
-    this.camera.lookAt(this.player.mesh.position);
+    const focusTarget = this.player.mesh.position.clone().add(this.panOffset);
+    const desiredCamPos = focusTarget.clone().add(this.cameraOffset);
+    this.camera.position.lerp(desiredCamPos, 0.09);
+    this.camera.lookAt(focusTarget);
 
+    this.rain.update(dt, this.player.mesh.position);
     this.renderer.render(this.scene, this.camera);
   }
 }
