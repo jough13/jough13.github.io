@@ -5,16 +5,12 @@ export class ExpansionManager {
     this.engine = engine;
     this.dialogue = dialogue;
 
-    /** @type {Map<string, object>} */
     this.registry = new Map();
-    /** @type {Map<string, () => Promise<object>>} */
     this.lazyLoaders = new Map();
-    /** @type {Map<string, { persistent: boolean, entityIds: string[], dialogueIds: string[], uiElements: HTMLElement[], serviceNames: string[], tickHandlers: Function[] }>} */
     this.activeAssets = new Map();
-    /** @type {Map<string, object>} */
     this.services = new Map();
+    this.isTransitioning = false;
 
-    // Forward engine frame ticks to active expansion tick hooks
     this.bus.on('world:tick', ({ dt }) => {
       for (const tracked of this.activeAssets.values()) {
         for (const fn of tracked.tickHandlers) {
@@ -24,7 +20,6 @@ export class ExpansionManager {
     });
   }
 
-  /** Register an already-imported expansion object */
   register(expansion) {
     if (!expansion?.id || typeof expansion.init !== 'function') {
       throw new Error('Invalid expansion: must provide an "id" and an "init(ctx)" method.');
@@ -35,10 +30,6 @@ export class ExpansionManager {
     this.registry.set(expansion.id, expansion);
   }
 
-  /**
-   * Register a lazy-loaded expansion for massive worlds (e.g., Chapter 1..100).
-   * Example: expansions.registerLazy('chapter-1-railyard', () => import('./expansions/Chapter1.js').then(m => m.Chapter1))
-   */
   registerLazy(id, loaderFn) {
     if (!id || typeof loaderFn !== 'function') {
       throw new Error('registerLazy requires an "id" and an async loader function.');
@@ -67,7 +58,6 @@ export class ExpansionManager {
       throw new Error(`Expansion "${id}" not found in registry or lazy loaders.`);
     }
 
-    // Auto-load missing dependencies if they are registered
     for (const depId of expansion.dependencies || []) {
       if (!this.activeAssets.has(depId)) {
         if (this.registry.has(depId) || this.lazyLoaders.has(depId)) {
@@ -81,6 +71,7 @@ export class ExpansionManager {
     const tracked = {
       persistent: Boolean(expansion.persistent),
       entityIds: [],
+      prefabNames: [],
       dialogueIds: [],
       uiElements: [],
       serviceNames: [],
@@ -93,6 +84,10 @@ export class ExpansionManager {
       bus: this.bus.createScope(id),
       state: this.state,
       registerSlice: (ns, defaultData) => this.state.registerSlice(ns, defaultData),
+      registerPrefab: (name, builderFn) => {
+        this.engine.registerPrefab(name, builderFn);
+        tracked.prefabNames.push(name);
+      },
       spawnEntity: (config) => {
         const entity = this.engine.addEntity(config);
         tracked.entityIds.push(entity.id);
@@ -102,6 +97,13 @@ export class ExpansionManager {
         this.engine.removeEntity(entityId);
         tracked.entityIds = tracked.entityIds.filter((eid) => eid !== entityId);
       },
+      configureZone: (zoneConfig) => {
+        this.bus.emit('world:zone:configure', zoneConfig);
+        if (zoneConfig.zoneTitle) {
+          this.bus.emit('zone:changed', { title: zoneConfig.zoneTitle, id: expansion.id });
+        }
+      },
+      transitionToZone: (targetId, options) => this.transitionToZone(targetId, options),
       registerDialogue: (dialogueId, tree) => {
         this.dialogue.registerDialogue(dialogueId, tree);
         tracked.dialogueIds.push(dialogueId);
@@ -145,6 +147,7 @@ export class ExpansionManager {
 
     this.bus.offByOwner(id);
     tracked.entityIds.forEach((entityId) => this.engine.removeEntity(entityId));
+    tracked.prefabNames.forEach((prefabName) => this.engine.unregisterPrefab(prefabName));
     tracked.dialogueIds.forEach((dialogueId) => this.dialogue.unregisterDialogue(dialogueId));
     tracked.uiElements.forEach((el) => el.remove());
     tracked.serviceNames.forEach((name) => this.services.delete(name));
@@ -158,12 +161,37 @@ export class ExpansionManager {
     });
   }
 
-  /** Unloads all non-persistent chapter/zone expansions (used when switching maps or loading saves) */
   unloadTransient() {
-    const transientIds = this.listLoadedTransient();
-    for (const id of transientIds) {
+    for (const id of this.listLoadedTransient()) {
       this.unload(id);
     }
+  }
+
+  /** Smoothly streams out current zone expansion and loads the next zone */
+  async transitionToZone(targetExpansionId, { spawnPosition = { x: 0, y: 0, z: 0 }, fadeText = 'TRAVELING...', advanceMinutes = 0 } = {}) {
+    if (this.isTransitioning) return;
+    this.isTransitioning = true;
+
+    this.bus.emit('dialogue:forceClose', {});
+    this.bus.emit('ui:closeAllModals', {});
+    this.bus.emit('input:lock', { source: 'zone-transition' });
+    this.bus.emit('zone:transition:start', { fadeText });
+
+    await new Promise((r) => setTimeout(r, 500));
+
+    this.unloadTransient();
+    if (advanceMinutes > 0) {
+      this.bus.emit('time:advance', { minutes: advanceMinutes });
+    }
+
+    await this.load(targetExpansionId);
+    this.engine.setPlayerPosition(spawnPosition);
+
+    await new Promise((r) => setTimeout(r, 350));
+
+    this.bus.emit('zone:transition:end', {});
+    this.bus.emit('input:unlock', { source: 'zone-transition' });
+    this.isTransitioning = false;
   }
 
   listLoaded() {
