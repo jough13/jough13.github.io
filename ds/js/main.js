@@ -4,6 +4,8 @@ import { ExpansionManager } from './core/ExpansionManager.js';
 import { IsoEngine } from './engine/IsoEngine.js';
 import { DialogueSystem } from './narrative/DialogueSystem.js';
 
+import { SettingsSystem } from './expansions/SettingsSystem.js';
+import { JournalDossierSystem } from './expansions/JournalDossierSystem.js';
 import { SaveLoadSystem } from './expansions/SaveLoadSystem.js';
 import { TimeRadioSystem } from './expansions/TimeRadioSystem.js';
 import { CampRosterSystem } from './expansions/CampRosterSystem.js';
@@ -26,18 +28,23 @@ expansions.provideService('worldPersistence', {
 
 // 2. DOM References
 const ui = {
+  zone: document.getElementById('hud-zone'),
   clock: document.getElementById('hud-clock'),
   morale: document.getElementById('hud-morale'),
   supplies: document.getElementById('hud-supplies'),
-  traits: document.getElementById('hud-traits'),
   rosterCount: document.getElementById('hud-roster-count'),
   signalCount: document.getElementById('hud-signal-count'),
   expansions: document.getElementById('hud-expansions'),
+  btnJournal: document.getElementById('btn-journal'),
   btnCamp: document.getElementById('btn-camp'),
   btnRadio: document.getElementById('btn-radio'),
   btnSaveLoad: document.getElementById('btn-saveload'),
+  btnSettings: document.getElementById('btn-settings'),
   btnWait: document.getElementById('btn-wait'),
   speedButtons: Array.from(document.querySelectorAll('[data-speed]')),
+  tooltip: document.getElementById('world-tooltip'),
+  curtain: document.getElementById('zone-curtain'),
+  curtainText: document.getElementById('zone-curtain-text'),
   log: document.getElementById('narrative-log'),
   toast: document.getElementById('memory-toast'),
   dialogueOverlay: document.getElementById('dialogue-overlay'),
@@ -58,9 +65,11 @@ function formatTrust(score) {
 }
 
 // 3. Wire UI -> GameBus
+ui.btnJournal.addEventListener('click', () => bus.emit('ui:open:journal', {}));
 ui.btnCamp.addEventListener('click', () => bus.emit('ui:open:camp', {}));
 ui.btnRadio.addEventListener('click', () => bus.emit('ui:open:radio', {}));
 ui.btnSaveLoad.addEventListener('click', () => bus.emit('ui:open:saveload', {}));
+ui.btnSettings.addEventListener('click', () => bus.emit('ui:open:settings', {}));
 ui.btnWait.addEventListener('click', () => bus.emit('time:advance', { minutes: 240 }));
 
 ui.speedButtons.forEach((btn) => {
@@ -69,9 +78,19 @@ ui.speedButtons.forEach((btn) => {
   });
 });
 
+// Keyboard Shortcuts (Escape is handled by SettingsSystem)
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    bus.emit('ui:closeAllModals', {});
+  if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA') return;
+  const dialogueVisible = !ui.dialogueOverlay.classList.contains('hidden');
+  if (dialogueVisible) return;
+
+  const key = e.key.toLowerCase();
+  if (key === 'j' || key === 'i') {
+    bus.emit('ui:open:journal', {});
+  } else if (key === 'c') {
+    bus.emit('ui:open:camp', {});
+  } else if (key === 'r') {
+    bus.emit('ui:open:radio', {});
   }
 });
 
@@ -87,7 +106,34 @@ bus.on('log:entry', ({ text, type = 'story' }) => {
 bus.on('state:updated', ({ state: s }) => {
   ui.morale.textContent = `${s.morale}%`;
   ui.supplies.textContent = s.supplies;
-  ui.traits.textContent = `EMP ${s.traits.empathy} | PRAG ${s.traits.pragmatism}`;
+});
+
+bus.on('zone:changed', ({ title }) => {
+  if (title) ui.zone.textContent = title.toUpperCase();
+});
+
+bus.on('zone:transition:start', ({ fadeText = 'TRAVELING...' }) => {
+  ui.curtainText.textContent = fadeText;
+  ui.curtain.classList.remove('hidden');
+  requestAnimationFrame(() => ui.curtain.classList.add('visible'));
+});
+
+bus.on('zone:transition:end', () => {
+  ui.curtain.classList.remove('visible');
+  setTimeout(() => ui.curtain.classList.add('hidden'), 450);
+});
+
+bus.on('world:hover', ({ entity, x, y }) => {
+  if (!entity) {
+    ui.tooltip.classList.add('hidden');
+    return;
+  }
+  ui.tooltip.innerHTML = entity.subtitle
+    ? `${entity.name}<span class="tip-sub">[${entity.subtitle}]</span>`
+    : entity.name;
+  ui.tooltip.style.left = `${x}px`;
+  ui.tooltip.style.top = `${y}px`;
+  ui.tooltip.classList.remove('hidden');
 });
 
 bus.on('time:updated', ({ day, clock, phase, speed, signalCount }) => {
@@ -153,14 +199,15 @@ bus.on('expansion:unloaded', ({ id, activeCount }) => {
 
 // 5. Bootstrap Core Systems & Initial Chapter
 async function bootstrap() {
+  expansions.register(SettingsSystem);
+  expansions.register(JournalDossierSystem);
   expansions.register(SaveLoadSystem);
   expansions.register(TimeRadioSystem);
   expansions.register(CampRosterSystem);
   expansions.register(PilotChapter);
 
-  // Example pattern for scaling to dozens of lazy-loaded chapters/zones:
-  // expansions.registerLazy('chapter-1-railyard', () => import('./expansions/Chapter1RailYard.js').then(m => m.Chapter1RailYard));
-
+  await expansions.load(SettingsSystem.id);
+  await expansions.load(JournalDossierSystem.id);
   await expansions.load(SaveLoadSystem.id);
   await expansions.load(TimeRadioSystem.id);
   await expansions.load(CampRosterSystem.id);
