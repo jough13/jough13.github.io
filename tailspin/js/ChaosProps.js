@@ -1,15 +1,17 @@
 import * as THREE from 'three';
 
-const CATEGORY_PARTICLE_COLORS = {
-  picnic:    0x7ee8fa,
-  gnome:     0xff6b6b,
-  feeder:    0xf4d35e,
-  acorn:     0xffd700,
-  beachball: 0xff924c,
-  flowerpot: 0x57cc47,
-  flamingo:  0xff6b9d,
-  ducky:     0xffe066
+const DEFAULT_CATEGORY_STYLES = {
+  picnic:    { particleColor: 0x7ee8fa, comicText: null,        comicColor: '#7ee8fa' },
+  gnome:     { particleColor: 0xff6b6b, comicText: 'NUTS!',     comicColor: '#ffba42' },
+  feeder:    { particleColor: 0xf4d35e, comicText: 'NUTS!',     comicColor: '#ffba42' },
+  acorn:     { particleColor: 0xffd700, comicText: null,        comicColor: '#ffd700' },
+  beachball: { particleColor: 0xff924c, comicText: null,        comicColor: '#38e8ff' },
+  flowerpot: { particleColor: 0x57cc47, comicText: null,        comicColor: '#57cc47' },
+  flamingo:  { particleColor: 0xff6b9d, comicText: 'PINKED!!',  comicColor: '#ff6b9d' },
+  ducky:     { particleColor: 0xffe066, comicText: 'QUACK!!',   comicColor: '#ffe066' }
 };
+
+const MAX_DOMINO_HITS_PER_FRAME = 6;
 
 export class ChaosProps {
   constructor() {
@@ -24,7 +26,14 @@ export class ChaosProps {
 
     this.props = [];
     this.time = 0;
+    this._nextPropId = 0;
+    this._smashedCount = 0;
     this._dominoBonusCooldown = 0;
+
+    this._categoryStyles = new Map();
+    for (const [cat, style] of Object.entries(DEFAULT_CATEGORY_STYLES)) {
+      this._categoryStyles.set(cat, { ...style });
+    }
 
     this._matCache = new Map();
     this._sharedGeos = [];
@@ -81,6 +90,30 @@ export class ChaosProps {
     return mat;
   }
 
+  _getSurfaceY(x, z, maxY = Infinity) {
+    if (this.world && typeof this.world.getSurfaceHeightAt === 'function') {
+      return this.world.getSurfaceHeightAt(x, z, maxY);
+    }
+    return 0;
+  }
+
+  /* =========================================================================
+   * PUBLIC EXTENSIBILITY & QUERY API
+   * ========================================================================= */
+  registerCategoryStyle(category, style = {}) {
+    if (typeof category !== 'string' || !category) return;
+    const prev = this._categoryStyles.get(category) || {
+      particleColor: 0xfff35c,
+      comicText: null,
+      comicColor: '#fff35c'
+    };
+    this._categoryStyles.set(category, {
+      particleColor: style.particleColor ?? prev.particleColor,
+      comicText: style.comicText !== undefined ? style.comicText : prev.comicText,
+      comicColor: style.comicColor ?? prev.comicColor
+    });
+  }
+
   /**
    * Public API for registering physics-enabled chaos props (supports future expansions/plugins).
    */
@@ -91,30 +124,44 @@ export class ChaosProps {
     this.scene.add(mesh);
 
     const category = opts.category || 'misc';
+    const catStyle = this._categoryStyles.get(category);
+    const radius = opts.radius ?? 0.35;
+
     const prop = {
-      id: this.props.length,
+      id: this._nextPropId++,
       mesh,
       pos: pos.clone(),
       homePos: pos.clone(),
       homeRotY: rotY,
       vel: new THREE.Vector3(),
       angVel: new THREE.Vector3(),
-      radius: opts.radius ?? 0.35,
+      radius,
+      restOffset: opts.restOffset ?? radius,
       label: opts.label || 'CHAOS SMASH',
       points: opts.points ?? 120,
       category,
       hanging: Boolean(opts.hanging),
       homeHanging: Boolean(opts.hanging),
+      floats: Boolean(opts.floats),
       restitution: opts.restitution ?? 0.52,
       gravity: opts.gravity ?? 24.0,
       drag: opts.drag ?? 3.4,
-      particleColor: opts.particleColor ?? (CATEGORY_PARTICLE_COLORS[category] || 0xfff35c),
+      particleColor: opts.particleColor ?? (catStyle ? catStyle.particleColor : 0xfff35c),
       swayPhase: Math.random() * Math.PI * 2,
       awake: false,
       hitCooldown: 0
     };
     this.props.push(prop);
     return prop;
+  }
+
+  unregisterProp(id) {
+    const idx = this.props.findIndex((p) => p.id === id);
+    if (idx === -1) return false;
+    const p = this.props[idx];
+    if (p.mesh) this.scene.remove(p.mesh);
+    this.props.splice(idx, 1);
+    return true;
   }
 
   _registerProp(mesh, pos, radius, label, points, category, hanging = false, extra = {}) {
@@ -140,6 +187,14 @@ export class ChaosProps {
     return count;
   }
 
+  getStats() {
+    return {
+      total: this.props.length,
+      awake: this.getAwakeCount(),
+      smashedCount: this._smashedCount
+    };
+  }
+
   respawnCategory(category) {
     for (let i = 0; i < this.props.length; i++) {
       const p = this.props[i];
@@ -155,6 +210,9 @@ export class ChaosProps {
     }
   }
 
+  /* =========================================================================
+   * BACKYARD PROP SPAWNERS
+   * ========================================================================= */
   _spawnPicnicChaos() {
     const cupRed = this._mat(0xe63946, 0.5);
     const cupBlue = this._mat(0x219ebc, 0.5);
@@ -185,6 +243,7 @@ export class ChaosProps {
         cup.castShadow = true;
         const pos = toWorld((i - 1) * 1.15, tbl.y + 0.18, i % 2 ? 0.45 : -0.45);
         this._registerProp(cup, pos, 0.22, 'CUP FLIP CHAOS', 110, 'picnic', false, {
+          restOffset: 0.16,
           particleColor: i % 2 === 0 ? 0xff4d6d : 0x7ee8fa
         });
       }
@@ -196,6 +255,7 @@ export class ChaosProps {
         const plate = new THREE.Mesh(plateGeo, plateMat);
         plate.castShadow = true;
         this._registerProp(plate, toWorld(lx, tbl.y + 0.05, lz), 0.3, 'PLATE SMASH', 120, 'picnic', false, {
+          restOffset: 0.06,
           particleColor: 0xffffff
         });
 
@@ -212,6 +272,7 @@ export class ChaosProps {
 
         this._registerProp(sGroup, toWorld(lx, tbl.y + 0.15, lz), 0.26, 'PICNIC RUINED', 150, 'picnic', false, {
           homeRotY: rot,
+          restOffset: 0.14,
           particleColor: 0x8ac926
         });
       }
@@ -253,7 +314,10 @@ export class ChaosProps {
       hat.castShadow = true;
       g.add(hat);
 
-      this._registerProp(g, new THREE.Vector3(spot.x, 0.02, spot.z), 0.48, 'GNOME PUNT', 180, 'gnome');
+      const surfY = this._getSurfaceY(spot.x, spot.z, 2.0);
+      this._registerProp(g, new THREE.Vector3(spot.x, surfY + 0.02, spot.z), 0.48, 'GNOME PUNT', 180, 'gnome', false, {
+        restOffset: 0.24
+      });
     }
   }
 
@@ -284,7 +348,9 @@ export class ChaosProps {
       roof.castShadow = true;
       g.add(roof);
 
-      this._registerProp(g, new THREE.Vector3(h.x, h.y, h.z), 0.55, 'FEEDER SMASH', 220, 'feeder', true);
+      this._registerProp(g, new THREE.Vector3(h.x, h.y, h.z), 0.55, 'FEEDER SMASH', 220, 'feeder', true, {
+        restOffset: 0.4
+      });
     }
   }
 
@@ -308,9 +374,12 @@ export class ChaosProps {
         cap.position.y = 0.2;
         g.add(nut, cap);
 
+        const ax = tree.x + Math.cos(ang) * dist;
+        const az = tree.z + Math.sin(ang) * dist;
+        const surfY = this._getSurfaceY(ax, az, 2.0);
         this._registerProp(
           g,
-          new THREE.Vector3(tree.x + Math.cos(ang) * dist, 0.22, tree.z + Math.sin(ang) * dist),
+          new THREE.Vector3(ax, surfY + 0.22, az),
           0.26,
           'ACORN SCATTER',
           90,
@@ -332,9 +401,9 @@ export class ChaosProps {
 
     if (this.world && this.world.worldHalf >= 115) {
       spots.push(
-        { x:  96, z:  -93 }, // NE Pool Oasis deck
-        { x: 109, z: -108 },
-        { x:  96, z:   95 }  // SE Skate Bowl pad
+        { x:  96, z:  -92.5 }, // NE Pool Oasis patio deck
+        { x: 109, z: -108.0 },
+        { x:  96, z:   95.0 }  // SE Skate Bowl pad
       );
     }
 
@@ -356,7 +425,9 @@ export class ChaosProps {
       bandB.rotation.y = Math.PI / 2;
       g.add(bandA, bandB);
 
-      this._registerProp(g, new THREE.Vector3(s.x, 0.56, s.z), 0.58, 'BEACH BALL SPIKE', 160, 'beachball', false, {
+      const surfY = this._getSurfaceY(s.x, s.z, 2.0);
+      this._registerProp(g, new THREE.Vector3(s.x, surfY + 0.56, s.z), 0.58, 'BEACH BALL SPIKE', 160, 'beachball', false, {
+        restOffset: 0.56,
         restitution: 0.86,
         gravity: 14.5,
         drag: 1.4,
@@ -413,7 +484,9 @@ export class ChaosProps {
       bloom.position.set(0.08, 0.94, 0.06);
       g.add(bloom);
 
-      this._registerProp(g, new THREE.Vector3(s.x, 0.02, s.z), 0.42, 'FLOWER POT SMASH', 140, 'flowerpot', false, {
+      const surfY = this._getSurfaceY(s.x, s.z, 2.0);
+      this._registerProp(g, new THREE.Vector3(s.x, surfY + 0.02, s.z), 0.42, 'FLOWER POT SMASH', 140, 'flowerpot', false, {
+        restOffset: 0.24,
         restitution: 0.44,
         particleColor: bloomColors[i % bloomColors.length]
       });
@@ -430,10 +503,10 @@ export class ChaosProps {
 
     if (this.world && this.world.worldHalf >= 115) {
       spots.push(
-        { x:  92, z: -108, rot:  0.5 }, // NE Pool Oasis flamingos!
-        { x: 114, z:  -92, rot: -1.4 },
-        { x: -94, z:  -88, rot:  1.1 }, // NW Treehouse lawn
-        { x: -92, z:   92, rot: -0.7 }  // SW Greenhouse lawn
+        { x:  93.5, z: -108.5, rot:  0.5 }, // NE Pool Oasis patio corner flamingos!
+        { x: 114.0, z:  -92.0, rot: -1.4 },
+        { x: -94.0, z:  -88.0, rot:  1.1 }, // NW Treehouse lawn
+        { x: -92.0, z:   92.0, rot: -0.7 }  // SW Greenhouse lawn
       );
     }
 
@@ -478,8 +551,10 @@ export class ChaosProps {
       beak.position.set(0, 1.31, 0.39);
       g.add(beak);
 
-      this._registerProp(g, new THREE.Vector3(s.x, 0.02, s.z), 0.44, 'FLAMINGO PUNT', 190, 'flamingo', false, {
+      const surfY = this._getSurfaceY(s.x, s.z, 2.0);
+      this._registerProp(g, new THREE.Vector3(s.x, surfY + 0.02, s.z), 0.44, 'FLAMINGO PUNT', 190, 'flamingo', false, {
         homeRotY: s.rot,
+        restOffset: 0.24,
         restitution: 0.65,
         particleColor: 0xff6b9d
       });
@@ -488,15 +563,15 @@ export class ChaosProps {
 
   _spawnRubberDuckies() {
     const spots = [
-      { x:  5.8, y: 0.26, z:  2.2, rot: -0.9 },
-      { x: -5.8, y: 0.26, z: -2.4, rot:  1.7 }
+      { x:  5.8, z:  2.2, rot: -0.9, floats: false },
+      { x: -5.8, z: -2.4, rot:  1.7, floats: false }
     ];
 
     if (this.world && this.world.worldHalf >= 115) {
       spots.push(
-        { x:  95.5, y: 0.56, z: -104.5, rot:  0.8 },
-        { x: 108.0, y: 0.56, z:  -93.0, rot: -1.6 },
-        { x: 102.0, y: 0.56, z: -107.0, rot:  2.5 }
+        { x:  99.0, z: -103.5, rot:  0.8, floats: true },  // Floating on turquoise pool water!
+        { x: 108.5, z:  -96.5, rot: -1.6, floats: true },  // Floating near diving board
+        { x: 102.0, z: -107.8, rot:  2.5, floats: false }  // Sitting cleanly on pool patio
       );
     }
 
@@ -540,8 +615,12 @@ export class ChaosProps {
         g.add(eye);
       }
 
-      this._registerProp(g, new THREE.Vector3(s.x, s.y, s.z), 0.34, 'RUBBER DUCKY PUNT', 175, 'ducky', false, {
+      const surfY = this._getSurfaceY(s.x, s.z, 2.0);
+      const yOffset = s.floats ? 0.16 : 0.22;
+      this._registerProp(g, new THREE.Vector3(s.x, surfY + yOffset, s.z), 0.34, 'RUBBER DUCKY PUNT', 175, 'ducky', false, {
         homeRotY: s.rot,
+        restOffset: 0.22,
+        floats: s.floats,
         restitution: 0.78,
         gravity: 18.5,
         drag: 2.0,
@@ -550,6 +629,9 @@ export class ChaosProps {
     }
   }
 
+  /* =========================================================================
+   * AREA BLASTS (SCREAM SHOCKWAVE & MOWER VAULT)
+   * ========================================================================= */
   blastFromScream(origin, radius = 12.0) {
     let blasted = 0;
     const rSq = radius * radius;
@@ -557,8 +639,10 @@ export class ChaosProps {
     for (let i = 0; i < this.props.length; i++) {
       const p = this.props[i];
       const dx = p.pos.x - origin.x;
-      const dy = p.pos.y - origin.y;
+      if (Math.abs(dx) > radius) continue;
       const dz = p.pos.z - origin.z;
+      if (Math.abs(dz) > radius) continue;
+      const dy = p.pos.y - origin.y;
       const dSq = dx * dx + dy * dy + dz * dz;
 
       if (dSq < rSq) {
@@ -569,18 +653,21 @@ export class ChaosProps {
         p.vel.set((dx / dist) * power, 6.5 + Math.random() * 6.5, (dz / dist) * power);
         p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
         blasted += 1;
+        this._smashedCount += 1;
 
         if (blasted <= 14) {
           this.world.spawnParticles(p.pos, 3, p.particleColor, 4.2, 0.35, 0.65);
         }
 
-        this.bus.emit('prop:smashed', {
-          id: p.id,
-          category: p.category,
-          label: p.label,
-          points: p.points,
-          position: p.pos.clone()
-        });
+        if (this.bus) {
+          this.bus.emit('prop:smashed', {
+            id: p.id,
+            category: p.category,
+            label: p.label,
+            points: p.points,
+            position: p.pos.clone()
+          });
+        }
       }
     }
 
@@ -610,7 +697,9 @@ export class ChaosProps {
       }
 
       const dx = p.pos.x - origin.x;
+      if (Math.abs(dx) > radius) continue;
       const dz = p.pos.z - origin.z;
+      if (Math.abs(dz) > radius) continue;
       const dSq = dx * dx + dz * dz;
       if (dSq < rSq) {
         const dist = Math.max(0.5, Math.sqrt(dSq));
@@ -619,6 +708,7 @@ export class ChaosProps {
         p.vel.set((dx / dist) * power, upPower + Math.random() * 5.0, (dz / dist) * power);
         p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 22);
         blasted += 1;
+        this._smashedCount += 1;
 
         if (blasted <= 12) {
           this.world.spawnParticles(p.pos, 3, p.particleColor, 4.5, 0.35, 0.65);
@@ -642,6 +732,9 @@ export class ChaosProps {
     }
   }
 
+  /* =========================================================================
+   * PER-FRAME SIMULATION (Broad-Phase Culled + Surface-Aware + Domino Chains)
+   * ========================================================================= */
   update(dt, ctx) {
     this.time += dt;
     if (this._dominoBonusCooldown > 0) this._dominoBonusCooldown -= dt;
@@ -650,16 +743,21 @@ export class ChaosProps {
     const sqPos = squirrel.position;
     const sqVel = squirrel.velocity;
     const sqState = squirrel.state;
-    const isKaiju = Boolean(squirrel.mutators && squirrel.mutators.giantKaiju);
+    const muts = squirrel.mutators || null;
+    const isKaiju = Boolean(muts && muts.giantKaiju);
+    const moonGravMult = (muts && muts.moonCanopy) ? 0.55 : 1.0;
 
     const sqSpeed = sqVel.length();
     const useKaijuHit = isKaiju && sqSpeed >= 1.5;
     const sqRadius = useKaijuHit ? 1.95 : (sqState === 'RAGDOLL' ? 0.65 : 0.52);
-    const sqCenterOffsetY = useKaijuHit ? 0.7 : 0.35;
+    const sqCenterX = sqPos.x;
+    const sqCenterY = sqPos.y + (useKaijuHit ? 0.7 : 0.35);
+    const sqCenterZ = sqPos.z;
     const bound = this.world.worldHalf - 0.8;
 
     const props = this.props;
     const count = props.length;
+    let dominoHitsThisFrame = 0;
 
     for (let i = 0; i < count; i++) {
       const p = props[i];
@@ -667,95 +765,122 @@ export class ChaosProps {
 
       if (p.hanging) {
         p.mesh.rotation.z = Math.sin(this.time * 2.4 + p.swayPhase) * 0.08;
+      } else if (p.floats && !p.awake) {
+        // Gentle turquoise water bobbing for resting pool rubber duckies!
+        p.mesh.position.y = p.homePos.y + Math.sin(this.time * 2.6 + p.swayPhase) * 0.045;
+        p.mesh.rotation.z = Math.sin(this.time * 1.9 + p.swayPhase) * 0.07;
       }
 
-      const dx = p.pos.x - sqPos.x;
-      const dy = p.pos.y - (sqPos.y + sqCenterOffsetY);
-      const dz = p.pos.z - sqPos.z;
-      const minD = p.radius + sqRadius;
-      const dSq = dx * dx + dy * dy + dz * dz;
+      // Fast axis-aligned broad-phase rejection before 3D squared distance
+      if (p.hitCooldown <= 0) {
+        const minD = p.radius + sqRadius;
+        const dx = p.pos.x - sqCenterX;
+        if (Math.abs(dx) < minD) {
+          const dz = p.pos.z - sqCenterZ;
+          if (Math.abs(dz) < minD) {
+            const dy = p.pos.y - sqCenterY;
+            const dSq = dx * dx + dy * dy + dz * dz;
+            if (dSq < minD * minD) {
+              const dist = Math.max(0.1, Math.sqrt(dSq));
+              const nx = dx / dist;
+              const nz = dz / dist;
 
-      if (dSq < minD * minD && p.hitCooldown <= 0) {
-        const dist = Math.max(0.1, Math.sqrt(dSq));
-        const nx = dx / dist;
-        const nz = dz / dist;
+              p.hanging = false;
+              p.awake = true;
+              p.hitCooldown = 0.45;
+              this._smashedCount += 1;
 
-        p.hanging = false;
-        p.awake = true;
-        p.hitCooldown = 0.45;
+              let awardLabel = p.label;
+              let awardPoints = p.points;
+              let isJuggle = false;
+              const bounceBias = p.category === 'beachball' ? 1.35 : 1.0;
 
-        let awardLabel = p.label;
-        let awardPoints = p.points;
-        let isJuggle = false;
-        const bounceBias = p.category === 'beachball' ? 1.35 : 1.0;
+              // Playful midair bounce-juggle when landing onto a beach ball from above!
+              if (
+                p.category === 'beachball' &&
+                !squirrel.grounded &&
+                sqState !== 'RAGDOLL' &&
+                sqVel.y < -1.0 &&
+                sqPos.y > p.pos.y + 0.15
+              ) {
+                squirrel.velocity.y = Math.max(squirrel.velocity.y, 8.6);
+                squirrel.canGlide = true;
+                squirrel.airDashAvailable = true;
+                awardLabel = 'BEACH BALL JUGGLE';
+                awardPoints = 220;
+                isJuggle = true;
+              }
 
-        // Playful midair bounce-juggle when landing onto a beach ball from above!
-        if (p.category === 'beachball' && !squirrel.grounded && sqVel.y < -1.0 && sqPos.y > p.pos.y + 0.15) {
-          squirrel.velocity.y = Math.max(squirrel.velocity.y, 8.6);
-          squirrel.canGlide = true;
-          squirrel.airDashAvailable = true;
-          awardLabel = 'BEACH BALL JUGGLE';
-          awardPoints = 220;
-          isJuggle = true;
-        }
+              if (useKaijuHit) {
+                const kick = Math.max(12.5, sqSpeed * 1.45) * bounceBias;
+                p.vel.set(nx * kick, (7.5 + Math.random() * 4.5) * bounceBias, nz * kick);
+                p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 22);
+                awardLabel = `KAIJU ${awardLabel}`;
+                awardPoints = Math.round(awardPoints * 1.25);
+              } else {
+                const kick = Math.max(8.5, sqSpeed * 1.15) * (sqState === 'RAGDOLL' ? 1.35 : 1.0) * bounceBias;
+                p.vel.set(
+                  nx * kick + sqVel.x * 0.45,
+                  (4.5 + Math.min(8.0, sqSpeed * 0.35) + Math.random() * 2.5) * bounceBias,
+                  nz * kick + sqVel.z * 0.45
+                );
+                p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
+              }
 
-        if (useKaijuHit) {
-          const kick = Math.max(12.5, sqSpeed * 1.45) * bounceBias;
-          p.vel.set(nx * kick, (7.5 + Math.random() * 4.5) * bounceBias, nz * kick);
-          p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 22);
-          awardLabel = `KAIJU ${awardLabel}`;
-          awardPoints = Math.round(awardPoints * 1.25);
-        } else {
-          const kick = Math.max(8.5, sqSpeed * 1.15) * (sqState === 'RAGDOLL' ? 1.35 : 1.0) * bounceBias;
-          p.vel.set(
-            nx * kick + sqVel.x * 0.45,
-            (4.5 + Math.min(8.0, sqSpeed * 0.35) + Math.random() * 2.5) * bounceBias,
-            nz * kick + sqVel.z * 0.45
-          );
-          p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
-        }
+              this.tricks.addChaosBonus(awardLabel, awardPoints);
+              if (isJuggle && typeof this.sound.playBounce === 'function') {
+                this.sound.playBounce(1.35);
+              } else {
+                this.sound.playChaosPop();
+              }
+              this.world.spawnParticles(p.pos, p.category === 'feeder' ? 10 : 6, p.particleColor, 4.8, 0.38, 0.72);
 
-        this.tricks.addChaosBonus(awardLabel, awardPoints);
-        if (isJuggle && typeof this.sound.playBounce === 'function') {
-          this.sound.playBounce(1.35);
-        } else {
-          this.sound.playChaosPop();
-        }
-        this.world.spawnParticles(p.pos, p.category === 'feeder' ? 10 : 6, p.particleColor, 4.8, 0.38, 0.72);
+              if (this.juice) {
+                if (isJuggle) {
+                  this.juice.addScreenShake(0.16);
+                  this.juice.spawnComicText('BOOP!!', '#38e8ff');
+                } else {
+                  const catStyle = this._categoryStyles.get(p.category);
+                  const isBigHit = sqSpeed > 13.5 || sqState === 'RAGDOLL' || Boolean(catStyle && catStyle.comicText);
+                  if (isBigHit) {
+                    this.juice.triggerHitStop(0.04);
+                    this.juice.addScreenShake(0.26);
+                    if (catStyle && catStyle.comicText) {
+                      this.juice.spawnComicText(catStyle.comicText, catStyle.comicColor);
+                    }
+                  }
+                }
+              }
 
-        if (this.juice) {
-          if (isJuggle) {
-            this.juice.addScreenShake(0.16);
-            this.juice.spawnComicText('BOOP!!', '#38e8ff');
-          } else if (sqSpeed > 13.5 || sqState === 'RAGDOLL' || p.category === 'gnome' || p.category === 'feeder' || p.category === 'flamingo' || p.category === 'ducky') {
-            this.juice.triggerHitStop(0.04);
-            this.juice.addScreenShake(0.26);
-            if (p.category === 'flamingo') this.juice.spawnComicText('PINKED!!', '#ff6b9d');
-            else if (p.category === 'ducky') this.juice.spawnComicText('QUACK!!', '#ffe066');
-            else if (p.category === 'gnome' || p.category === 'feeder') this.juice.spawnComicText('NUTS!', '#ffba42');
+              if (this.bus) {
+                this.bus.emit('prop:smashed', {
+                  id: p.id,
+                  category: p.category,
+                  label: awardLabel,
+                  points: awardPoints,
+                  position: p.pos.clone()
+                });
+              }
+            }
           }
         }
-
-        this.bus.emit('prop:smashed', {
-          id: p.id,
-          category: p.category,
-          label: awardLabel,
-          points: awardPoints,
-          position: p.pos.clone()
-        });
       }
 
       if (!p.awake || p.hanging) continue;
 
-      p.vel.y -= p.gravity * dt;
+      p.vel.y -= p.gravity * moonGravMult * dt;
       p.pos.addScaledVector(p.vel, dt);
 
       p.mesh.rotation.x += p.angVel.x * dt;
       p.mesh.rotation.y += p.angVel.y * dt;
       p.mesh.rotation.z += p.angVel.z * dt;
 
-      if (p.pos.y < p.radius) {
-        p.pos.y = p.radius;
+      // Surface-aware floor collision (bounces on patios, pool water, gazebo deck & ramps!)
+      const surfaceY = this._getSurfaceY(p.pos.x, p.pos.z, p.pos.y + 0.65);
+      const floorY = surfaceY + p.restOffset;
+
+      if (p.pos.y < floorY) {
+        p.pos.y = floorY;
         p.vel.y = p.vel.y < -1.5 ? -p.vel.y * p.restitution : 0;
         const groundDrag = Math.exp(-p.drag * dt);
         p.vel.x *= groundDrag;
@@ -770,9 +895,9 @@ export class ChaosProps {
 
       p.mesh.position.copy(p.pos);
 
-      // Prop-to-prop domino chain collisions for fast-moving projectiles!
+      // Prop-to-prop domino chain collisions for fast-moving projectiles (frame-budgeted!)
       const speedSq = p.vel.lengthSq();
-      if (speedSq > 22.0) {
+      if (speedSq > 22.0 && dominoHitsThisFrame < MAX_DOMINO_HITS_PER_FRAME) {
         for (let j = 0; j < count; j++) {
           if (j === i) continue;
           const q = props[j];
@@ -793,6 +918,8 @@ export class ChaosProps {
             q.hitCooldown = 0.45;
             q.vel.set((qdx / qDist) * transfer, 4.2 + transfer * 0.35, (qdz / qDist) * transfer);
             q.angVel.set((Math.random() - 0.5) * 16, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 16);
+            dominoHitsThisFrame += 1;
+            this._smashedCount += 1;
 
             if (this._dominoBonusCooldown <= 0) {
               this._dominoBonusCooldown = 0.12;
@@ -801,18 +928,21 @@ export class ChaosProps {
             }
             this.world.spawnParticles(q.pos, 4, q.particleColor, 4.0, 0.32, 0.65);
 
-            this.bus.emit('prop:smashed', {
-              id: q.id,
-              category: q.category,
-              label: q.label,
-              points: q.points,
-              position: q.pos.clone()
-            });
+            if (this.bus) {
+              this.bus.emit('prop:smashed', {
+                id: q.id,
+                category: q.category,
+                label: q.label,
+                points: q.points,
+                position: q.pos.clone()
+              });
+            }
+            if (dominoHitsThisFrame >= MAX_DOMINO_HITS_PER_FRAME) break;
           }
         }
       }
 
-      if (p.pos.y <= p.radius + 0.02 && speedSq < 0.08 && p.angVel.lengthSq() < 0.25) {
+      if (p.pos.y <= floorY + 0.02 && speedSq < 0.08 && p.angVel.lengthSq() < 0.25) {
         p.vel.set(0, 0, 0);
         p.angVel.set(0, 0, 0);
         p.awake = false;
@@ -822,6 +952,7 @@ export class ChaosProps {
 
   onReset() {
     this._dominoBonusCooldown = 0;
+    this._smashedCount = 0;
     for (let i = 0; i < this.props.length; i++) {
       const p = this.props[i];
       p.pos.copy(p.homePos);
