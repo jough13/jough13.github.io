@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dead Signals — Isometric Narrative RPG</title>
+  <link rel="stylesheet" href="./css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="game-container"></div>
+
+  <!-- Top Status Bar -->
+  <header id="top-hud" class="panel">
+    <div class="stat-group">
+      <span class="label">MORALE</span>
+      <span id="hud-morale" class="value">70%</span>
+    </div>
+    <div class="stat-group">
+      <span class="label">SUPPLIES</span>
+      <span id="hud-supplies" class="value">3</span>
+    </div>
+    <div class="stat-group">
+      <span class="label">TRAITS</span>
+      <span id="hud-traits" class="value">EMP 2 | PRAG 2</span>
+    </div>
+    <div class="stat-group right">
+      <span class="label">MODULES</span>
+      <span id="hud-expansions" class="value">0 loaded</span>
+    </div>
+  </header>
+
+  <!-- TWD-Style Consequence Notification -->
+  <div id="memory-toast" class="hidden"></div>
+
+  <!-- Classic Fallout-Style Narrative Log -->
+  <aside id="log-panel" class="panel">
+    <div class="panel-header">FIELD LOG // CLICK GROUND TO MOVE, OBJECTS TO INTERACT</div>
+    <div id="narrative-log"></div>
+  </aside>
+
+  <!-- Branching Narrative Dialogue Modal -->
+  <section id="dialogue-overlay" class="hidden">
+    <div id="dialogue-box" class="panel">
+      <div class="dialogue-header">
+        <span id="dialogue-speaker">UNKNOWN</span>
+        <span id="dialogue-trust" class="trust-badge">TRUST: NEUTRAL</span>
+      </div>
+      <div id="dialogue-text"></div>
+      <div id="dialogue-choices"></div>
+    </div>
+  </section>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
