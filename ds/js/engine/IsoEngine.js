@@ -5,7 +5,9 @@ export class IsoEngine {
     this.container = container;
     this.bus = bus;
     this.frustumSize = 16;
-    this.inputLocked = false;
+
+    /** Tracks overlapping UI/dialogue locks so modals never conflict */
+    this.inputLocks = new Set();
 
     /** @type {Map<string, { id: string, name: string, mesh: THREE.Object3D, interactable: boolean, interactRadius: number, onInteract?: Function, dialogueId?: string }>} */
     this.entities = new Map();
@@ -47,26 +49,26 @@ export class IsoEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(this.renderer.domElement);
 
-    // Overcast dusk lighting
-    const ambient = new THREE.AmbientLight(0x8c9689, 0.55);
-    this.scene.add(ambient);
+    // Dynamic lights controlled by TimeRadioSystem (or any weather/zone expansion)
+    this.ambientLight = new THREE.AmbientLight(0x8c9689, 0.55);
+    this.scene.add(this.ambientLight);
 
-    const sun = new THREE.DirectionalLight(0xe6d2b5, 0.95);
-    sun.position.set(14, 24, 10);
-    sun.castShadow = true;
-    sun.shadow.mapSize.width = 1024;
-    sun.shadow.mapSize.height = 1024;
-    sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 60;
-    const d = 22;
-    sun.shadow.camera.left = -d;
-    sun.shadow.camera.right = d;
-    sun.shadow.camera.top = d;
-    sun.shadow.camera.bottom = -d;
-    this.scene.add(sun);
+    this.sunLight = new THREE.DirectionalLight(0xe6d2b5, 0.95);
+    this.sunLight.position.set(14, 24, 10);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.width = 1024;
+    this.sunLight.shadow.mapSize.height = 1024;
+    this.sunLight.shadow.camera.near = 1;
+    this.sunLight.shadow.camera.far = 65;
+    const d = 24;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.scene.add(this.sunLight);
 
     // Ground plane
-    const groundGeo = new THREE.PlaneGeometry(60, 60);
+    const groundGeo = new THREE.PlaneGeometry(80, 80);
     const groundMat = new THREE.MeshStandardMaterial({
       color: 0x2a2d26,
       roughness: 0.95,
@@ -76,8 +78,8 @@ export class IsoEngine {
     this.ground.receiveShadow = true;
     this.scene.add(this.ground);
 
-    // Subtle tactical grid overlay
-    const grid = new THREE.GridHelper(60, 30, 0x3b4036, 0x232620);
+    // Tactical grid overlay
+    const grid = new THREE.GridHelper(80, 40, 0x3b4036, 0x232620);
     grid.position.y = 0.01;
     this.scene.add(grid);
 
@@ -113,7 +115,34 @@ export class IsoEngine {
     this.scene.add(group);
   }
 
-  /** Expansions call this via context.spawnEntity() to populate the world */
+  getPlayerPosition() {
+    const p = this.player.mesh.position;
+    return { x: Number(p.x.toFixed(3)), y: Number(p.y.toFixed(3)), z: Number(p.z.toFixed(3)) };
+  }
+
+  setPlayerPosition({ x = 0, y = 0, z = 0 } = {}) {
+    this.player.mesh.position.set(x, y, z);
+    this.moveTarget = null;
+    this.pendingInteraction = null;
+    this.marker.visible = false;
+    this.camera.position.copy(this.player.mesh.position).add(this.cameraOffset);
+    this.camera.lookAt(this.player.mesh.position);
+  }
+
+  setLighting({ ambientColor, ambientIntensity, sunColor, sunIntensity, sunPosition, skyColor } = {}) {
+    if (ambientColor !== undefined) this.ambientLight.color.setHex(ambientColor);
+    if (ambientIntensity !== undefined) this.ambientLight.intensity = ambientIntensity;
+    if (sunColor !== undefined) this.sunLight.color.setHex(sunColor);
+    if (sunIntensity !== undefined) this.sunLight.intensity = sunIntensity;
+    if (Array.isArray(sunPosition) && sunPosition.length === 3) {
+      this.sunLight.position.set(sunPosition[0], sunPosition[1], sunPosition[2]);
+    }
+    if (skyColor !== undefined) {
+      this.scene.background.setHex(skyColor);
+      this.scene.fog.color.setHex(skyColor);
+    }
+  }
+
   addEntity({
     id,
     name,
@@ -128,6 +157,10 @@ export class IsoEngine {
     emissive = 0x000000,
     lightColor = null,
   }) {
+    if (this.entities.has(id)) {
+      this.removeEntity(id);
+    }
+
     let geometry;
     let yOffset = scale[1] / 2;
 
@@ -152,7 +185,7 @@ export class IsoEngine {
     mesh.userData.entityId = id;
 
     if (lightColor) {
-      const pointLight = new THREE.PointLight(lightColor, 6, 12);
+      const pointLight = new THREE.PointLight(lightColor, 8, 14);
       pointLight.position.set(0, 1.2, 0);
       mesh.add(pointLight);
     }
@@ -175,10 +208,35 @@ export class IsoEngine {
   removeEntity(id) {
     const entity = this.entities.get(id);
     if (!entity) return;
+
     this.scene.remove(entity.mesh);
-    entity.mesh.geometry?.dispose();
-    entity.mesh.material?.dispose();
+    // Thorough GPU memory disposal for long sessions / frequent zone streaming
+    entity.mesh.traverse((child) => {
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) {
+        if (Array.isArray(child.material)) {
+          child.material.forEach((m) => m.dispose());
+        } else {
+          child.material.dispose();
+        }
+      }
+    });
     this.entities.delete(id);
+  }
+
+  isInputLocked() {
+    return this.inputLocks.size > 0;
+  }
+
+  _lockInput(source) {
+    this.inputLocks.add(source);
+    this.moveTarget = null;
+    this.pendingInteraction = null;
+    this.marker.visible = false;
+  }
+
+  _unlockInput(source) {
+    this.inputLocks.delete(source);
   }
 
   _bindEvents() {
@@ -186,15 +244,13 @@ export class IsoEngine {
     this.renderer.domElement.addEventListener('pointerdown', (e) => this._onPointerDown(e));
     this.renderer.domElement.addEventListener('pointermove', (e) => this._onPointerMove(e));
 
-    // Lock world clicks when dialogue is active
-    this.bus.on('dialogue:opened', () => {
-      this.inputLocked = true;
-      this.moveTarget = null;
-      this.marker.visible = false;
-    });
-    this.bus.on('dialogue:closed', () => {
-      this.inputLocked = false;
-    });
+    this.bus.on('dialogue:opened', () => this._lockInput('dialogue'));
+    this.bus.on('dialogue:closed', () => this._unlockInput('dialogue'));
+    this.bus.on('input:lock', ({ source = 'modal' }) => this._lockInput(source));
+    this.bus.on('input:unlock', ({ source = 'modal' }) => this._unlockInput(source));
+
+    this.bus.on('world:lighting:set', (params) => this.setLighting(params));
+    this.bus.on('player:teleport', (pos) => this.setPlayerPosition(pos));
   }
 
   _updatePointer(event) {
@@ -212,7 +268,7 @@ export class IsoEngine {
   }
 
   _onPointerMove(event) {
-    if (this.inputLocked) {
+    if (this.isInputLocked()) {
       this.renderer.domElement.style.cursor = 'default';
       return;
     }
@@ -223,11 +279,10 @@ export class IsoEngine {
   }
 
   _onPointerDown(event) {
-    if (this.inputLocked || event.button !== 0) return;
+    if (this.isInputLocked() || event.button !== 0) return;
     this._updatePointer(event);
     this.raycaster.setFromCamera(this.pointer, this.camera);
 
-    // 1. Check interactable entities first
     const entityHits = this.raycaster.intersectObjects(this._getInteractableMeshes(), false);
     if (entityHits.length > 0) {
       const entityId = entityHits[0].object.userData.entityId;
@@ -241,7 +296,6 @@ export class IsoEngine {
       }
     }
 
-    // 2. Otherwise move to clicked ground position
     const groundHits = this.raycaster.intersectObject(this.ground);
     if (groundHits.length > 0) {
       const point = groundHits[0].point;
@@ -279,7 +333,9 @@ export class IsoEngine {
     requestAnimationFrame(() => this._animate());
     const dt = Math.min(this.clock.getDelta(), 0.1);
 
-    // Move player toward target
+    // Emit frame tick for time/weather/AI expansions
+    this.bus.emit('world:tick', { dt });
+
     if (this.moveTarget) {
       const pos = this.player.mesh.position;
       const dx = this.moveTarget.x - pos.x;
@@ -303,7 +359,6 @@ export class IsoEngine {
       }
     }
 
-    // Smooth isometric camera follow
     const desiredCamPos = this.player.mesh.position.clone().add(this.cameraOffset);
     this.camera.position.lerp(desiredCamPos, 0.08);
     this.camera.lookAt(this.player.mesh.position);
