@@ -1,5 +1,14 @@
 import * as THREE from 'three';
 
+export const FUR_PALETTES = {
+  ginger:   { main: 0xe06726, rich: 0xc44e18, dark: 0x8e3310, cream: 0xfff1d6, wing: 0xeb985e },
+  silver:   { main: 0x8d99ae, rich: 0x6c757d, dark: 0x3d4450, cream: 0xf4f7fb, wing: 0xb0bac9 },
+  midnight: { main: 0x2b2d42, rich: 0x1e2030, dark: 0x11131e, cream: 0x9aa5ce, wing: 0x45496b },
+  snow:     { main: 0xf2f7ff, rich: 0xd8e6f8, dark: 0xa2b8d4, cream: 0xffffff, wing: 0xe6f2ff },
+  golden:   { main: 0xffbe0b, rich: 0xe09f00, dark: 0x9c6500, cream: 0xfff8d6, wing: 0xffd166 },
+  sakura:   { main: 0xff8fab, rich: 0xfb6f92, dark: 0xc9184a, cream: 0xfff0f5, wing: 0xffb3c6 }
+};
+
 function smoothMat(color, roughness = 0.72, metalness = 0.04, emissive = null, emissiveInt = 0, side = THREE.FrontSide) {
   const opts = {
     color,
@@ -31,11 +40,19 @@ export function createSquirrelRig() {
   root.add(bodyPivot);
   bodyPivot.add(trickPivot);
 
+  // Track fur-bearing meshes by slot so setFurPalette() works both BEFORE and AFTER StyleKit toon conversion!
+  const furSlots = { main: [], rich: [], dark: [], cream: [], wing: [] };
+  const tagFur = (mesh, slot) => {
+    mesh.userData.furSlot = slot;
+    if (furSlots[slot]) furSlots[slot].push(mesh);
+    return mesh;
+  };
+
   // Rich Borderlands palette
-  const furMain    = smoothMat(0xe06726, 0.78);
-  const furRich    = smoothMat(0xc44e18, 0.8);
-  const furDark    = smoothMat(0x8e3310, 0.82);
-  const furCream   = smoothMat(0xfff1d6, 0.82);
+  const furMain    = smoothMat(FUR_PALETTES.ginger.main, 0.78);
+  const furRich    = smoothMat(FUR_PALETTES.ginger.rich, 0.8);
+  const furDark    = smoothMat(FUR_PALETTES.ginger.dark, 0.82);
+  const furCream   = smoothMat(FUR_PALETTES.ginger.cream, 0.82);
   const innerEar   = smoothMat(0xf4a3a8, 0.78);
   const noseMat    = smoothMat(0x231612, 0.3);
   const browMat    = smoothMat(0x4a1d0b, 0.85);
@@ -43,7 +60,7 @@ export function createSquirrelRig() {
   const pupilMat   = smoothMat(0x101116, 0.1);
   const whiteMat   = smoothMat(0xffffff, 0.15);
   const clawMat    = smoothMat(0x2d2320, 0.55);
-  const wingMat    = smoothMat(0xeb985e, 0.75);
+  const wingMat    = smoothMat(FUR_PALETTES.ginger.wing, 0.75);
   const wingRimMat = smoothMat(0xa84318, 0.8);
 
   /* =========================================================================
@@ -53,30 +70,30 @@ export function createSquirrelRig() {
   torsoGroup.position.set(0, 0.36, 0);
   trickPivot.add(torsoGroup);
 
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.34, 10, 18), furMain);
+  const torso = tagFur(new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.34, 10, 18), furMain), 'main');
   torso.rotation.x = Math.PI / 2;
   torso.scale.set(1.04, 1.0, 0.94);
   torso.castShadow = true;
   torso.receiveShadow = true;
   torsoGroup.add(torso);
 
-  const haunch = new THREE.Mesh(new THREE.SphereGeometry(0.245, 16, 12), furRich);
+  const haunch = tagFur(new THREE.Mesh(new THREE.SphereGeometry(0.245, 16, 12), furRich), 'rich');
   haunch.position.set(0, -0.02, -0.18);
   haunch.scale.set(1.05, 0.92, 1.02);
   haunch.castShadow = true;
   torsoGroup.add(haunch);
 
-  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), furCream);
+  const belly = tagFur(new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), furCream), 'cream');
   belly.position.set(0, -0.095, 0.04);
   belly.scale.set(0.86, 0.68, 1.56);
   torsoGroup.add(noOutline(belly));
 
-  const chestRuff = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.22, 10), furCream);
+  const chestRuff = tagFur(new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.22, 10), furCream), 'cream');
   chestRuff.rotation.x = Math.PI * 0.72;
   chestRuff.position.set(0, -0.04, 0.34);
   torsoGroup.add(noOutline(chestRuff));
 
-  const backStripe = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.34, 6, 10), furDark);
+  const backStripe = tagFur(new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.34, 6, 10), furDark), 'dark');
   backStripe.rotation.x = Math.PI / 2;
   backStripe.position.set(0, 0.175, -0.04);
   backStripe.scale.set(1.1, 1.0, 0.32);
@@ -91,12 +108,12 @@ export function createSquirrelRig() {
     flapGroup.position.set(side * 0.23, -0.02, 0.0);
     flapGroup.scale.set(0.01, 1, 0.85);
 
-    const membrane = new THREE.Mesh(wingMembraneGeo, wingMat);
+    const membrane = tagFur(new THREE.Mesh(wingMembraneGeo, wingMat), 'wing');
     membrane.position.x = side * 0.02;
     membrane.castShadow = true;
     flapGroup.add(membrane);
 
-    const leadEdge = new THREE.Mesh(wingEdgeGeo, wingRimMat);
+    const leadEdge = tagFur(new THREE.Mesh(wingEdgeGeo, wingRimMat), 'dark');
     leadEdge.rotation.x = Math.PI / 2;
     leadEdge.position.x = side * 0.24;
     flapGroup.add(noOutline(leadEdge));
@@ -114,20 +131,20 @@ export function createSquirrelRig() {
   headGroup.position.set(0, 0.17, 0.38);
   torsoGroup.add(headGroup);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.215, 18, 14), furMain);
+  const cranium = tagFur(new THREE.Mesh(new THREE.SphereGeometry(0.215, 18, 14), furMain), 'main');
   cranium.scale.set(0.98, 0.92, 1.1);
   cranium.castShadow = true;
   headGroup.add(cranium);
 
   const cheekGeo = new THREE.SphereGeometry(0.115, 14, 10);
   for (const s of [-1, 1]) {
-    const cheek = new THREE.Mesh(cheekGeo, furCream);
+    const cheek = tagFur(new THREE.Mesh(cheekGeo, furCream), 'cream');
     cheek.position.set(s * 0.125, -0.055, 0.105);
     cheek.scale.set(1.02, 0.85, 0.95);
     headGroup.add(cheek);
   }
 
-  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), furMain);
+  const snout = tagFur(new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), furMain), 'main');
   snout.position.set(0, -0.032, 0.2);
   snout.scale.set(0.95, 0.78, 1.18);
   headGroup.add(snout);
@@ -199,7 +216,7 @@ export function createSquirrelRig() {
     earPivot.position.set(s * 0.125, 0.165, -0.02);
     earPivot.rotation.z = -s * 0.22;
 
-    const earOuter = new THREE.Mesh(earOuterGeo, furRich);
+    const earOuter = tagFur(new THREE.Mesh(earOuterGeo, furRich), 'rich');
     earOuter.position.y = 0.095;
     earOuter.scale.set(0.95, 1.0, 0.65);
     earOuter.castShadow = true;
@@ -210,7 +227,7 @@ export function createSquirrelRig() {
     earInner.scale.set(0.9, 1.0, 0.45);
     earPivot.add(noOutline(earInner));
 
-    const tuft = new THREE.Mesh(earTuftGeo, furCream);
+    const tuft = tagFur(new THREE.Mesh(earTuftGeo, furCream), 'cream');
     tuft.position.y = 0.225;
     earPivot.add(noOutline(tuft));
 
@@ -401,17 +418,16 @@ export function createSquirrelRig() {
   visorBand.position.set(0, 0.056, 0.02);
   cyberVisorGroup.add(noOutline(visorBand));
 
-  // Front-aligned upper & lower cyber-visor tech rims (arc centered cleanly on +Z)
+  // Level, front-aligned (+Z symmetric) upper & lower cyber-visor tech rims
   const visorFrameGeo = new THREE.TorusGeometry(0.218, 0.014, 6, 18, Math.PI * 0.88);
+  visorFrameGeo.rotateX(Math.PI / 2);
+  visorFrameGeo.rotateY(-Math.PI * 0.06);
+
   const visorFrameTop = new THREE.Mesh(visorFrameGeo, techDark);
-  visorFrameTop.rotation.x = Math.PI / 2;
-  visorFrameTop.rotation.z = Math.PI * 0.06;
   visorFrameTop.position.set(0, 0.102, 0.02);
   cyberVisorGroup.add(noOutline(visorFrameTop));
 
   const visorFrameBot = new THREE.Mesh(visorFrameGeo, techDark);
-  visorFrameBot.rotation.x = Math.PI / 2;
-  visorFrameBot.rotation.z = Math.PI * 0.06;
   visorFrameBot.position.set(0, 0.012, 0.02);
   cyberVisorGroup.add(noOutline(visorFrameBot));
 
@@ -447,13 +463,13 @@ export function createSquirrelRig() {
     const pivot = new THREE.Group();
     pivot.position.set(side * (isBack ? 0.205 : 0.175), -0.08, isBack ? -0.23 : 0.22);
 
-    const upper = new THREE.Mesh(isBack ? backLimbGeo : frontLimbGeo, furRich);
+    const upper = tagFur(new THREE.Mesh(isBack ? backLimbGeo : frontLimbGeo, furRich), 'rich');
     upper.position.y = -0.11;
     upper.scale.set(0.95, 1.0, isBack ? 1.25 : 0.95);
     upper.castShadow = true;
     pivot.add(upper);
 
-    const paw = new THREE.Mesh(isBack ? backPawGeo : frontPawGeo, furCream);
+    const paw = tagFur(new THREE.Mesh(isBack ? backPawGeo : frontPawGeo, furCream), 'cream');
     paw.position.set(0, -0.235, 0.05);
     paw.scale.set(0.92, 0.56, isBack ? 1.55 : 1.25);
     paw.castShadow = true;
@@ -476,15 +492,18 @@ export function createSquirrelRig() {
   const legBR = makeLeg(true, 1);
 
   /* =========================================================================
-   * 5. PLUSH HIGH-POLY STRIPED 6-SEGMENT SQUIRREL TAIL
+   * 5. PLUSH HIGH-POLY STRIPED 6-SEGMENT SQUIRREL TAIL (2 SHARED UNIT GEOS!)
    * ========================================================================= */
+  const tailPuffGeo = new THREE.SphereGeometry(1.0, 16, 12);
+  const tailTuftGeo = new THREE.ConeGeometry(0.56, 1.15, 8);
+
   const segSpecs = [
-    { r: 0.165, len: 0.20, mat: furDark,  tuft: furRich  },
-    { r: 0.225, len: 0.23, mat: furMain,  tuft: furDark  },
-    { r: 0.275, len: 0.25, mat: furMain,  tuft: furCream },
-    { r: 0.295, len: 0.26, mat: furMain,  tuft: furDark  },
-    { r: 0.255, len: 0.24, mat: furCream, tuft: furMain  },
-    { r: 0.165, len: 0.19, mat: furCream, tuft: furCream }
+    { r: 0.165, len: 0.20, mat: furDark,  slot: 'dark',  tuft: furRich,  tuftSlot: 'rich'  },
+    { r: 0.225, len: 0.23, mat: furMain,  slot: 'main',  tuft: furDark,  tuftSlot: 'dark'  },
+    { r: 0.275, len: 0.25, mat: furMain,  slot: 'main',  tuft: furCream, tuftSlot: 'cream' },
+    { r: 0.295, len: 0.26, mat: furMain,  slot: 'main',  tuft: furDark,  tuftSlot: 'dark'  },
+    { r: 0.255, len: 0.24, mat: furCream, slot: 'cream', tuft: furMain,  tuftSlot: 'main'  },
+    { r: 0.165, len: 0.19, mat: furCream, slot: 'cream', tuft: furCream, tuftSlot: 'cream' }
   ];
 
   const tailSegments = [];
@@ -495,15 +514,16 @@ export function createSquirrelRig() {
     if (i === 0) segPivot.position.set(0, 0.08, -0.34);
     else segPivot.position.set(0, 0, -segSpecs[i - 1].len);
 
-    const puff = new THREE.Mesh(new THREE.SphereGeometry(spec.r, 16, 12), spec.mat);
+    const puff = tagFur(new THREE.Mesh(tailPuffGeo, spec.mat), spec.slot);
     puff.position.set(0, 0, -spec.len * 0.45);
-    puff.scale.set(0.96, 1.08, 1.2);
+    puff.scale.set(spec.r * 0.96, spec.r * 1.08, spec.r * 1.2);
     puff.castShadow = true;
     segPivot.add(puff);
 
     if (i >= 1 && i <= 4) {
-      const tuft = new THREE.Mesh(new THREE.ConeGeometry(spec.r * 0.56, spec.r * 1.15, 8), spec.tuft);
+      const tuft = tagFur(new THREE.Mesh(tailTuftGeo, spec.tuft), spec.tuftSlot);
       tuft.position.set(0, spec.r * 0.72, -spec.len * 0.45);
+      tuft.scale.setScalar(spec.r);
       tuft.rotation.x = -0.55;
       segPivot.add(noOutline(tuft));
     }
@@ -533,24 +553,50 @@ export function createSquirrelRig() {
    */
   const attachCosmetic = (id, object3D, anchor = 'head') => {
     if (!id || !object3D) return;
+    if (cosmetics[id]) detachCosmetic(id);
     const host = anchor === 'torso' ? torsoGroup : headGroup;
     object3D.visible = false;
     host.add(object3D);
     cosmetics[id] = object3D;
   };
 
+  const detachCosmetic = (id) => {
+    const obj = cosmetics[id];
+    if (!obj) return false;
+    if (obj.parent) obj.parent.remove(obj);
+    delete cosmetics[id];
+    return true;
+  };
+
   /**
-   * Runtime fur palette helper (works both before and after StyleKit toon upgrade!).
+   * Runtime fur palette helper — updates the live material on every tagged mesh,
+   * so it works reliably both before and after StyleKit's MeshToonMaterial upgrade!
    */
-  const setFurPalette = (mainHex, richHex, darkHex, creamHex) => {
-    const recolor = (oldMat, hex) => {
+  const setFurPalette = (mainHex, richHex, darkHex, creamHex, wingHex = null) => {
+    const recolorSlot = (slotName, hex) => {
       if (hex === undefined || hex === null) return;
-      oldMat.color.set(hex);
+      const meshes = furSlots[slotName];
+      const visited = new Set();
+      for (let i = 0; i < meshes.length; i++) {
+        const m = meshes[i].material;
+        if (m && m.color && !visited.has(m)) {
+          visited.add(m);
+          m.color.set(hex);
+        }
+      }
     };
-    recolor(furMain, mainHex);
-    recolor(furRich, richHex);
-    recolor(furDark, darkHex);
-    recolor(furCream, creamHex);
+    recolorSlot('main', mainHex);
+    recolorSlot('rich', richHex);
+    recolorSlot('dark', darkHex);
+    recolorSlot('cream', creamHex);
+    recolorSlot('wing', wingHex !== null ? wingHex : mainHex);
+  };
+
+  const setFurPreset = (presetName) => {
+    const p = FUR_PALETTES[presetName];
+    if (!p) return false;
+    setFurPalette(p.main, p.rich, p.dark, p.cream, p.wing);
+    return true;
   };
 
   return {
@@ -573,6 +619,8 @@ export function createSquirrelRig() {
     santaPomPivot,
     cosmetics,
     attachCosmetic,
-    setFurPalette
+    detachCosmetic,
+    setFurPalette,
+    setFurPreset
   };
 }
