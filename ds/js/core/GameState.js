@@ -1,20 +1,12 @@
-function cloneData(obj) {
-  return JSON.parse(JSON.stringify(obj));
-}
-
 export class GameState {
-  static SCHEMA_VERSION = 1;
-
   constructor(bus) {
     this.bus = bus;
-    /** @type {Map<string, object>} */
     this.sliceDefaults = new Map();
-    this.data = this._createDefaultCoreData();
+    this.data = this._createDefaultData();
   }
 
-  _createDefaultCoreData() {
+  _createDefaultData() {
     return {
-      schemaVersion: GameState.SCHEMA_VERSION,
       morale: 70,
       supplies: 5,
       traits: {
@@ -25,45 +17,26 @@ export class GameState {
       flags: {},
       relationships: {},
       inventory: ['Medkit (Half-Full)', 'Hand-Crank Radio'],
+      journal: [],
       slices: {},
     };
   }
 
-  /** Expansions register isolated state namespaces here */
-  registerSlice(namespace, defaultData) {
-    this.sliceDefaults.set(namespace, cloneData(defaultData));
+  get(path) {
+    return path.split('.').reduce((obj, key) => obj?.[key], this.data);
+  }
+
+  /** Allows expansions (Camp, Time/Radio, etc.) to register persistent state namespaces */
+  registerSlice(namespace, defaultData = {}) {
+    this.sliceDefaults.set(namespace, structuredClone(defaultData));
     if (!this.data.slices[namespace]) {
-      this.data.slices[namespace] = cloneData(defaultData);
-    } else {
-      // Backfill any newly introduced fields without overwriting saved data
-      this.data.slices[namespace] = {
-        ...cloneData(defaultData),
-        ...this.data.slices[namespace],
-      };
+      this.data.slices[namespace] = structuredClone(defaultData);
     }
     return this.data.slices[namespace];
   }
 
   getSlice(namespace) {
-    return this.data.slices[namespace];
-  }
-
-  updateSlice(namespace, updater) {
-    const current = this.data.slices[namespace];
-    if (current === undefined) {
-      throw new Error(`State slice "${namespace}" is not registered.`);
-    }
-    const next = typeof updater === 'function' ? updater(current) : { ...current, ...updater };
-    if (next !== undefined) {
-      this.data.slices[namespace] = next;
-    }
-    this.bus.emit(`state:slice:${namespace}`, { slice: this.data.slices[namespace] });
-    this.bus.emit('state:updated', { state: this.data });
-    return this.data.slices[namespace];
-  }
-
-  get(path) {
-    return path.split('.').reduce((obj, key) => obj?.[key], this.data);
+    return this.data.slices[namespace] || null;
   }
 
   setFlag(flag, value = true) {
@@ -112,81 +85,83 @@ export class GameState {
     return this.data.relationships[npcId] ?? 0;
   }
 
-  addItem(itemName) {
-    this.data.inventory.push(itemName);
-    this.bus.emit('inventory:changed', { added: itemName, inventory: this.data.inventory });
+  addItem(itemName, count = 1) {
+    for (let i = 0; i < count; i++) {
+      this.data.inventory.push(itemName);
+    }
+    this.bus.emit('inventory:changed', { added: itemName, count, inventory: this.data.inventory });
     this.bus.emit('state:updated', { state: this.data });
   }
 
-  removeItem(itemName) {
-    const idx = this.data.inventory.indexOf(itemName);
-    if (idx === -1) return false;
-    this.data.inventory.splice(idx, 1);
-    this.bus.emit('inventory:changed', { removed: itemName, inventory: this.data.inventory });
+  removeItem(itemName, count = 1) {
+    let removed = 0;
+    for (let i = 0; i < count; i++) {
+      const idx = this.data.inventory.indexOf(itemName);
+      if (idx === -1) break;
+      this.data.inventory.splice(idx, 1);
+      removed++;
+    }
+    if (removed === 0) return false;
+    this.bus.emit('inventory:changed', { removed: itemName, count: removed, inventory: this.data.inventory });
     this.bus.emit('state:updated', { state: this.data });
     return true;
   }
 
-  hasItem(itemName) {
-    return this.data.inventory.includes(itemName);
+  hasItem(itemName, minCount = 1) {
+    return this.getItemCount(itemName) >= minCount;
   }
 
-  /** Serializes full core + expansion slice state for Save/Load */
-  serialize() {
-    return cloneData({
-      ...this.data,
-      schemaVersion: GameState.SCHEMA_VERSION,
+  getItemCount(itemName) {
+    return this.data.inventory.filter((item) => item === itemName).length;
+  }
+
+  getInventoryGrouped() {
+    const counts = new Map();
+    for (const item of this.data.inventory) {
+      counts.set(item, (counts.get(item) || 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([name, qty]) => ({ name, qty }));
+  }
+
+  addJournalEntry(entry) {
+    if (!entry?.id) return;
+    const exists = this.data.journal.some((e) => e.id === entry.id);
+    if (exists) return;
+    this.data.journal.unshift({
+      id: entry.id,
+      title: entry.title || 'Field Note',
+      status: entry.status || 'ACTIVE',
+      text: entry.text || '',
     });
-  }
-
-  /** Restores state cleanly while preserving defaults for any newly added slices */
-  deserialize(savedData) {
-    if (!savedData || typeof savedData !== 'object') {
-      throw new Error('Invalid save state payload.');
-    }
-
-    const migrated = this._migrate(cloneData(savedData));
-    const defaults = this._createDefaultCoreData();
-
-    const restoredSlices = {};
-    const savedSlices = migrated.slices || {};
-
-    // Ensure every registered slice exists with safe defaults merged beneath saved values
-    for (const [ns, defaultSlice] of this.sliceDefaults.entries()) {
-      restoredSlices[ns] = {
-        ...cloneData(defaultSlice),
-        ...(savedSlices[ns] || {}),
-      };
-    }
-
-    // Preserve unregistered slices too (e.g., from chapters not yet lazy-loaded)
-    for (const [ns, sliceVal] of Object.entries(savedSlices)) {
-      if (!(ns in restoredSlices)) {
-        restoredSlices[ns] = sliceVal;
-      }
-    }
-
-    this.data = {
-      ...defaults,
-      ...migrated,
-      traits: { ...defaults.traits, ...(migrated.traits || {}) },
-      flags: { ...(migrated.flags || {}) },
-      relationships: { ...(migrated.relationships || {}) },
-      inventory: Array.isArray(migrated.inventory) ? migrated.inventory : [...defaults.inventory],
-      slices: restoredSlices,
-      schemaVersion: GameState.SCHEMA_VERSION,
-    };
-
+    this.bus.emit('journal:updated', { journal: this.data.journal });
     this.bus.emit('state:updated', { state: this.data });
   }
 
-  /** Hook for future schema version migrations as the game grows */
-  _migrate(data) {
-    const version = data.schemaVersion || 1;
-    if (version < GameState.SCHEMA_VERSION) {
-      // Future migrations go here sequentially (v1 -> v2 -> v3...)
-      data.schemaVersion = GameState.SCHEMA_VERSION;
+  serialize() {
+    return structuredClone(this.data);
+  }
+
+  deserialize(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return;
+    const base = this._createDefaultData();
+    this.data = {
+      ...base,
+      ...structuredClone(snapshot),
+      traits: { ...base.traits, ...(snapshot.traits || {}) },
+      flags: { ...(snapshot.flags || {}) },
+      relationships: { ...(snapshot.relationships || {}) },
+      inventory: Array.isArray(snapshot.inventory) ? [...snapshot.inventory] : [...base.inventory],
+      journal: Array.isArray(snapshot.journal) ? structuredClone(snapshot.journal) : [],
+      slices: { ...(snapshot.slices || {}) },
+    };
+
+    for (const [ns, def] of this.sliceDefaults.entries()) {
+      if (!this.data.slices[ns]) {
+        this.data.slices[ns] = structuredClone(def);
+      }
     }
-    return data;
+
+    this.bus.emit('inventory:changed', { inventory: this.data.inventory });
+    this.bus.emit('state:updated', { state: this.data });
   }
 }
