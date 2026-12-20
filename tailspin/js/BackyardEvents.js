@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 const CONFETTI_COLORS = [0xff4d6d, 0xffbe0b, 0x48e5c2, 0x38e8ff, 0xc77dff, 0xa8ff78, 0xff6b35];
+const NUTS_CHARS = ['N', 'U', 'T', 'S'];
 
 export class BackyardEvents {
   constructor() {
@@ -17,16 +18,24 @@ export class BackyardEvents {
 
     this.time = 0;
     this.mower = null;
+    this.mowerEnabled = true;
     this.updrafts = [];
     this.boostRings = [];
     this.letters = [];
     this.letterState = { N: false, U: false, T: false, S: false };
 
     this.nutsGoal = this._createFreshNutsGoal();
+    this._goalsCache = [this.nutsGoal];
 
     // Shared caches & zero-GC scratch objects
     this._matCache = new Map();
     this._sharedGeos = [];
+    this._updraftGeos = null;
+    this._ringGeo = null;
+    this._ringInnerGeo = null;
+    this._letterGoldMat = null;
+    this._letterHaloGeo = null;
+    this._letterHaloMat = null;
     this._compassCache = [];
     this._v1 = new THREE.Vector3();
     this._v2 = new THREE.Vector3();
@@ -59,7 +68,7 @@ export class BackyardEvents {
     this._buildAerialBoostRings();
     this._buildNUTSLetters();
 
-    this.hud.setNutsLetters(this.letterState);
+    if (this.hud) this.hud.setNutsLetters(this.letterState);
   }
 
   _trackGeo(geo) {
@@ -85,6 +94,23 @@ export class BackyardEvents {
       this._matCache.set(key, mat);
     }
     return mat;
+  }
+
+  /* =========================================================================
+   * PUBLIC EXTENSIBILITY CONTROLS
+   * ========================================================================= */
+  setMowerSpeed(angularSpeed) {
+    const n = Number(angularSpeed);
+    if (this.mower && Number.isFinite(n)) {
+      this.mower.angularSpeed = n;
+    }
+  }
+
+  setMowerEnabled(flag) {
+    this.mowerEnabled = Boolean(flag);
+    if (this.mower && this.mower.root) {
+      this.mower.root.visible = this.mowerEnabled;
+    }
   }
 
   /* =========================================================================
@@ -131,10 +157,12 @@ export class BackyardEvents {
     for (const s of [-1, 1]) {
       const eye = new THREE.Mesh(eyeGeo, eyeWhite);
       eye.position.set(s * 0.56, 0.86, 1.62);
+      eye.userData.hasInkOutline = true;
       shellGroup.add(eye);
 
       const pup = new THREE.Mesh(pupGeo, pupilMat);
       pup.position.set(s * 0.52, 0.84, 1.64);
+      pup.userData.hasInkOutline = true;
       shellGroup.add(pup);
 
       const brow = new THREE.Mesh(browGeo, darkTrim);
@@ -171,9 +199,12 @@ export class BackyardEvents {
     beaconBulb.position.set(0, 1.6, -0.45);
     shellGroup.add(beaconBulb);
 
+    const pos = new THREE.Vector3(57.6, 0, 0);
+    // Position cleanly on the gravel loop on frame 0 (prevents sitting inside the central fountain on title screen!)
+    root.position.copy(pos);
+    root.rotation.y = 0;
     this.scene.add(root);
 
-    const pos = new THREE.Vector3(57.6, 0, 0);
     this.mower = {
       root,
       shellGroup,
@@ -309,9 +340,10 @@ export class BackyardEvents {
     group.position.set(cfg.x, cfg.y, cfg.z);
     group.rotation.y = cfg.yaw || 0;
 
+    const ringColor = cfg.color ?? 0x38e8ff;
     const outerMat = new THREE.MeshStandardMaterial({
-      color: 0x38e8ff,
-      emissive: new THREE.Color(0x00b4d8),
+      color: ringColor,
+      emissive: new THREE.Color(cfg.emissive ?? 0x00b4d8),
       emissiveIntensity: 0.95,
       roughness: 0.2,
       metalness: 0.5,
@@ -413,19 +445,20 @@ export class BackyardEvents {
 
   _buildNUTSLetters() {
     const posN = new THREE.Vector3(0.4, 4.9, -24);
+    const splineList = (this.splines && this.splines.splines) ? this.splines.splines : [];
 
-    const clothesline = this.splines.splines.find((s) => s.type === 'clothesline');
+    const clothesline = splineList.find((s) => s.type === 'clothesline');
     const posU = clothesline
       ? clothesline.curve.getPointAt(0.5).clone().add(new THREE.Vector3(0, 1.2, 0))
       : new THREE.Vector3(-66, 7.8, -20);
 
-    const highBranch = this.splines.splines.find((s) => s.type === 'branch' && s.id === 6)
-      || this.splines.splines.find((s) => s.type === 'branch');
+    const highBranch = splineList.find((s) => s.type === 'branch' && s.id === 6)
+      || splineList.find((s) => s.type === 'branch');
     const posT = highBranch
       ? highBranch.curve.getPointAt(0.5).clone().add(new THREE.Vector3(0, 1.35, 0))
       : new THREE.Vector3(0, 14.5, 4);
 
-    const loop = this.splines.perimeterLoopSpline;
+    const loop = this.splines && this.splines.perimeterLoopSpline;
     const posS = loop
       ? loop.curve.getPointAt(0.18).clone().add(new THREE.Vector3(0, 1.3, 0))
       : new THREE.Vector3(84, 13.5, -28);
@@ -453,11 +486,12 @@ export class BackyardEvents {
   }
 
   getGoals() {
-    return [this.nutsGoal];
+    this._goalsCache[0] = this.nutsGoal;
+    return this._goalsCache;
   }
 
   getCompassTargets() {
-    return this._compassCache;
+    return this.mowerEnabled ? this._compassCache : [];
   }
 
   /* =========================================================================
@@ -466,7 +500,7 @@ export class BackyardEvents {
   update(dt, ctx) {
     const squirrel = ctx.squirrel;
     this.time += dt;
-    this._updateMower(dt, squirrel);
+    if (this.mowerEnabled) this._updateMower(dt, squirrel);
     this._updateUpdrafts(dt, squirrel);
     this._updateBoostRings(dt, squirrel);
     this._updateLetters(dt, squirrel);
@@ -479,13 +513,15 @@ export class BackyardEvents {
     m.hitCooldown = Math.max(0, m.hitCooldown - dt);
     m.angle += m.angularSpeed * dt;
 
-    const prevX = m.pos.x;
-    const prevZ = m.pos.z;
-    m.pos.set(Math.cos(m.angle) * m.orbitRadius, 0, Math.sin(m.angle) * m.orbitRadius);
+    const cosA = Math.cos(m.angle);
+    const sinA = Math.sin(m.angle);
+    m.pos.set(cosA * m.orbitRadius, 0, sinA * m.orbitRadius);
 
-    const moveX = m.pos.x - prevX;
-    const moveZ = m.pos.z - prevZ;
-    const heading = Math.atan2(moveX, moveZ);
+    // Exact analytical unit travel tangent along the circular gravel loop
+    const dirSign = m.angularSpeed >= 0 ? 1 : -1;
+    const fwdX = -sinA * dirSign;
+    const fwdZ = cosA * dirSign;
+    const heading = Math.atan2(fwdX, fwdZ);
 
     m.root.position.copy(m.pos);
     m.root.rotation.y = heading;
@@ -508,63 +544,67 @@ export class BackyardEvents {
       this.world.spawnParticles(this._v1, 1, 0x4fd153, 2.8, 0.35, 0.6);
     }
 
+    if (m.hitCooldown > 0) return;
+
     const sqPos = squirrel.position;
     const dx = sqPos.x - m.pos.x;
+    if (Math.abs(dx) >= 2.35) return;
     const dz = sqPos.z - m.pos.z;
-    const horizDist = Math.hypot(dx, dz);
+    if (Math.abs(dz) >= 2.35) return;
+    if (dx * dx + dz * dz >= 2.35 * 2.35) return;
 
-    if (horizDist < 2.35 && m.hitCooldown <= 0) {
-      if (squirrel.state === 'RAGDOLL' && sqPos.y <= 2.45) {
-        m.hitCooldown = 0.65;
-        m.squishVel = -9.5;
+    if (squirrel.state === 'RAGDOLL' && sqPos.y <= 2.45) {
+      m.hitCooldown = 0.65;
+      m.squishVel = -9.5;
 
-        this._v1.set(dx, 0, dz);
-        if (this._v1.lengthSq() < 0.01) this._v1.set(moveX, 0, moveZ);
-        this._v1.normalize();
+      this._v1.set(dx, 0, dz);
+      if (this._v1.lengthSq() < 0.01) this._v1.set(fwdX, 0, fwdZ);
+      this._v1.normalize();
 
-        squirrel.position.x = m.pos.x + this._v1.x * 2.45;
-        squirrel.position.z = m.pos.z + this._v1.z * 2.45;
-        squirrel.position.y = Math.max(squirrel.position.y, 1.1);
-        squirrel.velocity.set(this._v1.x * 16.5, Math.max(squirrel.velocity.y, 11.5), this._v1.z * 16.5);
-        squirrel.ragdollAngVel.set(18, 14, -18);
+      squirrel.position.x = m.pos.x + this._v1.x * 2.45;
+      squirrel.position.z = m.pos.z + this._v1.z * 2.45;
+      squirrel.position.y = Math.max(squirrel.position.y, 1.1);
+      squirrel.velocity.set(this._v1.x * 16.5, Math.max(squirrel.velocity.y, 11.5), this._v1.z * 16.5);
+      squirrel.ragdollAngVel.set(18, 14, -18);
 
-        const fraudTriggered = this.tricks.onRagdollImpact('mower');
-        if (fraudTriggered) {
-          this._v2.set(m.pos.x, m.pos.y + 1.2, m.pos.z);
-          this.world.spawnParticles(this._v2, 22, 0xfff35c, 9.0, 0.7, 1.3);
-          this.world.spawnShockwave(m.pos);
-          this.hud.showDramaToast(
-            'hoa',
-            'HOA MOWER 9000',
-            'LAWN ENFORCER',
-            '"WAIT— MY DASHCAM SAW YOU THROW YOURSELF ONTO MY BUMPER!!"',
-            '#d62828'
-          );
-        } else {
-          this.sound.playBonk(1.3);
-          this.world.spawnParticles(sqPos, 10, 0xffba42, 6.5, 0.45, 0.9);
-          if (this.juice) this.juice.addScreenShake(0.32);
-        }
-      } else if (sqPos.y >= 0.85 && sqPos.y <= 2.45 && squirrel.velocity.y <= 3.5) {
-        m.hitCooldown = 0.45;
-        m.squishVel = -12.0;
+      const fraudTriggered = this.tricks.onRagdollImpact('mower');
+      if (fraudTriggered) {
+        this._v2.set(m.pos.x, m.pos.y + 1.2, m.pos.z);
+        this.world.spawnParticles(this._v2, 22, 0xfff35c, 9.0, 0.7, 1.3);
+        this.world.spawnShockwave(m.pos);
+        this.hud.showDramaToast(
+          'hoa',
+          'HOA MOWER 9000',
+          'LAWN ENFORCER',
+          '"WAIT— MY DASHCAM SAW YOU THROW YOURSELF ONTO MY BUMPER!!"',
+          '#d62828'
+        );
+      } else {
+        this.sound.playBonk(1.3);
+        this.world.spawnParticles(sqPos, 10, 0xffba42, 6.5, 0.45, 0.9);
+        if (this.juice) this.juice.addScreenShake(0.32);
+      }
+    } else if (sqPos.y >= 0.85 && sqPos.y <= 2.45 && squirrel.velocity.y <= 3.5) {
+      m.hitCooldown = 0.45;
+      m.squishVel = -12.0;
 
-        squirrel.position.y = 1.65;
-        squirrel.velocity.y = 22.8;
-        squirrel.grounded = false;
-        squirrel.canGlide = true;
-        squirrel.airDashAvailable = true;
+      squirrel.position.y = 1.65;
+      squirrel.velocity.y = 22.8;
+      squirrel.grounded = false;
+      squirrel.canGlide = true;
+      squirrel.airDashAvailable = true;
 
-        this.sound.playBounce(1.08);
-        this.tricks.addTrick('MOWER VAULT', 500, true, true);
-        this._v2.set(m.pos.x, m.pos.y + 1.3, m.pos.z);
-        this.world.spawnParticles(this._v2, 14, 0xffe066, 7.5, 0.5, 1.1);
-        if (this.juice) {
-          this.juice.triggerHitStop(0.04);
-          this.juice.addScreenShake(0.3);
-          this.juice.spawnComicText('MOWER VAULT!!', '#ffe066');
-        }
+      this.sound.playBounce(1.08);
+      this.tricks.addTrick('MOWER VAULT', 500, true, true);
+      this._v2.set(m.pos.x, m.pos.y + 1.3, m.pos.z);
+      this.world.spawnParticles(this._v2, 14, 0xffe066, 7.5, 0.5, 1.1);
+      if (this.juice) {
+        this.juice.triggerHitStop(0.04);
+        this.juice.addScreenShake(0.3);
+        this.juice.spawnComicText('MOWER VAULT!!', '#ffe066');
+      }
 
+      if (this.bus) {
         this.bus.emit('chaos:blast', {
           origin: m.pos.clone(),
           radius: 18.0,
@@ -573,33 +613,40 @@ export class BackyardEvents {
           filter: 'mowerVault',
           awardBonus: false
         });
-      } else if (sqPos.y < 0.95) {
-        m.hitCooldown = 1.25;
-        this._v1.set(moveX, 0, moveZ).normalize();
-        this._v2.set(dx, 0, dz).normalize();
-        this._v1.addScaledVector(this._v2, 0.6).normalize();
+      }
+    } else if (sqPos.y < 0.95) {
+      m.hitCooldown = 1.25;
+      this._v1.set(fwdX, 0, fwdZ);
+      this._v2.set(dx, 0, dz);
+      if (this._v2.lengthSq() > 0.001) {
+        this._v2.normalize();
+        this._v1.addScaledVector(this._v2, 0.6);
+      }
+      if (this._v1.lengthSq() < 0.01) this._v1.set(fwdX, 0, fwdZ);
+      this._v1.normalize();
 
+      if (this.bus) {
         this.bus.emit('player:launchRagdoll', {
           dir: this._v1.clone(),
           horizontalSpeed: 23.0,
           upSpeed: 13.8,
           reason: 'HOA VIOLATION!'
         });
+      }
 
-        this.sound.playBonk(1.5);
-        this.world.spawnParticles(sqPos, 14, 0xff4d6d, 7.5, 0.5, 1.0);
-        this.hud.showDramaToast(
-          'hoa',
-          'HOA MOWER 9000',
-          'LAWN ENFORCER',
-          '"CITATION ISSUED! KEEP ALL RODENTS OFF THE TRIMMED GRAVEL LOOP!"',
-          '#d62828'
-        );
-        if (this.juice) {
-          this.juice.triggerHitStop(0.04);
-          this.juice.addScreenShake(0.5);
-          this.juice.spawnComicText('HOA VIOLATION!', '#ff4d6d');
-        }
+      this.sound.playBonk(1.5);
+      this.world.spawnParticles(sqPos, 14, 0xff4d6d, 7.5, 0.5, 1.0);
+      this.hud.showDramaToast(
+        'hoa',
+        'HOA MOWER 9000',
+        'LAWN ENFORCER',
+        '"CITATION ISSUED! KEEP ALL RODENTS OFF THE TRIMMED GRAVEL LOOP!"',
+        '#d62828'
+      );
+      if (this.juice) {
+        this.juice.triggerHitStop(0.04);
+        this.juice.addScreenShake(0.5);
+        this.juice.spawnComicText('HOA VIOLATION!', '#ff4d6d');
       }
     }
   }
@@ -630,8 +677,13 @@ export class BackyardEvents {
         lf.mesh.rotation.set(ang * 0.7, ang, ang * 0.5);
       }
 
-      const distXZ = Math.hypot(sqPos.x - u.x, sqPos.z - u.z);
-      if (distXZ < u.radius && sqPos.y < u.height + 1.5 && squirrel.state !== 'GRIND' && squirrel.state !== 'CLIMB') {
+      if (sqPos.y >= u.height + 1.5 || squirrel.state === 'GRIND' || squirrel.state === 'CLIMB') continue;
+      const dx = sqPos.x - u.x;
+      if (Math.abs(dx) >= u.radius) continue;
+      const dz = sqPos.z - u.z;
+      if (Math.abs(dz) >= u.radius) continue;
+
+      if (dx * dx + dz * dz < u.radius * u.radius) {
         const targetLift = squirrel.state === 'GLIDE' ? 23.5 : 21.0;
         if (squirrel.velocity.y < targetLift) {
           squirrel.velocity.y += (targetLift - squirrel.velocity.y) * Math.min(1, dt * 8.5);
@@ -729,9 +781,18 @@ export class BackyardEvents {
           this.juice.spawnComicText(`GOT "${l.char}"!`, '#ffd700');
         }
 
-        const chars = ['N', 'U', 'T', 'S'];
-        const count = chars.filter((c) => this.letterState[c]).length;
-        const display = chars.map((c) => (this.letterState[c] ? c : '_')).join('-');
+        let count = 0;
+        let display = '';
+        for (let k = 0; k < NUTS_CHARS.length; k++) {
+          const ch = NUTS_CHARS[k];
+          if (k > 0) display += '-';
+          if (this.letterState[ch]) {
+            count += 1;
+            display += ch;
+          } else {
+            display += '_';
+          }
+        }
         this.nutsGoal.progressText = `Spell N-U-T-S: ${display} (${count}/4)`;
 
         if (count >= 4 && !this.nutsGoal.done) {
@@ -739,11 +800,13 @@ export class BackyardEvents {
           this.tricks.addBonusScore(this.nutsGoal.bonus);
           this.hud.showGoalComplete(this.nutsGoal.title, this.nutsGoal.bonus);
           this.sound.playGoalFanfare();
-          this.bus.emit('goal:completed', {
-            id: this.nutsGoal.id,
-            title: this.nutsGoal.title,
-            bonus: this.nutsGoal.bonus
-          });
+          if (this.bus) {
+            this.bus.emit('goal:completed', {
+              id: this.nutsGoal.id,
+              title: this.nutsGoal.title,
+              bonus: this.nutsGoal.bonus
+            });
+          }
 
           this._v3.set(sqPos.x, sqPos.y + 1.0, sqPos.z);
           for (let cIdx = 0; cIdx < CONFETTI_COLORS.length; cIdx++) {
@@ -754,7 +817,7 @@ export class BackyardEvents {
             this.juice.addScreenShake(0.42);
             this.juice.spawnComicText('N-U-T-S! +10,000!!', '#ffd700', 50, 28);
           }
-        } else {
+        } else if (this.bus) {
           this.bus.emit('goals:dirty', {});
         }
       }
@@ -792,7 +855,8 @@ export class BackyardEvents {
     }
 
     this.nutsGoal = this._createFreshNutsGoal();
-    this.hud.setNutsLetters(this.letterState);
+    this._goalsCache[0] = this.nutsGoal;
+    if (this.hud) this.hud.setNutsLetters(this.letterState);
   }
 
   _collectDisposable(obj, geos, mats) {
@@ -845,6 +909,10 @@ export class BackyardEvents {
     for (const g of geos) g.dispose();
     for (const m of mats) m.dispose();
 
+    this._updraftGeos = null;
+    this._ringGeo = null;
+    this._ringInnerGeo = null;
+    this._letterHaloGeo = null;
     this._sharedGeos.length = 0;
     this._matCache.clear();
     this._compassCache.length = 0;
