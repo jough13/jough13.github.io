@@ -121,6 +121,11 @@ function setContextLostBanner(visible) {
 
 function releaseHeldInputs(engine) {
   if (!engine) return;
+  if (typeof engine._releaseActiveInputs === 'function') {
+    engine._releaseActiveInputs();
+    return;
+  }
+
   engine.mouseDragging = false;
   if (typeof engine._clearPhotoKeys === 'function') {
     engine._clearPhotoKeys();
@@ -179,7 +184,7 @@ function createPerfOverlay(engine) {
   let timerId = 0;
 
   const refresh = () => {
-    if (!visible || !engine || engine._disposed) return;
+    if (!visible || document.hidden || !engine || engine._disposed) return;
     if (typeof engine.getPerformanceStats !== 'function') return;
 
     const s = engine.getPerformanceStats();
@@ -224,6 +229,9 @@ function createPerfOverlay(engine) {
   const unsubPhoto = engine && engine.bus
     ? engine.bus.on('photoMode:changed', ({ active }) => {
       el.style.visibility = active ? 'hidden' : '';
+      if (active && engine.sound && typeof engine.sound.hideMusicToast === 'function') {
+        engine.sound.hideMusicToast();
+      }
     })
     : null;
 
@@ -270,6 +278,17 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
     engine.styleKit.setToonPreset(toon, engine.scene);
   }
 
+  const fur = (params.get('fur') || '').toLowerCase();
+  if (fur && engine.squirrel && engine.squirrel.rig && typeof engine.squirrel.rig.setFurPreset === 'function') {
+    engine.squirrel.rig.setFurPreset(fur);
+  }
+
+  const timeScale = params.get('timescale');
+  if (timeScale !== null && typeof engine.setTimeScale === 'function') {
+    const n = Number(timeScale);
+    if (Number.isFinite(n)) engine.setTimeScale(n);
+  }
+
   const touch = params.get('touch');
   if (engine.mobile && typeof engine.mobile.setEnabled === 'function') {
     if (touch === '1' || touch === 'true') engine.mobile.setEnabled(true);
@@ -288,6 +307,10 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
 
   if (params.get('perf') === '1' || params.get('perf') === 'true') {
     perfOverlay.setVisible(true);
+  }
+
+  if (typeof engine._syncMenuUI === 'function') {
+    engine._syncMenuUI();
   }
 }
 
@@ -347,7 +370,7 @@ function attachRuntimeGuards(engine, perfOverlay) {
     }
   });
 
-  // Guard WebGL context loss & restoration (GPU sleep or mobile tab switching)
+  // Guard WebGL context loss & full procedural texture restoration (GPU sleep / mobile tab switching)
   const canvas = engine.renderer && engine.renderer.domElement;
   if (canvas) {
     on(canvas, 'webglcontextlost', (e) => {
@@ -359,19 +382,34 @@ function attachRuntimeGuards(engine, perfOverlay) {
 
     on(canvas, 'webglcontextrestored', () => {
       setContextLostBanner(false);
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
+
       if (engine.renderer) {
-        engine.renderer.setSize(window.innerWidth, window.innerHeight);
+        engine.renderer.setSize(w, h);
       }
       if (engine.styleKit) {
-        if (engine.styleKit.toonGradient) engine.styleKit.toonGradient.needsUpdate = true;
+        if (engine.styleKit._gradients && typeof engine.styleKit._gradients.values === 'function') {
+          for (const grad of engine.styleKit._gradients.values()) {
+            if (grad) grad.needsUpdate = true;
+          }
+        } else if (engine.styleKit.toonGradient) {
+          engine.styleKit.toonGradient.needsUpdate = true;
+        }
         if (engine.styleKit.textures) {
           for (const tex of Object.values(engine.styleKit.textures)) {
             if (tex) tex.needsUpdate = true;
           }
         }
       }
+      if (engine.world && typeof engine.world.refreshProceduralTextures === 'function') {
+        engine.world.refreshProceduralTextures();
+      }
+      if (engine.squirrel && engine.squirrel._shadowTex) {
+        engine.squirrel._shadowTex.needsUpdate = true;
+      }
       if (engine.composer && typeof engine.composer.resize === 'function') {
-        engine.composer.resize(window.innerWidth, window.innerHeight);
+        engine.composer.resize(w, h);
       }
       if (engine.juice && typeof engine.juice.resize === 'function') {
         engine.juice.resize();
@@ -451,8 +489,22 @@ window.__TAILSPIN_API__ = {
   reboot: rebootTailspin,
   releaseInputs: () => releaseHeldInputs(window.__TAILSPIN__),
   togglePerfOverlay: () => activePerfOverlay && activePerfOverlay.toggle(),
+  openMenu: (tab = 'settings') => window.__TAILSPIN__ && window.__TAILSPIN__.openPauseMenu(tab),
   switchPark: (parkId) => window.__TAILSPIN__ && window.__TAILSPIN__.switchPark(parkId),
   setMood: (mood) => window.__TAILSPIN__ && window.__TAILSPIN__.setLightingMood(mood),
+  setTimeScale: (scale) => window.__TAILSPIN__ && window.__TAILSPIN__.setTimeScale(scale),
+  setFurPreset: (preset) => {
+    const eng = window.__TAILSPIN__;
+    return Boolean(eng && eng.squirrel && eng.squirrel.rig && eng.squirrel.rig.setFurPreset(preset));
+  },
+  setFurPalette: (main, rich, dark, cream, wing = null) => {
+    const eng = window.__TAILSPIN__;
+    if (eng && eng.squirrel && eng.squirrel.rig) {
+      eng.squirrel.rig.setFurPalette(main, rich, dark, cream, wing);
+      return true;
+    }
+    return false;
+  },
   setQuality: (mode) => {
     const eng = window.__TAILSPIN__;
     if (!eng || !eng.composer || typeof eng.composer.setQualityMode !== 'function') return false;
@@ -466,6 +518,15 @@ window.__TAILSPIN_API__ = {
   setToonPreset: (preset) => {
     const eng = window.__TAILSPIN__;
     return Boolean(eng && eng.styleKit && eng.styleKit.setToonPreset(preset, eng.scene));
+  },
+  getStats: () => {
+    const eng = window.__TAILSPIN__;
+    if (!eng) return null;
+    return {
+      perf: typeof eng.getPerformanceStats === 'function' ? { ...eng.getPerformanceStats() } : null,
+      audio: eng.sound && typeof eng.sound.getAudioStats === 'function' ? { ...eng.sound.getAudioStats() } : null,
+      tricks: eng.tricks && typeof eng.tricks.getStats === 'function' ? eng.tricks.getStats() : null
+    };
   },
   screenshot: () => window.__TAILSPIN__ && window.__TAILSPIN__.captureScreenshot(),
   registerPlugin: (plugin) => {
