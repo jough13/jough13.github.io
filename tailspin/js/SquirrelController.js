@@ -4,7 +4,7 @@ import { createSquirrelRig } from './SquirrelMesh.js';
 const RAINBOW_COLORS = [0xff4d6d, 0xff924c, 0xffe066, 0x4fd153, 0x38e8ff, 0x9b5de5];
 const TRAIL_SEGMENTS = 16;
 
-const TUNING = {
+const DEFAULT_TUNING = {
   spawnPos: { x: 0, y: 0.5, z: 22 },
   baseSpeed: 12.2,
   sprintSpeed: 19.5,
@@ -52,7 +52,9 @@ export class SquirrelController {
     this.hud = ctx.hud;
     this.juice = ctx.juice;
 
-    this.position = new THREE.Vector3(TUNING.spawnPos.x, TUNING.spawnPos.y, TUNING.spawnPos.z);
+    this.tuning = { ...DEFAULT_TUNING, spawnPos: { ...DEFAULT_TUNING.spawnPos } };
+
+    this.position = new THREE.Vector3(this.tuning.spawnPos.x, this.tuning.spawnPos.y, this.tuning.spawnPos.z);
     this.velocity = new THREE.Vector3(0, 0, 0);
     this.facingYaw = Math.PI;
     this.visualYaw = Math.PI;
@@ -123,7 +125,7 @@ export class SquirrelController {
     this.wallSide = 1;
     this.wallDir = 1;
     this.wallTimer = 0;
-    this.wallMaxTime = TUNING.wallMaxTime;
+    this.wallMaxTime = this.tuning.wallMaxTime;
     this.wallCooldown = 0;
     this.lastWallId = -1;
 
@@ -228,6 +230,22 @@ export class SquirrelController {
   /* =========================================================================
    * EXTENSIBILITY API (Self-Contained Hooks for Future Expansions / Powerups)
    * ========================================================================= */
+  setTuning(overrides = {}) {
+    if (!overrides || typeof overrides !== 'object') return;
+    for (const [k, v] of Object.entries(overrides)) {
+      if (k === 'spawnPos' && v && typeof v === 'object') {
+        this.tuning.spawnPos = {
+          x: Number(v.x) || 0,
+          y: Number(v.y) || 0.5,
+          z: Number(v.z) || 22
+        };
+      } else if (k in this.tuning && Number.isFinite(Number(v))) {
+        this.tuning[k] = Number(v);
+      }
+    }
+    this.wallMaxTime = this.tuning.wallMaxTime;
+  }
+
   registerAirTrickKey(code, type, popVy = 0) {
     if (!code || !type) return;
     this.airTrickKeys[code] = { type: String(type), popVy: Number(popVy) || 0 };
@@ -256,6 +274,11 @@ export class SquirrelController {
     }
   }
 
+  clearPhysicsModifiers() {
+    this._physicsModifiers.clear();
+    this._recomputePhysicsModifiers();
+  }
+
   _recomputePhysicsModifiers() {
     let sp = 1.0;
     let jp = 1.0;
@@ -273,14 +296,52 @@ export class SquirrelController {
     this._modFrictionMult = fr;
   }
 
+  applyImpulse(vx = 0, vy = 0, vz = 0, allowAirControl = true) {
+    this.velocity.x += vx;
+    this.velocity.y += vy;
+    this.velocity.z += vz;
+    if (vy > 0.5) {
+      this.grounded = false;
+      if (allowAirControl) {
+        this.canGlide = true;
+        this.airDashAvailable = true;
+      }
+    }
+  }
+
+  teleport(x, y, z, yaw = null) {
+    this.position.set(x, y, z);
+    this.velocity.set(0, 0, 0);
+    if (yaw !== null && Number.isFinite(yaw)) {
+      this.facingYaw = yaw;
+      this.visualYaw = yaw;
+    }
+    this.state = 'AIRBORNE';
+    this.grounded = false;
+    this.climbTree = null;
+    this.wallFence = null;
+    this.activeSpline = null;
+    this.diveEnergy = 0;
+    this.launchedFromHighBranch = false;
+    this.rig.bodyPivot.quaternion.identity();
+    this.rig.trickPivot.rotation.set(0, 0, 0);
+
+    this._trailInitialized = false;
+    this._trailOpacity = 0;
+    if (this.trailMesh) this.trailMesh.visible = false;
+    for (let i = 0; i < this._trailPoints.length; i++) {
+      this._trailPoints[i].copy(this.position);
+    }
+  }
+
   getSpeedMult() {
-    const special = this.tricks.isSpecialActive() ? TUNING.specialSpeedMult : 1.0;
-    const turbo = this.mutators.turboJet ? TUNING.turboJetSpeedMult : 1.0;
+    const special = this.tricks.isSpecialActive() ? this.tuning.specialSpeedMult : 1.0;
+    const turbo = this.mutators.turboJet ? this.tuning.turboJetSpeedMult : 1.0;
     return special * turbo * this._modSpeedMult;
   }
 
   getJumpMult() {
-    const bounce = this.mutators.bouncySquirrel ? TUNING.bouncyJumpMult : 1.0;
+    const bounce = this.mutators.bouncySquirrel ? this.tuning.bouncyJumpMult : 1.0;
     return bounce * this._modJumpMult;
   }
 
@@ -420,7 +481,7 @@ export class SquirrelController {
   }
 
   resetPosition() {
-    this.position.set(TUNING.spawnPos.x, TUNING.spawnPos.y, TUNING.spawnPos.z);
+    this.position.set(this.tuning.spawnPos.x, this.tuning.spawnPos.y, this.tuning.spawnPos.z);
     this.velocity.set(0, 0, 0);
     this.facingYaw = Math.PI;
     this.visualYaw = Math.PI;
@@ -522,7 +583,7 @@ export class SquirrelController {
     if (code === 'KeyW' || code === 'ArrowUp') {
       if (!this.keys.forward) {
         const now = performance.now() * 0.001;
-        if (now - this.lastForwardTapTime <= TUNING.doubleTapWindow) {
+        if (now - this.lastForwardTapTime <= this.tuning.doubleTapWindow) {
           this.doubleTapSprint = true;
         }
         this.lastForwardTapTime = now;
@@ -546,7 +607,7 @@ export class SquirrelController {
         if (this.state === 'RAGDOLL') {
           this.exitRagdoll(true);
         } else {
-          this.jumpBufferTimer = TUNING.jumpBufferTime;
+          this.jumpBufferTimer = this.tuning.jumpBufferTime;
           if (!this.grounded && this.state === 'AIRBORNE' && this.velocity.y < 3.5) {
             this.canGlide = true;
           }
@@ -568,12 +629,14 @@ export class SquirrelController {
         }
         this.canGlide = true;
         this._triggerSquash(3.5);
-        this.bus.emit('player:airTrick', { type: trickDef.type, position: this.position.clone() });
+        if (this.bus) {
+          this.bus.emit('player:airTrick', { type: trickDef.type, position: this.position.clone() });
+        }
       }
     }
 
     if (code === 'KeyR' && this.ragdollToggleCooldown <= 0) {
-      this.ragdollToggleCooldown = TUNING.ragdollToggleCooldown;
+      this.ragdollToggleCooldown = this.tuning.ragdollToggleCooldown;
       if (this.state === 'RAGDOLL') this.exitRagdoll(true);
       else this.enterRagdoll(true);
     }
@@ -604,11 +667,11 @@ export class SquirrelController {
     if (button === 0 && this.tricks.triggerAirTrick('FRONTFLIP')) {
       this.canGlide = true;
       this._triggerSquash(3.0);
-      this.bus.emit('player:airTrick', { type: 'FRONTFLIP', position: this.position.clone() });
+      if (this.bus) this.bus.emit('player:airTrick', { type: 'FRONTFLIP', position: this.position.clone() });
     } else if (button === 2 && this.tricks.triggerAirTrick('BARRELROLL')) {
       this.canGlide = true;
       this._triggerSquash(3.0);
-      this.bus.emit('player:airTrick', { type: 'BARRELROLL', position: this.position.clone() });
+      if (this.bus) this.bus.emit('player:airTrick', { type: 'BARRELROLL', position: this.position.clone() });
     }
   }
 
@@ -616,7 +679,7 @@ export class SquirrelController {
     const infiniteJet = Boolean(this.mutators.turboJet);
     if (infiniteJet) {
       if (this.airDashCooldown > 0) return;
-      this.airDashCooldown = TUNING.turboJetDashCooldown;
+      this.airDashCooldown = this.tuning.turboJetDashCooldown;
     } else {
       if (!this.airDashAvailable) return;
       this.airDashAvailable = false;
@@ -667,11 +730,13 @@ export class SquirrelController {
 
     // GIANT KAIJU SQUIRREL doubles chaos prop blast radius (25.0 vs 12.5)
     const blastRadius = this.mutators.giantKaiju ? 25.0 : 12.5;
-    this.bus.emit('player:scream', {
-      position: this.position.clone(),
-      radius: blastRadius,
-      isKaiju: this.mutators.giantKaiju
-    });
+    if (this.bus) {
+      this.bus.emit('player:scream', {
+        position: this.position.clone(),
+        radius: blastRadius,
+        isKaiju: this.mutators.giantKaiju
+      });
+    }
 
     if (this.tricks.active) this.tricks.addTrick('CHAOS CHATTER', 150, false, false);
     if (this.grounded && this.state !== 'RAGDOLL' && this.state !== 'MANUAL') {
@@ -715,10 +780,12 @@ export class SquirrelController {
       this.sound.playBonk(0.8);
     }
 
-    this.bus.emit('player:ragdoll', {
-      intentional: isIntentional,
-      position: this.position.clone()
-    });
+    if (this.bus) {
+      this.bus.emit('player:ragdoll', {
+        intentional: isIntentional,
+        position: this.position.clone()
+      });
+    }
   }
 
   launchTurboRagdoll(dirVec, horizontalSpeed = 26.0, upSpeed = 17.5, bailReason = 'SWATTED BY MITTENS!') {
@@ -773,7 +840,9 @@ export class SquirrelController {
     const hit = this.splines.findNearestPoint(this.position, radius, exclude);
     if (!hit) return false;
 
-    const prevOrigin = this.airOrigin;
+    const wasClimbing = this.state === 'CLIMB';
+    const wasWallRunning = this.state === 'WALLRUN';
+    const prevOrigin = wasClimbing ? 'climb' : (wasWallRunning ? 'wall' : this.airOrigin);
     const prevSplineId = this.airOriginSplineId;
 
     this.activeSpline = hit.spline;
@@ -808,7 +877,7 @@ export class SquirrelController {
     const speedMult = this.getSpeedMult();
     this.grindSpeed = THREE.MathUtils.clamp(
       Math.hypot(this.velocity.x, this.velocity.z) * 1.06,
-      TUNING.grindMinSpeed * speedMult,
+      this.tuning.grindMinSpeed * speedMult,
       26.0 * speedMult
     );
     this.balance = THREE.MathUtils.clamp((Math.random() - 0.5) * 0.25, -0.2, 0.2);
@@ -825,7 +894,7 @@ export class SquirrelController {
       this.tricks.addTrick('WALL-TO-RAIL', 300, true, true);
     }
 
-    this.bus.emit('grind:start', { spline: hit.spline, point: hit.point });
+    if (this.bus) this.bus.emit('grind:start', { spline: hit.spline, point: hit.point });
     this.sound.playGrindSnap();
 
     const snapColor = hit.spline.type === 'powerline'
@@ -840,11 +909,20 @@ export class SquirrelController {
     if (this.leafBurstCooldown > 0 || this.grounded) return;
     if (this.velocity.lengthSq() < 25) return;
 
+    const px = this.position.x;
+    const py = this.position.y;
+    const pz = this.position.z;
     const trees = this.world.trees;
+
     for (let i = 0; i < trees.length; i++) {
       const t = trees[i];
-      const distXZ = Math.hypot(this.position.x - t.x, this.position.z - t.z);
-      if (distXZ < t.canopyRadius + 0.6 && this.position.y > t.height - 4.0 && this.position.y < t.canopyY + 1.5) {
+      if (py <= t.height - 4.0 || py >= t.canopyY + 1.5) continue;
+      const r = t.canopyRadius + 0.6;
+      const dx = px - t.x;
+      if (Math.abs(dx) > r) continue;
+      const dz = pz - t.z;
+      if (Math.abs(dz) > r) continue;
+      if (dx * dx + dz * dz < r * r) {
         this.leafBurstCooldown = 0.28;
         const isXmas = this.world.theme === 'christmas';
         this.world.spawnParticles(this.position, 11, isXmas ? 0xeef6ff : 0x4fd153, 5.8, 0.65, 1.05);
@@ -956,12 +1034,14 @@ export class SquirrelController {
       this.sound.playAcornPickup();
       this.tricks.addTrick('GOLDEN ACORN', 200 * picked, false, false);
       this.hud.setAcornCount(this.world.collectedAcorns, this.world.acorns.length);
-      this.bus.emit('acorn:collected', {
-        count: picked,
-        collected: this.world.collectedAcorns,
-        total: this.world.acorns.length,
-        position: this.position.clone()
-      });
+      if (this.bus) {
+        this.bus.emit('acorn:collected', {
+          count: picked,
+          collected: this.world.collectedAcorns,
+          total: this.world.acorns.length,
+          position: this.position.clone()
+        });
+      }
     }
   }
 
@@ -986,7 +1066,7 @@ export class SquirrelController {
     const dtParam = (this.splineDir * effectiveGrindSpeed * dt) / Math.max(0.5, spline.length);
     this.splineT += dtParam;
 
-    if (spline === this.splines.perimeterLoopSpline) {
+    if (spline === this.splines.perimeterLoopSpline && this.bus) {
       this.bus.emit('grind:loopProgress', { spline, deltaT: dtParam });
     }
 
@@ -999,7 +1079,7 @@ export class SquirrelController {
       this.velocity.y = Math.max(this.velocity.y, 4.8);
       this.activeSpline = null;
       this.grindCooldown = 0.28;
-      this.coyoteTimer = TUNING.coyoteTime;
+      this.coyoteTimer = this.tuning.coyoteTime;
       this.airOrigin = 'spline';
       this.airOriginSplineId = spline.id;
       this.state = 'AIRBORNE';
@@ -1015,12 +1095,12 @@ export class SquirrelController {
     // Subtle downhill slope acceleration makes coaster & branch drops feel fast and weighty
     if (tan.y < -0.08) {
       this.grindSpeed = Math.min(
-        TUNING.grindMaxSpeed * speedMult,
+        this.tuning.grindMaxSpeed * speedMult,
         this.grindSpeed + (-tan.y) * 9.5 * dt
       );
-    } else if (tan.y > 0.12 && this.grindSpeed > TUNING.grindMinSpeed * speedMult) {
+    } else if (tan.y > 0.12 && this.grindSpeed > this.tuning.grindMinSpeed * speedMult) {
       this.grindSpeed = Math.max(
-        TUNING.grindMinSpeed * speedMult,
+        this.tuning.grindMinSpeed * speedMult,
         this.grindSpeed - tan.y * 4.2 * dt
       );
     }
@@ -1096,11 +1176,11 @@ export class SquirrelController {
     this.airDashAvailable = true;
     const speedMult = this.getSpeedMult();
 
-    this.facingYaw -= steerX * TUNING.manualTurnRate * dt;
+    this.facingYaw -= steerX * this.tuning.manualTurnRate * dt;
     const manualSpeed = Math.max(9.8 * speedMult, Math.min(14.5 * speedMult, Math.hypot(this.velocity.x, this.velocity.z)));
     this.velocity.x = Math.sin(this.facingYaw) * manualSpeed;
     this.velocity.z = Math.cos(this.facingYaw) * manualSpeed;
-    this.velocity.y -= TUNING.gravity * this.getGravityScale() * dt;
+    this.velocity.y -= this.tuning.gravity * this.getGravityScale() * dt;
 
     const prevY = this.position.y;
     this.position.addScaledVector(this.velocity, dt);
@@ -1112,7 +1192,7 @@ export class SquirrelController {
     if (this.state !== 'MANUAL') return;
 
     if (!this.grounded) {
-      this.coyoteTimer = TUNING.coyoteTime;
+      this.coyoteTimer = this.tuning.coyoteTime;
       this.state = 'AIRBORNE';
       return;
     }
@@ -1151,7 +1231,7 @@ export class SquirrelController {
     const speedMult = this.getSpeedMult();
     const jumpMult = this.getJumpMult();
     const gravScale = this.getGravityScale();
-    const maxSpeed = (sprinting ? TUNING.sprintSpeed : TUNING.baseSpeed) * speedMult;
+    const maxSpeed = (sprinting ? this.tuning.sprintSpeed : this.tuning.baseSpeed) * speedMult;
 
     const horizVel = this._vHorizVel.set(this.velocity.x, 0, this.velocity.z);
     const horizSpeed = horizVel.length();
@@ -1172,7 +1252,7 @@ export class SquirrelController {
     const isDiving = isGliding && this.keys.forward && this.position.y > 2.0;
 
     if (this.grounded) {
-      this.coyoteTimer = TUNING.coyoteTime;
+      this.coyoteTimer = this.tuning.coyoteTime;
       this.canGlide = false;
       this.diveEnergy = 0;
       this.airDashAvailable = true;
@@ -1232,7 +1312,7 @@ export class SquirrelController {
           (this.keys.backward || !this.keys.forward)
         ) {
           const power = 0.5 + 0.5 * this.diveEnergy;
-          const boostSpeed = Math.min(TUNING.diveMaxSpeed * speedMult, horizSpeed + 4.8 * power);
+          const boostSpeed = Math.min(this.tuning.diveMaxSpeed * speedMult, horizSpeed + 4.8 * power);
           const fx = Math.sin(this.facingYaw);
           const fz = Math.cos(this.facingYaw);
           horizVel.set(fx * boostSpeed, 0, fz * boostSpeed);
@@ -1253,10 +1333,10 @@ export class SquirrelController {
           this.diveEnergy = Math.max(0, this.diveEnergy - dt * 0.6);
         }
 
-        const targetMaxGlide = (isDiving ? TUNING.diveMaxSpeed : TUNING.glideMaxSpeed) * speedMult;
+        const targetMaxGlide = (isDiving ? this.tuning.diveMaxSpeed : this.tuning.glideMaxSpeed) * speedMult;
         const speedGain = isDiving ? 11.5 : 6.0;
         const glideSpeed = Math.max(
-          TUNING.glideMinSpeed * speedMult,
+          this.tuning.glideMinSpeed * speedMult,
           Math.min(targetMaxGlide, horizSpeed + speedGain * dt)
         );
         if (hasInput) {
@@ -1290,7 +1370,7 @@ export class SquirrelController {
       this.techRollWindow = 0;
       this.grounded = false;
       this.canGlide = false;
-      this.velocity.y = ((sprinting ? TUNING.sprintJumpVel : TUNING.jumpVel) + (isTechRoll ? 1.5 : 0)) * jumpMult;
+      this.velocity.y = ((sprinting ? this.tuning.sprintJumpVel : this.tuning.jumpVel) + (isTechRoll ? 1.5 : 0)) * jumpMult;
 
       if (isTechRoll) {
         const rollDirX = hasInput ? moveDir.x : Math.sin(this.facingYaw);
@@ -1322,13 +1402,13 @@ export class SquirrelController {
       const glideGrav = isDiving ? 21.0 : 11.5;
       this.velocity.y -= glideGrav * gravScale * dt;
       const glideFloor = isDiving
-        ? TUNING.diveFloor * gravScale
-        : (this.mutators.moonCanopy ? TUNING.moonGlideFloor : TUNING.glideFloor);
+        ? this.tuning.diveFloor * gravScale
+        : (this.mutators.moonCanopy ? this.tuning.moonGlideFloor : this.tuning.glideFloor);
       if (this.velocity.y < glideFloor) {
         this.velocity.y += (glideFloor - this.velocity.y) * Math.min(1, dt * 10);
       }
     } else {
-      const grav = ((!this.jumpHeld && this.velocity.y > 0) ? TUNING.shortHopGravity : TUNING.gravity) * gravScale;
+      const grav = ((!this.jumpHeld && this.velocity.y > 0) ? this.tuning.shortHopGravity : this.tuning.gravity) * gravScale;
       this.velocity.y -= grav * dt;
     }
 
@@ -1366,7 +1446,7 @@ export class SquirrelController {
         if (this.juice) this.juice.spawnComicText('BOUNCE!!', '#ffbe0b');
       } else {
         if (impactVy < -14.0) {
-          this.techRollWindow = TUNING.techRollWindow;
+          this.techRollWindow = this.tuning.techRollWindow;
         }
 
         const landDust = this.world.theme === 'christmas' ? 0xeef6ff : 0xe8d4ad;
@@ -1388,10 +1468,12 @@ export class SquirrelController {
           this.world.spawnParticles(this.position, 4, landDust, 2.5, 0.25, 0.65);
         }
 
-        this.bus.emit('player:landed', {
-          position: this.position.clone(),
-          impactVy
-        });
+        if (this.bus) {
+          this.bus.emit('player:landed', {
+            position: this.position.clone(),
+            impactVy
+          });
+        }
       }
     }
 
@@ -1548,7 +1630,7 @@ export class SquirrelController {
     if (this.wallTimer >= this.wallMaxTime || outOfBounds) {
       this.wallFence = null;
       this.wallCooldown = 0.35;
-      this.coyoteTimer = TUNING.coyoteTime;
+      this.coyoteTimer = this.tuning.coyoteTime;
       this.state = 'AIRBORNE';
       this.airOrigin = 'wall';
       this.canGlide = true;
@@ -1619,8 +1701,13 @@ export class SquirrelController {
     const bouncers = this.world.bouncers;
     for (let i = 0; i < bouncers.length; i++) {
       const b = bouncers[i];
-      const distXZ = Math.hypot(this.position.x - b.x, this.position.z - b.z);
-      if (distXZ < b.canopyRadius + 0.25 && Math.abs(this.position.y - b.canopyY) < 0.95 && this.velocity.y < 6) {
+      if (Math.abs(this.position.y - b.canopyY) >= 0.95 || this.velocity.y >= 6) continue;
+      const maxR = b.canopyRadius + 0.25;
+      const dx = this.position.x - b.x;
+      if (Math.abs(dx) > maxR) continue;
+      const dz = this.position.z - b.z;
+      if (Math.abs(dz) > maxR) continue;
+      if (dx * dx + dz * dz < maxR * maxR) {
         this.position.y = b.canopyY + 0.55;
         this.velocity.y = b.bounceVel * 1.05;
         this.velocity.x += (Math.random() - 0.5) * 6;
@@ -1635,56 +1722,63 @@ export class SquirrelController {
     const trees = this.world.trees;
     for (let i = 0; i < trees.length; i++) {
       const t = trees[i];
-      if (this.position.y < t.height + 0.5) {
-        const dx = this.position.x - t.x;
-        const dz = this.position.z - t.z;
-        const d = Math.hypot(dx, dz);
-        const minD = t.radius + 0.42;
-        if (d < minD && d > 0.001) {
-          const nx = dx / d;
-          const nz = dz / d;
-          this.position.x = t.x + nx * minD;
-          this.position.z = t.z + nz * minD;
-          bounce(nx, 0, nz, 0.75, 'tree');
-        }
+      if (this.position.y >= t.height + 0.5) continue;
+      const minD = t.radius + 0.42;
+      const dx = this.position.x - t.x;
+      if (Math.abs(dx) > minD) continue;
+      const dz = this.position.z - t.z;
+      if (Math.abs(dz) > minD) continue;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < minD * minD && dSq > 1e-6) {
+        const d = Math.sqrt(dSq);
+        const nx = dx / d;
+        const nz = dz / d;
+        this.position.x = t.x + nx * minD;
+        this.position.z = t.z + nz * minD;
+        bounce(nx, 0, nz, 0.75, 'tree');
       }
     }
 
     const poles = this.splines.poles;
     for (let i = 0; i < poles.length; i++) {
       const p = poles[i];
-      if (this.position.y < p.height + 0.3) {
-        const dx = this.position.x - p.x;
-        const dz = this.position.z - p.z;
-        const d = Math.hypot(dx, dz);
-        const minD = p.radius + 0.38;
-        if (d < minD && d > 0.001) {
-          const nx = dx / d;
-          const nz = dz / d;
-          this.position.x = p.x + nx * minD;
-          this.position.z = p.z + nz * minD;
-          bounce(nx, 0, nz, 0.75, 'tree');
-        }
+      if (this.position.y >= p.height + 0.3) continue;
+      const minD = p.radius + 0.38;
+      const dx = this.position.x - p.x;
+      if (Math.abs(dx) > minD) continue;
+      const dz = this.position.z - p.z;
+      if (Math.abs(dz) > minD) continue;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < minD * minD && dSq > 1e-6) {
+        const d = Math.sqrt(dSq);
+        const nx = dx / d;
+        const nz = dz / d;
+        this.position.x = p.x + nx * minD;
+        this.position.z = p.z + nz * minD;
+        bounce(nx, 0, nz, 0.75, 'tree');
       }
     }
 
     const fences = this.world.fences;
     for (let i = 0; i < fences.length; i++) {
       const f = fences[i];
-      if (this.position.y < f.height + 0.35) {
-        const dx = this.position.x - f.x;
-        const dz = this.position.z - f.z;
-        const lx = dx * f.cos - dz * f.sin;
-        const lz = dx * f.sin + dz * f.cos;
-        const rx = f.halfX + 0.42;
-        const rz = f.halfZ + 0.42;
-        if (Math.abs(lx) < rx && Math.abs(lz) < rz) {
-          const side = lx >= 0 ? 1 : -1;
-          const clampedX = side * rx;
-          this.position.x = f.x + clampedX * f.cos + lz * f.sin;
-          this.position.z = f.z - clampedX * f.sin + lz * f.cos;
-          bounce(f.normalPosX.x * side, 0, f.normalPosX.z * side, 0.72, 'fence');
-        }
+      if (this.position.y >= f.height + 0.35) continue;
+      const maxSpan = f.halfX + f.halfZ + 0.5;
+      const dx = this.position.x - f.x;
+      if (Math.abs(dx) > maxSpan) continue;
+      const dz = this.position.z - f.z;
+      if (Math.abs(dz) > maxSpan) continue;
+
+      const lx = dx * f.cos - dz * f.sin;
+      const lz = dx * f.sin + dz * f.cos;
+      const rx = f.halfX + 0.42;
+      const rz = f.halfZ + 0.42;
+      if (Math.abs(lx) < rx && Math.abs(lz) < rz) {
+        const side = lx >= 0 ? 1 : -1;
+        const clampedX = side * rx;
+        this.position.x = f.x + clampedX * f.cos + lz * f.sin;
+        this.position.z = f.z - clampedX * f.sin + lz * f.cos;
+        bounce(f.normalPosX.x * side, 0, f.normalPosX.z * side, 0.72, 'fence');
       }
     }
 
@@ -1693,19 +1787,25 @@ export class SquirrelController {
     const boxes = this.world.boxes;
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
-      const dx = this.position.x - b.x;
       const dy = this.position.y - b.y;
+      const ry = b.hy + ragR;
+      if (Math.abs(dy) >= ry) continue;
+
+      const maxSpan = b.hx + b.hz + ragR + 0.1;
+      const dx = this.position.x - b.x;
+      if (Math.abs(dx) > maxSpan) continue;
       const dz = this.position.z - b.z;
+      if (Math.abs(dz) > maxSpan) continue;
+
       const cos = b.cos !== undefined ? b.cos : 1;
       const sin = b.sin !== undefined ? b.sin : 0;
 
       const lx = dx * cos - dz * sin;
       const lz = dx * sin + dz * cos;
       const rx = b.hx + ragR;
-      const ry = b.hy + ragR;
       const rz = b.hz + ragR;
 
-      if (Math.abs(lx) < rx && Math.abs(dy) < ry && Math.abs(lz) < rz) {
+      if (Math.abs(lx) < rx && Math.abs(lz) < rz) {
         const penX = rx - Math.abs(lx);
         const penY = ry - Math.abs(dy);
         const penZ = rz - Math.abs(lz);
@@ -1740,12 +1840,17 @@ export class SquirrelController {
     const ramps = this.world.ramps;
     for (let i = 0; i < ramps.length; i++) {
       const r = ramps[i];
-      const dx = this.position.x - r.x;
-      const dz = this.position.z - r.z;
-      const lx = dx * r.cos - dz * r.sin;
-      const lz = dx * r.sin + dz * r.cos;
+      if (this.position.y > r.height + ragR + 0.4) continue;
       const halfW = r.width * 0.5;
       const halfL = r.length * 0.5;
+      const maxSpan = halfW + halfL + ragR + 0.2;
+      const dx = this.position.x - r.x;
+      if (Math.abs(dx) > maxSpan) continue;
+      const dz = this.position.z - r.z;
+      if (Math.abs(dz) > maxSpan) continue;
+
+      const lx = dx * r.cos - dz * r.sin;
+      const lz = dx * r.sin + dz * r.cos;
 
       if (Math.abs(lx) < halfW + ragR && lz >= -halfL - ragR && lz <= halfL + ragR) {
         const frac = THREE.MathUtils.clamp((lz + halfL) / r.length, 0, 1);
@@ -1794,12 +1899,17 @@ export class SquirrelController {
     const ramps = this.world.ramps;
     for (let i = 0; i < ramps.length; i++) {
       const r = ramps[i];
-      const dx = this.position.x - r.x;
-      const dz = this.position.z - r.z;
-      const lx = dx * r.cos - dz * r.sin;
-      const lz = dx * r.sin + dz * r.cos;
+      if (this.position.y > r.height + 0.8) continue;
       const halfW = r.width * 0.5;
       const halfL = r.length * 0.5;
+      const maxSpan = halfW + halfL + radius + 0.3;
+      const dx = this.position.x - r.x;
+      if (Math.abs(dx) > maxSpan) continue;
+      const dz = this.position.z - r.z;
+      if (Math.abs(dz) > maxSpan) continue;
+
+      const lx = dx * r.cos - dz * r.sin;
+      const lz = dx * r.sin + dz * r.cos;
 
       if (Math.abs(lx) < halfW + radius * 0.6 && lz >= -halfL - 0.15 && lz <= halfL + 0.15) {
         const frac = THREE.MathUtils.clamp((lz + halfL) / r.length, 0, 1);
@@ -1818,7 +1928,7 @@ export class SquirrelController {
             if (frac > 0.9 && fwdLocalZ > 9.5) {
               this.velocity.y = Math.max(this.velocity.y, slopeVy * 1.3 + 3.0);
               this.grounded = false;
-              this.coyoteTimer = TUNING.coyoteTime;
+              this.coyoteTimer = this.tuning.coyoteTime;
               this.canGlide = true;
               this._triggerSquash(5.2);
               this.tricks.addTrick('RAMP LAUNCH', 200, false, true);
@@ -1845,8 +1955,11 @@ export class SquirrelController {
     const bouncers = this.world.bouncers;
     for (let i = 0; i < bouncers.length; i++) {
       const b = bouncers[i];
+      const maxR = Math.max(b.canopyRadius + 0.15, b.poleRadius + radius);
       const dx = this.position.x - b.x;
+      if (Math.abs(dx) > maxR) continue;
       const dz = this.position.z - b.z;
+      if (Math.abs(dz) > maxR) continue;
       const distXZ = Math.hypot(dx, dz);
 
       if (distXZ < b.canopyRadius + 0.15) {
@@ -1884,23 +1997,28 @@ export class SquirrelController {
     const poles = this.splines.poles;
     for (let i = 0; i < poles.length; i++) {
       const p = poles[i];
-      if (this.position.y < p.height) {
-        const dx = this.position.x - p.x;
-        const dz = this.position.z - p.z;
-        const d = Math.hypot(dx, dz);
-        const minD = p.radius + radius;
-        if (d < minD && d > 0.001) {
-          this.position.x = p.x + (dx / d) * minD;
-          this.position.z = p.z + (dz / d) * minD;
-        }
+      if (this.position.y >= p.height) continue;
+      const minD = p.radius + radius;
+      const dx = this.position.x - p.x;
+      if (Math.abs(dx) > minD) continue;
+      const dz = this.position.z - p.z;
+      if (Math.abs(dz) > minD) continue;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < minD * minD && dSq > 1e-6) {
+        const d = Math.sqrt(dSq);
+        this.position.x = p.x + (dx / d) * minD;
+        this.position.z = p.z + (dz / d) * minD;
       }
     }
 
     const trees = this.world.trees;
     for (let i = 0; i < trees.length; i++) {
       const t = trees[i];
+      const maxR = Math.max(t.canopyRadius, t.radius + radius);
       const dx = this.position.x - t.x;
+      if (Math.abs(dx) > maxR) continue;
       const dz = this.position.z - t.z;
+      if (Math.abs(dz) > maxR) continue;
       const distXZ = Math.hypot(dx, dz);
 
       if (distXZ < t.canopyRadius) {
@@ -1942,8 +2060,13 @@ export class SquirrelController {
     const fences = this.world.fences;
     for (let i = 0; i < fences.length; i++) {
       const f = fences[i];
+      if (this.position.y > f.height + 0.55) continue;
+      const maxSpan = f.halfX + f.halfZ + radius + 0.5;
       const dx = this.position.x - f.x;
+      if (Math.abs(dx) > maxSpan) continue;
       const dz = this.position.z - f.z;
+      if (Math.abs(dz) > maxSpan) continue;
+
       const lx = dx * f.cos - dz * f.sin;
       const lz = dx * f.sin + dz * f.cos;
       const rx = f.halfX + radius;
@@ -2019,8 +2142,16 @@ export class SquirrelController {
     const boxes = this.world.boxes;
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
+      const topY = b.y + b.hy;
+      const botY = b.y - b.hy;
+      if (this.position.y > topY + 0.55 || this.position.y < botY - 0.4) continue;
+
+      const maxSpan = b.hx + b.hz + radius + 0.1;
       const dx = this.position.x - b.x;
+      if (Math.abs(dx) > maxSpan) continue;
       const dz = this.position.z - b.z;
+      if (Math.abs(dz) > maxSpan) continue;
+
       const cos = b.cos !== undefined ? b.cos : 1;
       const sin = b.sin !== undefined ? b.sin : 0;
 
@@ -2029,13 +2160,11 @@ export class SquirrelController {
 
       const rx = b.hx + radius;
       const rz = b.hz + radius;
-      const topY = b.y + b.hy;
-      const botY = b.y - b.hy;
 
       if (Math.abs(lx) < rx && Math.abs(lz) < rz) {
         const crossedTop = prevY >= topY - 0.35 && this.position.y <= topY + 0.45;
         const insideTopSlab = this.position.y >= topY - 0.55 && this.position.y <= topY + 0.45;
-        const canStepUp = this.grounded && topY > this.position.y && (topY - this.position.y) <= TUNING.stepUpHeight;
+        const canStepUp = this.grounded && topY > this.position.y && (topY - this.position.y) <= this.tuning.stepUpHeight;
         const hitCeiling = botY > 0.6 && prevY <= botY - 0.15 && this.position.y > botY - 0.35 && this.velocity.y > 0;
 
         if (((crossedTop || insideTopSlab) && this.velocity.y <= 0.5) || canStepUp) {
@@ -2082,28 +2211,38 @@ export class SquirrelController {
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
       const topY = b.y + b.hy;
-      if (topY <= py && topY > groundY) {
-        const dx = px - b.x;
-        const dz = pz - b.z;
-        const cos = b.cos !== undefined ? b.cos : 1;
-        const sin = b.sin !== undefined ? b.sin : 0;
-        const lx = dx * cos - dz * sin;
-        const lz = dx * sin + dz * cos;
-        if (Math.abs(lx) < b.hx && Math.abs(lz) < b.hz) {
-          groundY = topY;
-        }
+      if (topY > py || topY <= groundY) continue;
+      const maxSpan = b.hx + b.hz;
+      const dx = px - b.x;
+      if (Math.abs(dx) > maxSpan) continue;
+      const dz = pz - b.z;
+      if (Math.abs(dz) > maxSpan) continue;
+
+      const cos = b.cos !== undefined ? b.cos : 1;
+      const sin = b.sin !== undefined ? b.sin : 0;
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+      if (Math.abs(lx) < b.hx && Math.abs(lz) < b.hz) {
+        groundY = topY;
       }
     }
 
     const ramps = this.world.ramps;
     for (let i = 0; i < ramps.length; i++) {
       const r = ramps[i];
+      if (r.height <= groundY) continue;
+      const halfW = r.width * 0.5;
+      const halfL = r.length * 0.5;
+      const maxSpan = halfW + halfL;
       const dx = px - r.x;
+      if (Math.abs(dx) > maxSpan) continue;
       const dz = pz - r.z;
+      if (Math.abs(dz) > maxSpan) continue;
+
       const lx = dx * r.cos - dz * r.sin;
       const lz = dx * r.sin + dz * r.cos;
-      if (Math.abs(lx) < r.width * 0.5 && Math.abs(lz) <= r.length * 0.5) {
-        const surfY = ((lz + r.length * 0.5) / r.length) * r.height;
+      if (Math.abs(lx) < halfW && Math.abs(lz) <= halfL) {
+        const surfY = ((lz + halfL) / r.length) * r.height;
         if (surfY <= py && surfY > groundY) groundY = surfY;
       }
     }
@@ -2111,7 +2250,12 @@ export class SquirrelController {
     const bouncers = this.world.bouncers;
     for (let i = 0; i < bouncers.length; i++) {
       const b = bouncers[i];
-      if (b.canopyY <= py && b.canopyY > groundY && Math.hypot(px - b.x, pz - b.z) < b.canopyRadius) {
+      if (b.canopyY > py || b.canopyY <= groundY) continue;
+      const dx = px - b.x;
+      if (Math.abs(dx) > b.canopyRadius) continue;
+      const dz = pz - b.z;
+      if (Math.abs(dz) > b.canopyRadius) continue;
+      if (dx * dx + dz * dz < b.canopyRadius * b.canopyRadius) {
         groundY = b.canopyY;
       }
     }
@@ -2119,9 +2263,14 @@ export class SquirrelController {
     const trees = this.world.trees;
     for (let i = 0; i < trees.length; i++) {
       const t = trees[i];
-      const distXZ = Math.hypot(px - t.x, pz - t.z);
-      if (distXZ < t.canopyRadius) {
-        const crownY = t.canopyY - (distXZ / t.canopyRadius) * 0.95;
+      if (t.canopyY <= groundY) continue;
+      const dx = px - t.x;
+      if (Math.abs(dx) > t.canopyRadius) continue;
+      const dz = pz - t.z;
+      if (Math.abs(dz) > t.canopyRadius) continue;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < t.canopyRadius * t.canopyRadius) {
+        const crownY = t.canopyY - (Math.sqrt(dSq) / t.canopyRadius) * 0.95;
         if (crownY <= py && crownY > groundY) groundY = crownY;
       }
     }
@@ -2130,13 +2279,16 @@ export class SquirrelController {
     for (let i = 0; i < fences.length; i++) {
       const f = fences[i];
       const topY = f.height + 0.16;
-      if (topY <= py && topY > groundY) {
-        const dx = px - f.x;
-        const dz = pz - f.z;
-        const lx = dx * f.cos - dz * f.sin;
-        const lz = dx * f.sin + dz * f.cos;
-        if (Math.abs(lx) < f.halfX + 0.25 && Math.abs(lz) < f.halfZ) groundY = topY;
-      }
+      if (topY > py || topY <= groundY) continue;
+      const maxSpan = f.halfX + f.halfZ + 0.3;
+      const dx = px - f.x;
+      if (Math.abs(dx) > maxSpan) continue;
+      const dz = pz - f.z;
+      if (Math.abs(dz) > maxSpan) continue;
+
+      const lx = dx * f.cos - dz * f.sin;
+      const lz = dx * f.sin + dz * f.cos;
+      if (Math.abs(lx) < f.halfX + 0.25 && Math.abs(lz) < f.halfZ) groundY = topY;
     }
 
     const h = Math.max(0, this.position.y - groundY);
