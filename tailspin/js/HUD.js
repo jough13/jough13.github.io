@@ -113,6 +113,8 @@ const RUN_RANKS = [
   { min: 0,     title: 'PARK ROOKIE' }
 ];
 
+const quantizePct = (pct) => `${(Math.round(clamp(pct, 0, 100) * 2) * 0.5).toFixed(1)}%`;
+
 export class HUD {
   constructor() {
     this._bindDomRefs();
@@ -123,19 +125,20 @@ export class HUD {
     this.chatterPhrases = BACKYARD_CHATTER_PHRASES.slice();
     this.runRanks = RUN_RANKS.slice();
     this._lastChatterIdx = -1;
+    this._activeCustomThemeClass = null;
 
-    // Pooled checklist rows & notification queues
+    // Pooled checklist rows, reusable Set & notification queues
     this._checklistRows = new Map();
+    this._seenGoalIds = new Set();
     this._lastChecklistProgress = '';
     this._bannerQueue = [];
     this._toastQueue = [];
+    this._lastPortraitId = '';
     this._cleanupFns = [];
 
     this.minimalMode = false;
     this._isPlaying = false;
-    this.controlsCollapsed = false;
-    this._controlsTitleEl = null;
-    this._controlsCaret = null;
+    this._huntTiles = [];
 
     this._mountSpecialMeter();
     this._mountNutsTracker();
@@ -172,7 +175,7 @@ export class HUD {
       wallVisible: false,
       wallScale: '',
       balanceVisible: false,
-      balanceTransform: '',
+      balanceKey: NaN,
       balanceDanger: false,
       comboVisible: false,
       comboBase: -1,
@@ -207,6 +210,7 @@ export class HUD {
     this.reticle = byId('reticle');
     this.startOverlay = byId('start-overlay');
     this.startBestLine = byId('start-best-line');
+    this.wardrobeModal = byId('wardrobe-modal');
     this.totalScoreEl = byId('total-score');
     this.bestScoreEl = byId('best-score');
     this.acornCountEl = byId('acorn-count');
@@ -215,7 +219,8 @@ export class HUD {
     this.brandBlock = document.querySelector('.brand-block');
     this.brandSub = document.querySelector('.brand-sub');
     this.quickPills = document.querySelector('.quick-pills');
-    this.controlsCard = document.querySelector('.controls-card');
+    this.wardrobeBtn = byId('wardrobe-btn');
+    this.menuBtn = byId('menu-btn');
     this.themeMeta = document.querySelector('meta[name="theme-color"]');
 
     this.muteBtn = byId('mute-btn');
@@ -277,42 +282,14 @@ export class HUD {
   }
 
   _setupMinimalControls() {
-    // Fold the desktop Controls card into a sleek 1-line pill by default for cleaner sightlines!
-    if (this.controlsCard) {
-      const title = this.controlsCard.querySelector('.controls-title');
-      if (title) {
-        this._controlsTitleEl = title;
-        title.style.cursor = 'pointer';
-        title.style.display = 'flex';
-        title.style.justifyContent = 'space-between';
-        title.style.alignItems = 'center';
-        title.style.gap = '10px';
-        title.title = 'Click to expand/collapse Controls';
-
-        const caret = document.createElement('span');
-        caret.style.fontSize = '9px';
-        title.appendChild(caret);
-        this._controlsCaret = caret;
-
-        this._on(title, 'click', (e) => {
-          e.stopPropagation();
-          this.toggleControlsCard();
-        });
-
-        // Start compact so the right half of the park stays wide open
-        this._setControlsCollapsed(true);
-      }
-    }
-
-    // Pressing H during active play toggles Zen Minimal HUD Mode (keeps only Score, Combo, Balance & Speed!)
+    // Pressing H during active play toggles Zen Minimal HUD Mode (keeps Score, Combo, Balance, Speed & Menu access!)
     this._on(window, 'keydown', (e) => {
       if (e.code !== 'KeyH' || e.repeat) return;
       if (!this._isPlaying) return;
       const target = e.target;
       const tag = target && target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
-      const wardrobe = document.getElementById('wardrobe-modal');
-      if (wardrobe && wardrobe.classList.contains('visible')) return;
+      if (this.wardrobeModal && this.wardrobeModal.classList.contains('visible')) return;
       if (this.runModal && this.runModal.classList.contains('visible')) return;
 
       this.setMinimalMode(!this.minimalMode);
@@ -322,25 +299,6 @@ export class HUD {
     });
   }
 
-  _setControlsCollapsed(collapsed) {
-    if (!this.controlsCard) return;
-    this.controlsCollapsed = Boolean(collapsed);
-    const rows = this.controlsCard.querySelectorAll('.ctrl-row');
-    for (let i = 0; i < rows.length; i++) {
-      rows[i].style.display = this.controlsCollapsed ? 'none' : '';
-    }
-    if (this._controlsTitleEl) {
-      this._controlsTitleEl.style.marginBottom = this.controlsCollapsed ? '0' : '3px';
-    }
-    if (this._controlsCaret) {
-      this._controlsCaret.textContent = this.controlsCollapsed ? '▶' : '▼';
-    }
-  }
-
-  toggleControlsCard() {
-    this._setControlsCollapsed(!this.controlsCollapsed);
-  }
-
   _syncChromeVisibility() {
     const hideMinimal = this.minimalMode ? 'none' : '';
     // Keep the top-left crisp during active play by hiding the static title banner once playing
@@ -348,8 +306,8 @@ export class HUD {
       this.brandBlock.style.display = (this.minimalMode || this._isPlaying) ? 'none' : '';
     }
     if (this.checklistPanel) this.checklistPanel.style.display = hideMinimal;
-    if (this.controlsCard) this.controlsCard.style.display = hideMinimal;
-    if (this.quickPills) this.quickPills.style.display = hideMinimal;
+    // Keep #menu-btn accessible even in Minimal HUD so touch/mobile players can always open Settings!
+    if (this.wardrobeBtn) this.wardrobeBtn.style.display = hideMinimal;
     if (this.nutsTracker) this.nutsTracker.style.display = hideMinimal;
     if (this.statePanel) this.statePanel.style.display = hideMinimal;
   }
@@ -359,9 +317,13 @@ export class HUD {
     this._syncChromeVisibility();
   }
 
+  /* =========================================================================
+   * EXTENSIBILITY API
+   * ========================================================================= */
   registerPortrait(id, svgMarkup) {
     if (typeof id === 'string' && id && typeof svgMarkup === 'string') {
       this.portraits[id] = svgMarkup;
+      if (this._lastPortraitId === id) this._lastPortraitId = '';
     }
   }
 
@@ -376,6 +338,18 @@ export class HUD {
       this.chatterPhrases = phrases.map((p) => String(p));
       this._lastChatterIdx = -1;
     }
+  }
+
+  registerRunRanks(ranks) {
+    if (!Array.isArray(ranks) || ranks.length === 0) return;
+    this.runRanks = ranks
+      .filter((r) => r && Number.isFinite(Number(r.min)))
+      .map((r) => ({ min: Number(r.min), title: String(r.title || 'PARK ROOKIE') }))
+      .sort((a, b) => b.min - a.min);
+  }
+
+  showStatusFlash(text, style = 'bank', duration = 1.0) {
+    this._triggerComboFlash(style === 'bail' ? 'bail' : 'bank', String(text || ''), duration);
   }
 
   clearTransientNotifications() {
@@ -440,10 +414,8 @@ export class HUD {
     const existing = document.getElementById('nuts-tracker');
     if (existing) {
       this.nutsTracker = existing;
-      this.nutsTiles = {};
-      existing.querySelectorAll('.nuts-tile').forEach((el) => {
-        this.nutsTiles[el.dataset.letter] = el;
-      });
+      this.nutsRewardEl = document.getElementById('nuts-reward');
+      this._indexHuntTiles(existing);
       return;
     }
 
@@ -465,76 +437,121 @@ export class HUD {
 
     statsRow.insertAdjacentElement('afterend', tracker);
     this.nutsTracker = tracker;
-    this.nutsTiles = {};
-    tracker.querySelectorAll('.nuts-tile').forEach((el) => {
-      this.nutsTiles[el.dataset.letter] = el;
-    });
+    this.nutsRewardEl = document.getElementById('nuts-reward');
+    this._indexHuntTiles(tracker);
   }
 
-  setHuntWord(word = 'NUTS') {
+  _indexHuntTiles(tracker) {
+    this._huntTiles = [];
+    this.nutsTiles = {};
+    const els = tracker.querySelectorAll('.nuts-tile');
+    for (let i = 0; i < els.length; i++) {
+      const el = els[i];
+      const ch = el.dataset.letter || el.textContent || '';
+      this._huntTiles.push({ char: ch, el });
+      if (ch) this.nutsTiles[ch] = el;
+    }
+  }
+
+  setHuntWord(word = 'NUTS', rewardLabel = '+10K') {
     if (!this.nutsTracker) return;
     const chars = String(word).toUpperCase().split('').slice(0, 4);
     const tileEls = this.nutsTracker.querySelectorAll('.nuts-tile');
+    this._huntTiles = [];
     this.nutsTiles = {};
-    tileEls.forEach((el, idx) => {
-      const ch = chars[idx] || '';
+
+    for (let i = 0; i < tileEls.length; i++) {
+      const el = tileEls[i];
+      const ch = chars[i] || '';
       el.dataset.letter = ch;
       el.textContent = ch;
       el.classList.remove('collected');
-      if (ch) this.nutsTiles[ch] = el;
-    });
+      if (ch) {
+        this._huntTiles.push({ char: ch, el });
+        this.nutsTiles[ch] = el;
+      }
+    }
+
+    if (this.nutsRewardEl && rewardLabel) {
+      this.nutsRewardEl.textContent = String(rewardLabel);
+    }
     this.nutsTracker.classList.remove('complete');
   }
 
   setNutsLetters(letterState) {
-    if (!this.nutsTiles || !letterState) return;
-    const keys = Object.keys(this.nutsTiles);
-    let allDone = keys.length > 0;
-    for (let i = 0; i < keys.length; i++) {
-      const ch = keys[i];
-      const got = Boolean(letterState[ch]);
+    if (!this._huntTiles.length || !letterState) return;
+    const isArray = Array.isArray(letterState);
+    let allDone = true;
+
+    for (let i = 0; i < this._huntTiles.length; i++) {
+      const tile = this._huntTiles[i];
+      const got = isArray ? Boolean(letterState[i]) : Boolean(letterState[tile.char]);
       if (!got) allDone = false;
-      this.nutsTiles[ch].classList.toggle('collected', got);
+      tile.el.classList.toggle('collected', got);
     }
+
     if (this.nutsTracker) {
       this.nutsTracker.classList.toggle('complete', allDone);
     }
   }
 
-  setParkTheme(isChristmas) {
-    const xmas = Boolean(isChristmas);
+  /**
+   * Accepts either `boolean` (isChristmas) or a custom park theme config object.
+   */
+  setParkTheme(themeOrIsChristmas) {
+    const isConfigObj = themeOrIsChristmas && typeof themeOrIsChristmas === 'object';
+    const xmas = isConfigObj ? Boolean(themeOrIsChristmas.isChristmas) : Boolean(themeOrIsChristmas);
+
     document.body.classList.toggle('theme-christmas', xmas);
+    if (this._activeCustomThemeClass) {
+      document.body.classList.remove(this._activeCustomThemeClass);
+      this._activeCustomThemeClass = null;
+    }
+    if (isConfigObj && themeOrIsChristmas.themeClass) {
+      this._activeCustomThemeClass = String(themeOrIsChristmas.themeClass);
+      document.body.classList.add(this._activeCustomThemeClass);
+    }
+
     this.clearTransientNotifications();
 
-    if (this.themeMeta) {
-      this.themeMeta.setAttribute('content', xmas ? '#0d1736' : '#67c5ff');
-    }
-    if (this.brandSub) {
-      this.brandSub.textContent = xmas
-        ? 'WINTER WONDERLAND // CHRISTMAS TOWN'
-        : 'DEFINITIVE // CANOPY DRAMA';
-    }
-    if (this.checklistTitleEl) {
-      this.checklistTitleEl.textContent = xmas
-        ? '🎄 CHRISTMAS TOWN GOALS'
-        : '📋 CANOPY DRAMA GOALS';
-    }
-    if (this.parkLabel) {
-      this.parkLabel.textContent = xmas ? '🎄 XMAS TOWN' : '☀️ BACKYARD';
-    }
-    if (this.parkBtn) {
-      this.parkBtn.classList.toggle('active', xmas);
-    }
+    const themeColor = isConfigObj && themeOrIsChristmas.themeColor
+      ? themeOrIsChristmas.themeColor
+      : (xmas ? '#0d1736' : '#67c5ff');
+    const subtitle = isConfigObj && themeOrIsChristmas.subtitle
+      ? themeOrIsChristmas.subtitle
+      : (xmas ? 'WINTER WONDERLAND // CHRISTMAS TOWN' : 'DEFINITIVE // CANOPY DRAMA');
+    const checklistTitle = isConfigObj && themeOrIsChristmas.checklistTitle
+      ? themeOrIsChristmas.checklistTitle
+      : (xmas ? '🎄 CHRISTMAS TOWN GOALS' : '📋 CANOPY DRAMA GOALS');
+    const parkLabel = isConfigObj && themeOrIsChristmas.parkLabel
+      ? themeOrIsChristmas.parkLabel
+      : (xmas ? '🎄 XMAS TOWN' : '☀️ BACKYARD');
 
-    this.chatterPhrases = (xmas ? CHRISTMAS_CHATTER_PHRASES : BACKYARD_CHATTER_PHRASES).slice();
+    if (this.themeMeta) this.themeMeta.setAttribute('content', themeColor);
+    if (this.brandSub) this.brandSub.textContent = subtitle;
+    if (this.checklistTitleEl) this.checklistTitleEl.textContent = checklistTitle;
+    if (this.parkLabel) this.parkLabel.textContent = parkLabel;
+    if (this.parkBtn) this.parkBtn.classList.toggle('active', xmas || Boolean(this._activeCustomThemeClass));
+
+    if (isConfigObj && Array.isArray(themeOrIsChristmas.chatterPhrases) && themeOrIsChristmas.chatterPhrases.length > 0) {
+      this.chatterPhrases = themeOrIsChristmas.chatterPhrases.map((p) => String(p));
+    } else {
+      this.chatterPhrases = (xmas ? CHRISTMAS_CHATTER_PHRASES : BACKYARD_CHATTER_PHRASES).slice();
+    }
     this._lastChatterIdx = -1;
   }
 
-  setPointerLocked(locked) {
+  setPointerLocked(locked, showReticle = locked) {
     this._isPlaying = Boolean(locked);
     const modalVisible = Boolean(this.runModal && this.runModal.classList.contains('visible'));
-    if (this.startOverlay) this.startOverlay.classList.toggle('hidden', this._isPlaying || modalVisible);
-    if (this.reticle) this.reticle.classList.toggle('visible', this._isPlaying);
+    const wardrobeVisible = Boolean(this.wardrobeModal && this.wardrobeModal.classList.contains('visible'));
+
+    if (this.startOverlay) {
+      this.startOverlay.classList.toggle('hidden', this._isPlaying || modalVisible || wardrobeVisible);
+    }
+    if (this.reticle) {
+      this.reticle.classList.toggle('visible', Boolean(showReticle) && !modalVisible && !wardrobeVisible);
+    }
     this._syncChromeVisibility();
   }
 
@@ -626,6 +643,7 @@ export class HUD {
       this.runModal.setAttribute('aria-hidden', 'false');
     }
     if (this.startOverlay) this.startOverlay.classList.add('hidden');
+    if (this.reticle) this.reticle.classList.remove('visible');
   }
 
   hideRunComplete() {
@@ -639,12 +657,18 @@ export class HUD {
     }
   }
 
+  setChecklistCollapsed(collapsed) {
+    if (!this.checklistPanel) return;
+    const isCollapsed = Boolean(collapsed);
+    this.checklistPanel.classList.toggle('collapsed', isCollapsed);
+    if (this.checklistToggle) {
+      this.checklistToggle.setAttribute('aria-expanded', String(!isCollapsed));
+    }
+  }
+
   toggleChecklist() {
     if (!this.checklistPanel) return;
-    const collapsed = this.checklistPanel.classList.toggle('collapsed');
-    if (this.checklistToggle) {
-      this.checklistToggle.setAttribute('aria-expanded', String(!collapsed));
-    }
+    this.setChecklistCollapsed(!this.checklistPanel.classList.contains('collapsed'));
   }
 
   setAcornCount(collected, total) {
@@ -662,7 +686,7 @@ export class HUD {
 
   showDramaToast(rivalId, name, role, quote, accentColor = '#ffba42') {
     if (!this.dramaToast) return;
-    const payload = { rivalId, name, role, quote, accentColor };
+    const payload = { rivalId, name, role, quote, accentColor: accentColor || '#ffba42' };
     if (this.toastTimer > 0.35 && this._toastQueue.length < 3) {
       const last = this._toastQueue[this._toastQueue.length - 1];
       if (!last || last.quote !== quote) {
@@ -674,8 +698,10 @@ export class HUD {
   }
 
   _displayDramaToast({ rivalId, name, role, quote, accentColor }) {
-    if (this.dramaPortrait) {
-      this.dramaPortrait.innerHTML = this.portraits[rivalId] || this.portraits.barnaby;
+    const resolvedId = this.portraits[rivalId] ? rivalId : 'barnaby';
+    if (this.dramaPortrait && resolvedId !== this._lastPortraitId) {
+      this._lastPortraitId = resolvedId;
+      this.dramaPortrait.innerHTML = this.portraits[resolvedId] || '';
     }
     if (this.dramaSpeaker) this.dramaSpeaker.textContent = name;
     if (this.dramaRole) {
@@ -692,7 +718,8 @@ export class HUD {
     if (!this.checklistItemsEl || !Array.isArray(goals)) return;
 
     let doneCount = 0;
-    const seenIds = new Set();
+    const seenIds = this._seenGoalIds;
+    seenIds.clear();
 
     for (let i = 0; i < goals.length; i++) {
       const g = goals[i];
@@ -794,7 +821,7 @@ export class HUD {
       if (this.heatRival) this.heatRival.textContent = label;
     }
 
-    const barW = `${Math.min(100, heatInfo.maxHeat * 100).toFixed(1)}%`;
+    const barW = quantizePct(heatInfo.maxHeat * 100);
     if (barW !== c.heatBarW) {
       c.heatBarW = barW;
       if (this.heatBarFill) this.heatBarFill.style.width = barW;
@@ -822,7 +849,7 @@ export class HUD {
 
   _triggerComboFlash(cls, text, duration) {
     if (!this.comboFlash) return;
-    if (this.comboFlash.className === cls) {
+    if (this.flashTimer > 0 && this.comboFlash.className === cls) {
       this.comboFlash.className = '';
       void this.comboFlash.offsetWidth;
     }
@@ -916,7 +943,7 @@ export class HUD {
       }
     }
 
-    const speedBarW = `${Math.min(100, (this.displaySpeed / 48) * 100).toFixed(1)}%`;
+    const speedBarW = quantizePct((this.displaySpeed / 48) * 100);
     if (speedBarW !== c.speedBarW) {
       c.speedBarW = speedBarW;
       if (this.speedBarFill) this.speedBarFill.style.width = speedBarW;
@@ -956,7 +983,7 @@ export class HUD {
       this.specialPanel.classList.toggle('ready', active);
     }
 
-    const barW = `${clamp(this.displaySpecial, 0, 100).toFixed(1)}%`;
+    const barW = quantizePct(this.displaySpecial);
     if (barW !== c.specialBarW) {
       c.specialBarW = barW;
       if (this.specialBarFill) this.specialBarFill.style.width = barW;
@@ -1012,6 +1039,7 @@ export class HUD {
     if (!active) {
       if (c.balanceVisible) {
         c.balanceVisible = false;
+        c.balanceKey = NaN;
         this.balanceWrap.classList.remove('visible');
       }
       return;
@@ -1022,28 +1050,29 @@ export class HUD {
       this.balanceWrap.classList.add('visible');
     }
 
-    const val = balanceInfo.value || 0;
-    const u = clamp((val + 1) * 0.5, 0, 1);
-    const inv = 1 - u;
-    const x = inv * inv * 22 + 2 * inv * u * 110 + u * u * 198;
-    const y = inv * inv * 60 + 2 * inv * u * 8 + u * u * 60;
-    const dx = 2 * inv * (110 - 22) + 2 * u * (198 - 110);
-    const dy = 2 * inv * (8 - 60) + 2 * u * (60 - 8);
-    const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const val = clamp(balanceInfo.value || 0, -1, 1);
+    const key = Math.round(val * 200);
+    if (key !== c.balanceKey) {
+      c.balanceKey = key;
+      const u = (val + 1) * 0.5;
+      const inv = 1 - u;
+      const x = inv * inv * 22 + 2 * inv * u * 110 + u * u * 198;
+      const y = inv * inv * 60 + 2 * inv * u * 8 + u * u * 60;
+      const dx = 2 * inv * (110 - 22) + 2 * u * (198 - 110);
+      const dy = 2 * inv * (8 - 60) + 2 * u * (60 - 8);
+      const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      const danger = Math.abs(val) > 0.72;
+      const scale = danger ? ' scale(1.16)' : '';
 
-    const danger = Math.abs(val) > 0.72;
-    const scale = danger ? ' scale(1.16)' : '';
-    const transform = `translate(${x.toFixed(1)}, ${y.toFixed(1)}) rotate(${deg.toFixed(1)})${scale}`;
+      if (this.balanceNeedle) {
+        this.balanceNeedle.setAttribute('transform', `translate(${x.toFixed(1)}, ${y.toFixed(1)}) rotate(${deg.toFixed(1)})${scale}`);
+      }
 
-    if (transform !== c.balanceTransform) {
-      c.balanceTransform = transform;
-      if (this.balanceNeedle) this.balanceNeedle.setAttribute('transform', transform);
-    }
-
-    if (danger !== c.balanceDanger) {
-      c.balanceDanger = danger;
-      if (this.balanceNeedlePoly) {
-        this.balanceNeedlePoly.setAttribute('fill', danger ? '#ff3b5c' : '#ffffff');
+      if (danger !== c.balanceDanger) {
+        c.balanceDanger = danger;
+        if (this.balanceNeedlePoly) {
+          this.balanceNeedlePoly.setAttribute('fill', danger ? '#ff3b5c' : '#ffffff');
+        }
       }
     }
   }
@@ -1187,16 +1216,16 @@ export class HUD {
 
     this._isPlaying = false;
     this.setMinimalMode(false);
-    this._setControlsCollapsed(false);
-    if (this._controlsCaret && this._controlsCaret.parentNode) {
-      this._controlsCaret.parentNode.removeChild(this._controlsCaret);
-      this._controlsCaret = null;
-    }
-
     this.clearTransientNotifications();
+
     if (this.checklistItemsEl) this.checklistItemsEl.textContent = '';
     this._checklistRows.clear();
+    this._seenGoalIds.clear();
     document.body.classList.remove('theme-christmas');
+    if (this._activeCustomThemeClass) {
+      document.body.classList.remove(this._activeCustomThemeClass);
+      this._activeCustomThemeClass = null;
+    }
 
     if (this.nutsTracker && this.nutsTracker.parentNode) {
       this.nutsTracker.parentNode.removeChild(this.nutsTracker);
