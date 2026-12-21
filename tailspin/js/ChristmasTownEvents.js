@@ -118,6 +118,7 @@ export class ChristmasTownEvents {
     this.letters = [];
     this.letterState = { S: false, N: false, O: false, W: false };
     this.train = null;
+    this.trainEnabled = true;
     this.sleighGroup = null;
     this.rudolphNose = null;
     this.toySack = null;
@@ -132,6 +133,7 @@ export class ChristmasTownEvents {
     this.cocoaKnockedThisCombo = new Set();
     this.startledGuests = new Set();
     this.lavaTimer = 0;
+    this._lastLavaTenth = -1;
     this.lavaGrinds = 0;
     this.lastLavaSplineId = -1;
     this.loopProgress = 0;
@@ -143,15 +145,24 @@ export class ChristmasTownEvents {
 
     this._rootObjects = [];
     this._sharedGeos = [];
+    this._sharedMats = [];
     this._matCache = new Map();
     this._unsubs = [];
     this._projGeo = null;
     this._projMat = null;
     this._deflectMat = null;
+    this._markerAssets = null;
+    this._updraftGeos = null;
+    this._ringOuterGeo = null;
+    this._ringInnerGeo = null;
+    this._snowLetterMat = null;
+    this._letterHaloGeo = null;
+    this._letterHaloMat = null;
     this._lastQuoteIdx = new Map();
 
     // Zero-GC reusable caches & scratch vectors
     this._compassCache = [];
+    this._trainCompassEntry = null;
     this._heatCache = { maxHeat: 0, chaseActive: false, rivalName: 'SANTA' };
     this._v1 = new THREE.Vector3();
     this._v2 = new THREE.Vector3();
@@ -172,6 +183,11 @@ export class ChristmasTownEvents {
   _trackGeo(geo) {
     this._sharedGeos.push(geo);
     return geo;
+  }
+
+  _trackMat(mat) {
+    this._sharedMats.push(mat);
+    return mat;
   }
 
   _addToScene(obj) {
@@ -213,6 +229,26 @@ export class ChristmasTownEvents {
     return 0;
   }
 
+  _rebuildCompassCache() {
+    this._compassCache.length = 0;
+    for (let i = 0; i < this.rivals.length; i++) {
+      const r = this.rivals[i];
+      this._compassCache.push({
+        id: r.id,
+        icon: r.compassIcon || '★',
+        color: r.accent || '#ffd166',
+        pos: r.pos,
+        chasing: r.chasing,
+        annoyed: !r.chasing && r.pettiness >= 0.25,
+        clampAtEdges: r.chasing,
+        _rivalRef: r
+      });
+    }
+    if (this.trainEnabled && this._trainCompassEntry) {
+      this._compassCache.push(this._trainCompassEntry);
+    }
+  }
+
   /* =========================================================================
    * PUBLIC EXTENSIBILITY API (Symmetric with BackyardEvents & DramaDirector)
    * ========================================================================= */
@@ -223,6 +259,32 @@ export class ChristmasTownEvents {
   triggerChase(id) {
     const r = this._rivalById.get(id);
     if (r) this._addPettiness(r, 1.0);
+  }
+
+  calmAllRivals() {
+    for (let i = 0; i < this.rivals.length; i++) {
+      const r = this.rivals[i];
+      r.pettiness = 0;
+      r.chasing = false;
+      r.chaseTimer = 0;
+      r.stunTimer = 0;
+    }
+    if (this.tricks) this.tricks.setDramaMultiplier(1);
+  }
+
+  setTrainSpeed(angularSpeed) {
+    const n = Number(angularSpeed);
+    if (this.train && Number.isFinite(n)) {
+      this.train.angularSpeed = n;
+    }
+  }
+
+  setTrainEnabled(flag) {
+    this.trainEnabled = Boolean(flag);
+    if (this.train && this.train.root) {
+      this.train.root.visible = this.trainEnabled;
+    }
+    this._rebuildCompassCache();
   }
 
   registerGoal(goalSpec) {
@@ -243,6 +305,10 @@ export class ChristmasTownEvents {
 
   registerRival(spec) {
     if (!spec || !spec.id || !spec.mesh || !spec.home) return null;
+    if (this._rivalById.has(spec.id)) {
+      this.unregisterRival(spec.id);
+    }
+
     const home = spec.home.clone();
     const pos = home.clone();
     spec.mesh.position.copy(pos);
@@ -268,17 +334,32 @@ export class ChristmasTownEvents {
     };
     this.rivals.push(rival);
     this._rivalById.set(rival.id, rival);
-    this._compassCache.push({
-      id: rival.id,
-      icon: rival.compassIcon || '★',
-      color: rival.accent || '#ffd166',
-      pos: rival.pos,
-      chasing: false,
-      annoyed: false,
-      clampAtEdges: false,
-      _rivalRef: rival
-    });
+    this._rebuildCompassCache();
     return rival;
+  }
+
+  unregisterRival(id) {
+    const rival = this._rivalById.get(id);
+    if (!rival) return false;
+
+    if (this.scene) {
+      if (rival.mesh) {
+        this.scene.remove(rival.mesh);
+        const mIdx = this._rootObjects.indexOf(rival.mesh);
+        if (mIdx !== -1) this._rootObjects.splice(mIdx, 1);
+      }
+      if (rival.marker && rival.marker.root) {
+        this.scene.remove(rival.marker.root);
+        const mkIdx = this._rootObjects.indexOf(rival.marker.root);
+        if (mkIdx !== -1) this._rootObjects.splice(mkIdx, 1);
+      }
+    }
+
+    this._rivalById.delete(id);
+    const rIdx = this.rivals.indexOf(rival);
+    if (rIdx !== -1) this.rivals.splice(rIdx, 1);
+    this._rebuildCompassCache();
+    return true;
   }
 
   init(ctx) {
@@ -310,7 +391,7 @@ export class ChristmasTownEvents {
       roughness: 0.25,
       flatShading: true
     });
-    this._deflectMat = new THREE.MeshBasicMaterial({ color: 0x38e8ff });
+    this._deflectMat = this._trackMat(new THREE.MeshBasicMaterial({ color: 0x38e8ff }));
 
     this._buildSantaSleighAndToySack();
     this._buildWinterRivals();
@@ -438,34 +519,47 @@ export class ChristmasTownEvents {
   /* =========================================================================
    * 2. WINTER RIVALS (SANTA CLAUS, JINGLES THE ELF, CAPTAIN NUTCRACKER)
    * ========================================================================= */
+  _ensureMarkerAssets() {
+    if (this._markerAssets) return this._markerAssets;
+    this._markerAssets = {
+      diamondGeo: this._trackGeo(new THREE.OctahedronGeometry(0.46, 0)),
+      haloGeo:    this._trackGeo(new THREE.TorusGeometry(0.58, 0.06, 5, 12)),
+      barGeo:     this._trackGeo(new THREE.BoxGeometry(0.24, 0.78, 0.24)),
+      dotGeo:     this._trackGeo(new THREE.BoxGeometry(0.24, 0.24, 0.24)),
+      chaseGeo:   this._trackGeo(new THREE.OctahedronGeometry(0.58, 0)),
+      haloMat:    this._trackMat(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 })),
+      warnMat:    this._trackMat(new THREE.MeshBasicMaterial({ color: 0xffd166 })),
+      angryMatA:  this._trackMat(new THREE.MeshBasicMaterial({ color: 0xff2e63 })),
+      angryMatB:  this._trackMat(new THREE.MeshBasicMaterial({ color: 0xfff35c }))
+    };
+    return this._markerAssets;
+  }
+
   _buildFloatingMarker(accentHex, heightOffset = 3.0) {
+    const a = this._ensureMarkerAssets();
     const root = new THREE.Group();
     root.position.y = heightOffset;
 
     const calmGroup = new THREE.Group();
-    const diamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), this._glowMat(accentHex, 0.9));
+    const diamond = new THREE.Mesh(a.diamondGeo, this._glowMat(accentHex, 0.9));
     diamond.scale.set(0.85, 1.25, 0.85);
-    const halo = new THREE.Mesh(
-      new THREE.TorusGeometry(0.58, 0.06, 5, 12),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 })
-    );
+    const halo = new THREE.Mesh(a.haloGeo, a.haloMat);
     halo.rotation.x = Math.PI / 2;
     calmGroup.add(diamond, halo);
     root.add(calmGroup);
 
     const annoyedGroup = new THREE.Group();
-    const warnMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.78, 0.24), warnMat);
+    const bar = new THREE.Mesh(a.barGeo, a.warnMat);
     bar.position.y = 0.24;
-    const dot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.24), warnMat);
+    const dot = new THREE.Mesh(a.dotGeo, a.warnMat);
     dot.position.y = -0.34;
     annoyedGroup.add(bar, dot);
     annoyedGroup.visible = false;
     root.add(annoyedGroup);
 
     const chaseGroup = new THREE.Group();
-    const sA = new THREE.Mesh(new THREE.OctahedronGeometry(0.58, 0), new THREE.MeshBasicMaterial({ color: 0xff2e63 }));
-    const sB = new THREE.Mesh(new THREE.OctahedronGeometry(0.58, 0), new THREE.MeshBasicMaterial({ color: 0xfff35c }));
+    const sA = new THREE.Mesh(a.chaseGeo, a.angryMatA);
+    const sB = new THREE.Mesh(a.chaseGeo, a.angryMatB);
     sB.rotation.set(Math.PI / 4, Math.PI / 4, Math.PI / 4);
     chaseGroup.add(sA, sB);
     chaseGroup.visible = false;
@@ -652,7 +746,8 @@ export class ChristmasTownEvents {
         accentHex: 0xffd166,
         compassIcon: '💂',
         markerHeight: 3.6,
-        home: new THREE.Vector3(52, 14.85, -38),
+        // Perched visibly on the open snowy front Clocktower balcony (clear of the spire!)
+        home: new THREE.Vector3(52, 14.85, -35.4),
         turfRadius: 15,
         mesh: this._buildNutcrackerMesh(),
         canFlyChase: true,
@@ -755,6 +850,7 @@ export class ChristmasTownEvents {
     this._addToScene(root);
     const pos = new THREE.Vector3(71.2, 0, 0);
     root.position.copy(pos);
+    root.rotation.y = 0;
 
     this.train = {
       root,
@@ -771,7 +867,7 @@ export class ChristmasTownEvents {
       steamTimer: 0
     };
 
-    this._compassCache.push({
+    this._trainCompassEntry = {
       id: 'holiday_train',
       icon: '🚂',
       color: '#ffd166',
@@ -779,7 +875,8 @@ export class ChristmasTownEvents {
       chasing: false,
       annoyed: false,
       clampAtEdges: false
-    });
+    };
+    this._rebuildCompassCache();
   }
 
   /* =========================================================================
@@ -826,21 +923,26 @@ export class ChristmasTownEvents {
       cocoa.position.set(0.38, 1.15, 0.25);
 
       g.add(legs, coat, head, beanie, pom, cocoa);
-      this._addToScene(g);
 
       const angle = (i / 14) * Math.PI * 2;
+      const rad = p.r + (i % 3) * 2.0;
+      const gx = p.cx + Math.cos(angle) * rad;
+      const gz = p.cz + Math.sin(angle) * rad;
+      g.position.set(gx, 0, gz);
+      this._addToScene(g);
+
       this.guests.push({
         id: i,
         mesh: g,
         cocoa,
         cx: p.cx,
         cz: p.cz,
-        r: p.r + (i % 3) * 2.0,
+        r: rad,
         angle,
         speed: (i % 2 === 0 ? 1 : -1) * (0.14 + (i % 4) * 0.03),
         panicTimer: 0,
         hopPhase: Math.random() * Math.PI * 2,
-        pos: new THREE.Vector3(p.cx + Math.cos(angle) * p.r, 0, p.cz + Math.sin(angle) * p.r)
+        pos: new THREE.Vector3(gx, 0, gz)
       });
     }
   }
@@ -1368,6 +1470,8 @@ export class ChristmasTownEvents {
 
     for (let i = 0; i < this.props.length; i++) {
       const p = this.props[i];
+      if (p.hitCooldown > 0) continue;
+
       const dx = p.pos.x - origin.x;
       if (Math.abs(dx) > radius) continue;
       const dz = p.pos.z - origin.z;
@@ -1377,6 +1481,7 @@ export class ChristmasTownEvents {
         const dist = Math.max(0.5, Math.sqrt(dSq));
         p.hanging = false;
         p.awake = true;
+        p.hitCooldown = 0.35;
         p.vel.set((dx / dist) * power, upPower + Math.random() * 5.0, (dz / dist) * power);
         p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 22);
         blasted += 1;
@@ -1404,11 +1509,12 @@ export class ChristmasTownEvents {
 
   _onPlayerScream(pos, radius = 12.5) {
     const rivalRad = Math.max(14.5, Number(radius) || 14.5);
+    const rivalRadSq = rivalRad * rivalRad;
 
     // 1. Trigger winter rivals
     for (let i = 0; i < this.rivals.length; i++) {
       const r = this.rivals[i];
-      if (r.pos.distanceTo(pos) < rivalRad) {
+      if (r.pos.distanceToSquared(pos) < rivalRadSq) {
         this._addPettiness(r, 0.55);
         this._speak(r, 'scream', true);
         if (r.id === 'santa') {
@@ -1421,10 +1527,11 @@ export class ChristmasTownEvents {
     // 2. Deflect incoming thrown gifts right back at their sender!
     let deflected = 0;
     const parryRad = Math.max(10.5, rivalRad * 0.78);
+    const parryRadSq = parryRad * parryRad;
     for (let i = 0; i < this.projectiles.length; i++) {
       const p = this.projectiles[i];
       if (p.deflected) continue;
-      if (p.mesh.position.distanceTo(pos) <= parryRad) {
+      if (p.mesh.position.distanceToSquared(pos) <= parryRadSq) {
         p.deflected = true;
         p.life = 2.4;
         p.mesh.material = this._deflectMat;
@@ -1460,17 +1567,19 @@ export class ChristmasTownEvents {
     }
 
     // 3. Startle nearby park guests
+    const rSq = radius * radius;
     for (let i = 0; i < this.guests.length; i++) {
-      if (this.guests[i].pos.distanceTo(pos) < radius) {
+      if (this.guests[i].pos.distanceToSquared(pos) < rSq) {
         this._startleGuest(this.guests[i]);
       }
     }
 
-    // 4. Blast nearby winter chaos props (broad-phase culled)
+    // 4. Blast nearby winter chaos props (broad-phase culled & double-hit guarded)
     let blasted = 0;
-    const rSq = radius * radius;
     for (let i = 0; i < this.props.length; i++) {
       const p = this.props[i];
+      if (p.hitCooldown > 0) continue;
+
       const dx = p.pos.x - pos.x;
       if (Math.abs(dx) > radius) continue;
       const dz = p.pos.z - pos.z;
@@ -1482,6 +1591,7 @@ export class ChristmasTownEvents {
         const power = (1 - dist / radius) * 18 + 7;
         p.hanging = false;
         p.awake = true;
+        p.hitCooldown = 0.35;
         p.vel.set((dx / dist) * power, 6.5 + Math.random() * 6.5, (dz / dist) * power);
         p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
         blasted += 1;
@@ -1506,9 +1616,10 @@ export class ChristmasTownEvents {
   _onAirTrick(pos) {
     for (let i = 0; i < this.rivals.length; i++) {
       const r = this.rivals[i];
-      const horiz = Math.hypot(pos.x - r.pos.x, pos.z - r.pos.z);
+      const dx = pos.x - r.pos.x;
+      const dz = pos.z - r.pos.z;
       const above = pos.y - r.pos.y;
-      if (horiz < 10.5 && above > 1.2 && above < 13.0) {
+      if (dx * dx + dz * dz < 110.25 && above > 1.2 && above < 13.0) {
         this._addPettiness(r, 0.45);
         this._speak(r, 'trick', false);
         this.tricks.addTrick(`DISRESPECTED ${r.name.split(' ')[0]}`, 400, false, false);
@@ -1592,7 +1703,7 @@ export class ChristmasTownEvents {
 
     this._updateToySackAndLava(dt, squirrel);
     this._updateRivals(dt, squirrel);
-    this._updateTrain(dt, squirrel);
+    if (this.trainEnabled) this._updateTrain(dt, squirrel);
     this._updateGuests(dt, squirrel);
     this._updateProps(dt, squirrel);
     this._updateUpdrafts(dt, squirrel);
@@ -1606,7 +1717,7 @@ export class ChristmasTownEvents {
     if (this.toySack && !this.toySackStolen) {
       this.toySack.rotation.y += 2.2 * dt;
       this.toySack.position.y = this.toySackPos.y + Math.sin(this.time * 3.4) * 0.16;
-      if (sqPos.distanceTo(this.toySackPos) < 2.3) {
+      if (sqPos.distanceToSquared(this.toySackPos) < 5.29) {
         this.toySackStolen = true;
         this.toySack.visible = false;
         this.sound.playAcornPickup();
@@ -1627,16 +1738,25 @@ export class ChristmasTownEvents {
     if (lavaGoal && !lavaGoal.done) {
       const onSnow = squirrel.grounded && sqPos.y < 0.35;
       if (onSnow) {
-        this.lavaTimer = 0;
-        this.lavaGrinds = 0;
-        this.lastLavaSplineId = -1;
+        if (this.lavaTimer !== 0 || this.lavaGrinds !== 0) {
+          this.lavaTimer = 0;
+          this.lavaGrinds = 0;
+          this.lastLavaSplineId = -1;
+          this._lastLavaTenth = -1;
+          lavaGoal.progressText = 'Off the snow 20s + 3 grinds (0.0s • 0/3)';
+        }
       } else {
         this.lavaTimer += dt;
         if (this.lavaTimer >= 20.0 && this.lavaGrinds >= 3) {
           this._completeGoal('snowlava');
+        } else {
+          const tenth = Math.floor(this.lavaTimer * 10);
+          if (tenth !== this._lastLavaTenth) {
+            this._lastLavaTenth = tenth;
+            lavaGoal.progressText = `Off the snow 20s + 3 grinds (${this.lavaTimer.toFixed(1)}s • ${Math.min(3, this.lavaGrinds)}/3)`;
+          }
         }
       }
-      lavaGoal.progressText = `Off the snow 20s + 3 grinds (${this.lavaTimer.toFixed(1)}s • ${Math.min(3, this.lavaGrinds)}/3)`;
     }
   }
 
@@ -1731,7 +1851,10 @@ export class ChristmasTownEvents {
 
     this.tricks.setDramaMultiplier(anyChasing ? 2 : 1);
 
-    // Update thrown & deflected gift projectiles
+    // Update thrown & deflected gift projectiles (squared distance checks!)
+    const rivalHitRadSq = 1.9 * 1.9;
+    const sqHitRadSq = 1.25 * 1.25;
+
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= dt;
@@ -1745,7 +1868,7 @@ export class ChristmasTownEvents {
         for (let j = 0; j < this.rivals.length; j++) {
           const r = this.rivals[j];
           this._v1.set(r.pos.x, r.pos.y + 1.4, r.pos.z);
-          if (p.mesh.position.distanceTo(this._v1) < 1.9) {
+          if (p.mesh.position.distanceToSquared(this._v1) < rivalHitRadSq) {
             hitRival = true;
             r.stunTimer = 2.0;
             this.sound.playBonk(1.4);
@@ -1766,7 +1889,7 @@ export class ChristmasTownEvents {
         continue;
       }
 
-      if (p.mesh.position.distanceTo(sqPos) < 1.25 && squirrel.state !== 'RAGDOLL') {
+      if (squirrel.state !== 'RAGDOLL' && p.mesh.position.distanceToSquared(sqPos) < sqHitRadSq) {
         this.sound.playBonk(1.2);
         this.world.spawnParticles(p.mesh.position, 12, 0xffd166, 6.5, 0.45, 0.9);
         if (this.juice) this.juice.addScreenShake(0.32);
@@ -1792,15 +1915,15 @@ export class ChristmasTownEvents {
     tr.hitCooldown = Math.max(0, tr.hitCooldown - dt);
     tr.angle += tr.angularSpeed * dt;
 
-    const prevX = tr.pos.x;
-    const prevZ = tr.pos.z;
-    tr.pos.set(Math.cos(tr.angle) * tr.orbitRadius, 0, Math.sin(tr.angle) * tr.orbitRadius);
+    const cosA = Math.cos(tr.angle);
+    const sinA = Math.sin(tr.angle);
+    tr.pos.set(cosA * tr.orbitRadius, 0, sinA * tr.orbitRadius);
 
-    const moveX = tr.pos.x - prevX;
-    const moveZ = tr.pos.z - prevZ;
-    const heading = Math.atan2(moveX, moveZ);
-    const fwdX = Math.sin(heading);
-    const fwdZ = Math.cos(heading);
+    // Exact analytical unit travel tangent along the circular track (never degenerates at dt=0!)
+    const dirSign = tr.angularSpeed >= 0 ? 1 : -1;
+    const fwdX = -sinA * dirSign;
+    const fwdZ = cosA * dirSign;
+    const heading = Math.atan2(fwdX, fwdZ);
 
     tr.root.position.copy(tr.pos);
     tr.root.rotation.y = heading;
@@ -1808,7 +1931,8 @@ export class ChristmasTownEvents {
     // World center of the trailing green passenger coach (-5.8m behind locomotive)
     tr.coachPos.set(tr.pos.x - fwdX * 5.8, 0, tr.pos.z - fwdZ * 5.8);
 
-    for (let i = 0; i < tr.wheels.length; i++) tr.wheels[i].rotation.x += 9.5 * dt;
+    const wheelSpin = 9.5 * (tr.angularSpeed / 0.16) * dt;
+    for (let i = 0; i < tr.wheels.length; i++) tr.wheels[i].rotation.x += wheelSpin;
 
     const acc = -150 * tr.squish - 10 * tr.squishVel;
     tr.squishVel += acc * dt;
@@ -1827,30 +1951,34 @@ export class ChristmasTownEvents {
     if (tr.hitCooldown > 0) return;
 
     const sqPos = squirrel.position;
-
-    // Check both locomotive (r=3.2m) and trailing passenger coach (r=2.85m)
-    const locoDx = sqPos.x - tr.pos.x;
-    const locoDz = sqPos.z - tr.pos.z;
-    const locoDist = Math.hypot(locoDx, locoDz);
-
-    const coachDx = sqPos.x - tr.coachPos.x;
-    const coachDz = sqPos.z - tr.coachPos.z;
-    const coachDist = Math.hypot(coachDx, coachDz);
-
     let hitPos = null;
     let dx = 0;
     let dz = 0;
     let isCoach = false;
 
-    if (locoDist < 3.2) {
-      hitPos = tr.pos;
-      dx = locoDx;
-      dz = locoDz;
-    } else if (coachDist < 2.85) {
-      hitPos = tr.coachPos;
-      dx = coachDx;
-      dz = coachDz;
-      isCoach = true;
+    // Broad-phase check locomotive (r = 3.2m)
+    const locoDx = sqPos.x - tr.pos.x;
+    if (Math.abs(locoDx) < 3.2) {
+      const locoDz = sqPos.z - tr.pos.z;
+      if (Math.abs(locoDz) < 3.2 && locoDx * locoDx + locoDz * locoDz < 10.24) {
+        hitPos = tr.pos;
+        dx = locoDx;
+        dz = locoDz;
+      }
+    }
+
+    // Broad-phase check trailing passenger coach (r = 2.85m)
+    if (!hitPos) {
+      const coachDx = sqPos.x - tr.coachPos.x;
+      if (Math.abs(coachDx) < 2.85) {
+        const coachDz = sqPos.z - tr.coachPos.z;
+        if (Math.abs(coachDz) < 2.85 && coachDx * coachDx + coachDz * coachDz < 8.1225) {
+          hitPos = tr.coachPos;
+          dx = coachDx;
+          dz = coachDz;
+          isCoach = true;
+        }
+      }
     }
 
     if (!hitPos) return;
@@ -2148,8 +2276,13 @@ export class ChristmasTownEvents {
         fl.mesh.rotation.set(ang * 0.7, ang, ang * 0.5);
       }
 
-      const distXZ = Math.hypot(sqPos.x - u.x, sqPos.z - u.z);
-      if (distXZ < u.radius && sqPos.y < u.height + 1.5 && squirrel.state !== 'GRIND' && squirrel.state !== 'CLIMB') {
+      if (sqPos.y >= u.height + 1.5 || squirrel.state === 'GRIND' || squirrel.state === 'CLIMB') continue;
+      const dx = sqPos.x - u.x;
+      if (Math.abs(dx) >= u.radius) continue;
+      const dz = sqPos.z - u.z;
+      if (Math.abs(dz) >= u.radius) continue;
+
+      if (dx * dx + dz * dz < u.radius * u.radius) {
         const targetLift = squirrel.state === 'GLIDE' ? 24.5 : 22.0;
         if (squirrel.velocity.y < targetLift) {
           squirrel.velocity.y += (targetLift - squirrel.velocity.y) * Math.min(1, dt * 8.5);
@@ -2292,7 +2425,9 @@ export class ChristmasTownEvents {
 
     this.cocoaKnockedThisCombo.clear();
     this.startledGuests.clear();
+    this._lastQuoteIdx.clear();
     this.lavaTimer = 0;
+    this._lastLavaTenth = -1;
     this.lavaGrinds = 0;
     this.lastLavaSplineId = -1;
     this.loopProgress = 0;
@@ -2375,7 +2510,13 @@ export class ChristmasTownEvents {
     this.projectiles.length = 0;
 
     const geos = new Set(this._sharedGeos);
-    const mats = new Set(this._matCache.values());
+    const mats = new Set(this._sharedMats);
+
+    for (const m of this._matCache.values()) {
+      if (m && !(m.userData && m.userData.sharedStyleAsset)) {
+        mats.add(m);
+      }
+    }
 
     for (let i = 0; i < this._rootObjects.length; i++) {
       const obj = this._rootObjects[i];
@@ -2399,7 +2540,6 @@ export class ChristmasTownEvents {
     if (this._projMat && !(this._projMat.userData && this._projMat.userData.sharedStyleAsset)) {
       mats.add(this._projMat);
     }
-    if (this._deflectMat) mats.add(this._deflectMat);
     if (this._snowLetterMat) mats.add(this._snowLetterMat);
     if (this._letterHaloMat) mats.add(this._letterHaloMat);
 
@@ -2409,12 +2549,22 @@ export class ChristmasTownEvents {
     this._projGeo = null;
     this._projMat = null;
     this._deflectMat = null;
+    this._markerAssets = null;
+    this._updraftGeos = null;
+    this._ringOuterGeo = null;
+    this._ringInnerGeo = null;
     this._snowLetterMat = null;
+    this._letterHaloGeo = null;
     this._letterHaloMat = null;
+    this.train = null;
+    this._trainCompassEntry = null;
+    this.sleighGroup = null;
     this.rudolphNose = null;
+    this.toySack = null;
 
     this._rootObjects.length = 0;
     this._sharedGeos.length = 0;
+    this._sharedMats.length = 0;
     this._matCache.clear();
     this._compassCache.length = 0;
     this._rivalById.clear();
