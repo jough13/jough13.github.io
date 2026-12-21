@@ -48,6 +48,10 @@ const ACTION_ROWS = [
   }
 ];
 
+function isSyntheticTouchMouse(e) {
+  return Boolean(e && e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents);
+}
+
 export class MobileControls {
   constructor(engine) {
     this.engine = engine;
@@ -101,7 +105,6 @@ export class MobileControls {
 
     this._cleanupFns = [];
 
-    this._mountTogglePill();
     this._buildTouchUI();
     this._bindTouchEvents();
     this.setEnabled(this.enabled);
@@ -136,38 +139,6 @@ export class MobileControls {
     if (!target) return;
     target.addEventListener(type, handler, options);
     this._cleanupFns.push(() => target.removeEventListener(type, handler, options));
-  }
-
-  _mountTogglePill() {
-    const pills = document.querySelector('.quick-pills');
-    if (!pills) return;
-
-    const btn = document.createElement('button');
-    btn.id = 'touch-toggle-btn';
-    btn.className = 'hud-pill';
-    btn.type = 'button';
-    btn.title = 'Toggle Mobile Touch Controls';
-    btn.setAttribute('aria-label', 'Toggle Mobile Touch Controls');
-    btn.setAttribute('aria-pressed', String(this.enabled));
-    btn.innerHTML = `<span id="touch-toggle-label">📱 TOUCH</span>`;
-
-    this._on(btn, 'click', (e) => {
-      e.stopPropagation();
-      const next = !this.enabled;
-      this.setEnabled(next);
-      if (
-        next &&
-        this.engine &&
-        this.engine._hasStartedOnce &&
-        !this.engine.runFinished &&
-        !(this.engine.wardrobe && this.engine.wardrobe.isOpen())
-      ) {
-        this.engine._enterPlaySession();
-      }
-    });
-
-    pills.appendChild(btn);
-    this.toggleBtn = btn;
   }
 
   _buildTouchUI() {
@@ -206,12 +177,17 @@ export class MobileControls {
     this.actionCluster = document.getElementById('mobile-action-cluster');
     this.specialRow = document.getElementById('mobile-special-row');
     this.trickRow = document.getElementById('mobile-trick-row');
+    this._primaryRow = layer.querySelector('.mobile-primary-row');
 
     const buttons = layer.querySelectorAll('.m-btn');
     for (let i = 0; i < buttons.length; i++) {
       const btn = buttons[i];
       this._actionButtons.set(btn.dataset.act, btn);
     }
+
+    this._jumpBtn = this._actionButtons.get('jump') || null;
+    this._grindBtn = this._actionButtons.get('grind') || null;
+    this._dashBtn = this._actionButtons.get('dash') || null;
   }
 
   /* =========================================================================
@@ -220,9 +196,8 @@ export class MobileControls {
   setEnabled(flag) {
     this.enabled = Boolean(flag);
     document.body.classList.toggle('mobile-mode', this.enabled);
-    if (this.toggleBtn) {
-      this.toggleBtn.classList.toggle('active', this.enabled);
-      this.toggleBtn.setAttribute('aria-pressed', String(this.enabled));
+    if (this.enabled && document.pointerLockElement) {
+      document.exitPointerLock();
     }
     if (!this.enabled) {
       this._releaseAllInputs();
@@ -258,16 +233,18 @@ export class MobileControls {
     if (!this.joyZone || !this.actionCluster) return;
     if (this.mirrored) {
       this.joyZone.style.left = 'auto';
-      this.joyZone.style.right = 'max(16px, env(safe-area-inset-right))';
+      this.joyZone.style.right = 'max(14px, env(safe-area-inset-right))';
       this.actionCluster.style.right = 'auto';
-      this.actionCluster.style.left = 'max(16px, env(safe-area-inset-left))';
+      this.actionCluster.style.left = 'max(14px, env(safe-area-inset-left))';
       this.actionCluster.style.alignItems = 'flex-start';
+      if (this._primaryRow) this._primaryRow.style.flexDirection = 'row-reverse';
     } else {
       this.joyZone.style.left = '';
       this.joyZone.style.right = '';
       this.actionCluster.style.right = '';
       this.actionCluster.style.left = '';
       this.actionCluster.style.alignItems = '';
+      if (this._primaryRow) this._primaryRow.style.flexDirection = '';
     }
   }
 
@@ -281,12 +258,33 @@ export class MobileControls {
     }
   }
 
+  unregisterAction(act) {
+    return this._customActions.delete(act);
+  }
+
+  setButtonVisible(act, visible) {
+    const btn = this._actionButtons.get(act);
+    if (btn) btn.style.display = visible ? '' : 'none';
+  }
+
+  getConfig() {
+    return {
+      enabled: this.enabled,
+      isTouchDevice: this.isTouchDevice,
+      mirrored: this.mirrored,
+      lookSensitivity: this.lookSensitivity,
+      hapticsEnabled: this.hapticsEnabled,
+      deadzone: this.deadzone,
+      sprintThreshold: this.sprintThreshold
+    };
+  }
+
   _beginJoystick(clientX, clientY) {
     const rect = this.joyBase.getBoundingClientRect();
     const baseCx = rect.left + rect.width * 0.5;
     const baseCy = rect.top + rect.height * 0.5;
 
-    // Dynamically match responsive CSS ring size (122px / 102px / 98px)
+    // Dynamically match responsive CSS ring size (116px / 98px / 94px)
     this.joyMaxRadius = Math.max(36, rect.width * 0.41);
 
     // Subtle floating-stick recenter toward landing thumb, clamped inside joy-zone
@@ -368,9 +366,7 @@ export class MobileControls {
     this._lastPinchDist = 0;
 
     if (this._activeActions.size > 0) {
-      const activeList = Array.from(this._activeActions);
-      for (let i = 0; i < activeList.length; i++) {
-        const act = activeList[i];
+      for (const act of this._activeActions) {
         const btn = this._actionButtons.get(act);
         if (btn) btn.classList.remove('pressed');
         this._handleActionUp(act);
@@ -415,7 +411,7 @@ export class MobileControls {
     }, { passive: false });
 
     this._on(this.joyZone, 'mousedown', (e) => {
-      if (!this.enabled || this._isGameplayBlocked() || e.button !== 0) return;
+      if (!this.enabled || this._isGameplayBlocked() || e.button !== 0 || isSyntheticTouchMouse(e)) return;
       e.preventDefault();
       e.stopPropagation();
       this.engine.sound.unlock();
@@ -583,7 +579,7 @@ export class MobileControls {
       }, { passive: false });
 
       this._on(btn, 'mousedown', (e) => {
-        if (!this.enabled || this._isGameplayBlocked() || e.button !== 0) return;
+        if (!this.enabled || this._isGameplayBlocked() || e.button !== 0 || isSyntheticTouchMouse(e)) return;
         if ((act === 'special1' || act === 'special2') && !this._specialVisible) return;
         e.preventDefault();
         e.stopPropagation();
@@ -592,6 +588,7 @@ export class MobileControls {
       });
 
       this._on(btn, 'mouseup', (e) => {
+        if (isSyntheticTouchMouse(e)) return;
         e.preventDefault();
         e.stopPropagation();
         this._releaseActionButton(btn, act);
@@ -687,30 +684,27 @@ export class MobileControls {
   }
 
   _syncContextualLabels(state, dashReady) {
-    const jumpBtn = this._actionButtons.get('jump');
-    if (jumpBtn) {
-      if (state === 'RAGDOLL') jumpBtn.textContent = 'HOP OUT';
-      else if (state === 'WALLRUN') jumpBtn.textContent = 'WALL-KICK';
-      else if (state === 'CLIMB') jumpBtn.textContent = 'TRUNK KICK';
-      else if (state === 'GRIND') jumpBtn.textContent = 'RAIL HOP';
-      else if (state === 'GLIDE') jumpBtn.textContent = 'GLIDING';
-      else if (state === 'AIRBORNE') jumpBtn.textContent = 'HOLD GLIDE';
-      else jumpBtn.textContent = 'JUMP / GLIDE';
+    if (this._jumpBtn) {
+      if (state === 'RAGDOLL') this._jumpBtn.textContent = 'HOP OUT';
+      else if (state === 'WALLRUN') this._jumpBtn.textContent = 'WALL-KICK';
+      else if (state === 'CLIMB') this._jumpBtn.textContent = 'TRUNK KICK';
+      else if (state === 'GRIND') this._jumpBtn.textContent = 'RAIL HOP';
+      else if (state === 'GLIDE') this._jumpBtn.textContent = 'GLIDING';
+      else if (state === 'AIRBORNE') this._jumpBtn.textContent = 'HOLD GLIDE';
+      else this._jumpBtn.textContent = 'JUMP / GLIDE';
     }
 
-    const grindBtn = this._actionButtons.get('grind');
-    if (grindBtn) {
-      if (state === 'GRIND') grindBtn.textContent = 'GRINDING';
-      else if (state === 'MANUAL') grindBtn.textContent = 'MANUAL';
-      else if (state === 'AIRBORNE' || state === 'GLIDE') grindBtn.textContent = 'GRIND / TUCK';
-      else grindBtn.textContent = 'HOLD MANUAL';
+    if (this._grindBtn) {
+      if (state === 'GRIND') this._grindBtn.textContent = 'GRINDING';
+      else if (state === 'MANUAL') this._grindBtn.textContent = 'MANUAL';
+      else if (state === 'AIRBORNE' || state === 'GLIDE') this._grindBtn.textContent = 'GRIND / TUCK';
+      else this._grindBtn.textContent = 'HOLD MANUAL';
     }
 
-    const dashBtn = this._actionButtons.get('dash');
-    if (dashBtn) {
+    if (this._dashBtn) {
       const isAir = state === 'AIRBORNE' || state === 'GLIDE';
-      dashBtn.textContent = isAir ? '⚡ AIR DASH' : '⚡ SPRINT';
-      dashBtn.style.opacity = isAir && !dashReady ? '0.45' : '';
+      this._dashBtn.textContent = isAir ? '⚡ AIR DASH' : '⚡ SPRINT';
+      this._dashBtn.style.opacity = isAir && !dashReady ? '0.45' : '';
     }
   }
 
@@ -721,7 +715,7 @@ export class MobileControls {
       if (this.joyTouchId !== null || this._activeActions.size > 0) {
         this._releaseJoystick();
         if (this._activeActions.size > 0) {
-          for (const act of Array.from(this._activeActions)) {
+          for (const act of this._activeActions) {
             const btn = this._actionButtons.get(act);
             if (btn) btn.classList.remove('pressed');
             this._handleActionUp(act);
@@ -736,6 +730,12 @@ export class MobileControls {
         this._lastPinchDist = 0;
       }
       return;
+    }
+
+    // Clear sprint ring glow automatically if entering balance states while holding the stick
+    if (this._joySprinting && (state === 'GRIND' || state === 'MANUAL')) {
+      this._joySprinting = false;
+      if (this.joyBase) this.joyBase.classList.remove('sprinting');
     }
 
     const isAir = state === 'AIRBORNE' || state === 'GLIDE';
@@ -770,12 +770,11 @@ export class MobileControls {
     }
     this._cleanupFns.length = 0;
     this._customActions.clear();
+    this._actionButtons.clear();
+    this._buttonMeta.clear();
 
     if (this.layer && this.layer.parentNode) {
       this.layer.parentNode.removeChild(this.layer);
-    }
-    if (this.toggleBtn && this.toggleBtn.parentNode) {
-      this.toggleBtn.parentNode.removeChild(this.toggleBtn);
     }
     document.body.classList.remove('mobile-mode');
   }
