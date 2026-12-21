@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const SPLINE_CONFIG = {
+const DEFAULT_SPLINE_CONFIG = {
   visionRange: 32.0,
   visionSpeedThreshold: 10.0,
   visionSpeedSpan: 7.5,
@@ -20,6 +20,10 @@ export class ChristmasSplines {
     this.scene = scene;
     this.world = world;
 
+    this.config = { ...DEFAULT_SPLINE_CONFIG };
+    this.coasterSpeedScale = 1.0;
+    this.gondolaSpeedScale = 1.0;
+
     this.splines = [];
     this.poles = [];
     this.hangingDecor = [];
@@ -36,8 +40,9 @@ export class ChristmasSplines {
     this._matCache = new Map();
     this._sharedGeos = [];
     this._anyGlowActive = false;
+    this._detailsBaked = false;
 
-    // Deferred instanced detail placement queues (batched into 4 draw calls total!)
+    // Deferred instanced detail placement queues (batched into minimal draw calls!)
     this._pineTuftPlacements = [];
     this._iciclePlacements = [];
     this._garlandBulbPlacements = [];
@@ -63,6 +68,52 @@ export class ChristmasSplines {
     // Batch all coaster cross-ties, frosted pine tufts, icicles & garland bulbs!
     this._buildInstancedHolidayDetails();
     this._populateSplineFlowAcorns();
+
+    // Pose animated coaster cars & skyride gondolas cleanly on frame 0 (Title / Pause safe!)
+    this._syncCoasterCars(0);
+    this._syncSkyrideGondolas(0);
+  }
+
+  /* =========================================================================
+   * PUBLIC QUERY & EXTENSIBILITY API
+   * ========================================================================= */
+  getSplineById(id) {
+    for (let i = 0; i < this.splines.length; i++) {
+      if (this.splines[i].id === id) return this.splines[i];
+    }
+    return null;
+  }
+
+  getSplineByName(name) {
+    for (let i = 0; i < this.splines.length; i++) {
+      if (this.splines[i].name === name) return this.splines[i];
+    }
+    return null;
+  }
+
+  getSplinesByType(type) {
+    return this.splines.filter((s) => s.type === type);
+  }
+
+  setVisionConfig(opts = {}) {
+    if (Number.isFinite(opts.range)) this.config.visionRange = Math.max(5, opts.range);
+    if (Number.isFinite(opts.speedThreshold)) this.config.visionSpeedThreshold = Math.max(0, opts.speedThreshold);
+    if (Number.isFinite(opts.speedSpan)) this.config.visionSpeedSpan = Math.max(1, opts.speedSpan);
+    if (Number.isFinite(opts.smoothRate)) this.config.visionSmoothRate = Math.max(1, opts.smoothRate);
+  }
+
+  setCoasterSpeed(mult = 1.0) {
+    const n = Number(mult);
+    if (Number.isFinite(n)) {
+      this.coasterSpeedScale = THREE.MathUtils.clamp(n, 0, 3.0);
+    }
+  }
+
+  setGondolaSpeed(mult = 1.0) {
+    const n = Number(mult);
+    if (Number.isFinite(n)) {
+      this.gondolaSpeedScale = THREE.MathUtils.clamp(n, 0, 3.0);
+    }
   }
 
   _trackGeo(geo) {
@@ -159,6 +210,7 @@ export class ChristmasSplines {
   }
 
   _queuePineBoughDetails(curve, length, radius, seed = 0) {
+    if (this._detailsBaked) return;
     const count = Math.max(4, Math.round(length / 4.6));
     for (let k = 1; k < count; k++) {
       const t = THREE.MathUtils.clamp((k + ((k * 31 + seed) % 10) * 0.03 - 0.15) / count, 0.08, 0.92);
@@ -202,6 +254,7 @@ export class ChristmasSplines {
   }
 
   _queueGarlandFoliageAndBulbs(spline, count, seed = 0) {
+    if (this._detailsBaked) return;
     for (let k = 1; k < count; k++) {
       const t = k / count;
       const pt = spline.curve.getPointAt(t);
@@ -235,7 +288,9 @@ export class ChristmasSplines {
 
     if (type === 'branch') {
       this._sculptOrganicBranch(geo, curve, tubularSegments, radialSegments, this._nextSplineId);
-      this._queuePineBoughDetails(curve, length, radius, this._nextSplineId);
+      if (!this._detailsBaked) {
+        this._queuePineBoughDetails(curve, length, radius, this._nextSplineId);
+      }
     }
 
     const mat = new THREE.MeshStandardMaterial({
@@ -335,10 +390,6 @@ export class ChristmasSplines {
     return true;
   }
 
-  getSplinesByType(type) {
-    return this.splines.filter((s) => s.type === type);
-  }
-
   /* =========================================================================
    * 1. "ALPEN-BLITZ" ILLUMINATED ALPINE COASTER LOOP (CLOSED BOX-TRUSS TRACK)
    * ========================================================================= */
@@ -396,10 +447,11 @@ export class ChristmasSplines {
       });
     }
 
-    // Smooth Steel Coaster Support Columns (reusing shared unit cylinder geometry!)
+    // Batched Steel Coaster Support Columns & Glowing Collars (2 draw calls instead of ~52!)
     const supportMat = this._cachedMat(0xdce6f0, 0.45, 0.6);
     const collarMat = this._glowMat(0xff4d6d, 0.8);
     const supportCount = 26;
+    const validSupports = [];
 
     for (let i = 0; i < supportCount; i++) {
       const t = i / supportCount;
@@ -411,18 +463,36 @@ export class ChristmasSplines {
       if (radialDist > 68.0 && radialDist < 74.5) continue;
 
       const h = Math.max(2.0, pt.y - 0.45);
-      const col = new THREE.Mesh(this._geoSupportUnit, supportMat);
-      col.scale.set(1, h, 1);
-      col.position.set(pt.x, h * 0.5, pt.z);
-      col.castShadow = true;
-      col.receiveShadow = true;
-      this._addToScene(col);
-
-      const collar = new THREE.Mesh(this._geoCollar, collarMat);
-      collar.position.set(pt.x, h - 0.25, pt.z);
-      this._addToScene(collar);
-
+      validSupports.push({ x: pt.x, z: pt.z, h });
       this.poles.push({ x: pt.x, z: pt.z, radius: 0.46, height: h });
+    }
+
+    if (validSupports.length > 0) {
+      const colInst = new THREE.InstancedMesh(this._geoSupportUnit, supportMat, validSupports.length);
+      colInst.castShadow = true;
+      colInst.receiveShadow = true;
+
+      const collarInst = new THREE.InstancedMesh(this._geoCollar, collarMat, validSupports.length);
+
+      for (let i = 0; i < validSupports.length; i++) {
+        const s = validSupports[i];
+        this._dummy.rotation.set(0, 0, 0);
+
+        this._dummy.position.set(s.x, s.h * 0.5, s.z);
+        this._dummy.scale.set(1, s.h, 1);
+        this._dummy.updateMatrix();
+        colInst.setMatrixAt(i, this._dummy.matrix);
+
+        this._dummy.position.set(s.x, s.h - 0.25, s.z);
+        this._dummy.scale.set(1, 1, 1);
+        this._dummy.updateMatrix();
+        collarInst.setMatrixAt(i, this._dummy.matrix);
+      }
+
+      colInst.instanceMatrix.needsUpdate = true;
+      collarInst.instanceMatrix.needsUpdate = true;
+      this._addToScene(colInst);
+      this._addToScene(collarInst);
     }
 
     // Animated 3-Car Illuminated Holiday Coaster Train + Moving Headlamp PointLight!
@@ -467,74 +537,61 @@ export class ChristmasSplines {
   /* =========================================================================
    * 2. BUSCH GARDENS SKYRIDE CABLE-CAR NETWORK (WITH GLIDING GONDOLAS!)
    * ========================================================================= */
-  _buildSkyrideTower(x, z, height) {
-    const g = new THREE.Group();
-    g.position.set(x, 0, z);
-
-    const steelMat = this._cachedMat(0x364457, 0.5, 0.6);
-    const lampMat = this._glowMat(0xffe066, 1.45);
-
-    const post = new THREE.Mesh(this._geoTowerPostUnit, steelMat);
-    post.scale.set(1, height, 1);
-    post.position.y = height * 0.5;
-    post.castShadow = true;
-    g.add(post);
-
-    const crossbar = new THREE.Mesh(this._geoTowerCrossbar, steelMat);
-    crossbar.position.y = height - 0.35;
-    g.add(crossbar);
-
-    for (const sx of [-1.45, 0, 1.45]) {
-      const lamp = new THREE.Mesh(this._geoTowerLamp, lampMat);
-      lamp.position.set(sx, height + 0.15, 0);
-      g.add(lamp);
-    }
-
-    this._addToScene(g);
-    this.poles.push({ x, z, radius: 0.44, height });
-  }
-
   _buildSkyrideCableNetwork() {
+    // All 6 Skyride tower anchors sit cleanly on open snow plazas:
+    // clear of Santa's Workshop, Grand Carousel, Coaster Station, Ferris Wheel & Holiday Express Train!
     const routes = [
       {
         name: 'SKYRIDE CABLE (BAVARIA → STATION)',
         pts: [
-          new THREE.Vector3(-54, 15.8,  20),
-          new THREE.Vector3(-16, 14.0,  11),
-          new THREE.Vector3( 22, 14.2,   0),
-          new THREE.Vector3( 58, 15.8, -10)
+          new THREE.Vector3(-54.0, 15.8,  20.0),
+          new THREE.Vector3(-18.0, 14.0,  13.0),
+          new THREE.Vector3( 18.0, 14.2,   5.5),
+          new THREE.Vector3( 51.5, 15.8,  -1.0)
         ]
       },
       {
         name: 'SKYRIDE CABLE (NORTH POLE → CAROUSEL)',
         pts: [
-          new THREE.Vector3(  4, 16.0, -52),
-          new THREE.Vector3( 16, 14.4, -24),
-          new THREE.Vector3( 26, 14.4,   2),
-          new THREE.Vector3( 34, 16.0,  24)
+          new THREE.Vector3( 11.5, 16.0, -48.0),
+          new THREE.Vector3( 23.0, 14.4, -24.0),
+          new THREE.Vector3( 34.0, 14.4,   0.0),
+          new THREE.Vector3( 45.0, 16.0,  24.0)
         ]
       },
       {
         name: 'SKYRIDE CABLE (FERRIS → FROSTBITE)',
         pts: [
-          new THREE.Vector3(-46, 17.5, -34),
-          new THREE.Vector3(-24, 15.4,  10),
-          new THREE.Vector3( 14, 15.8,  34),
-          new THREE.Vector3( 50, 17.5,  50)
+          new THREE.Vector3(-34.0, 17.5, -48.0),
+          new THREE.Vector3(-16.0, 15.4, -12.0),
+          new THREE.Vector3( 16.0, 15.8,  18.0),
+          new THREE.Vector3( 44.0, 17.5,  44.0)
         ]
       }
     ];
 
+    const steelMat = this._cachedMat(0x364457, 0.5, 0.6);
+    const towerLampMat = this._glowMat(0xffe066, 1.45);
     const cableMat = this._cachedMat(0x28323e, 0.45, 0.55);
     const windowGlow = this._glowMat(0xfff1a8, 1.3);
     const snowMat = this._cachedMat(0xf2f8ff, 0.85, 0.02);
+
+    const towerSpecs = [];
 
     for (let rIdx = 0; rIdx < routes.length; rIdx++) {
       const r = routes[rIdx];
       const first = r.pts[0];
       const last = r.pts[r.pts.length - 1];
-      this._buildSkyrideTower(first.x, first.z, first.y);
-      this._buildSkyrideTower(last.x, last.z, last.y);
+      const routeYaw = Math.atan2(last.x - first.x, last.z - first.z);
+
+      towerSpecs.push(
+        { x: first.x, z: first.z, height: first.y, yaw: routeYaw },
+        { x: last.x, z: last.z, height: last.y, yaw: routeYaw }
+      );
+      this.poles.push(
+        { x: first.x, z: first.z, radius: 0.44, height: first.y },
+        { x: last.x, z: last.z, radius: 0.44, height: last.y }
+      );
 
       const spline = this._addSpline(r.name, 'powerline', r.pts, 0.11, 0x2c3642, 72, false, 0x38e8ff);
       this.skyrideSplines.push(spline);
@@ -573,6 +630,50 @@ export class ChristmasSplines {
           phase: Math.random() * Math.PI * 2
         });
       }
+    }
+
+    // Batch all 6 Skyride tower posts, crossbars & 18 crown lamps into 3 InstancedMeshes!
+    if (towerSpecs.length > 0) {
+      const tCount = towerSpecs.length;
+      const postInst = new THREE.InstancedMesh(this._geoTowerPostUnit, steelMat, tCount);
+      postInst.castShadow = true;
+      postInst.receiveShadow = true;
+
+      const crossInst = new THREE.InstancedMesh(this._geoTowerCrossbar, steelMat, tCount);
+      const lampInst = new THREE.InstancedMesh(this._geoTowerLamp, towerLampMat, tCount * 3);
+      let lampIdx = 0;
+
+      for (let i = 0; i < tCount; i++) {
+        const tw = towerSpecs[i];
+
+        this._dummy.position.set(tw.x, tw.height * 0.5, tw.z);
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.set(1, tw.height, 1);
+        this._dummy.updateMatrix();
+        postInst.setMatrixAt(i, this._dummy.matrix);
+
+        this._dummy.position.set(tw.x, tw.height - 0.35, tw.z);
+        this._dummy.rotation.set(0, tw.yaw, 0);
+        this._dummy.scale.set(1, 1, 1);
+        this._dummy.updateMatrix();
+        crossInst.setMatrixAt(i, this._dummy.matrix);
+
+        const cosY = Math.cos(tw.yaw);
+        const sinY = Math.sin(tw.yaw);
+        this._dummy.rotation.set(0, 0, 0);
+        for (const sx of [-1.45, 0, 1.45]) {
+          this._dummy.position.set(tw.x + cosY * sx, tw.height + 0.15, tw.z - sinY * sx);
+          this._dummy.updateMatrix();
+          lampInst.setMatrixAt(lampIdx++, this._dummy.matrix);
+        }
+      }
+
+      postInst.instanceMatrix.needsUpdate = true;
+      crossInst.instanceMatrix.needsUpdate = true;
+      lampInst.instanceMatrix.needsUpdate = true;
+      this._addToScene(postInst);
+      this._addToScene(crossInst);
+      this._addToScene(lampInst);
     }
   }
 
@@ -793,6 +894,8 @@ export class ChristmasSplines {
    * 6. SINGLE-DRAW-CALL BATCHED HOLIDAY DETAILS (Ties, Pine Tufts, Icicles, Bulbs)
    * ========================================================================= */
   _buildInstancedHolidayDetails() {
+    this._detailsBaked = true;
+
     // 1. Alpen-Blitz Coaster Box-Truss Cross-Ties
     if (this._coasterTiePlacements.length > 0) {
       const geo = this._trackGeo(new THREE.BoxGeometry(0.46, 0.56, 0.15));
@@ -1012,8 +1115,10 @@ export class ChristmasSplines {
       for (let j = 0; j < samples.length; j++) {
         const sp = samples[j].pos;
         const dx = px - sp.x;
-        const dy = py - sp.y;
+        if (dx > maxDist || dx < -maxDist) continue;
         const dz = pz - sp.z;
+        if (dz > maxDist || dz < -maxDist) continue;
+        const dy = py - sp.y;
         const dSq = dx * dx + dy * dy + dz * dz;
         if (dSq < bestDistSq) {
           bestDistSq = dSq;
@@ -1028,35 +1133,38 @@ export class ChristmasSplines {
   }
 
   /* =========================================================================
-   * PER-FRAME RIDE ANIMATION, DECOR PHYSICS & RUNNER'S VISION PROXIMITY GLOW
+   * RIDE KINEMATICS HELPERS (Called on Frame 0 & Every Gameplay Tick)
    * ========================================================================= */
-  update(dt, squirrelPos, speed, activeState) {
-    this.time += dt;
+  _syncCoasterCars(dt) {
+    if (!this.perimeterLoopSpline || this.coasterCars.length === 0) return;
 
-    // 1. Animate the 3-Car Alpen-Blitz Coaster Train with gravity-reactive hill speed!
-    if (this.perimeterLoopSpline && this.coasterCars.length > 0) {
-      const curve = this.perimeterLoopSpline.curve;
+    const curve = this.perimeterLoopSpline.curve;
+    if (dt > 0 && this.coasterSpeedScale > 0) {
       curve.getTangentAt(this.coasterProgress, this._vB);
       const slopeBoost = THREE.MathUtils.clamp(1.0 - this._vB.y * 1.15, 0.68, 1.52);
-      this.coasterProgress = (this.coasterProgress + dt * 0.042 * slopeBoost) % 1.0;
-
-      for (let i = 0; i < this.coasterCars.length; i++) {
-        const car = this.coasterCars[i];
-        const t = (this.coasterProgress + car.offsetT + 1.0) % 1.0;
-        curve.getPointAt(t, this._vA);
-        curve.getTangentAt(t, this._vB);
-        car.mesh.position.copy(this._vA);
-        this._lookTarget.copy(this._vA).add(this._vB);
-        car.mesh.lookAt(this._lookTarget);
-      }
+      this.coasterProgress = (this.coasterProgress + dt * 0.042 * slopeBoost * this.coasterSpeedScale) % 1.0;
     }
 
-    // 2. Animate gliding Skyride Gondolas back & forth along their cables!
+    for (let i = 0; i < this.coasterCars.length; i++) {
+      const car = this.coasterCars[i];
+      const t = (this.coasterProgress + car.offsetT + 1.0) % 1.0;
+      curve.getPointAt(t, this._vA);
+      curve.getTangentAt(t, this._vB);
+      car.mesh.position.copy(this._vA);
+      this._lookTarget.copy(this._vA).add(this._vB);
+      car.mesh.lookAt(this._lookTarget);
+    }
+  }
+
+  _syncSkyrideGondolas(dt) {
+    const scale = this.gondolaSpeedScale;
     for (let i = 0; i < this.skyrideGondolas.length; i++) {
       const g = this.skyrideGondolas[i];
-      g.t += g.dir * g.speed * dt;
-      if (g.t >= 0.94) { g.t = 0.94; g.dir = -1; }
-      else if (g.t <= 0.06) { g.t = 0.06; g.dir = 1; }
+      if (dt > 0 && scale > 0) {
+        g.t += g.dir * g.speed * scale * dt;
+        if (g.t >= 0.94) { g.t = 0.94; g.dir = -1; }
+        else if (g.t <= 0.06) { g.t = 0.06; g.dir = 1; }
+      }
 
       g.spline.curve.getPointAt(g.t, this._vA);
       g.spline.curve.getTangentAt(g.t, this._vB);
@@ -1064,13 +1172,26 @@ export class ChristmasSplines {
       g.pivot.rotation.y = Math.atan2(this._vB.x, this._vB.z);
       g.pivot.rotation.z = Math.sin(this.time * 1.9 + g.phase) * 0.08;
     }
+  }
+
+  /* =========================================================================
+   * PER-FRAME RIDE ANIMATION, DECOR PHYSICS & RUNNER'S VISION PROXIMITY GLOW
+   * ========================================================================= */
+  update(dt, squirrelPos, speed, activeState) {
+    this.time += dt;
+
+    // 1. Animate the 3-Car Alpen-Blitz Coaster Train with gravity-reactive hill speed!
+    this._syncCoasterCars(dt);
+
+    // 2. Animate gliding Skyride Gondolas back & forth along their cables!
+    this._syncSkyrideGondolas(dt);
 
     // 3. Breeze + slipstream spring sway on hanging garland stockings & ornaments
     const sqX = squirrelPos.x;
     const sqY = squirrelPos.y;
     const sqZ = squirrelPos.z;
-    const whooshRad = SPLINE_CONFIG.decorWhooshRadius;
-    const whooshRadSq = SPLINE_CONFIG.decorWhooshRadiusSq;
+    const whooshRad = this.config.decorWhooshRadius;
+    const whooshRadSq = this.config.decorWhooshRadiusSq;
 
     for (let i = 0; i < this.hangingDecor.length; i++) {
       const item = this.hangingDecor[i];
@@ -1092,7 +1213,7 @@ export class ChristmasSplines {
       }
 
       if (Math.abs(item.swingAngle) > 0.001 || Math.abs(item.swingVel) > 0.001) {
-        const acc = -SPLINE_CONFIG.decorSpringK * item.swingAngle - SPLINE_CONFIG.decorDamping * item.swingVel;
+        const acc = -this.config.decorSpringK * item.swingAngle - this.config.decorDamping * item.swingVel;
         item.swingVel += acc * dt;
         item.swingAngle = THREE.MathUtils.clamp(item.swingAngle + item.swingVel * dt, -1.55, 1.55);
       }
@@ -1103,7 +1224,7 @@ export class ChristmasSplines {
 
     // 4. Mirror's Edge Runner's Vision Proximity Glow (zero allocations + idle early-out)
     const highSpeedFactor = THREE.MathUtils.clamp(
-      (speed - SPLINE_CONFIG.visionSpeedThreshold) / SPLINE_CONFIG.visionSpeedSpan,
+      (speed - this.config.visionSpeedThreshold) / this.config.visionSpeedSpan,
       0,
       1
     );
@@ -1112,14 +1233,15 @@ export class ChristmasSplines {
 
     if (visionStrength <= 0.02 && !this._anyGlowActive) return;
 
-    const range = SPLINE_CONFIG.visionRange;
+    const range = this.config.visionRange;
     const rangeSq = range * range;
-    const smooth = Math.min(1, dt * SPLINE_CONFIG.visionSmoothRate);
+    const smooth = Math.min(1, dt * this.config.visionSmoothRate);
     let anyResidualGlow = false;
 
     const splines = this.splines;
     for (let i = 0; i < splines.length; i++) {
       const s = splines[i];
+      if (!s.material) continue;
       let targetGlow = 0;
 
       if (
@@ -1155,9 +1277,14 @@ export class ChristmasSplines {
       if (!f.visionMat) continue;
       let targetGlow = 0;
       if (visionStrength > 0.02) {
-        const d = Math.hypot(sqX - f.x, sqZ - f.z);
-        const proximity = THREE.MathUtils.clamp(1 - (d - f.halfZ) / range, 0, 1);
-        targetGlow = visionStrength * proximity * 1.05;
+        const maxD = range + f.halfZ;
+        const dx = sqX - f.x;
+        const dz = sqZ - f.z;
+        if (Math.abs(dx) < maxD && Math.abs(dz) < maxD) {
+          const d = Math.hypot(dx, dz);
+          const proximity = THREE.MathUtils.clamp(1 - (d - f.halfZ) / range, 0, 1);
+          targetGlow = visionStrength * proximity * 1.05;
+        }
       }
       const nextGlow = f.visionMat.emissiveIntensity + (targetGlow - f.visionMat.emissiveIntensity) * smooth;
       f.visionMat.emissiveIntensity = nextGlow < 0.004 && targetGlow === 0 ? 0 : nextGlow;
@@ -1169,9 +1296,13 @@ export class ChristmasSplines {
       const b = bouncers[i];
       let targetGlow = 0;
       if (visionStrength > 0.02) {
-        const d = Math.hypot(sqX - b.x, sqZ - b.z);
-        const proximity = THREE.MathUtils.clamp(1 - d / range, 0, 1);
-        targetGlow = visionStrength * proximity * 0.95;
+        const dx = sqX - b.x;
+        const dz = sqZ - b.z;
+        if (Math.abs(dx) < range && Math.abs(dz) < range) {
+          const d = Math.hypot(dx, dz);
+          const proximity = THREE.MathUtils.clamp(1 - d / range, 0, 1);
+          targetGlow = visionStrength * proximity * 0.95;
+        }
       }
       const mats = b.visionMats;
       for (let j = 0; j < mats.length; j++) {
