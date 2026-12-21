@@ -32,6 +32,7 @@ const TOON_PRESETS = {
 };
 
 const DEFAULT_OUTLINE_HEX = 0x11131a;
+const NOOP_RAYCAST = () => {};
 
 /**
  * Borderlands 4-inspired Stylized Cel-Shading & Procedural Hand-Inked Texture Kit.
@@ -69,6 +70,7 @@ export class StyleKit {
     // Reusable scratch objects (zero per-material GC churn)
     this._hslScratch = { h: 0, s: 0, l: 0 };
     this._boxSizeScratch = new THREE.Vector3();
+    this._visitedMats = new Set();
   }
 
   /**
@@ -413,6 +415,25 @@ export class StyleKit {
     }
   }
 
+  registerToonPreset(id, rgbaBytes) {
+    if (typeof id !== 'string' || !id || !(rgbaBytes instanceof Uint8Array) || rgbaBytes.length < 4 || rgbaBytes.length % 4 !== 0) {
+      return false;
+    }
+    const prev = this._gradients.get(id);
+    if (prev) prev.dispose();
+    this._gradients.set(id, this._createToonGradient(rgbaBytes));
+    return true;
+  }
+
+  refreshTextures() {
+    for (const grad of this._gradients.values()) {
+      if (grad) grad.needsUpdate = true;
+    }
+    for (const tex of Object.values(this.textures)) {
+      if (tex) tex.needsUpdate = true;
+    }
+  }
+
   getToonPresets() {
     return Array.from(this._gradients.keys());
   }
@@ -446,19 +467,34 @@ export class StyleKit {
     this.toonGradient = grad;
 
     if (scene) {
+      const visited = this._visitedMats;
+      visited.clear();
       scene.traverse((obj) => {
         if (!obj.isMesh || !obj.material) return;
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (let i = 0; i < mats.length; i++) {
           const m = mats[i];
-          if (m && m.isMeshToonMaterial && m.gradientMap) {
+          if (m && m.isMeshToonMaterial && m.gradientMap && !visited.has(m)) {
+            visited.add(m);
             m.gradientMap = grad;
-            m.needsUpdate = true;
           }
         }
       });
+      visited.clear();
     }
     return true;
+  }
+
+  _needsConversion(material) {
+    if (!material) return false;
+    if (Array.isArray(material)) {
+      for (let i = 0; i < material.length; i++) {
+        const m = material[i];
+        if (m && m.isMeshStandardMaterial && !(m.userData && m.userData.skipToon)) return true;
+      }
+      return false;
+    }
+    return Boolean(material.isMeshStandardMaterial && !(material.userData && material.userData.skipToon));
   }
 
   /**
@@ -554,6 +590,11 @@ export class StyleKit {
       map,
       transparent: oldMat.transparent,
       opacity: oldMat.opacity,
+      depthWrite: oldMat.depthWrite,
+      alphaTest: oldMat.alphaTest,
+      polygonOffset: oldMat.polygonOffset,
+      polygonOffsetFactor: oldMat.polygonOffsetFactor,
+      polygonOffsetUnits: oldMat.polygonOffsetUnits,
       side: oldMat.side,
       vertexColors: oldMat.vertexColors
     });
@@ -580,6 +621,7 @@ export class StyleKit {
     rootObj.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
       if (obj.userData && obj.userData.isInkOutline) return;
+      if (!this._needsConversion(obj.material)) return;
 
       const isInst = Boolean(obj.isInstancedMesh);
       const scaleClass = isInst ? 'std' : this._classifyMeshScale(obj);
@@ -647,6 +689,7 @@ export class StyleKit {
     scene.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
       if (obj.userData && obj.userData.isInkOutline) return;
+      if (!this._needsConversion(obj.material)) return;
 
       const isInst = Boolean(obj.isInstancedMesh);
       const scaleClass = isInst ? 'std' : this._classifyMeshScale(obj);
@@ -774,8 +817,25 @@ export class StyleKit {
       outline.userData.isInkOutline = true;
       outline.castShadow = false;
       outline.receiveShadow = false;
+      outline.raycast = NOOP_RAYCAST;
       mesh.add(outline);
       mesh.userData.hasInkOutline = true;
+    }
+  }
+
+  removeHeroInkOutlines(rootGroup) {
+    if (!rootGroup) return;
+    const toRemove = [];
+    rootGroup.traverse((child) => {
+      if (child.userData && child.userData.isInkOutline) {
+        toRemove.push(child);
+      } else if (child.userData && child.userData.hasInkOutline) {
+        delete child.userData.hasInkOutline;
+      }
+    });
+    for (let i = 0; i < toRemove.length; i++) {
+      const outline = toRemove[i];
+      if (outline.parent) outline.parent.remove(outline);
     }
   }
 
@@ -795,6 +855,8 @@ export class StyleKit {
     for (const tex of Object.values(this.textures)) {
       if (tex) tex.dispose();
     }
+    this.textures = {};
     this._customRules.length = 0;
+    this._visitedMats.clear();
   }
 }
