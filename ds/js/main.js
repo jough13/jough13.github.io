@@ -9,6 +9,7 @@ import { JournalDossierSystem } from './expansions/JournalDossierSystem.js';
 import { SaveLoadSystem } from './expansions/SaveLoadSystem.js';
 import { TimeRadioSystem } from './expansions/TimeRadioSystem.js';
 import { CampRosterSystem } from './expansions/CampRosterSystem.js';
+import { TitleIntroSystem } from './expansions/TitleIntroSystem.js';
 import { PilotChapter } from './expansions/PilotChapter.js';
 
 // 1. Core Infrastructure
@@ -18,12 +19,13 @@ const engine = new IsoEngine(document.getElementById('game-container'), bus);
 const dialogue = new DialogueSystem(bus, state);
 const expansions = new ExpansionManager({ bus, state, engine, dialogue });
 
-// Expose safe world-persistence service so SaveLoadSystem stays decoupled from engine internals
+// Expose safe world-persistence service so SaveLoadSystem and TitleIntroSystem stay decoupled
 expansions.provideService('worldPersistence', {
   getPlayerPosition: () => engine.getPlayerPosition(),
   listLoadedTransient: () => expansions.listLoadedTransient(),
   unloadTransient: () => expansions.unloadTransient(),
   loadExpansion: (id) => expansions.load(id),
+  hasExpansion: (id) => expansions.registry.has(id) || expansions.lazyLoaders.has(id),
 });
 
 // 2. DOM References
@@ -55,6 +57,7 @@ const ui = {
 };
 
 let toastTimer = null;
+let curtainTimer = null;
 
 function formatTrust(score) {
   if (score === null || score === undefined) return 'NARRATIVE';
@@ -78,11 +81,14 @@ ui.speedButtons.forEach((btn) => {
   });
 });
 
-// Keyboard Shortcuts (Escape is handled by SettingsSystem)
+// Keyboard Shortcuts (Escape is orchestrated by SettingsSystem)
 window.addEventListener('keydown', (e) => {
-  if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA') return;
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
   const dialogueVisible = !ui.dialogueOverlay.classList.contains('hidden');
-  if (dialogueVisible) return;
+  const titleVisible = !document.getElementById('title-overlay')?.classList.contains('hidden');
+  if (dialogueVisible || titleVisible) return;
 
   const key = e.key.toLowerCase();
   if (key === 'j' || key === 'i') {
@@ -113,6 +119,7 @@ bus.on('zone:changed', ({ title }) => {
 });
 
 bus.on('zone:transition:start', ({ fadeText = 'TRAVELING...' }) => {
+  clearTimeout(curtainTimer);
   ui.curtainText.textContent = fadeText;
   ui.curtain.classList.remove('hidden');
   requestAnimationFrame(() => ui.curtain.classList.add('visible'));
@@ -120,7 +127,8 @@ bus.on('zone:transition:start', ({ fadeText = 'TRAVELING...' }) => {
 
 bus.on('zone:transition:end', () => {
   ui.curtain.classList.remove('visible');
-  setTimeout(() => ui.curtain.classList.add('hidden'), 450);
+  clearTimeout(curtainTimer);
+  curtainTimer = setTimeout(() => ui.curtain.classList.add('hidden'), 450);
 });
 
 bus.on('world:hover', ({ entity, x, y }) => {
@@ -128,9 +136,13 @@ bus.on('world:hover', ({ entity, x, y }) => {
     ui.tooltip.classList.add('hidden');
     return;
   }
-  ui.tooltip.innerHTML = entity.subtitle
-    ? `${entity.name}<span class="tip-sub">[${entity.subtitle}]</span>`
-    : entity.name;
+  ui.tooltip.textContent = entity.name;
+  if (entity.subtitle) {
+    const sub = document.createElement('span');
+    sub.className = 'tip-sub';
+    sub.textContent = `[${entity.subtitle}]`;
+    ui.tooltip.appendChild(sub);
+  }
   ui.tooltip.style.left = `${x}px`;
   ui.tooltip.style.top = `${y}px`;
   ui.tooltip.classList.remove('hidden');
@@ -197,25 +209,33 @@ bus.on('expansion:unloaded', ({ id, activeCount }) => {
   bus.emit('log:entry', { text: `Module unloaded: ${id}`, type: 'warning' });
 });
 
-// 5. Bootstrap Core Systems & Initial Chapter
+// 5. Bootstrap Core Systems & Register Playable Zones
 async function bootstrap() {
   expansions.register(SettingsSystem);
   expansions.register(JournalDossierSystem);
   expansions.register(SaveLoadSystem);
   expansions.register(TimeRadioSystem);
   expansions.register(CampRosterSystem);
+  expansions.register(TitleIntroSystem);
   expansions.register(PilotChapter);
 
+  // Future chapters/zones can be registered directly or lazy-loaded here:
+  // expansions.registerLazy('prologue-cedar-lane', () => import('./expansions/PrologueCedarLane.js').then(m => m.PrologueCedarLane));
+  // expansions.registerLazy('chapter-1-railyard', () => import('./expansions/Chapter1RailYard.js').then(m => m.Chapter1RailYard));
+
+  // Load persistent systems in service-dependency order (JournalDossier before TitleIntro for origin item registration)
   await expansions.load(SettingsSystem.id);
   await expansions.load(JournalDossierSystem.id);
   await expansions.load(SaveLoadSystem.id);
   await expansions.load(TimeRadioSystem.id);
   await expansions.load(CampRosterSystem.id);
-  await expansions.load(PilotChapter.id);
+  await expansions.load(TitleIntroSystem.id);
 
   bus.emit('state:updated', { state: state.data });
 }
 
-bootstrap();
+bootstrap().catch((err) => {
+  console.error('[Dead Signals] Bootstrap failed:', err);
+});
 
 window.GAME = { bus, state, engine, dialogue, expansions };
