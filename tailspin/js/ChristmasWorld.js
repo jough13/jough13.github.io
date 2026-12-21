@@ -36,6 +36,10 @@ export class ChristmasWorld {
     this.acorns = [];
     this.collectedAcorns = 0;
 
+    // Runtime-tunable multipliers for future events / mutators
+    this.rideSpeedScale = 1.0;
+    this.lightIntensityScale = 1.0;
+
     // Animated ride & winter atmosphere handles
     this.tannenbaumRings = [];
     this.tannenbaumStar = null;
@@ -58,6 +62,7 @@ export class ChristmasWorld {
     this.twinkleInst = null;
     this.twinkleMeta = [];
     this.clouds = [];
+    this._cloudInst = null;
     this.heroLights = [];
     this.auroraRibbons = [];
 
@@ -88,6 +93,11 @@ export class ChristmasWorld {
     this._matCache = new Map();
     this._sharedGeos = [];
     this._sharedTextures = [];
+
+    // Lazily created shared geometry handles
+    this._tableGeos = null;
+    this._hookGeos = null;
+    this._fencePostGeo = null;
 
     // Shared scratch math objects (zero per-frame allocations)
     this._dummy = new THREE.Object3D();
@@ -146,7 +156,7 @@ export class ChristmasWorld {
     // Expanded Outer Winter Attractions (Igloo Pavilion & Gingerbread Bakery!)
     this._buildOuterWinterAttractions();
 
-    // Batch all 105 pine root buttresses & 84 pine snow caps into 2 InstancedMeshes!
+    // Batch all pine root buttresses & pine snow caps into 2 InstancedMeshes!
     this._bakeQueuedTreeDetails();
 
     this._buildTwinklingLightsAndSnowfall();
@@ -178,12 +188,38 @@ export class ChristmasWorld {
     }
   }
 
+  setRideSpeed(mult = 1.0) {
+    const n = Number(mult);
+    if (Number.isFinite(n)) {
+      this.rideSpeedScale = THREE.MathUtils.clamp(n, 0, 3.0);
+    }
+  }
+
+  setLightIntensity(mult = 1.0) {
+    const n = Number(mult);
+    if (Number.isFinite(n)) {
+      this.lightIntensityScale = THREE.MathUtils.clamp(n, 0, 2.5);
+    }
+  }
+
   setNightSkyVisibility(factor = null) {
     if (factor === null || factor === undefined) {
       this._nightSkyOverride = null;
     } else {
       this._nightSkyOverride = THREE.MathUtils.clamp(Number(factor) || 0, 0, 1);
     }
+  }
+
+  getStats() {
+    return {
+      theme: this.theme,
+      trees: this.trees.length,
+      bouncers: this.bouncers.length,
+      acornsTotal: this.acorns.length,
+      acornsCollected: this.collectedAcorns,
+      activeParticles: this._activeParticleCount,
+      landmarks: Object.keys(this.landmarks).length
+    };
   }
 
   registerUpdater(fn) {
@@ -210,12 +246,17 @@ export class ChristmasWorld {
   getSurfaceHeightAt(x, z, maxY = Infinity) {
     let bestY = 0;
 
-    for (let i = 0; i < this.boxes.length; i++) {
-      const b = this.boxes[i];
+    const boxes = this.boxes;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
       const topY = b.y + b.hy;
       if (topY > maxY || topY <= bestY) continue;
+      const maxSpan = b.hx + b.hz;
       const dx = x - b.x;
+      if (Math.abs(dx) > maxSpan) continue;
       const dz = z - b.z;
+      if (Math.abs(dz) > maxSpan) continue;
+
       const lx = dx * b.cos - dz * b.sin;
       const lz = dx * b.sin + dz * b.cos;
       if (Math.abs(lx) <= b.hx && Math.abs(lz) <= b.hz) {
@@ -223,14 +264,22 @@ export class ChristmasWorld {
       }
     }
 
-    for (let i = 0; i < this.ramps.length; i++) {
-      const r = this.ramps[i];
+    const ramps = this.ramps;
+    for (let i = 0; i < ramps.length; i++) {
+      const r = ramps[i];
+      if (r.height <= bestY) continue;
+      const halfW = r.width * 0.5;
+      const halfL = r.length * 0.5;
+      const maxSpan = halfW + halfL;
       const dx = x - r.x;
+      if (Math.abs(dx) > maxSpan) continue;
       const dz = z - r.z;
+      if (Math.abs(dz) > maxSpan) continue;
+
       const lx = dx * r.cos - dz * r.sin;
       const lz = dx * r.sin + dz * r.cos;
-      if (Math.abs(lx) <= r.width * 0.5 && Math.abs(lz) <= r.length * 0.5) {
-        const surfY = ((lz + r.length * 0.5) / r.length) * r.height;
+      if (Math.abs(lx) <= halfW && Math.abs(lz) <= halfL) {
+        const surfY = ((lz + halfL) / r.length) * r.height;
         if (surfY <= maxY && surfY > bestY) bestY = surfY;
       }
     }
@@ -557,26 +606,51 @@ export class ChristmasWorld {
     this._addToScene(mtnBaseInst);
     this._addToScene(mtnCapInst);
 
-    // Soft Moonlit Evening Winter Clouds
+    // Soft Moonlit Evening Winter Clouds (64 puffs batched into 1 InstancedMesh!)
+    const cloudCount = 16;
+    const puffsPerCloud = 4;
     const cloudMat = this._mat(0x526487, 1.0);
     const puffGeo = this._trackGeo(new THREE.SphereGeometry(4.4, 10, 8));
-    for (let i = 0; i < 16; i++) {
-      const group = new THREE.Group();
-      for (let j = 0; j < 4; j++) {
-        const puff = new THREE.Mesh(puffGeo, cloudMat);
-        puff.position.set((j - 1.5) * 3.1, (j % 2) * 0.9, (j % 2) * 1.1);
-        puff.scale.set(1.4, 0.65, 1.0);
-        group.add(puff);
-      }
-      group.position.set((Math.random() - 0.5) * 260, 52 + Math.random() * 18, (Math.random() - 0.5) * 260);
-      this._addToScene(group);
+    this._cloudInst = new THREE.InstancedMesh(puffGeo, cloudMat, cloudCount * puffsPerCloud);
+    this._cloudInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this._cloudInst.frustumCulled = false;
+
+    for (let i = 0; i < cloudCount; i++) {
+      const cx = (Math.random() - 0.5) * 260;
+      const cy = 52 + Math.random() * 18;
+      const cz = (Math.random() - 0.5) * 260;
       this.clouds.push({
-        mesh: group,
+        x: cx,
+        y: cy,
+        z: cz,
+        baseY: cy,
         speed: 0.65 + Math.random() * 0.75,
-        baseY: group.position.y,
         phase: Math.random() * Math.PI * 2
       });
     }
+    this._syncCloudInstances();
+    this._addToScene(this._cloudInst);
+  }
+
+  _syncCloudInstances() {
+    if (!this._cloudInst) return;
+    let idx = 0;
+    this._dummy.rotation.set(0, 0, 0);
+    this._dummy.scale.set(1.4, 0.65, 1.0);
+
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
+      for (let j = 0; j < 4; j++) {
+        this._dummy.position.set(
+          c.x + (j - 1.5) * 3.1,
+          c.y + (j % 2) * 0.9,
+          c.z + (j % 2) * 1.1
+        );
+        this._dummy.updateMatrix();
+        this._cloudInst.setMatrixAt(idx++, this._dummy.matrix);
+      }
+    }
+    this._cloudInst.instanceMatrix.needsUpdate = true;
   }
 
   /* =========================================================================
@@ -614,6 +688,7 @@ export class ChristmasWorld {
     const pineBright = this._mat(0x1f7a44, 0.85);
     const snowMat = this._mat(0xf2f8ff, 0.9);
     const ornGeo = this._trackGeo(new THREE.SphereGeometry(0.46, 12, 10));
+    const ornPlacements = [];
 
     for (let i = 0; i < 6; i++) {
       const t = i / 5;
@@ -656,17 +731,32 @@ export class ChristmasWorld {
       const ornCount = Math.max(4, 10 - i);
       for (let k = 0; k < ornCount; k++) {
         const a = (k / ornCount) * Math.PI * 2 + i * 0.5;
-        const orn = new THREE.Mesh(
-          ornGeo,
-          this._glowMat(LIGHT_COLORS[(k + i) % LIGHT_COLORS.length], 0.8)
-        );
-        orn.position.set(
-          Math.cos(a) * (tierR * 0.85),
-          tierY - 1.3,
-          Math.sin(a) * (tierR * 0.85)
-        );
-        group.add(orn);
+        ornPlacements.push({
+          x: Math.cos(a) * (tierR * 0.85),
+          y: tierY - 1.3,
+          z: Math.sin(a) * (tierR * 0.85),
+          color: LIGHT_COLORS[(k + i) % LIGHT_COLORS.length]
+        });
       }
+    }
+
+    // Batch all 45 glowing O' Tannenbaum ornaments into 1 single InstancedMesh!
+    if (ornPlacements.length > 0) {
+      const ornMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const ornInst = new THREE.InstancedMesh(ornGeo, ornMat, ornPlacements.length);
+      this._dummy.rotation.set(0, 0, 0);
+      this._dummy.scale.setScalar(1);
+      for (let i = 0; i < ornPlacements.length; i++) {
+        const o = ornPlacements[i];
+        this._dummy.position.set(o.x, o.y, o.z);
+        this._dummy.updateMatrix();
+        ornInst.setMatrixAt(i, this._dummy.matrix);
+        this._colorScratch.setHex(o.color);
+        ornInst.setColorAt(i, this._colorScratch);
+      }
+      ornInst.instanceMatrix.needsUpdate = true;
+      if (ornInst.instanceColor) ornInst.instanceColor.needsUpdate = true;
+      group.add(ornInst);
     }
 
     // Giant spinning Golden Star topper at y = 26.8!
@@ -1135,6 +1225,7 @@ export class ChristmasWorld {
     const slateMat = this._mat(0x2b3e57, 0.82);
     const snowMat = this._mat(0xf2f8ff, 0.9);
     const faceGlow = this._glowMat(0xfff5cc, 1.35);
+    const goldGlow = this._glowMat(0xffd700, 1.0);
     const handMat = this._mat(0x1b2028, 0.4);
 
     // Slimmer 5.6m stone shaft gives the passing Holiday Express Train clean ground clearance
@@ -1144,16 +1235,23 @@ export class ChristmasWorld {
     shaft.receiveShadow = true;
     tower.add(shaft);
 
+    // Generous snowy observation balcony at y = 14.85 (leaves open front deck for Captain Nutcracker!)
     const ledge = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.65, 7.2), snowMat);
     ledge.position.y = 14.5;
     ledge.castShadow = true;
+    ledge.receiveShadow = true;
     tower.add(ledge);
 
-    const spire = new THREE.Mesh(new THREE.ConeGeometry(4.4, 6.2, 4), slateMat);
-    spire.position.y = 17.9;
+    // Sleek belfry spire set slightly back (-0.6m Z) so front balcony (+Z) is completely open!
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(2.65, 6.4, 4), slateMat);
+    spire.position.set(0, 18.0, -0.6);
     spire.rotation.y = Math.PI / 4;
     spire.castShadow = true;
     tower.add(spire);
+
+    const spireFinial = new THREE.Mesh(new THREE.OctahedronGeometry(0.52, 0), goldGlow);
+    spireFinial.position.set(0, 21.4, -0.6);
+    tower.add(spireFinial);
 
     const faceGeo = this._trackGeo(new THREE.CylinderGeometry(1.65, 1.65, 0.16, 24));
     for (let i = 0; i < 4; i++) {
@@ -1183,7 +1281,7 @@ export class ChristmasWorld {
     this._addToScene(tower);
     this.addBox(tx, 7.25, tz, 2.95, 7.25, 2.95, 0);
     this.addBox(tx, 14.5, tz, 3.65, 0.35, 3.65, 0);
-    this.decks.push({ x: tx, y: 15.2, z: tz, deckTopY: 14.85 });
+    this.decks.push({ x: tx, y: 15.2, z: tz + 2.4, deckTopY: 14.85 });
 
     const sx = 58;
     const sz = -10;
@@ -1684,7 +1782,7 @@ export class ChristmasWorld {
         group.add(cap);
       }
 
-      if (this.twinkleMeta.length < WINTER_CONFIG.twinkleCount - 8) {
+      if (!this._treeDetailsBaked && this.twinkleMeta.length < WINTER_CONFIG.twinkleCount - 8) {
         for (let b = 0; b < 3; b++) {
           const ba = (b / 3) * Math.PI * 2 + tier * 1.1 + idx;
           this.twinkleMeta.push({
@@ -2098,8 +2196,8 @@ export class ChristmasWorld {
         new THREE.Vector3(b.x, b.canopyY + 4.8, b.z),
         new THREE.Vector3(b.x, b.canopyY + 9.2, b.z)
       ]),
-      new THREE.Vector3(0, 10.6, -56),
-      new THREE.Vector3(52, 16.2, -38),
+      new THREE.Vector3(0, 11.6, -56),    // Cleanly above Santa's Workshop roof peak (10.6)
+      new THREE.Vector3(52, 22.6, -38.6), // Cleanly above Clocktower gold spire finial (21.4)
       new THREE.Vector3(-48, 28.0, -40),
       new THREE.Vector3(-46, 9.6, 14),
       new THREE.Vector3(0, 4.2, 11)
@@ -2253,19 +2351,23 @@ export class ChristmasWorld {
 
   update(dt) {
     this.time += dt;
+    const rideDt = dt * this.rideSpeedScale;
+    const lightMult = this.lightIntensityScale;
 
     // 1. O' Tannenbaum Singing Tree light-show wave, cozy hero lights & spinning star/spires
     for (let i = 0; i < this.tannenbaumRings.length; i++) {
       const r = this.tannenbaumRings[i];
       const wave = 0.5 + 0.5 * Math.sin(this.time * 4.2 - r.idx * 0.85);
-      r.mat.emissiveIntensity = 0.55 + wave * 1.45;
+      r.mat.emissiveIntensity = (0.55 + wave * 1.45) * lightMult;
     }
     for (let i = 0; i < this.heroLights.length; i++) {
       const hl = this.heroLights[i];
       if (hl.pulse) {
-        hl.light.intensity = hl.baseInt * (0.85 + 0.25 * Math.sin(this.time * 3.8));
+        hl.light.intensity = hl.baseInt * (0.85 + 0.25 * Math.sin(this.time * 3.8)) * lightMult;
       } else if (hl.flicker) {
-        hl.light.intensity = hl.baseInt * (0.94 + 0.08 * Math.sin(this.time * 7.2 + i * 2.1));
+        hl.light.intensity = hl.baseInt * (0.94 + 0.08 * Math.sin(this.time * 7.2 + i * 2.1)) * lightMult;
+      } else {
+        hl.light.intensity = hl.baseInt * lightMult;
       }
     }
     if (this.tannenbaumStar) {
@@ -2307,23 +2409,23 @@ export class ChristmasWorld {
 
     // 3. Spinning Grand Carousel & bobbing horses
     if (this.carouselTurntable) {
-      this.carouselTurntable.rotation.y += 0.55 * dt;
+      this.carouselTurntable.rotation.y += 0.55 * rideDt;
     }
     for (let i = 0; i < this.carouselHorses.length; i++) {
       const h = this.carouselHorses[i];
-      h.mesh.position.y = 1.55 + Math.sin(this.time * 3.0 + h.phase) * 0.42;
+      h.mesh.position.y = 1.55 + Math.sin(this.time * 3.0 * this.rideSpeedScale + h.phase) * 0.42;
     }
 
     // 4. Rotating Holiday Ferris Wheel (keeping all 12 cabins upright!) & spinning hub star
     if (this.ferrisRotor) {
-      this.ferrisRotor.rotation.z += 0.2 * dt;
+      this.ferrisRotor.rotation.z += 0.2 * rideDt;
       const counterRot = -this.ferrisRotor.rotation.z;
       for (let i = 0; i < this.ferrisCabins.length; i++) {
         this.ferrisCabins[i].rotation.z = counterRot;
       }
     }
     if (this.ferrisHubStar) {
-      this.ferrisHubStar.rotation.y += 1.6 * dt;
+      this.ferrisHubStar.rotation.y += 1.6 * rideDt;
     }
 
     // 5. Animated Frostbite Drop Tower carriage & rotating icy crown
@@ -2331,7 +2433,7 @@ export class ChristmasWorld {
       this.dropCrown.rotation.y += 1.8 * dt;
     }
     if (this.dropCarriage && this.dropBouncer) {
-      const cycle = this.time % 9.0;
+      const cycle = (this.time * this.rideSpeedScale) % 9.0;
       let y = 3.2;
       if (cycle < 4.5) {
         y = 3.2 + (cycle / 4.5) * 20.5;
@@ -2348,8 +2450,8 @@ export class ChristmasWorld {
     }
 
     // 6. Clocktower moving hands & Santa's Workshop chimney smoke puffs
-    if (this.clockHands.minute) this.clockHands.minute.rotation.z = -this.time * 0.35;
-    if (this.clockHands.hour) this.clockHands.hour.rotation.z = -this.time * 0.03;
+    if (this.clockHands.minute) this.clockHands.minute.rotation.z = -this.time * 0.35 * this.rideSpeedScale;
+    if (this.clockHands.hour) this.clockHands.hour.rotation.z = -this.time * 0.03 * this.rideSpeedScale;
 
     this.chimneySmokeTimer -= dt;
     if (this.chimneySmokeTimer <= 0) {
@@ -2358,13 +2460,16 @@ export class ChristmasWorld {
       this.spawnParticles(this._vecScratch, 2, 0xe8f1ff, 2.2, 1.1, 1.35);
     }
 
-    // 7. Drifting winter clouds
-    const cloudLimit = this.worldHalf + 24;
-    for (let i = 0; i < this.clouds.length; i++) {
-      const c = this.clouds[i];
-      c.mesh.position.x += c.speed * dt;
-      c.mesh.position.y = c.baseY + Math.sin(this.time * 0.4 + c.phase) * 0.5;
-      if (c.mesh.position.x > cloudLimit) c.mesh.position.x = -cloudLimit;
+    // 7. Drifting instanced winter clouds (1 draw call!)
+    if (this.clouds.length > 0 && this._cloudInst) {
+      const cloudLimit = this.worldHalf + 24;
+      for (let i = 0; i < this.clouds.length; i++) {
+        const c = this.clouds[i];
+        c.x += c.speed * dt;
+        c.y = c.baseY + Math.sin(this.time * 0.4 + c.phase) * 0.5;
+        if (c.x > cloudLimit) c.x = -cloudLimit;
+      }
+      this._syncCloudInstances();
     }
 
     // 8. Gentle Twinkling Fairy-Light Bulbs on Alpine Pines (throttled to ~20 Hz!)
@@ -2552,7 +2657,26 @@ export class ChristmasWorld {
     this.twinkleMeta.length = 0;
     this.heroLights.length = 0;
     this.auroraRibbons.length = 0;
+    this.particles.length = 0;
+    this.shockwaves.length = 0;
 
+    this._tableGeos = null;
+    this._hookGeos = null;
+    this._fencePostGeo = null;
+    this._unitCone14 = null;
+    this._unitCone7 = null;
+    this._unitTrunk14 = null;
+    this._rootConeGeo = null;
+    this._softDotTex = null;
+    this._acornNutGeo = null;
+    this._acornCapGeo = null;
+    this._acornStemGeo = null;
+    this._acornGoldMat = null;
+    this._acornCapMat = null;
+    this.particleGeo = null;
+    this._shockwaveGeo = null;
+    this.particleMesh = null;
+    this._cloudInst = null;
     this.tannenbaumStar = null;
     this.carouselTurntable = null;
     this.ferrisRotor = null;
