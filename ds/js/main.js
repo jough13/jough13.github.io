@@ -211,19 +211,27 @@ bus.on('expansion:unloaded', ({ id, activeCount }) => {
 
 // 5. Bootstrap Core Systems & Register Playable Zones
 async function bootstrap() {
+  // Persistent Core Systems
   expansions.register(SettingsSystem);
   expansions.register(JournalDossierSystem);
   expansions.register(SaveLoadSystem);
   expansions.register(TimeRadioSystem);
   expansions.register(CampRosterSystem);
   expansions.register(TitleIntroSystem);
+
+  // Playable Story Zones & Chapters
+  expansions.registerLazy('prologue-cedar-lane', () =>
+    import('./expansions/PrologueCedarLane.js').then((m) => m.PrologueCedarLane)
+  );
   expansions.register(PilotChapter);
 
-  // Future chapters/zones can be registered directly or lazy-loaded here:
-  // expansions.registerLazy('prologue-cedar-lane', () => import('./expansions/PrologueCedarLane.js').then(m => m.PrologueCedarLane));
-  // expansions.registerLazy('chapter-1-railyard', () => import('./expansions/Chapter1RailYard.js').then(m => m.Chapter1RailYard));
+  // Future chapters can be lazy-loaded using the same pattern:
+  // expansions.registerLazy('chapter-1-railyard', () =>
+  //   import('./expansions/Chapter1RailYard.js').then((m) => m.Chapter1RailYard)
+  // );
 
-  // Load persistent systems in service-dependency order (JournalDossier before TitleIntro for origin item registration)
+  // Load persistent systems in service-dependency order
+  // (JournalDossier before TitleIntro so origin items register cleanly on boot)
   await expansions.load(SettingsSystem.id);
   await expansions.load(JournalDossierSystem.id);
   await expansions.load(SaveLoadSystem.id);
