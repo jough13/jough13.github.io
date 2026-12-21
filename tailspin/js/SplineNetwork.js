@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const SPLINE_CONFIG = {
+const DEFAULT_SPLINE_CONFIG = {
   visionRange: 30.0,
   visionSpeedThreshold: 10.0,
   visionSpeedSpan: 7.5,
@@ -16,7 +16,7 @@ const PENNANT_COLORS = [0xff4d6d, 0xffbe0b, 0x48e5c2, 0x38e8ff, 0xff6b35];
 const LEAF_TUFT_COLORS = [0x3eb84c, 0x4fd153, 0x57cc47, 0x35a849, 0x6cd65a];
 const BLOSSOM_COLORS = [0xfff35c, 0xff6b9d, 0xc77dff, 0xff924c, 0xffffff];
 
-const SPLINE_VISION_EMISSIVE = {
+const DEFAULT_VISION_EMISSIVE = {
   branch:      0xff8c24,
   powerline:   0x38e8ff,
   clothesline: 0xffca3a,
@@ -29,6 +29,9 @@ export class SplineNetwork {
     this.scene = scene;
     this.world = world;
 
+    this.config = { ...DEFAULT_SPLINE_CONFIG };
+    this.visionEmissive = { ...DEFAULT_VISION_EMISSIVE };
+
     this.splines = [];
     this.poles = [];
     this.laundryItems = [];
@@ -40,12 +43,14 @@ export class SplineNetwork {
     this._matCache = new Map();
     this._sharedGeos = [];
     this._anyGlowActive = false;
+    this._organicsBaked = false;
 
-    // Deferred organic detail placement queues (batched into 4 single-draw-call InstancedMeshes!)
+    // Deferred instanced detail placement queues (batched into 5 single-draw-call InstancedMeshes!)
     this._leafTuftPlacements = [];
     this._twigPlacements = [];
     this._bulbPlacements = [];
     this._blossomPlacements = [];
+    this._clothespinPlacements = [];
 
     // Pre-allocated scratch math objects (zero allocations in hot loops)
     this._vA = new THREE.Vector3();
@@ -68,9 +73,43 @@ export class SplineNetwork {
     // Expanded outer backyard district network (Treehouse, Pool, Skate Bowl, Greenhouse)
     this._buildOuterDistrictNetwork();
 
-    // Batch all organic foliage tufts, fork twigs, café bulbs & vine blossoms into InstancedMeshes
+    // Batch all organic foliage tufts, fork twigs, café bulbs, blossoms & clothespins into InstancedMeshes
     this._buildOrganicDetailMeshes();
     this._populateSplineFlowAcorns();
+  }
+
+  /* =========================================================================
+   * PUBLIC QUERY & EXTENSIBILITY API
+   * ========================================================================= */
+  getSplineById(id) {
+    for (let i = 0; i < this.splines.length; i++) {
+      if (this.splines[i].id === id) return this.splines[i];
+    }
+    return null;
+  }
+
+  getSplineByName(name) {
+    for (let i = 0; i < this.splines.length; i++) {
+      if (this.splines[i].name === name) return this.splines[i];
+    }
+    return null;
+  }
+
+  getSplinesByType(type) {
+    return this.splines.filter((s) => s.type === type);
+  }
+
+  registerSplineEmissive(type, hexColor) {
+    if (typeof type === 'string' && type && Number.isFinite(Number(hexColor))) {
+      this.visionEmissive[type] = Number(hexColor);
+    }
+  }
+
+  setVisionConfig(opts = {}) {
+    if (Number.isFinite(opts.range)) this.config.visionRange = Math.max(5, opts.range);
+    if (Number.isFinite(opts.speedThreshold)) this.config.visionSpeedThreshold = Math.max(0, opts.speedThreshold);
+    if (Number.isFinite(opts.speedSpan)) this.config.visionSpeedSpan = Math.max(1, opts.speedSpan);
+    if (Number.isFinite(opts.smoothRate)) this.config.visionSmoothRate = Math.max(1, opts.smoothRate);
   }
 
   _trackGeo(geo) {
@@ -210,6 +249,7 @@ export class SplineNetwork {
   }
 
   _queueCafeBulbs(spline, count = 11) {
+    if (this._organicsBaked) return;
     for (let k = 1; k < count; k++) {
       const t = k / count;
       const pt = spline.curve.getPointAt(t);
@@ -230,10 +270,12 @@ export class SplineNetwork {
 
     if (isOrganic) {
       this._sculptOrganicTube(geo, curve, tubularSegments, radialSegments, type === 'vine', this._nextSplineId);
-      this._queueBranchOrganics(curve, length, radius, type === 'vine', this._nextSplineId);
+      if (!this._organicsBaked) {
+        this._queueBranchOrganics(curve, length, radius, type === 'vine', this._nextSplineId);
+      }
     }
 
-    const emissiveHex = SPLINE_VISION_EMISSIVE[type] ?? 0xff5a00;
+    const emissiveHex = this.visionEmissive[type] ?? 0xff5a00;
     const mat = new THREE.MeshStandardMaterial({
       color,
       roughness: (type === 'powerline' || type === 'clothesline') ? 0.52 : 0.88,
@@ -327,10 +369,6 @@ export class SplineNetwork {
     return true;
   }
 
-  getSplinesByType(type) {
-    return this.splines.filter((s) => s.type === type);
-  }
-
   _buildHighCanopyBranches() {
     const t = this.world.trees;
     const links = [
@@ -412,37 +450,48 @@ export class SplineNetwork {
     const insMat = this._cachedMat(0x9be7ff, 0.35, 0.1);
     const loopPts = [];
 
-    for (let i = 0; i < poleCoords.length; i++) {
+    // Batch all 11 poles, 11 crossarms & 33 glass insulators into 3 InstancedMeshes (saves 52 draw calls!)
+    const pCount = poleCoords.length;
+    const postInst = new THREE.InstancedMesh(this._geoPolePost, poleMat, pCount);
+    postInst.castShadow = true;
+    postInst.receiveShadow = true;
+
+    const crossInst = new THREE.InstancedMesh(this._geoCrossarm, poleMat, pCount);
+    crossInst.castShadow = true;
+
+    const insInst = new THREE.InstancedMesh(this._geoInsulator, insMat, pCount * 3);
+    let insIdx = 0;
+
+    for (let i = 0; i < pCount; i++) {
       const p = poleCoords[i];
-      const next = poleCoords[(i + 1) % poleCoords.length];
-
-      const group = new THREE.Group();
-      group.position.set(p.x, 0, p.z);
-
-      const post = new THREE.Mesh(this._geoPolePost, poleMat);
-      post.position.y = poleHeight * 0.5;
-      post.castShadow = true;
-      post.receiveShadow = true;
-      group.add(post);
-
+      const next = poleCoords[(i + 1) % pCount];
       const crossYaw = Math.atan2(next.x - p.x, next.z - p.z) + Math.PI / 2;
-      const crossarm = new THREE.Mesh(this._geoCrossarm, poleMat);
-      crossarm.position.y = poleHeight - 0.55;
-      crossarm.rotation.y = crossYaw;
-      crossarm.castShadow = true;
-      group.add(crossarm);
 
-      const insCenter = new THREE.Mesh(this._geoInsulator, insMat);
-      insCenter.position.set(0, poleHeight - 0.32, 0);
-      group.add(insCenter);
+      this._dummy.scale.set(1, 1, 1);
 
+      this._dummy.position.set(p.x, poleHeight * 0.5, p.z);
+      this._dummy.rotation.set(0, 0, 0);
+      this._dummy.updateMatrix();
+      postInst.setMatrixAt(i, this._dummy.matrix);
+
+      this._dummy.position.set(p.x, poleHeight - 0.55, p.z);
+      this._dummy.rotation.set(0, crossYaw, 0);
+      this._dummy.updateMatrix();
+      crossInst.setMatrixAt(i, this._dummy.matrix);
+
+      this._dummy.rotation.set(0, 0, 0);
+      this._dummy.position.set(p.x, poleHeight - 0.32, p.z);
+      this._dummy.updateMatrix();
+      insInst.setMatrixAt(insIdx++, this._dummy.matrix);
+
+      const cosY = Math.cos(crossYaw);
+      const sinY = Math.sin(crossYaw);
       for (const side of [-1, 1]) {
-        const insSide = new THREE.Mesh(this._geoInsulator, insMat);
-        insSide.position.set(Math.cos(crossYaw) * side * 0.95, poleHeight - 0.34, -Math.sin(crossYaw) * side * 0.95);
-        group.add(insSide);
+        this._dummy.position.set(p.x + cosY * side * 0.95, poleHeight - 0.34, p.z - sinY * side * 0.95);
+        this._dummy.updateMatrix();
+        insInst.setMatrixAt(insIdx++, this._dummy.matrix);
       }
 
-      this._addToScene(group);
       this.poles.push({ x: p.x, z: p.z, radius: 0.3, height: poleHeight });
 
       const anchor = new THREE.Vector3(p.x, poleHeight - 0.22, p.z);
@@ -451,6 +500,13 @@ export class SplineNetwork {
       sagMid.y -= 2.4;
       loopPts.push(anchor, sagMid);
     }
+
+    postInst.instanceMatrix.needsUpdate = true;
+    crossInst.instanceMatrix.needsUpdate = true;
+    insInst.instanceMatrix.needsUpdate = true;
+    this._addToScene(postInst);
+    this._addToScene(crossInst);
+    this._addToScene(insInst);
 
     // Continuous closed Perimeter Powerline Loop
     this.perimeterLoopSpline = this._addSpline(
@@ -481,17 +537,16 @@ export class SplineNetwork {
   }
 
   _hangLaundryAlongSpline(spline, itemCount, colorOffset = 0) {
-    const pinMat = this._cachedMat(0xc48a47, 0.85, 0.02);
-
     for (let k = 1; k < itemCount; k++) {
       const t = k / itemCount;
       const pos = spline.curve.getPointAt(t);
       const tan = spline.curve.getTangentAt(t);
+      const yaw = Math.atan2(tan.x, tan.z);
       const mat = this._cachedMat(LAUNDRY_COLORS[(k + colorOffset) % LAUNDRY_COLORS.length], 0.85, 0.02);
 
       const pivot = new THREE.Group();
       pivot.position.copy(pos);
-      pivot.rotation.y = Math.atan2(tan.x, tan.z);
+      pivot.rotation.y = yaw;
 
       const style = (k + colorOffset) % 3;
       if (style === 0) {
@@ -516,11 +571,18 @@ export class SplineNetwork {
         }
       }
 
-      // Twin wooden clothespins clipping the fabric onto the hemp rope
-      for (const pz of [-0.19, 0.19]) {
-        const pin = new THREE.Mesh(this._geoClothespin, pinMat);
-        pin.position.set(0, 0.03, pz);
-        pivot.add(pin);
+      // Queue twin wooden clothespins stationary on the rope (batched into 1 InstancedMesh!)
+      if (!this._organicsBaked) {
+        const sinY = Math.sin(yaw);
+        const cosY = Math.cos(yaw);
+        for (const pz of [-0.19, 0.19]) {
+          this._clothespinPlacements.push({
+            x: pos.x + sinY * pz,
+            y: pos.y + 0.03,
+            z: pos.z + cosY * pz,
+            yaw
+          });
+        }
       }
 
       this._addToScene(pivot);
@@ -764,9 +826,11 @@ export class SplineNetwork {
   }
 
   /* =========================================================================
-   * SINGLE-DRAW-CALL BATCHED ORGANIC DETAILS (Foliage Tufts, Twigs, Bulbs, Blooms)
+   * SINGLE-DRAW-CALL BATCHED ORGANIC & PROP DETAILS (Foliage, Twigs, Bulbs, Blooms, Pins)
    * ========================================================================= */
   _buildOrganicDetailMeshes() {
+    this._organicsBaked = true;
+
     // 1. Leafy Canopy Foliage Tufts along all Oak Branches & Ivy Vines
     if (this._leafTuftPlacements.length > 0) {
       const geo = this._trackGeo(new THREE.DodecahedronGeometry(0.62, 0));
@@ -862,10 +926,27 @@ export class SplineNetwork {
       this._addToScene(inst);
     }
 
+    // 5. Batched Wooden Clothespins gripping the hemp clotheslines (1 draw call instead of 48!)
+    if (this._clothespinPlacements.length > 0) {
+      const pinMat = this._cachedMat(0xc48a47, 0.85, 0.02);
+      const inst = new THREE.InstancedMesh(this._geoClothespin, pinMat, this._clothespinPlacements.length);
+      for (let i = 0; i < this._clothespinPlacements.length; i++) {
+        const p = this._clothespinPlacements[i];
+        this._dummy.position.set(p.x, p.y, p.z);
+        this._dummy.rotation.set(0, p.yaw, 0);
+        this._dummy.scale.set(1, 1, 1);
+        this._dummy.updateMatrix();
+        inst.setMatrixAt(i, this._dummy.matrix);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      this._addToScene(inst);
+    }
+
     this._leafTuftPlacements.length = 0;
     this._twigPlacements.length = 0;
     this._bulbPlacements.length = 0;
     this._blossomPlacements.length = 0;
+    this._clothespinPlacements.length = 0;
   }
 
   _populateSplineFlowAcorns() {
@@ -999,8 +1080,10 @@ export class SplineNetwork {
       for (let j = 0; j < samples.length; j++) {
         const sp = samples[j].pos;
         const dx = px - sp.x;
-        const dy = py - sp.y;
+        if (dx > maxDist || dx < -maxDist) continue;
         const dz = pz - sp.z;
+        if (dz > maxDist || dz < -maxDist) continue;
+        const dy = py - sp.y;
         const dSq = dx * dx + dy * dy + dz * dz;
         if (dSq < bestDistSq) {
           bestDistSq = dSq;
@@ -1020,8 +1103,8 @@ export class SplineNetwork {
     const sqX = squirrelPos.x;
     const sqY = squirrelPos.y;
     const sqZ = squirrelPos.z;
-    const whooshRad = SPLINE_CONFIG.laundryWhooshRadius;
-    const whooshRadSq = SPLINE_CONFIG.laundryWhooshRadiusSq;
+    const whooshRad = this.config.laundryWhooshRadius;
+    const whooshRadSq = this.config.laundryWhooshRadiusSq;
 
     // 1. Breeze sway + squirrel slipstream spring physics on laundry & bunting pennants
     for (let i = 0; i < this.laundryItems.length; i++) {
@@ -1044,7 +1127,7 @@ export class SplineNetwork {
       }
 
       if (Math.abs(item.swingAngle) > 0.001 || Math.abs(item.swingVel) > 0.001) {
-        const acc = -SPLINE_CONFIG.laundrySpringK * item.swingAngle - SPLINE_CONFIG.laundryDamping * item.swingVel;
+        const acc = -this.config.laundrySpringK * item.swingAngle - this.config.laundryDamping * item.swingVel;
         item.swingVel += acc * dt;
         item.swingAngle = THREE.MathUtils.clamp(item.swingAngle + item.swingVel * dt, -1.55, 1.55);
       }
@@ -1055,7 +1138,7 @@ export class SplineNetwork {
 
     // 2. Mirror's Edge Runner's Vision Proximity Glow (zero allocations + idle early-out)
     const highSpeedFactor = THREE.MathUtils.clamp(
-      (speed - SPLINE_CONFIG.visionSpeedThreshold) / SPLINE_CONFIG.visionSpeedSpan,
+      (speed - this.config.visionSpeedThreshold) / this.config.visionSpeedSpan,
       0,
       1
     );
@@ -1064,14 +1147,15 @@ export class SplineNetwork {
 
     if (visionStrength <= 0.02 && !this._anyGlowActive) return;
 
-    const range = SPLINE_CONFIG.visionRange;
+    const range = this.config.visionRange;
     const rangeSq = range * range;
-    const smooth = Math.min(1, dt * SPLINE_CONFIG.visionSmoothRate);
+    const smooth = Math.min(1, dt * this.config.visionSmoothRate);
     let anyResidualGlow = false;
 
     const splines = this.splines;
     for (let i = 0; i < splines.length; i++) {
       const s = splines[i];
+      if (!s.material) continue;
       let targetGlow = 0;
 
       if (
@@ -1107,9 +1191,14 @@ export class SplineNetwork {
       if (!f.visionMat) continue;
       let targetGlow = 0;
       if (visionStrength > 0.02) {
-        const d = Math.hypot(sqX - f.x, sqZ - f.z);
-        const proximity = THREE.MathUtils.clamp(1 - (d - f.halfZ) / range, 0, 1);
-        targetGlow = visionStrength * proximity * 1.05;
+        const maxD = range + f.halfZ;
+        const dx = sqX - f.x;
+        const dz = sqZ - f.z;
+        if (Math.abs(dx) < maxD && Math.abs(dz) < maxD) {
+          const d = Math.hypot(dx, dz);
+          const proximity = THREE.MathUtils.clamp(1 - (d - f.halfZ) / range, 0, 1);
+          targetGlow = visionStrength * proximity * 1.05;
+        }
       }
       const nextGlow = f.visionMat.emissiveIntensity + (targetGlow - f.visionMat.emissiveIntensity) * smooth;
       f.visionMat.emissiveIntensity = nextGlow < 0.004 && targetGlow === 0 ? 0 : nextGlow;
@@ -1121,9 +1210,13 @@ export class SplineNetwork {
       const b = bouncers[i];
       let targetGlow = 0;
       if (visionStrength > 0.02) {
-        const d = Math.hypot(sqX - b.x, sqZ - b.z);
-        const proximity = THREE.MathUtils.clamp(1 - d / range, 0, 1);
-        targetGlow = visionStrength * proximity * 0.95;
+        const dx = sqX - b.x;
+        const dz = sqZ - b.z;
+        if (Math.abs(dx) < range && Math.abs(dz) < range) {
+          const d = Math.hypot(dx, dz);
+          const proximity = THREE.MathUtils.clamp(1 - d / range, 0, 1);
+          targetGlow = visionStrength * proximity * 0.95;
+        }
       }
       const mats = b.visionMats;
       for (let j = 0; j < mats.length; j++) {
