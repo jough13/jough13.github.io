@@ -1,6 +1,6 @@
 const clamp = (val, min, max) => (val < min ? min : (val > max ? max : val));
 
-const TRICK_TUNING = {
+const DEFAULT_TRICK_TUNING = {
   graceWindow: 1.5,
   specialDuration: 12.0,
   specialMaxExtension: 4.0,
@@ -11,7 +11,8 @@ const TRICK_TUNING = {
   varietyTier1Count: 4,
   varietyTier1Mult: 1.15,
   varietyTier2Count: 7,
-  varietyTier2Mult: 1.3
+  varietyTier2Mult: 1.3,
+  maxRetainedChain: 96
 };
 
 const DEFAULT_AIR_TRICKS = {
@@ -41,6 +42,20 @@ const DEFAULT_PARRY_TRICKS = [
   'ACORN PARRY',
   'GIFT PARRY'
 ];
+
+const DEFAULT_COLLECTIBLE_TRICKS = [
+  'GOLDEN ACORN',
+  "BARNABY'S MEGA ACORN",
+  "SANTA'S GOLDEN TOY SACK"
+];
+
+const DEFAULT_FRAUD_TARGETS = {
+  tree:    { mult: 1.25, flatBonus: 500,  quip: null },
+  fence:   { mult: 1.25, flatBonus: 500,  quip: null },
+  mower:   { mult: 1.5,  flatBonus: 750,  quip: 'SUE THE HOA!!' },
+  train:   { mult: 1.5,  flatBonus: 750,  quip: 'NO TICKET, NO PROBLEM!!' },
+  mittens: { mult: 1.75, flatBonus: 1000, quip: 'MITTENS HIT ME FIRST!!' }
+};
 
 const VAULT_TRICK_NAMES = new Set([
   'MOWER VAULT',
@@ -84,7 +99,7 @@ const GRIND_KEYWORDS = [
   'RAIL'
 ];
 
-const MILESTONE_CALLOUTS = {
+const DEFAULT_MILESTONES = {
   5:  { text: '5× HOT STREAK!',         color: '#ffba42' },
   10: { text: '10× UNHINGED!!',         color: '#7ee8fa' },
   15: { text: '15× LEGENDARY!!',        color: '#c77dff' },
@@ -120,6 +135,8 @@ export class TrickEngine {
     this.hud = ctx.hud;
     this.juice = ctx.juice || null;
 
+    this.tuning = { ...DEFAULT_TRICK_TUNING };
+
     // Instance-isolated extensible trick registries
     this.airTricks = { ...DEFAULT_AIR_TRICKS };
     this._airTrickNames = new Set(Object.values(DEFAULT_AIR_TRICKS).map((t) => t.name));
@@ -128,6 +145,13 @@ export class TrickEngine {
     );
     this._bouncerTrickNames = new Set(DEFAULT_BOUNCER_TRICKS);
     this._parryTrickNames = new Set(DEFAULT_PARRY_TRICKS);
+    this._collectibleNames = new Set(DEFAULT_COLLECTIBLE_TRICKS);
+    this._fraudTargets = new Map(
+      Object.entries(DEFAULT_FRAUD_TARGETS).map(([k, v]) => [k, { ...v }])
+    );
+    this._milestones = new Map(
+      Object.entries(DEFAULT_MILESTONES).map(([k, v]) => [Number(k), { ...v }])
+    );
 
     this.synergies = this._createDefaultSynergies();
 
@@ -137,6 +161,7 @@ export class TrickEngine {
     this.multiplier = 0;
     this.dramaMultiplier = 1;
     this.chain = [];
+    this._chainCount = 0;
     this.lastTrickName = '';
     this.comboTrickCounts = new Map(); // Stale-trick decay tracker per combo
     this._uniqueTricks = new Set();    // Distinct non-collectible tricks for variety bonus
@@ -147,13 +172,14 @@ export class TrickEngine {
     this.specialMeter = 0;
     this.specialActive = false;
     this.specialTimer = 0;
-    this.specialDuration = TRICK_TUNING.specialDuration;
+    this.specialDuration = this.tuning.specialDuration;
     this._specialBonusUsed = 0;
 
-    this.graceWindow = TRICK_TUNING.graceWindow;
+    this.graceWindow = this.tuning.graceWindow;
     this.graceTimer = 0;
 
     this.activeTrick = null;
+    this._trickScratch = { type: '', name: '', elapsed: 0, duration: 0.4, special: false };
     this.trickCooldown = 0;
 
     this.dramaEligible = false;
@@ -165,6 +191,7 @@ export class TrickEngine {
     // Session telemetry (useful for future stats/achievements)
     this.stats = {
       bestCombo: 0,
+      bestFraud: 0,
       longestChain: 0,
       totalTricksLanded: 0,
       totalBails: 0,
@@ -276,6 +303,17 @@ export class TrickEngine {
   /* =========================================================================
    * EXTENSIBILITY API
    * ========================================================================= */
+  setTuning(overrides = {}) {
+    if (!overrides || typeof overrides !== 'object') return;
+    for (const [k, v] of Object.entries(overrides)) {
+      if (k in this.tuning && Number.isFinite(Number(v))) {
+        this.tuning[k] = Number(v);
+      }
+    }
+    this.graceWindow = this.tuning.graceWindow;
+    this.specialDuration = this.tuning.specialDuration;
+  }
+
   registerAirTrick(id, def) {
     if (typeof id !== 'string' || !id || !def) return;
     const entry = {
@@ -301,6 +339,28 @@ export class TrickEngine {
     }
   }
 
+  registerCollectibleTrick(name) {
+    if (typeof name === 'string' && name) {
+      this._collectibleNames.add(name);
+    }
+  }
+
+  registerFraudTarget(targetType, { mult = 1.35, flatBonus = 600, quip = null } = {}) {
+    if (typeof targetType !== 'string' || !targetType) return;
+    this._fraudTargets.set(targetType, {
+      mult: Math.max(1.0, Number(mult) || 1.35),
+      flatBonus: Math.max(0, Number(flatBonus) || 600),
+      quip: quip ? String(quip) : null
+    });
+  }
+
+  registerMilestone(multiplier, text, color = '#ffba42') {
+    const m = Math.floor(Number(multiplier) || 0);
+    if (m > 0 && text) {
+      this._milestones.set(m, { text: String(text), color: String(color) });
+    }
+  }
+
   registerSynergy(def) {
     if (!def || !def.id || typeof def.match !== 'function') return;
     this.synergies.push({
@@ -321,6 +381,11 @@ export class TrickEngine {
     }
   }
 
+  getPendingScore() {
+    if (!this.active) return 0;
+    return Math.floor(this.basePoints) * Math.max(1, this.multiplier) * this.dramaMultiplier;
+  }
+
   getComboRank(payout) {
     const val = Number(payout) || 0;
     if (val >= 25000) return 'SSS';
@@ -334,6 +399,14 @@ export class TrickEngine {
 
   getStats() {
     return { ...this.stats };
+  }
+
+  _pushChainLabel(label) {
+    this._chainCount += 1;
+    this.chain.push(label);
+    if (this.chain.length > this.tuning.maxRetainedChain) {
+      this.chain.splice(0, this.chain.length - this.tuning.maxRetainedChain);
+    }
   }
 
   _setSpecialActive(nextActive) {
@@ -362,6 +435,7 @@ export class TrickEngine {
     this.trickCooldown = 0;
 
     this.stats.bestCombo = 0;
+    this.stats.bestFraud = 0;
     this.stats.longestChain = 0;
     this.stats.totalTricksLanded = 0;
     this.stats.totalBails = 0;
@@ -369,7 +443,7 @@ export class TrickEngine {
     this.stats.specialsTriggered = 0;
     this.stats.synergiesTriggered = 0;
 
-    this._clearCombo();
+    this._clearCombo(false);
     if (this.bus) this.bus.emit('score:changed', { totalScore: 0 });
   }
 
@@ -395,7 +469,7 @@ export class TrickEngine {
 
   _extendSpecialTimer(seconds) {
     if (!this.specialActive || seconds <= 0) return;
-    const remainingBudget = TRICK_TUNING.specialMaxExtension - this._specialBonusUsed;
+    const remainingBudget = this.tuning.specialMaxExtension - this._specialBonusUsed;
     if (remainingBudget <= 0) return;
     const grant = Math.min(seconds, remainingBudget);
     this._specialBonusUsed += grant;
@@ -416,19 +490,14 @@ export class TrickEngine {
   }
 
   _isCollectibleName(name) {
-    return (
-      name === 'GOLDEN ACORN' ||
-      name === "BARNABY'S MEGA ACORN" ||
-      name === "SANTA'S GOLDEN TOY SACK" ||
-      name.startsWith('LETTER "')
-    );
+    return this._collectibleNames.has(name) || name.startsWith('LETTER "');
   }
 
   _awardSynergy(syn) {
     this._comboSynergies.add(syn.id);
     this.stats.synergiesTriggered += 1;
     this.basePoints += syn.points;
-    this.chain.push(`★ ${syn.label}`);
+    this._pushChainLabel(`★ ${syn.label}`);
     this.multiplier += 1;
     this._uniqueTricks.add(syn.label);
     this._addSpecialMeter(12);
@@ -460,6 +529,7 @@ export class TrickEngine {
       this.basePoints = 0;
       this.multiplier = 0;
       this.chain.length = 0;
+      this._chainCount = 0;
       this.lastTrickName = '';
       this._lastRawTrick = '';
       this.comboTrickCounts.clear();
@@ -505,7 +575,7 @@ export class TrickEngine {
     }
 
     this.basePoints += Math.round(safePts * decay);
-    this.chain.push(chainLabel);
+    this._pushChainLabel(chainLabel);
     this.lastTrickName = name;
     // Keep _lastRawTrick on real stunts so midair Golden Acorns / letters never break synergies!
     if (!isCollectible) {
@@ -517,7 +587,7 @@ export class TrickEngine {
       const wasNewUnique = !this._uniqueTricks.has(name);
       this._uniqueTricks.add(name);
       if (wasNewUnique && this.specialActive) {
-        this._extendSpecialTimer(TRICK_TUNING.specialUniqueTrickBonusSec);
+        this._extendSpecialTimer(this.tuning.specialUniqueTrickBonusSec);
       }
     }
 
@@ -531,7 +601,7 @@ export class TrickEngine {
       }
 
       if (this.juice) {
-        const milestone = MILESTONE_CALLOUTS[this.multiplier];
+        const milestone = this._milestones.get(this.multiplier);
         if (milestone) {
           this.juice.spawnComicText(milestone.text, milestone.color);
         } else if (this.multiplier >= 3 && this.multiplier % 2 === 1) {
@@ -555,7 +625,7 @@ export class TrickEngine {
     this.basePoints += pts;
     this.graceTimer = this.graceWindow;
     // Grinds, wall-runs & manuals steadily charge the Going Nuts Special Meter
-    this._addSpecialMeter(pts * TRICK_TUNING.continuousMeterRate);
+    this._addSpecialMeter(pts * this.tuning.continuousMeterRate);
   }
 
   triggerAirTrick(type) {
@@ -565,13 +635,13 @@ export class TrickEngine {
 
     if (def.special && !this.specialActive) return false;
 
-    this.activeTrick = {
-      type,
-      name: def.name,
-      elapsed: 0,
-      duration: def.duration,
-      special: def.special
-    };
+    const slot = this._trickScratch;
+    slot.type = type;
+    slot.name = def.name;
+    slot.elapsed = 0;
+    slot.duration = def.duration;
+    slot.special = def.special;
+    this.activeTrick = slot;
 
     this.trickCooldown = def.special ? 0.62 : 0.36;
     this.addTrick(def.name, def.points, true, true);
@@ -591,10 +661,10 @@ export class TrickEngine {
   onIntentionalRagdoll() {
     this.activeTrick = null;
     if (this.active && this.basePoints > 0) {
-      this.dramaPendingPoints = Math.floor(this.basePoints) * Math.max(1, this.multiplier) * this.dramaMultiplier;
+      this.dramaPendingPoints = this.getPendingScore();
       this.dramaEligible = true;
-      this.dramaTimer = TRICK_TUNING.dramaWindowSec;
-      this._clearCombo();
+      this.dramaTimer = this.tuning.dramaWindowSec;
+      this._clearCombo(false);
     }
   }
 
@@ -620,29 +690,19 @@ export class TrickEngine {
   }
 
   onRagdollImpact(targetType) {
-    const validTarget =
-      targetType === 'tree' ||
-      targetType === 'fence' ||
-      targetType === 'mittens' ||
-      targetType === 'mower' ||
-      targetType === 'train';
-
-    if (this.dramaEligible && validTarget) {
-      const mult = targetType === 'mittens' ? 1.75 : ((targetType === 'mower' || targetType === 'train') ? 1.5 : 1.25);
-      const flatBonus = targetType === 'mittens' ? 1000 : ((targetType === 'mower' || targetType === 'train') ? 750 : 500);
-      const bonus = Math.round(this.dramaPendingPoints * mult) + flatBonus;
+    const cfg = this._fraudTargets.get(targetType);
+    if (this.dramaEligible && cfg) {
+      const bonus = Math.round(this.dramaPendingPoints * cfg.mult) + cfg.flatBonus;
 
       this.totalScore += bonus;
       this.dramaEligible = false;
       this.dramaPendingPoints = 0;
       this.dramaTimer = 0;
       this.stats.totalFrauds += 1;
+      if (bonus > this.stats.bestFraud) this.stats.bestFraud = bonus;
+      if (bonus > this.stats.bestCombo) this.stats.bestCombo = bonus;
 
-      const quip = targetType === 'mittens'
-        ? 'MITTENS HIT ME FIRST!!'
-        : (targetType === 'train'
-          ? 'NO TICKET, NO PROBLEM!!'
-          : (targetType === 'mower' ? 'SUE THE HOA!!' : this._pickFraudQuip()));
+      const quip = cfg.quip || this._pickFraudQuip();
 
       if (this.hud) this.hud.showInsuranceFraud(bonus, quip);
       if (this.sound) this.sound.playFraudJackpot();
@@ -663,19 +723,19 @@ export class TrickEngine {
   bailCombo(reason = 'BAIL!') {
     // Bailing drains 40% of the Special Meter
     if (this.specialActive) {
-      this.specialTimer = Math.max(0, this.specialTimer - this.specialDuration * TRICK_TUNING.specialBailDrainPct);
+      this.specialTimer = Math.max(0, this.specialTimer - this.specialDuration * this.tuning.specialBailDrainPct);
       this.specialMeter = (this.specialTimer / this.specialDuration) * 100;
       if (this.specialTimer <= 0) {
         this.specialMeter = 0;
         this._setSpecialActive(false);
       }
     } else {
-      this.specialMeter = Math.max(0, this.specialMeter - TRICK_TUNING.specialBailDrainPct * 100);
+      this.specialMeter = Math.max(0, this.specialMeter - this.tuning.specialBailDrainPct * 100);
     }
 
     if (this.active) {
       this.stats.totalBails += 1;
-      this._clearCombo();
+      this._clearCombo(false);
       if (this.hud) this.hud.showBailFlash(reason);
       if (this.sound) this.sound.playBail();
       if (this.juice) this.juice.addScreenShake(0.32);
@@ -691,16 +751,16 @@ export class TrickEngine {
   bankCombo() {
     if (!this.active) return;
 
-    const rawPayout = Math.floor(this.basePoints) * Math.max(1, this.multiplier) * this.dramaMultiplier;
+    const rawPayout = this.getPendingScore();
     const uniqueCount = this._uniqueTricks.size;
 
     let varietyMult = 1.0;
     let varietyCallout = null;
-    if (uniqueCount >= TRICK_TUNING.varietyTier2Count) {
-      varietyMult = TRICK_TUNING.varietyTier2Mult;
+    if (uniqueCount >= this.tuning.varietyTier2Count) {
+      varietyMult = this.tuning.varietyTier2Mult;
       varietyCallout = 'STYLE MASTER +30%!!';
-    } else if (uniqueCount >= TRICK_TUNING.varietyTier1Count) {
-      varietyMult = TRICK_TUNING.varietyTier1Mult;
+    } else if (uniqueCount >= this.tuning.varietyTier1Count) {
+      varietyMult = this.tuning.varietyTier1Mult;
       varietyCallout = 'FRESH LINE +15%!!';
     }
 
@@ -708,7 +768,7 @@ export class TrickEngine {
     if (payout > 0) {
       this.totalScore += payout;
       if (payout > this.stats.bestCombo) this.stats.bestCombo = payout;
-      if (this.chain.length > this.stats.longestChain) this.stats.longestChain = this.chain.length;
+      if (this._chainCount > this.stats.longestChain) this.stats.longestChain = this._chainCount;
 
       if (this.hud) this.hud.showBankFlash(payout);
       if (this.sound) this.sound.playBank(payout);
@@ -734,21 +794,25 @@ export class TrickEngine {
         this.bus.emit('score:changed', { totalScore: this.totalScore });
       }
     }
-    this._clearCombo();
+    this._clearCombo(false);
   }
 
-  _clearCombo() {
+  _clearCombo(silent = false) {
+    const wasActive = this.active;
     this.active = false;
     this.basePoints = 0;
     this.multiplier = 0;
     this.chain.length = 0;
+    this._chainCount = 0;
     this.lastTrickName = '';
     this._lastRawTrick = '';
     this.comboTrickCounts.clear();
     this._uniqueTricks.clear();
     this._comboSynergies.clear();
     this.graceTimer = 0;
-    if (this.bus) this.bus.emit('combo:ended', {});
+    if (!silent && wasActive && this.bus) {
+      this.bus.emit('combo:ended', {});
+    }
   }
 
   update(dt, state, grounded) {
@@ -767,7 +831,13 @@ export class TrickEngine {
 
     if (this.activeTrick) {
       this.activeTrick.elapsed += dt;
-      if (this.activeTrick.elapsed >= this.activeTrick.duration || grounded) {
+      const landedOnStructure =
+        grounded ||
+        state === 'GRIND' ||
+        state === 'CLIMB' ||
+        state === 'WALLRUN' ||
+        state === 'RAGDOLL';
+      if (this.activeTrick.elapsed >= this.activeTrick.duration || landedOnStructure) {
         this.activeTrick = null;
       }
     }
@@ -776,6 +846,7 @@ export class TrickEngine {
       this.dramaTimer -= dt;
       if (this.dramaTimer <= 0 || state !== 'RAGDOLL') {
         const expiredInRagdoll = this.dramaTimer <= 0 && state === 'RAGDOLL';
+        this.stats.totalBails += 1;
         if (this.hud) {
           this.hud.showBailFlash(expiredInRagdoll ? 'FRAUD EXPIRED!' : 'COMBO DROPPED!');
         }
@@ -822,9 +893,10 @@ export class TrickEngine {
 
   dispose() {
     this._setSpecialActive(false);
-    this._clearCombo();
+    this._clearCombo(true);
     this.activeTrick = null;
     this.dramaEligible = false;
     this.dramaPendingPoints = 0;
+    this.dramaTimer = 0;
   }
 }
