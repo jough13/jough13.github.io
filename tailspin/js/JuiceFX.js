@@ -60,12 +60,14 @@ export class JuiceFX {
     this.hitStopTimer = 0;
     this._hitStopCooldown = 0;
     this.shakeIntensity = 0;
+    this.shakeScale = 1.0;
     this._shakeSeed = Math.random() * 100;
     this.shakeOffset = new THREE.Vector3();
 
     // Subtle radial impact vignette flash, impact rings & optional special aura
     this._flashAlpha = 0;
     this._flashColor = '255, 243, 92';
+    this._flashGradCache = new Map();
     this._specialAura = false;
     this._specialAuraAlpha = 0;
     this._impactRings = [];
@@ -84,11 +86,11 @@ export class JuiceFX {
     this._comicPool = [];
     this._initComicPool();
 
-    // 3. Radial Anime / Mirror's Edge Speed-Lines 2D Canvas (precomputed cos/sin!)
+    // 3. Radial Anime / Mirror's Edge Speed-Lines 2D Canvas (precomputed cos/sin + batched buckets!)
     this.speedCanvas = document.getElementById('speed-lines-canvas');
     this.speedCtx = this.speedCanvas ? this.speedCanvas.getContext('2d') : null;
-    this._canvasW = window.innerWidth;
-    this._canvasH = window.innerHeight;
+    this._canvasW = Math.max(1, window.innerWidth);
+    this._canvasH = Math.max(1, window.innerHeight);
     this._canvasDpr = 1;
     this._canvasDirty = false;
 
@@ -102,12 +104,15 @@ export class JuiceFX {
         len: 0.18 + Math.random() * 0.22,
         width: 1.2 + Math.random() * 2.4,
         phase: Math.random() * Math.PI * 2,
-        accent: i % 3
+        accent: i % 3,
+        band: i & 1
       });
     }
     this.resize();
 
     // 4. Sculpted First-Person Mirror's Edge Squirrel Paws Rig (attached to camera)
+    this._fpFurMeshes = [];
+    this._fpPawMeshes = [];
     this.fpRig = this._buildFirstPersonPaws();
     this.fpRig.visible = false;
     this.camera.add(this.fpRig);
@@ -127,6 +132,9 @@ export class JuiceFX {
     this.stormActive = false;
     this._stormInit = false;
     this._prevSqPos = new THREE.Vector3();
+    this._stormWindX = JUICE_CONFIG.stormWindX;
+    this._stormWindY = JUICE_CONFIG.stormWindY;
+    this._stormWindZ = JUICE_CONFIG.stormWindZ;
     this._stormData = null;
     this.stormGroup = this._buildStormStreaks();
     this.stormGroup.visible = false;
@@ -163,11 +171,13 @@ export class JuiceFX {
       const forearm = new THREE.Mesh(forearmGeo, furMain);
       forearm.rotation.x = Math.PI / 2;
       forearm.position.set(0, -0.02, 0.08);
+      this._fpFurMeshes.push(forearm);
       pivot.add(forearm);
 
       const paw = new THREE.Mesh(pawGeo, pawCream);
       paw.scale.set(1.05, 0.62, 1.38);
       paw.position.set(0, 0.008, -0.11);
+      this._fpPawMeshes.push(paw);
       pivot.add(paw);
 
       for (const cx of [-0.04, 0, 0.04]) {
@@ -245,10 +255,24 @@ export class JuiceFX {
     return lines;
   }
 
+  _getFlashGradient(rgbColor) {
+    let grad = this._flashGradCache.get(rgbColor);
+    if (!grad && this.speedCtx) {
+      const cx = this._canvasW * 0.5;
+      const cy = this._canvasH * 0.5;
+      const maxR = Math.hypot(cx, cy);
+      grad = this.speedCtx.createRadialGradient(cx, cy, maxR * 0.48, cx, cy, maxR * 1.02);
+      grad.addColorStop(0, `rgba(${rgbColor}, 0)`);
+      grad.addColorStop(1, `rgba(${rgbColor}, 1)`);
+      this._flashGradCache.set(rgbColor, grad);
+    }
+    return grad;
+  }
+
   resize() {
     if (!this.speedCanvas || !this.speedCtx) return;
-    this._canvasW = window.innerWidth;
-    this._canvasH = window.innerHeight;
+    this._canvasW = Math.max(1, window.innerWidth);
+    this._canvasH = Math.max(1, window.innerHeight);
     this._canvasDpr = Math.min(window.devicePixelRatio || 1, JUICE_CONFIG.maxCanvasDpr);
 
     this.speedCanvas.width = Math.max(1, Math.floor(this._canvasW * this._canvasDpr));
@@ -256,7 +280,7 @@ export class JuiceFX {
     this.speedCtx.setTransform(this._canvasDpr, 0, 0, this._canvasDpr, 0, 0);
     this.speedCtx.lineCap = 'round';
 
-    // Pre-cache golden Special Mode radial aura gradient (zero per-frame gradient allocations!)
+    // Pre-cache golden Special Mode radial aura gradient & invalidate flash gradient cache
     const cx = this._canvasW * 0.5;
     const cy = this._canvasH * 0.5;
     const maxR = Math.hypot(cx, cy);
@@ -264,12 +288,23 @@ export class JuiceFX {
     grad.addColorStop(0, 'rgba(255, 215, 0, 0)');
     grad.addColorStop(1, 'rgba(255, 215, 0, 1)');
     this._auraGrad = grad;
+    this._flashGradCache.clear();
 
     this._canvasDirty = true;
   }
 
+  /* =========================================================================
+   * PUBLIC CONFIGURATION & EXTENSIBILITY API
+   * ========================================================================= */
   setReducedMotion(flag) {
     this.reducedMotion = Boolean(flag);
+  }
+
+  setShakeScale(mult = 1.0) {
+    const n = Number(mult);
+    if (Number.isFinite(n)) {
+      this.shakeScale = THREE.MathUtils.clamp(n, 0, 1.5);
+    }
   }
 
   setStormMode(active) {
@@ -278,12 +313,37 @@ export class JuiceFX {
     if (this.stormActive) this._stormInit = false;
   }
 
+  setStormConfig(opts = {}) {
+    if (Number.isFinite(opts.windX)) this._stormWindX = opts.windX;
+    if (Number.isFinite(opts.windY)) this._stormWindY = opts.windY;
+    if (Number.isFinite(opts.windZ)) this._stormWindZ = opts.windZ;
+    if (this.stormGroup && this.stormGroup.material) {
+      if (opts.color !== undefined) this.stormGroup.material.color.set(opts.color);
+      if (Number.isFinite(opts.opacity)) this.stormGroup.material.opacity = THREE.MathUtils.clamp(opts.opacity, 0, 1);
+    }
+  }
+
   setSpecialAura(active) {
     this._specialAura = Boolean(active);
   }
 
   setFirstPersonVisible(visible) {
     this.fpRig.visible = Boolean(visible);
+  }
+
+  setPawPalette(mainHex, creamHex = null) {
+    if (mainHex !== undefined && mainHex !== null) {
+      for (let i = 0; i < this._fpFurMeshes.length; i++) {
+        const m = this._fpFurMeshes[i].material;
+        if (m && m.color) m.color.set(mainHex);
+      }
+    }
+    if (creamHex !== undefined && creamHex !== null) {
+      for (let i = 0; i < this._fpPawMeshes.length; i++) {
+        const m = this._fpPawMeshes[i].material;
+        if (m && m.color) m.color.set(creamHex);
+      }
+    }
   }
 
   setSpeedLineColors(primaryRgb = '255, 255, 255', accentARgb = '126, 232, 250', accentBRgb = '255, 243, 92') {
@@ -329,7 +389,7 @@ export class JuiceFX {
 
   addScreenShake(amount = 0.25) {
     const raw = Math.max(0, Number(amount) || 0);
-    const scaled = this.reducedMotion ? raw * 0.25 : raw;
+    const scaled = (this.reducedMotion ? raw * 0.25 : raw) * this.shakeScale;
     this.shakeIntensity = Math.min(JUICE_CONFIG.maxShake, Math.max(this.shakeIntensity, scaled));
     if (raw >= 0.42) {
       this.triggerImpactFlash('255, 77, 109', 0.24);
@@ -365,10 +425,12 @@ export class JuiceFX {
     if (!text) this.comicCooldown = JUICE_CONFIG.comicAutoCooldown;
 
     let el = this._comicPool.pop();
+    let recycledActive = false;
     if (!el) {
       // Recycle oldest active comic element cleanly when pool is full
       const oldest = this._activeComics.shift();
       el = oldest ? oldest.el : document.createElement('div');
+      recycledActive = Boolean(oldest);
       if (!el.parentNode) this.comicLayer.appendChild(el);
     }
 
@@ -392,8 +454,8 @@ export class JuiceFX {
       py = 31 + Math.random() * 18;
     }
 
-    // Restart CSS keyframe cleanly on pooled node (and keep readable scale in reduced-motion mode)
-    el.className = '';
+    // Only force reflow when restarting an animation on an already-visible recycled node
+    if (recycledActive) el.className = '';
     el.style.display = 'block';
     el.textContent = label;
     el.style.color = color;
@@ -401,7 +463,7 @@ export class JuiceFX {
     el.style.top = `${py.toFixed(1)}%`;
     el.style.transform = this.reducedMotion ? 'translate(-50%, -50%) scale(1)' : '';
     el.style.setProperty('--rot', `${((Math.random() - 0.5) * 18).toFixed(1)}deg`);
-    if (!this.reducedMotion) void el.offsetWidth;
+    if (recycledActive && !this.reducedMotion) void el.offsetWidth;
     el.className = 'comic-pop';
 
     this._activeComics.push({
@@ -564,9 +626,9 @@ export class JuiceFX {
     }
     this._prevSqPos.set(sqPos.x, baseAnchorY, sqPos.z);
 
-    const wx = JUICE_CONFIG.stormWindX;
-    const wy = JUICE_CONFIG.stormWindY;
-    const wz = JUICE_CONFIG.stormWindZ;
+    const wx = this._stormWindX;
+    const wy = this._stormWindY;
+    const wz = this._stormWindZ;
     const tailLen = JUICE_CONFIG.stormStreakLen;
     const count = speedScale.length;
 
@@ -676,7 +738,7 @@ export class JuiceFX {
     ctx.clearRect(0, 0, w, h);
     this._canvasDirty = true;
 
-    // Warm golden pulse around edges when Special Mode is active (uses pre-cached gradient!)
+    // Warm golden pulse around edges when Special Mode is active (pre-cached gradient)
     if (hasAura && this._auraGrad) {
       const pulse = 0.75 + 0.25 * Math.sin(this.time * 7.5);
       ctx.globalAlpha = this._specialAuraAlpha * pulse;
@@ -685,13 +747,15 @@ export class JuiceFX {
       ctx.globalAlpha = 1;
     }
 
-    // Subtle radial corner flash on heavy impacts / hit-stops
+    // Subtle radial corner flash on heavy impacts / hit-stops (pre-cached gradient!)
     if (hasFlash) {
-      const grad = ctx.createRadialGradient(cx, cy, maxR * 0.48, cx, cy, maxR * 1.02);
-      grad.addColorStop(0, `rgba(${this._flashColor}, 0)`);
-      grad.addColorStop(1, `rgba(${this._flashColor}, ${this._flashAlpha.toFixed(3)})`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, w, h);
+      const flashGrad = this._getFlashGradient(this._flashColor);
+      if (flashGrad) {
+        ctx.globalAlpha = this._flashAlpha;
+        ctx.fillStyle = flashGrad;
+        ctx.fillRect(0, 0, w, h);
+        ctx.globalAlpha = 1;
+      }
     }
 
     // Expanding comic impact shock-rings
@@ -711,26 +775,35 @@ export class JuiceFX {
       }
     }
 
-    // Radial anime / Mirror's Edge speed lines above 33 MPH
+    // Batched radial anime / Mirror's Edge speed lines above 33 MPH (max 6 stroke calls instead of 44!)
     if (intensity > 0.02) {
-      const turboBlend = THREE.MathUtils.clamp((speedMph - JUICE_CONFIG.speedLineTurboMph) / 10, 0, 1);
+      const useAccents = speedMph > JUICE_CONFIG.speedLineTurboMph + 1.5;
+      const accentCount = useAccents ? 3 : 1;
       const pal = this._speedLineRgb;
+      const outerR = maxR * 1.04;
+      const lines = this.speedLines;
 
-      for (let i = 0; i < this.speedLines.length; i++) {
-        const line = this.speedLines[i];
-        const pulse = 0.55 + 0.45 * Math.sin(this.time * 28 + line.phase);
-        const outerR = maxR * 1.04;
-        const innerR = maxR * (1.0 - line.len * intensity * (0.75 + 0.5 * pulse));
-        const alpha = (intensity * 0.48 * pulse).toFixed(3);
+      for (let a = 0; a < accentCount; a++) {
+        const rgb = pal[a];
+        for (let b = 0; b < 2; b++) {
+          const bandPulse = 0.62 + 0.38 * Math.sin(this.time * 24 + b * 2.6 + a * 1.1);
+          const alpha = (intensity * 0.44 * bandPulse).toFixed(3);
+          ctx.beginPath();
+          ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
+          ctx.lineWidth = (b === 0 ? 1.7 : 2.6) * (0.7 + intensity * 0.68);
 
-        const rgb = turboBlend > 0.15 ? pal[line.accent] : pal[0];
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            if (line.band !== b) continue;
+            if (useAccents && line.accent !== a) continue;
 
-        ctx.beginPath();
-        ctx.moveTo(cx + line.cos * innerR, cy + line.sin * innerR);
-        ctx.lineTo(cx + line.cos * outerR, cy + line.sin * outerR);
-        ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
-        ctx.lineWidth = line.width * (0.7 + intensity * 0.7);
-        ctx.stroke();
+            const pulse = 0.55 + 0.45 * Math.sin(this.time * 28 + line.phase);
+            const innerR = maxR * (1.0 - line.len * intensity * (0.75 + 0.5 * pulse));
+            ctx.moveTo(cx + line.cos * innerR, cy + line.sin * innerR);
+            ctx.lineTo(cx + line.cos * outerR, cy + line.sin * outerR);
+          }
+          ctx.stroke();
+        }
       }
     }
   }
@@ -752,7 +825,10 @@ export class JuiceFX {
     }
     this._comicPool.length = 0;
     this._impactRings.length = 0;
+    this._flashGradCache.clear();
     this._auraGrad = null;
+    this._fpFurMeshes.length = 0;
+    this._fpPawMeshes.length = 0;
 
     if (this.speedCtx) {
       this.speedCtx.clearRect(0, 0, this._canvasW, this._canvasH);
