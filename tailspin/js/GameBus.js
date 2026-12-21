@@ -27,8 +27,12 @@
  *  - park:switched          { parkId, isChristmas }
  *  - mood:changed           { index, mood }
  *  - photoMode:changed      { active }
+ *  - menu:opened            { tab }
+ *  - menu:closed            {}
  *  - expansion:registered   { id, module }
  *  - expansion:unregistered { id }
+ *  - run:started            { mode, parkId }
+ *  - run:finished           { score, highScore, isNewRecord, parkId }
  *  - run:reset              { mode }
  */
 const MAX_EMIT_DEPTH = 12;
@@ -55,8 +59,11 @@ export class GameBus {
     // Rate-limiting timestamps for emitThrottled()
     this._lastThrottleEmit = new Map();
 
-    // Active waitFor() entries ({ event, cancel }) to prevent dangling timers on clear()
+    // Active waitFor() entries ({ event, cancel }) to prevent dangling timers/promises on clear()
     this._pendingWaits = new Set();
+
+    // Optional error handler hook
+    this._errorHandler = null;
 
     // Optional DevTools history ring buffer & emit counter
     this.debug = false;
@@ -69,10 +76,26 @@ export class GameBus {
     this._stats = new Map();
   }
 
+  setErrorHandler(fn) {
+    this._errorHandler = typeof fn === 'function' ? fn : null;
+  }
+
+  _handleError(contextLabel, err) {
+    if (this._errorHandler) {
+      try {
+        this._errorHandler(contextLabel, err);
+        return;
+      } catch {
+        // Fallback to console.error below
+      }
+    }
+    console.error(`[GameBus] Error in ${contextLabel}:`, err);
+  }
+
   _ensureWritable(event) {
     let list = this._listeners.get(event);
     if (!list) return null;
-    if ((this._emitting.get(event) || 0) > 0) {
+    if (this._emitting.size > 0 && (this._emitting.get(event) || 0) > 0) {
       list = list.slice();
       this._listeners.set(event, list);
     }
@@ -264,7 +287,8 @@ export class GameBus {
    * @returns {boolean}
    */
   hasListeners(event) {
-    if (typeof event !== 'string' || !event || this._muted.has(event)) return false;
+    if (typeof event !== 'string' || !event) return false;
+    if (this._muted.size > 0 && this._muted.has(event)) return false;
     const list = this._listeners.get(event);
     if (list && list.length > 0) return true;
     if (this._any.length > 0) return true;
@@ -275,42 +299,103 @@ export class GameBus {
   }
 
   /**
-   * Promise helper that resolves on the next firing of `event` (with optional timeout).
-   * Safe against `clear()` and `clear(event)` teardown (cancels pending timers cleanly).
+   * Emit only if at least one listener will receive `event`, evaluating `payloadFactory` lazily.
    * @param {string} event
-   * @param {number} [timeoutMs=0]
+   * @param {Function} payloadFactory
+   * @returns {boolean}
+   */
+  emitIfListened(event, payloadFactory) {
+    if (!this.hasListeners(event)) return false;
+    const payload = typeof payloadFactory === 'function' ? payloadFactory() : payloadFactory;
+    this.emit(event, payload);
+    return true;
+  }
+
+  /**
+   * Promise helper that resolves on the next matching firing of `event`.
+   * Accepts either `timeoutMs` (number) or `{ timeoutMs, filter, signal }`.
+   * Rejects cleanly on timeout, AbortSignal abort, or `clear()` teardown.
+   * @param {string} event
+   * @param {number|{ timeoutMs?: number, filter?: Function, signal?: AbortSignal }} [timeoutOrOpts=0]
    * @returns {Promise<*>}
    */
-  waitFor(event, timeoutMs = 0) {
+  waitFor(event, timeoutOrOpts = 0) {
+    const isObj = timeoutOrOpts && typeof timeoutOrOpts === 'object';
+    const timeoutMs = isObj ? (Number(timeoutOrOpts.timeoutMs) || 0) : (Number(timeoutOrOpts) || 0);
+    const filter = isObj && typeof timeoutOrOpts.filter === 'function' ? timeoutOrOpts.filter : null;
+    const signal = isObj && timeoutOrOpts.signal ? timeoutOrOpts.signal : null;
+
     return new Promise((resolve, reject) => {
+      if (signal && signal.aborted) {
+        const err = new Error(`[GameBus] Aborted waiting for "${event}"`);
+        err.code = 'BUS_ABORTED';
+        reject(err);
+        return;
+      }
+
       let timerId = 0;
       let settled = false;
+      let unsub = () => {};
 
-      const cancel = () => {
-        if (settled) return;
-        settled = true;
+      const cleanup = () => {
         if (timerId) {
           clearTimeout(timerId);
           timerId = 0;
+        }
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
         }
         unsub();
         this._pendingWaits.delete(waitEntry);
       };
 
+      const cancel = (reason = null) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        const err = reason instanceof Error
+          ? reason
+          : new Error(reason || `[GameBus] Cancelled waiting for "${event}"`);
+        if (!err.code) err.code = 'BUS_CLEARED';
+        reject(err);
+      };
+
+      const onAbort = () => {
+        const err = new Error(`[GameBus] Aborted waiting for "${event}"`);
+        err.code = 'BUS_ABORTED';
+        cancel(err);
+      };
+
       const waitEntry = { event, cancel };
 
-      const unsub = this.once(event, (payload) => {
-        cancel();
+      unsub = this.on(event, (payload) => {
+        if (settled) return;
+        if (filter) {
+          try {
+            if (!filter(payload)) return;
+          } catch (err) {
+            settled = true;
+            cleanup();
+            reject(err);
+            return;
+          }
+        }
+        settled = true;
+        cleanup();
         resolve(payload);
       });
 
       this._pendingWaits.add(waitEntry);
 
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+
       if (timeoutMs > 0) {
         timerId = setTimeout(() => {
-          if (settled) return;
-          cancel();
-          reject(new Error(`[GameBus] Timed out waiting for "${event}" after ${timeoutMs}ms`));
+          const err = new Error(`[GameBus] Timed out waiting for "${event}" after ${timeoutMs}ms`);
+          err.code = 'BUS_TIMEOUT';
+          cancel(err);
         }, timeoutMs);
       }
     });
@@ -429,9 +514,9 @@ export class GameBus {
    */
   emit(event, payload) {
     if (typeof event !== 'string' || !event) return;
-    if (this._muted.has(event)) return;
+    if (this._muted.size > 0 && this._muted.has(event)) return;
 
-    const currentDepth = this._emitting.get(event) || 0;
+    const currentDepth = this._emitting.size > 0 ? (this._emitting.get(event) || 0) : 0;
     if (currentDepth >= MAX_EMIT_DEPTH) {
       console.warn(`[GameBus] Max recursion depth (${MAX_EMIT_DEPTH}) reached for "${event}". Skipping emit.`);
       return;
@@ -459,7 +544,7 @@ export class GameBus {
           try {
             list[i].fn(payload);
           } catch (err) {
-            console.error(`[GameBus] Error in "${event}" listener:`, err);
+            this._handleError(`"${event}" listener`, err);
           }
         }
       } finally {
@@ -480,7 +565,7 @@ export class GameBus {
             try {
               entry.fn(event, payload);
             } catch (err) {
-              console.error(`[GameBus] Error in prefix("${entry.prefix}") listener for "${event}":`, err);
+              this._handleError(`prefix("${entry.prefix}") listener for "${event}"`, err);
             }
           }
         }
@@ -497,7 +582,7 @@ export class GameBus {
           try {
             anyList[i](event, payload);
           } catch (err) {
-            console.error(`[GameBus] Error in wildcard listener for "${event}":`, err);
+            this._handleError(`wildcard listener for "${event}"`, err);
           }
         }
       } finally {
@@ -507,41 +592,73 @@ export class GameBus {
   }
 
   /**
-   * Create a scoped subscription helper that tracks listeners for one-call cleanup.
-   * @returns {{ on: Function, once: Function, onPrefix: Function, onAny: Function, dispose: Function }}
+   * Create a scoped subscription helper that tracks listeners & waitFor calls for one-call cleanup.
+   * @returns {{ on: Function, once: Function, onPrefix: Function, onAny: Function, waitFor: Function, dispose: Function }}
    */
   createScope() {
-    const unsubs = [];
+    const unsubs = new Set();
+    const controllers = new Set();
     let disposed = false;
+
+    const track = (u) => {
+      unsubs.add(u);
+      return () => {
+        unsubs.delete(u);
+        u();
+      };
+    };
+
     return {
       on: (event, fn, opts) => {
         if (disposed) return () => {};
-        const u = this.on(event, fn, opts);
-        unsubs.push(u);
-        return u;
+        return track(this.on(event, fn, opts));
       },
       once: (event, fn, opts) => {
         if (disposed) return () => {};
-        const u = this.once(event, fn, opts);
-        unsubs.push(u);
-        return u;
+        let u = () => {};
+        u = this.once(event, (payload) => {
+          unsubs.delete(u);
+          fn(payload);
+        }, opts);
+        return track(u);
       },
       onPrefix: (prefix, fn) => {
         if (disposed) return () => {};
-        const u = this.onPrefix(prefix, fn);
-        unsubs.push(u);
-        return u;
+        return track(this.onPrefix(prefix, fn));
       },
       onAny: (fn) => {
         if (disposed) return () => {};
-        const u = this.onAny(fn);
-        unsubs.push(u);
-        return u;
+        return track(this.onAny(fn));
+      },
+      waitFor: (event, timeoutOrOpts = 0) => {
+        if (disposed) {
+          const err = new Error(`[GameBus] Scope already disposed while waiting for "${event}"`);
+          err.code = 'BUS_ABORTED';
+          return Promise.reject(err);
+        }
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        if (ctrl) controllers.add(ctrl);
+
+        const baseOpts = timeoutOrOpts && typeof timeoutOrOpts === 'object'
+          ? { ...timeoutOrOpts }
+          : { timeoutMs: Number(timeoutOrOpts) || 0 };
+
+        if (ctrl && !baseOpts.signal) {
+          baseOpts.signal = ctrl.signal;
+        }
+
+        const p = this.waitFor(event, baseOpts);
+        if (ctrl) {
+          p.then(() => controllers.delete(ctrl), () => controllers.delete(ctrl));
+        }
+        return p;
       },
       dispose: () => {
         disposed = true;
-        for (let i = 0; i < unsubs.length; i++) unsubs[i]();
-        unsubs.length = 0;
+        for (const u of unsubs) u();
+        unsubs.clear();
+        for (const ctrl of controllers) ctrl.abort();
+        controllers.clear();
       }
     };
   }
