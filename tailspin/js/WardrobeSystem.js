@@ -49,6 +49,7 @@ export class WardrobeSystem {
     this._mutatorCards = new Map();
     this._cleanupFns = [];
     this._extraFooterBtns = [];
+    this._allMutsBtn = null;
 
     if (this.modal) {
       this.modal.setAttribute('aria-hidden', 'true');
@@ -86,27 +87,27 @@ export class WardrobeSystem {
     return map;
   }
 
-  _isCosmeticUnlocked(item) {
-    return this.state.sandboxUnlockAll || this.state.bestAcorns >= item.reqAcorns;
+  _isCosmeticUnlocked(item, st = this.state) {
+    return st.sandboxUnlockAll || st.bestAcorns >= item.reqAcorns;
   }
 
-  _isMutatorUnlocked(mut) {
-    return this.state.sandboxUnlockAll || this.state.bestGoals >= mut.reqGoals;
+  _isMutatorUnlocked(mut, st = this.state) {
+    return st.sandboxUnlockAll || st.bestGoals >= mut.reqGoals;
   }
 
-  _enforceLockConstraints() {
+  _enforceLockConstraints(st = this.state) {
     let changed = false;
 
-    const equippedItem = this.cosmetics.find((c) => c.id === this.state.equipped);
-    if (!equippedItem || !this._isCosmeticUnlocked(equippedItem)) {
-      this.state.equipped = 'default';
+    const equippedItem = this.cosmetics.find((c) => c.id === st.equipped);
+    if (!equippedItem || !this._isCosmeticUnlocked(equippedItem, st)) {
+      st.equipped = 'default';
       changed = true;
     }
 
     for (let i = 0; i < this.mutatorCatalog.length; i++) {
       const mut = this.mutatorCatalog[i];
-      if (this.state.mutators[mut.id] && !this._isMutatorUnlocked(mut)) {
-        this.state.mutators[mut.id] = false;
+      if (st.mutators[mut.id] && !this._isMutatorUnlocked(mut, st)) {
+        st.mutators[mut.id] = false;
         changed = true;
       }
     }
@@ -146,15 +147,15 @@ export class WardrobeSystem {
         ? parsed.equipped
         : 'default';
 
-      this.state = {
+      const loaded = {
         bestAcorns,
         bestGoals,
         sandboxUnlockAll,
         equipped: validEquipped,
         mutators: loadedMutators
       };
-      this._enforceLockConstraints();
-      return this.state;
+      this._enforceLockConstraints(loaded);
+      return loaded;
     } catch {
       return fallback;
     }
@@ -191,11 +192,12 @@ export class WardrobeSystem {
     allMutsBtn.id = 'wardrobe-all-muts-btn';
     allMutsBtn.className = 'sandbox-btn';
     allMutsBtn.textContent = '⚡ ALL MUTATORS';
-    allMutsBtn.title = 'Enable every unlocked mutator at once';
+    allMutsBtn.title = 'Toggle every unlocked mutator on or off';
     this._on(allMutsBtn, 'click', (e) => {
       e.stopPropagation();
-      this.enableAllUnlockedMutators();
+      this.toggleAllUnlockedMutators();
     });
+    this._allMutsBtn = allMutsBtn;
 
     const resetBtn = document.createElement('button');
     resetBtn.type = 'button';
@@ -222,14 +224,7 @@ export class WardrobeSystem {
 
     this._on(this.sandboxBtn, 'click', (e) => {
       e.stopPropagation();
-      this.state.sandboxUnlockAll = !this.state.sandboxUnlockAll;
-      if (!this.state.sandboxUnlockAll) {
-        this._enforceLockConstraints();
-      }
-      this._saveState();
-      this.render();
-      this._syncPillBadge();
-      this._emitChange();
+      this.setSandboxUnlockAll(!this.state.sandboxUnlockAll, true);
     });
 
     // Clicking dark backdrop outside card closes modal cleanly
@@ -237,9 +232,12 @@ export class WardrobeSystem {
       if (e.target === this.modal) this.close(true);
     });
 
-    // Handy keyboard shortcuts while Wardrobe modal is open (R = Randomize)
+    // Handy keyboard shortcut while Wardrobe modal is open (R = Randomize)
     this._on(window, 'keydown', (e) => {
       if (!this.openState || e.repeat) return;
+      const t = e.target;
+      const tag = t && t.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
       if (e.code === 'KeyR') {
         e.preventDefault();
         this.randomizeLoadout();
@@ -261,6 +259,18 @@ export class WardrobeSystem {
     return count;
   }
 
+  _areAllUnlockedMutatorsActive() {
+    let unlockedCount = 0;
+    for (let i = 0; i < this.mutatorCatalog.length; i++) {
+      const m = this.mutatorCatalog[i];
+      if (this._isMutatorUnlocked(m)) {
+        unlockedCount += 1;
+        if (!this.state.mutators[m.id]) return false;
+      }
+    }
+    return unlockedCount > 0;
+  }
+
   _syncPillBadge() {
     if (!this.wardrobePill || !this.wardrobePillLabel) return;
     const activeMuts = this._getActiveMutatorCount();
@@ -277,6 +287,17 @@ export class WardrobeSystem {
   /* =========================================================================
    * EXTENSIBILITY & LOADOUT API
    * ========================================================================= */
+  setSandboxUnlockAll(flag, persist = true) {
+    this.state.sandboxUnlockAll = Boolean(flag);
+    if (!this.state.sandboxUnlockAll) {
+      this._enforceLockConstraints();
+    }
+    if (persist) this._saveState();
+    this.render();
+    this._syncPillBadge();
+    this._emitChange();
+  }
+
   registerCosmetic(item) {
     if (!item || !item.id) return;
     const entry = {
@@ -290,6 +311,27 @@ export class WardrobeSystem {
     if (idx !== -1) this.cosmetics[idx] = entry;
     else this.cosmetics.push(entry);
     this.render();
+  }
+
+  unregisterCosmetic(id) {
+    if (id === 'default') return false;
+    const idx = this.cosmetics.findIndex((c) => c.id === id);
+    if (idx === -1) return false;
+    this.cosmetics.splice(idx, 1);
+
+    const cardEntry = this._cosmeticCards.get(id);
+    if (cardEntry) {
+      if (cardEntry.card.parentNode) cardEntry.card.parentNode.removeChild(cardEntry.card);
+      this._cosmeticCards.delete(id);
+    }
+
+    if (this.state.equipped === id) {
+      this.state.equipped = 'default';
+      this._saveState();
+      this._emitChange();
+    }
+    this.render();
+    return true;
   }
 
   registerMutator(item) {
@@ -309,6 +351,28 @@ export class WardrobeSystem {
       this.state.mutators[entry.id] = false;
     }
     this.render();
+  }
+
+  unregisterMutator(id) {
+    const idx = this.mutatorCatalog.findIndex((m) => m.id === id);
+    if (idx === -1) return false;
+    this.mutatorCatalog.splice(idx, 1);
+
+    const cardEntry = this._mutatorCards.get(id);
+    if (cardEntry) {
+      if (cardEntry.card.parentNode) cardEntry.card.parentNode.removeChild(cardEntry.card);
+      this._mutatorCards.delete(id);
+    }
+
+    const wasActive = Boolean(this.state.mutators[id]);
+    delete this.state.mutators[id];
+    if (wasActive) {
+      this._saveState();
+      this._syncPillBadge();
+      this._emitChange();
+    }
+    this.render();
+    return true;
   }
 
   equipCosmetic(id) {
@@ -347,6 +411,66 @@ export class WardrobeSystem {
       this._syncPillBadge();
       this._emitChange();
     }
+  }
+
+  toggleAllUnlockedMutators() {
+    const turnOff = this._areAllUnlockedMutatorsActive();
+    let anyChanged = false;
+    for (let i = 0; i < this.mutatorCatalog.length; i++) {
+      const m = this.mutatorCatalog[i];
+      if (!this._isMutatorUnlocked(m)) continue;
+      const next = !turnOff;
+      if (Boolean(this.state.mutators[m.id]) !== next) {
+        this.state.mutators[m.id] = next;
+        anyChanged = true;
+      }
+    }
+    if (anyChanged) {
+      this._saveState();
+      this.render();
+      this._syncPillBadge();
+      this._emitChange();
+    }
+  }
+
+  exportLoadout() {
+    return {
+      equipped: this.state.equipped,
+      mutators: { ...this.state.mutators }
+    };
+  }
+
+  importLoadout(loadout) {
+    if (!loadout || typeof loadout !== 'object') return false;
+    if (typeof loadout.equipped === 'string') {
+      this.state.equipped = loadout.equipped;
+    }
+    if (loadout.mutators && typeof loadout.mutators === 'object') {
+      for (let i = 0; i < this.mutatorCatalog.length; i++) {
+        const id = this.mutatorCatalog[i].id;
+        if (id in loadout.mutators) {
+          this.state.mutators[id] = Boolean(loadout.mutators[id]);
+        }
+      }
+    }
+    this._enforceLockConstraints();
+    this._saveState();
+    this.render();
+    this._syncPillBadge();
+    this._emitChange();
+    return true;
+  }
+
+  resetProgress() {
+    this.state.bestAcorns = 0;
+    this.state.bestGoals = 0;
+    this.state.sandboxUnlockAll = false;
+    this._enforceLockConstraints();
+    this._hasUnreadUnlock = false;
+    this._saveState();
+    this.render();
+    this._syncPillBadge();
+    this._emitChange();
   }
 
   getCatalog() {
@@ -521,10 +645,7 @@ export class WardrobeSystem {
     const tagEl = document.createElement('span');
     tagEl.className = 'wc-tag';
 
-    card.appendChild(iconEl);
-    card.appendChild(nameEl);
-    card.appendChild(descEl);
-    card.appendChild(tagEl);
+    card.append(iconEl, nameEl, descEl, tagEl);
 
     const onClick = (e) => {
       e.stopPropagation();
@@ -541,7 +662,48 @@ export class WardrobeSystem {
     };
     this._on(card, 'click', onClick);
 
-    return { card, iconEl, nameEl, descEl, tagEl };
+    return {
+      card,
+      iconEl,
+      nameEl,
+      descEl,
+      tagEl,
+      lastIcon: '',
+      lastName: '',
+      lastDesc: '',
+      lastTag: '',
+      lastUnlocked: null,
+      lastActive: null
+    };
+  }
+
+  _syncCardEntry(entry, item, unlocked, active, tagText) {
+    if (entry.lastIcon !== item.icon) {
+      entry.lastIcon = item.icon;
+      entry.iconEl.textContent = item.icon;
+    }
+    if (entry.lastName !== item.name) {
+      entry.lastName = item.name;
+      entry.nameEl.textContent = item.name;
+    }
+    if (entry.lastDesc !== item.desc) {
+      entry.lastDesc = item.desc;
+      entry.descEl.textContent = item.desc;
+    }
+    if (entry.lastTag !== tagText) {
+      entry.lastTag = tagText;
+      entry.tagEl.textContent = tagText;
+    }
+    if (entry.lastUnlocked !== unlocked) {
+      entry.lastUnlocked = unlocked;
+      entry.card.disabled = !unlocked;
+      entry.card.classList.toggle('locked', !unlocked);
+    }
+    if (entry.lastActive !== active) {
+      entry.lastActive = active;
+      entry.card.classList.toggle('active', active);
+      entry.card.setAttribute('aria-pressed', String(active));
+    }
   }
 
   _getNextMilestoneLabel() {
@@ -594,17 +756,10 @@ export class WardrobeSystem {
           this.hatsGrid.appendChild(entry.card);
         }
 
-        entry.iconEl.textContent = item.icon;
-        entry.nameEl.textContent = item.name;
-        entry.descEl.textContent = item.desc;
-        entry.tagEl.textContent = equipped
+        const tag = equipped
           ? 'EQUIPPED'
           : (unlocked ? 'CLICK TO WEAR' : `🔒 ${item.reqAcorns} ACORNS`);
-
-        entry.card.disabled = !unlocked;
-        entry.card.classList.toggle('locked', !unlocked);
-        entry.card.classList.toggle('active', equipped);
-        entry.card.setAttribute('aria-pressed', String(equipped));
+        this._syncCardEntry(entry, item, unlocked, equipped, tag);
       }
     }
 
@@ -623,18 +778,17 @@ export class WardrobeSystem {
           this.mutatorsGrid.appendChild(entry.card);
         }
 
-        entry.iconEl.textContent = mut.icon;
-        entry.nameEl.textContent = mut.name;
-        entry.descEl.textContent = mut.desc;
-        entry.tagEl.textContent = enabled
+        const tag = enabled
           ? 'ACTIVE ●'
           : (unlocked ? 'OFF ○' : `🔒 ${mut.reqGoals} GOAL${mut.reqGoals > 1 ? 'S' : ''}`);
-
-        entry.card.disabled = !unlocked;
-        entry.card.classList.toggle('locked', !unlocked);
-        entry.card.classList.toggle('active', enabled);
-        entry.card.setAttribute('aria-pressed', String(enabled));
+        this._syncCardEntry(entry, mut, unlocked, enabled, tag);
       }
+    }
+
+    if (this._allMutsBtn) {
+      const allActive = this._areAllUnlockedMutatorsActive();
+      this._allMutsBtn.classList.toggle('active', allActive);
+      this._allMutsBtn.textContent = allActive ? '⚡ MUTATORS: ALL ON' : '⚡ ALL MUTATORS';
     }
 
     if (this.statsEl) {
@@ -655,6 +809,7 @@ export class WardrobeSystem {
       if (btn.parentNode) btn.parentNode.removeChild(btn);
     }
     this._extraFooterBtns.length = 0;
+    this._allMutsBtn = null;
 
     if (this.hatsGrid) this.hatsGrid.textContent = '';
     if (this.mutatorsGrid) this.mutatorsGrid.textContent = '';
