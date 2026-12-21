@@ -32,7 +32,10 @@ export class CanopyWorld {
 
     this.acorns = [];
     this.collectedAcorns = 0;
+    this.ambientSpeedScale = 1.0;
+
     this.clouds = [];
+    this._cloudInst = null;
     this.fountainRings = [];
     this.fountainDroplets = [];
     this.poolRings = [];
@@ -63,6 +66,11 @@ export class CanopyWorld {
     this._customUpdaters = [];
     this._queuedTreeRoots = [];
     this._rootsBaked = false;
+
+    // Lazily created shared geometry caches
+    this._tableGeos = null;
+    this._trampLegGeo = null;
+    this._hookGeos = null;
 
     // Shared scratch math objects (zero per-frame allocations)
     this._dummy = new THREE.Object3D();
@@ -144,6 +152,25 @@ export class CanopyWorld {
     return this.landmarks[id] || null;
   }
 
+  setAmbientSpeed(mult = 1.0) {
+    const n = Number(mult);
+    if (Number.isFinite(n)) {
+      this.ambientSpeedScale = THREE.MathUtils.clamp(n, 0, 3.0);
+    }
+  }
+
+  getStats() {
+    return {
+      theme: this.theme,
+      trees: this.trees.length,
+      bouncers: this.bouncers.length,
+      acornsTotal: this.acorns.length,
+      acornsCollected: this.collectedAcorns,
+      activeParticles: this._activeParticleCount,
+      landmarks: Object.keys(this.landmarks).length
+    };
+  }
+
   registerUpdater(fn) {
     if (typeof fn === 'function' && this._customUpdaters.indexOf(fn) === -1) {
       this._customUpdaters.push(fn);
@@ -168,12 +195,17 @@ export class CanopyWorld {
   getSurfaceHeightAt(x, z, maxY = Infinity) {
     let bestY = 0;
 
-    for (let i = 0; i < this.boxes.length; i++) {
-      const b = this.boxes[i];
+    const boxes = this.boxes;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
       const topY = b.y + b.hy;
       if (topY > maxY || topY <= bestY) continue;
+      const maxSpan = b.hx + b.hz;
       const dx = x - b.x;
+      if (Math.abs(dx) > maxSpan) continue;
       const dz = z - b.z;
+      if (Math.abs(dz) > maxSpan) continue;
+
       const lx = dx * b.cos - dz * b.sin;
       const lz = dx * b.sin + dz * b.cos;
       if (Math.abs(lx) <= b.hx && Math.abs(lz) <= b.hz) {
@@ -181,14 +213,22 @@ export class CanopyWorld {
       }
     }
 
-    for (let i = 0; i < this.ramps.length; i++) {
-      const r = this.ramps[i];
+    const ramps = this.ramps;
+    for (let i = 0; i < ramps.length; i++) {
+      const r = ramps[i];
+      if (r.height <= bestY) continue;
+      const halfW = r.width * 0.5;
+      const halfL = r.length * 0.5;
+      const maxSpan = halfW + halfL;
       const dx = x - r.x;
+      if (Math.abs(dx) > maxSpan) continue;
       const dz = z - r.z;
+      if (Math.abs(dz) > maxSpan) continue;
+
       const lx = dx * r.cos - dz * r.sin;
       const lz = dx * r.sin + dz * r.cos;
-      if (Math.abs(lx) <= r.width * 0.5 && Math.abs(lz) <= r.length * 0.5) {
-        const surfY = ((lz + r.length * 0.5) / r.length) * r.height;
+      if (Math.abs(lx) <= halfW && Math.abs(lz) <= halfL) {
+        const surfY = ((lz + halfL) / r.length) * r.height;
         if (surfY <= maxY && surfY > bestY) bestY = surfY;
       }
     }
@@ -443,10 +483,12 @@ export class CanopyWorld {
     buildSide(false, -1);
     buildSide(false, 1);
 
-    // 20 Suburban Neighborhood Houses framing the expanded perimeter (5 per side)
+    // 20 Suburban Neighborhood Houses + 20 Hedges batched into 4 InstancedMeshes (saves 77 draw calls!)
     const houseColors = [0xf2d0a9, 0xd4e4f7, 0xf7d6e0, 0xd8f3dc, 0xfff1c9];
     const roofColors = [0x6e473b, 0x4a5759, 0x8d4a3a, 0x3d5a80];
     const hedgeMat = this._mat(0x3a9d3f, 0.92);
+    const houseBaseMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, flatShading: true });
+    const roofBaseMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, flatShading: true });
     const windowGlowMat = new THREE.MeshStandardMaterial({
       color: 0xffe8a3,
       emissive: new THREE.Color(0xffba42),
@@ -460,9 +502,13 @@ export class CanopyWorld {
     const houseWinGeo = this._trackGeo(new THREE.BoxGeometry(2.4, 2.2, 0.25));
     const hedgeGeo = this._trackGeo(new THREE.DodecahedronGeometry(3.6, 0));
 
-    // Batch all 20 neighborhood hedges into 1 InstancedMesh draw call!
+    const houseBodyInst = new THREE.InstancedMesh(houseBodyGeo, houseBaseMat, 20);
+    const houseRoofInst = new THREE.InstancedMesh(houseRoofGeo, roofBaseMat, 20);
+    const houseWinInst = new THREE.InstancedMesh(houseWinGeo, windowGlowMat, 40);
     const hedgeInst = new THREE.InstancedMesh(hedgeGeo, hedgeMat, 20);
+
     const houseDist = H + 18;
+    let winIdx = 0;
 
     for (let i = 0; i < 20; i++) {
       const side = Math.floor(i / 5);
@@ -475,32 +521,34 @@ export class CanopyWorld {
       else if (side === 2) { hx = -houseDist; hz = t; rot = Math.PI / 2; }
       else { hx = houseDist; hz = t; rot = -Math.PI / 2; }
 
-      const house = new THREE.Group();
-      house.position.set(hx, 0, hz);
-      house.rotation.y = rot;
+      const cosR = Math.cos(rot);
+      const sinR = Math.sin(rot);
 
-      const body = new THREE.Mesh(
-        houseBodyGeo,
-        this._mat(houseColors[i % houseColors.length], 0.88)
-      );
-      body.position.y = 4.5;
-      house.add(body);
+      this._dummy.scale.set(1, 1, 1);
+      this._dummy.position.set(hx, 4.5, hz);
+      this._dummy.rotation.set(0, rot, 0);
+      this._dummy.updateMatrix();
+      houseBodyInst.setMatrixAt(i, this._dummy.matrix);
+      this._colorScratch.setHex(houseColors[i % houseColors.length]);
+      houseBodyInst.setColorAt(i, this._colorScratch);
 
-      const roof = new THREE.Mesh(
-        houseRoofGeo,
-        this._mat(roofColors[i % roofColors.length], 0.85)
-      );
-      roof.position.y = 11.75;
-      roof.rotation.y = Math.PI / 4;
-      house.add(roof);
+      this._dummy.position.set(hx, 11.75, hz);
+      this._dummy.rotation.set(0, rot + Math.PI / 4, 0);
+      this._dummy.updateMatrix();
+      houseRoofInst.setMatrixAt(i, this._dummy.matrix);
+      this._colorScratch.setHex(roofColors[i % roofColors.length]);
+      houseRoofInst.setColorAt(i, this._colorScratch);
 
+      this._dummy.rotation.set(0, rot, 0);
       for (const wx of [-4.2, 4.2]) {
-        const win = new THREE.Mesh(houseWinGeo, windowGlowMat);
-        win.position.set(wx, 5.2, 6.08);
-        house.add(win);
+        this._dummy.position.set(
+          hx + wx * cosR + 6.08 * sinR,
+          5.2,
+          hz - wx * sinR + 6.08 * cosR
+        );
+        this._dummy.updateMatrix();
+        houseWinInst.setMatrixAt(winIdx++, this._dummy.matrix);
       }
-
-      this._addToScene(house);
 
       this._dummy.position.set(hx * 0.92, 2.0, hz * 0.92);
       this._dummy.rotation.set(0, rot, 0);
@@ -508,7 +556,16 @@ export class CanopyWorld {
       this._dummy.updateMatrix();
       hedgeInst.setMatrixAt(i, this._dummy.matrix);
     }
+
+    houseBodyInst.instanceMatrix.needsUpdate = true;
+    houseRoofInst.instanceMatrix.needsUpdate = true;
+    houseWinInst.instanceMatrix.needsUpdate = true;
     hedgeInst.instanceMatrix.needsUpdate = true;
+    if (houseBodyInst.instanceColor) houseBodyInst.instanceColor.needsUpdate = true;
+    if (houseRoofInst.instanceColor) houseRoofInst.instanceColor.needsUpdate = true;
+    this._addToScene(houseBodyInst);
+    this._addToScene(houseRoofInst);
+    this._addToScene(houseWinInst);
     this._addToScene(hedgeInst);
 
     // Distant Rolling Sunny Green Horizon Hills (1 single InstancedMesh draw call!)
@@ -528,28 +585,52 @@ export class CanopyWorld {
     hillInst.instanceMatrix.needsUpdate = true;
     this._addToScene(hillInst);
 
-    // Drifting Low-Poly Fluffy Clouds
+    // Drifting Low-Poly Fluffy Clouds (80 puffs batched into 1 single InstancedMesh!)
+    const cloudCount = 20;
+    const puffsPerCloud = 4;
     const cloudMat = this._mat(0xffffff, 1.0);
-    const puffGeoA = this._trackGeo(new THREE.DodecahedronGeometry(3.4, 0));
-    const puffGeoB = this._trackGeo(new THREE.DodecahedronGeometry(4.9, 0));
+    const puffGeo = this._trackGeo(new THREE.DodecahedronGeometry(3.4, 0));
+    this._cloudInst = new THREE.InstancedMesh(puffGeo, cloudMat, cloudCount * puffsPerCloud);
+    this._cloudInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this._cloudInst.frustumCulled = false;
 
-    for (let i = 0; i < 20; i++) {
-      const group = new THREE.Group();
-      for (let j = 0; j < 4; j++) {
-        const puff = new THREE.Mesh(j === 1 ? puffGeoB : puffGeoA, cloudMat);
-        puff.position.set((j - 1.5) * 2.8, (j % 2) * 1.0, (j % 2) * 1.1);
-        puff.scale.set(1.3, 0.72, 1.0);
-        group.add(puff);
-      }
-      group.position.set((Math.random() - 0.5) * 270, 46 + Math.random() * 20, (Math.random() - 0.5) * 270);
-      this._addToScene(group);
+    for (let i = 0; i < cloudCount; i++) {
+      const cx = (Math.random() - 0.5) * 270;
+      const cy = 46 + Math.random() * 20;
+      const cz = (Math.random() - 0.5) * 270;
       this.clouds.push({
-        mesh: group,
+        x: cx,
+        y: cy,
+        z: cz,
+        baseY: cy,
         speed: 0.7 + Math.random() * 0.9,
-        baseY: group.position.y,
         phase: Math.random() * Math.PI * 2
       });
     }
+    this._syncCloudInstances();
+    this._addToScene(this._cloudInst);
+  }
+
+  _syncCloudInstances() {
+    if (!this._cloudInst) return;
+    let idx = 0;
+    this._dummy.rotation.set(0, 0, 0);
+
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
+      for (let j = 0; j < 4; j++) {
+        const s = j === 1 ? 1.44 : 1.0;
+        this._dummy.position.set(
+          c.x + (j - 1.5) * 2.8,
+          c.y + (j % 2) * 1.0,
+          c.z + (j % 2) * 1.1
+        );
+        this._dummy.scale.set(1.3 * s, 0.72 * s, 1.0 * s);
+        this._dummy.updateMatrix();
+        this._cloudInst.setMatrixAt(idx++, this._dummy.matrix);
+      }
+    }
+    this._cloudInst.instanceMatrix.needsUpdate = true;
   }
 
   _buildFountain() {
@@ -1403,8 +1484,8 @@ export class CanopyWorld {
     const fort = new THREE.Group();
     fort.position.set(tx, 0, tz);
 
-    // Stilted lower deck (y = 6.0) — open underneath so players can scurry through!
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.5, 11.6), woodLight);
+    // Stilted wrap-around deck (y = 5.8, 12.4x12.4) — open underneath so players can scurry through!
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(12.4, 0.5, 12.4), woodLight);
     deck.position.y = 5.8;
     deck.castShadow = true;
     deck.receiveShadow = true;
@@ -1412,8 +1493,8 @@ export class CanopyWorld {
 
     // Corner support stilts
     const stiltGeo = this._trackGeo(new THREE.BoxGeometry(0.45, 5.8, 0.45));
-    for (const sx of [-5.2, 5.2]) {
-      for (const sz of [-5.2, 5.2]) {
+    for (const sx of [-5.6, 5.6]) {
+      for (const sz of [-5.6, 5.6]) {
         const stilt = new THREE.Mesh(stiltGeo, woodDark);
         stilt.position.set(sx, 2.9, sz);
         stilt.castShadow = true;
@@ -1421,21 +1502,22 @@ export class CanopyWorld {
       }
     }
 
-    // Cabin lookout walls on back-west side of the deck
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(6.2, 3.8, 5.8), woodDark);
-    cabin.position.set(-2.2, 7.9, -2.2);
+    // Lookout cabin set cleanly in the NW corner (-3.8, -3.8) — 100% clear of the climbable trunk!
+    const cabinOff = -3.8;
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3.8, 4.4), woodDark);
+    cabin.position.set(cabinOff, 7.9, cabinOff);
     cabin.castShadow = true;
     cabin.receiveShadow = true;
     fort.add(cabin);
 
-    const cabinRoof = new THREE.Mesh(new THREE.ConeGeometry(5.6, 2.5, 4), roofBlue);
-    cabinRoof.position.set(-2.2, 11.0, -2.2);
+    const cabinRoof = new THREE.Mesh(new THREE.ConeGeometry(4.1, 2.4, 4), roofBlue);
+    cabinRoof.position.set(cabinOff, 10.95, cabinOff);
     cabinRoof.rotation.y = Math.PI / 4;
     cabinRoof.castShadow = true;
     fort.add(cabinRoof);
 
     const lanternPivot = new THREE.Group();
-    lanternPivot.position.set(1.2, 9.2, 0.8);
+    lanternPivot.position.set(-1.3, 9.2, -1.3);
     const porchLantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), lanternMat);
     porchLantern.position.y = -0.6;
     lanternPivot.add(porchLantern);
@@ -1444,17 +1526,17 @@ export class CanopyWorld {
 
     this._addToScene(fort);
 
-    // Walkable deck & cabin roof colliders
-    this.addBox(tx, 5.8, tz, 5.8, 0.28, 5.8, 0);
-    this.addBox(tx - 2.2, 7.9, tz - 2.2, 3.1, 1.9, 2.9, 0);
-    this.addBox(tx - 2.2, 10.3, tz - 2.2, 2.4, 0.65, 2.4, 0);
+    // Walkable deck & cabin roof colliders (clear of the Mega-Oak trunk!)
+    this.addBox(tx, 5.8, tz, 6.2, 0.28, 6.2, 0);
+    this.addBox(tx + cabinOff, 7.9, tz + cabinOff, 2.2, 1.9, 2.2, 0);
+    this.addBox(tx + cabinOff, 10.3, tz + cabinOff, 1.85, 0.65, 1.85, 0);
 
     // Trampoline + Kicker Ramp launching onto the Treehouse & back toward the powerlines
     this.addBouncer({ kind: 'trampoline', x: -94, z: -92, r: 3.1, padColor: 0xffba42, bounceVel: 27.5 });
     this.addRamp({ x: -104, z: -84, width: 4.4, length: 7.2, height: 2.8, yaw: Math.PI });
 
     this.gnomeSpots.push({ x: -112, z: -90 }, { x: -96, z: -112 });
-    this.addGoldenAcorn(new THREE.Vector3(tx, 12.2, tz - 2.2));
+    this.addGoldenAcorn(new THREE.Vector3(tx + cabinOff, 12.8, tz + cabinOff));
     this.addGoldenAcorn(new THREE.Vector3(tx + 3.6, 7.2, tz + 3.6));
   }
 
@@ -1874,8 +1956,8 @@ export class CanopyWorld {
         new THREE.Vector3(b.x, b.canopyY + 4.5, b.z),
         new THREE.Vector3(b.x, b.canopyY + 8.5, b.z)
       ]),
-      new THREE.Vector3(-42, 9.6, -18),
-      new THREE.Vector3(48, 8.2, -44),
+      new THREE.Vector3(-42, 10.7, -18), // Cleanly above Gazebo finial cap (9.9)
+      new THREE.Vector3(48, 9.7, -44),   // Cleanly above Garden Shed weathervane (9.05)
       new THREE.Vector3(0, 3.8, 12),
       new THREE.Vector3(-30, 3.8, -18),
       new THREE.Vector3(48, 4.0, -33)
@@ -2007,14 +2089,18 @@ export class CanopyWorld {
 
   update(dt) {
     this.time += dt;
+    const ambDt = dt * this.ambientSpeedScale;
 
-    // 1. Drifting clouds
-    const cloudLimit = this.worldHalf + 24;
-    for (let i = 0; i < this.clouds.length; i++) {
-      const c = this.clouds[i];
-      c.mesh.position.x += c.speed * dt;
-      c.mesh.position.y = c.baseY + Math.sin(this.time * 0.45 + c.phase) * 0.55;
-      if (c.mesh.position.x > cloudLimit) c.mesh.position.x = -cloudLimit;
+    // 1. Drifting instanced clouds (1 draw call!)
+    if (this.clouds.length > 0 && this._cloudInst) {
+      const cloudLimit = this.worldHalf + 24;
+      for (let i = 0; i < this.clouds.length; i++) {
+        const c = this.clouds[i];
+        c.x += c.speed * ambDt;
+        c.y = c.baseY + Math.sin(this.time * 0.45 + c.phase) * 0.55;
+        if (c.x > cloudLimit) c.x = -cloudLimit;
+      }
+      this._syncCloudInstances();
     }
 
     // 2. Fountain ripples, arching droplets & NE Pool Oasis ripples + gentle floatie bob
@@ -2059,13 +2145,13 @@ export class CanopyWorld {
       this.treehouseLantern.rotation.x = Math.cos(this.time * 1.7) * 0.08;
     }
     for (let i = 0; i < this.pinwheels.length; i++) {
-      this.pinwheels[i].rotor.rotation.z -= this.pinwheels[i].speed * dt;
+      this.pinwheels[i].rotor.rotation.z -= this.pinwheels[i].speed * ambDt;
     }
 
     // 4. Flocking park butterflies
     for (let i = 0; i < this.butterflies.length; i++) {
       const b = this.butterflies[i];
-      const t = this.time * b.speed + b.phase;
+      const t = this.time * b.speed * this.ambientSpeedScale + b.phase;
       const nx = b.ax + Math.cos(t) * b.orbitR;
       const nz = b.az + Math.sin(t * 1.5) * b.orbitR * 0.75;
       const ny = b.baseY + Math.sin(t * 2.2) * 0.65;
@@ -2086,11 +2172,11 @@ export class CanopyWorld {
       const arr = attr.array;
       const limit = this.worldHalf * 0.94;
       for (let i = 0; i < arr.length; i += 3) {
-        arr[i] += Math.sin(this.time * 0.7 + i) * 0.45 * dt;
+        arr[i] += Math.sin(this.time * 0.7 + i) * 0.45 * ambDt;
         if (arr[i] > limit) arr[i] = -limit;
         else if (arr[i] < -limit) arr[i] = limit;
 
-        arr[i + 1] += 0.28 * dt;
+        arr[i + 1] += 0.28 * ambDt;
         if (arr[i + 1] > 22.0) arr[i + 1] = 2.0;
       }
       attr.needsUpdate = true;
@@ -2238,6 +2324,27 @@ export class CanopyWorld {
     this.pinwheels.length = 0;
     this.butterflies.length = 0;
     this.poolRings.length = 0;
+    this.particles.length = 0;
+    this.shockwaves.length = 0;
+
+    this._tableGeos = null;
+    this._trampLegGeo = null;
+    this._hookGeos = null;
+    this._unitTrunkGeo = null;
+    this._unitCone8 = null;
+    this._unitDodeca1 = null;
+    this._unitBox1 = null;
+    this._rootGeo = null;
+    this._softDotTex = null;
+    this._acornNutGeo = null;
+    this._acornCapGeo = null;
+    this._acornStemGeo = null;
+    this._acornGoldMat = null;
+    this._acornCapMat = null;
+    this.particleGeo = null;
+    this._shockwaveGeo = null;
+    this.particleMesh = null;
+    this._cloudInst = null;
     this.poolFloatie = null;
     this.treehouseLantern = null;
     this.weathervane = null;
