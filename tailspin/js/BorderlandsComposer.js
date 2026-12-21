@@ -4,7 +4,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
-const MAX_POSTFX_DPR = 1.35;
+const DEFAULT_MAX_POSTFX_DPR = 1.35;
 
 const BORDERLANDS_INK_SHADER = {
   uniforms: {
@@ -19,6 +19,7 @@ const BORDERLANDS_INK_SHADER = {
     hatchStrength:  { value: 0.24 },
     vibrance:       { value: 0.16 },
     vignetteAmt:    { value: 0.22 },
+    emissiveRange:  { value: new THREE.Vector2(0.95, 1.45) },
     inkColor:       { value: new THREE.Color(0x0c0e18) }
   },
   vertexShader: /* glsl */ `
@@ -39,6 +40,7 @@ const BORDERLANDS_INK_SHADER = {
     uniform float hatchStrength;
     uniform float vibrance;
     uniform float vignetteAmt;
+    uniform vec2 emissiveRange;
     uniform vec3 inkColor;
 
     varying vec2 vUv;
@@ -55,52 +57,62 @@ const BORDERLANDS_INK_SHADER = {
     }
 
     void main() {
-      vec2 texel = edgeScale / resolution;
       vec4 baseSample = texture2D(tColor, vUv);
       vec3 col = max(baseSample.rgb, vec3(0.0));
-
-      // 1. Distance-aware Laplacian depth silhouette edge (cancels flat slopes like snow/ramps!)
       float dC = linearDepth(vUv);
-      float dL = linearDepth(vUv - vec2(texel.x, 0.0));
-      float dR = linearDepth(vUv + vec2(texel.x, 0.0));
-      float dU = linearDepth(vUv + vec2(0.0, texel.y));
-      float dD = linearDepth(vUv - vec2(0.0, texel.y));
 
-      float lapDepth = abs(dL + dR - 2.0 * dC) + abs(dU + dD - 2.0 * dC);
-      float depthEdge = smoothstep(0.06, 0.24, lapDepth / max(1.2, dC * 0.22));
-
-      // Fade depth ink smoothly over distance so expanded outer districts stay sharp & fog stays clean
-      float distFade = 1.0 - smoothstep(65.0, 175.0, dC);
-      depthEdge *= distFade;
-
-      // 2. Internal graphic-novel crease lines (3x3 luminance Sobel)
-      float lTL = toneLuma(texture2D(tColor, vUv + vec2(-texel.x,  texel.y)).rgb);
-      float lTC = toneLuma(texture2D(tColor, vUv + vec2( 0.0,      texel.y)).rgb);
-      float lTR = toneLuma(texture2D(tColor, vUv + vec2( texel.x,  texel.y)).rgb);
-      float lML = toneLuma(texture2D(tColor, vUv + vec2(-texel.x,  0.0    )).rgb);
-      float lMR = toneLuma(texture2D(tColor, vUv + vec2( texel.x,  0.0    )).rgb);
-      float lBL = toneLuma(texture2D(tColor, vUv + vec2(-texel.x, -texel.y)).rgb);
-      float lBC = toneLuma(texture2D(tColor, vUv + vec2( 0.0,     -texel.y)).rgb);
-      float lBR = toneLuma(texture2D(tColor, vUv + vec2( texel.x, -texel.y)).rgb);
-
-      float gx = -lTL - 2.0 * lML - lBL + lTR + 2.0 * lMR + lBR;
-      float gy = -lTL - 2.0 * lTC - lTR + lBL + 2.0 * lBC + lBR;
-      float lumaEdge = smoothstep(0.24, 0.56, length(vec2(gx, gy))) * 0.58 * distFade;
-
-      // Preserve bright HDR emissive lights so Christmas lights, visors & neon rails bloom cleanly!
+      // Preserve bright emissive lights so Christmas lights, visors & neon rails bloom cleanly!
       float peakChannel = max(col.r, max(col.g, col.b));
-      float emissiveGuard = 1.0 - smoothstep(0.95, 1.45, peakChannel);
+      float emissiveGuard = 1.0 - smoothstep(emissiveRange.x, emissiveRange.y, peakChannel);
 
-      float edge = clamp(max(depthEdge, lumaEdge), 0.0, 1.0) * inkStrength * emissiveGuard;
+      // Fade ink smoothly over distance so expanded outer districts stay sharp & fog stays clean
+      float distFade = 1.0 - smoothstep(65.0, 175.0, dC);
+
+      float edge = 0.0;
+      float hatch = 0.0;
+
+      // Early-out skips 12 neighbor texture fetches on sky, far horizon & bright emissive pixels!
+      if (distFade > 0.001 && emissiveGuard > 0.001 && inkStrength > 0.001) {
+        vec2 texel = edgeScale / resolution;
+
+        // 1. Distance-aware Laplacian depth silhouette edge (cancels flat slopes like snow/ramps!)
+        float dL = linearDepth(vUv - vec2(texel.x, 0.0));
+        float dR = linearDepth(vUv + vec2(texel.x, 0.0));
+        float dU = linearDepth(vUv + vec2(0.0, texel.y));
+        float dD = linearDepth(vUv - vec2(0.0, texel.y));
+
+        float lapDepth = abs(dL + dR - 2.0 * dC) + abs(dU + dD - 2.0 * dC);
+        float depthEdge = smoothstep(0.06, 0.24, lapDepth / max(1.2, dC * 0.22)) * distFade;
+
+        // 2. Internal graphic-novel crease lines (3x3 luminance Sobel)
+        float lTL = toneLuma(texture2D(tColor, vUv + vec2(-texel.x,  texel.y)).rgb);
+        float lTC = toneLuma(texture2D(tColor, vUv + vec2( 0.0,      texel.y)).rgb);
+        float lTR = toneLuma(texture2D(tColor, vUv + vec2( texel.x,  texel.y)).rgb);
+        float lML = toneLuma(texture2D(tColor, vUv + vec2(-texel.x,  0.0    )).rgb);
+        float lMR = toneLuma(texture2D(tColor, vUv + vec2( texel.x,  0.0    )).rgb);
+        float lBL = toneLuma(texture2D(tColor, vUv + vec2(-texel.x, -texel.y)).rgb);
+        float lBC = toneLuma(texture2D(tColor, vUv + vec2( 0.0,     -texel.y)).rgb);
+        float lBR = toneLuma(texture2D(tColor, vUv + vec2( texel.x, -texel.y)).rgb);
+
+        float gx = -lTL - 2.0 * lML - lBL + lTR + 2.0 * lMR + lBR;
+        float gy = -lTL - 2.0 * lTC - lTR + lBL + 2.0 * lBC + lBR;
+        float lumaEdge = smoothstep(0.24, 0.56, length(vec2(gx, gy))) * 0.58 * distFade;
+
+        edge = clamp(max(depthEdge, lumaEdge), 0.0, 1.0) * inkStrength * emissiveGuard;
+      }
 
       // 3. Subtle Borderlands diagonal ink cross-hatching in foreground/midground shadows
-      float luma = toneLuma(col);
-      float hatchDist = 1.0 - smoothstep(28.0, 82.0, dC);
-      float shadowMask = (1.0 - smoothstep(0.08, 0.28, luma)) * hatchDist * emissiveGuard;
-      float diagA = smoothstep(0.72, 0.96, sin((gl_FragCoord.x + gl_FragCoord.y) * 0.85));
-      float diagB = smoothstep(0.76, 0.96, sin((gl_FragCoord.x - gl_FragCoord.y) * 0.85))
-                  * (1.0 - smoothstep(0.04, 0.14, luma));
-      float hatch = clamp(diagA * 0.65 + diagB * 0.65, 0.0, 1.0) * shadowMask * hatchStrength;
+      if (hatchStrength > 0.001 && dC < 82.0 && emissiveGuard > 0.001) {
+        float luma = toneLuma(col);
+        float hatchDist = 1.0 - smoothstep(28.0, 82.0, dC);
+        float shadowMask = (1.0 - smoothstep(0.08, 0.28, luma)) * hatchDist * emissiveGuard;
+        if (shadowMask > 0.001) {
+          float diagA = smoothstep(0.72, 0.96, sin((gl_FragCoord.x + gl_FragCoord.y) * 0.85));
+          float diagB = smoothstep(0.76, 0.96, sin((gl_FragCoord.x - gl_FragCoord.y) * 0.85))
+                      * (1.0 - smoothstep(0.04, 0.14, luma));
+          hatch = clamp(diagA * 0.65 + diagB * 0.65, 0.0, 1.0) * shadowMask * hatchStrength;
+        }
+      }
 
       // 4. Punchy comic-book vibrance (clamped >= 0 to prevent negative linear HDR halos!)
       float avg = dot(col, vec3(0.3333));
@@ -119,7 +131,7 @@ const BORDERLANDS_INK_SHADER = {
   `
 };
 
-const QUALITY_MODES = [
+const DEFAULT_QUALITY_MODES = [
   { id: 'ultra',   label: '🎨 INK+BLOOM',  useComposer: true,  useBloom: true,  inkMult: 1.0,  hatchMult: 1.0,  vibrance: 0.16, edgeBoost: 1.0  },
   { id: 'comic',   label: '🎨 COMIC BOLD', useComposer: true,  useBloom: true,  inkMult: 1.18, hatchMult: 1.65, vibrance: 0.24, edgeBoost: 1.25 },
   { id: 'high',    label: '🎨 INK ONLY',   useComposer: true,  useBloom: false, inkMult: 1.0,  hatchMult: 1.0,  vibrance: 0.16, edgeBoost: 1.0  },
@@ -131,14 +143,19 @@ export class BorderlandsComposer {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
+    this._disposed = false;
+
+    this.qualityModes = DEFAULT_QUALITY_MODES.map((m) => ({ ...m }));
 
     const isCoarse = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
     this.modeIndex = isCoarse ? 2 : 0; // Desktop -> INK+BLOOM, Mobile -> INK ONLY
 
-    this._width = window.innerWidth;
-    this._height = window.innerHeight;
-    this._dpr = Math.min(renderer.getPixelRatio(), MAX_POSTFX_DPR);
+    this._maxDpr = DEFAULT_MAX_POSTFX_DPR;
+    this._width = Math.max(1, window.innerWidth);
+    this._height = Math.max(1, window.innerHeight);
+    this._dpr = Math.min(renderer.getPixelRatio(), this._maxDpr);
     this._isChristmas = false;
+    this._customParkTuning = null;
 
     // Activate WebGL2 float/half-float color buffer extension cleanly when supported
     const supportsHalfFloat =
@@ -147,10 +164,13 @@ export class BorderlandsComposer {
         renderer.extensions.get('EXT_color_buffer_float') ||
         renderer.extensions.get('EXT_color_buffer_half_float')
       );
+    this.isHdr = supportsHalfFloat;
 
     const rtType = supportsHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
     const rtW = Math.max(1, Math.floor(this._width * this._dpr));
     const rtH = Math.max(1, Math.floor(this._height * this._dpr));
+    this._rtW = rtW;
+    this._rtH = rtH;
 
     // Dedicated single-render HDR color + depth buffer (zero double-render overhead!)
     this.sceneTarget = new THREE.WebGLRenderTarget(rtW, rtH, {
@@ -162,11 +182,13 @@ export class BorderlandsComposer {
     });
     this.sceneTarget.depthTexture = new THREE.DepthTexture(rtW, rtH, THREE.UnsignedIntType);
 
-    // Post-processing composer (Ink + Cross-Hatch -> Half-Res Selective Bloom -> ToneMapped Output)
+    // Post-processing composer ping-pong targets (no depth buffers needed -> saves 2x VRAM!)
     const compTarget = new THREE.WebGLRenderTarget(rtW, rtH, {
       type: rtType,
       minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+      stencilBuffer: false
     });
     this.composer = new EffectComposer(renderer, compTarget);
     this.composer.setPixelRatio(this._dpr);
@@ -178,6 +200,12 @@ export class BorderlandsComposer {
     this.inkPass.uniforms.resolution.value.set(rtW, rtH);
     this.inkPass.uniforms.cameraNear.value = camera.near;
     this.inkPass.uniforms.cameraFar.value = camera.far;
+    if (supportsHalfFloat) {
+      this.inkPass.uniforms.emissiveRange.value.set(0.95, 1.45);
+    } else {
+      // Preserve bright lights even when render target clamps at 1.0 on LDR fallback GPUs
+      this.inkPass.uniforms.emissiveRange.value.set(0.86, 0.99);
+    }
     this.composer.addPass(this.inkPass);
 
     // Half-resolution selective HDR Bloom (75% faster GPU fill-rate & single resize allocation!)
@@ -201,39 +229,75 @@ export class BorderlandsComposer {
   }
 
   _syncTuningUniforms(rtH) {
-    const mode = QUALITY_MODES[this.modeIndex];
-    const baseInk = this._isChristmas ? 0.84 : 0.9;
-    const baseHatch = this._isChristmas ? 0.26 : 0.22;
+    const mode = this.qualityModes[this.modeIndex];
+    const custom = this._customParkTuning;
+    const baseInk = (custom && Number.isFinite(custom.baseInk))
+      ? custom.baseInk
+      : (this._isChristmas ? 0.84 : 0.9);
+    const baseHatch = (custom && Number.isFinite(custom.baseHatch))
+      ? custom.baseHatch
+      : (this._isChristmas ? 0.26 : 0.22);
     const resScale = THREE.MathUtils.clamp((rtH || (this._height * this._dpr)) / 820, 0.85, 1.75);
 
     this.inkPass.uniforms.inkStrength.value = Math.min(1.0, baseInk * mode.inkMult);
     this.inkPass.uniforms.hatchStrength.value = Math.min(0.65, baseHatch * mode.hatchMult);
     this.inkPass.uniforms.vibrance.value = mode.vibrance;
     this.inkPass.uniforms.edgeScale.value = resScale * mode.edgeBoost;
+    this.inkPass.uniforms.vignetteAmt.value = (custom && Number.isFinite(custom.vignetteAmt)) ? custom.vignetteAmt : 0.22;
+    if (custom && custom.inkColor !== undefined) {
+      this.inkPass.uniforms.inkColor.value.set(custom.inkColor);
+    } else {
+      this.inkPass.uniforms.inkColor.value.setHex(0x0c0e18);
+    }
 
-    this.bloomPass.strength = this._isChristmas ? 0.62 : 0.36;
-    this.bloomPass.threshold = this._isChristmas ? 0.82 : 0.9;
+    this.bloomPass.strength = (custom && Number.isFinite(custom.bloomStrength))
+      ? custom.bloomStrength
+      : (this._isChristmas ? 0.62 : 0.36);
+    this.bloomPass.threshold = (custom && Number.isFinite(custom.bloomThreshold))
+      ? custom.bloomThreshold
+      : (this._isChristmas ? 0.82 : 0.9);
   }
 
   _applyQualityMode() {
-    const mode = QUALITY_MODES[this.modeIndex];
-    this.bloomPass.enabled = mode.useBloom;
-    this._syncTuningUniforms(this._height * this._dpr);
+    const mode = this.qualityModes[this.modeIndex];
+    this.bloomPass.enabled = Boolean(mode.useBloom);
+    this._syncTuningUniforms(this._rtH);
+  }
+
+  /* =========================================================================
+   * PUBLIC QUALITY, FILTER & EXPANDABILITY API
+   * ========================================================================= */
+  registerQualityMode(mode) {
+    if (!mode || !mode.id) return false;
+    const entry = {
+      id: String(mode.id),
+      label: String(mode.label || mode.id.toUpperCase()),
+      useComposer: mode.useComposer !== false,
+      useBloom: Boolean(mode.useBloom),
+      inkMult: Number.isFinite(mode.inkMult) ? mode.inkMult : 1.0,
+      hatchMult: Number.isFinite(mode.hatchMult) ? mode.hatchMult : 1.0,
+      vibrance: Number.isFinite(mode.vibrance) ? mode.vibrance : 0.16,
+      edgeBoost: Number.isFinite(mode.edgeBoost) ? mode.edgeBoost : 1.0
+    };
+    const idx = this.qualityModes.findIndex((m) => m.id === entry.id);
+    if (idx !== -1) this.qualityModes[idx] = entry;
+    else this.qualityModes.push(entry);
+    return true;
   }
 
   cycleQuality() {
-    this.modeIndex = (this.modeIndex + 1) % QUALITY_MODES.length;
+    this.modeIndex = (this.modeIndex + 1) % this.qualityModes.length;
     this._applyQualityMode();
     return this.getQualityMode();
   }
 
   setQualityMode(idOrIndex) {
     if (typeof idOrIndex === 'string') {
-      const idx = QUALITY_MODES.findIndex((m) => m.id === idOrIndex);
+      const idx = this.qualityModes.findIndex((m) => m.id === idOrIndex);
       if (idx === -1) return false;
       this.modeIndex = idx;
     } else if (Number.isFinite(idOrIndex)) {
-      const len = QUALITY_MODES.length;
+      const len = this.qualityModes.length;
       this.modeIndex = ((Math.floor(idOrIndex) % len) + len) % len;
     } else {
       return false;
@@ -243,7 +307,7 @@ export class BorderlandsComposer {
   }
 
   getQualityMode() {
-    return QUALITY_MODES[this.modeIndex];
+    return this.qualityModes[this.modeIndex];
   }
 
   /**
@@ -255,28 +319,70 @@ export class BorderlandsComposer {
     if (Number.isFinite(opts.hatchStrength)) u.hatchStrength.value = opts.hatchStrength;
     if (Number.isFinite(opts.vibrance)) u.vibrance.value = opts.vibrance;
     if (Number.isFinite(opts.vignetteAmt)) u.vignetteAmt.value = opts.vignetteAmt;
+    if (Number.isFinite(opts.edgeScale)) u.edgeScale.value = opts.edgeScale;
     if (opts.inkColor !== undefined) u.inkColor.value.set(opts.inkColor);
   }
 
+  resetInkConfig() {
+    this._syncTuningUniforms(this._rtH);
+  }
+
+  setBloomConfig(opts = {}) {
+    if (!this.bloomPass) return;
+    if (Number.isFinite(opts.strength)) this.bloomPass.strength = opts.strength;
+    if (Number.isFinite(opts.radius)) this.bloomPass.radius = opts.radius;
+    if (Number.isFinite(opts.threshold)) this.bloomPass.threshold = opts.threshold;
+  }
+
+  setDprCap(maxDpr = DEFAULT_MAX_POSTFX_DPR) {
+    const clamped = THREE.MathUtils.clamp(Number(maxDpr) || DEFAULT_MAX_POSTFX_DPR, 0.5, 2.0);
+    if (Math.abs(clamped - this._maxDpr) < 0.01) return;
+    this._maxDpr = clamped;
+    this.resize(this._width, this._height);
+  }
+
   /**
-   * Tune Bloom & Ink mood slightly for Daytime Backyard vs Evening Christmas Town!
+   * Tune Bloom & Ink mood for Daytime Backyard, Evening Christmas Town, or a custom park config.
    */
-  setParkTuning(isChristmas) {
-    this._isChristmas = Boolean(isChristmas);
-    this._syncTuningUniforms(this._height * this._dpr);
+  setParkTuning(isChristmasOrConfig) {
+    if (isChristmasOrConfig && typeof isChristmasOrConfig === 'object') {
+      this._isChristmas = Boolean(isChristmasOrConfig.isChristmas);
+      this._customParkTuning = { ...isChristmasOrConfig };
+    } else {
+      this._isChristmas = Boolean(isChristmasOrConfig);
+      this._customParkTuning = null;
+    }
+    this._syncTuningUniforms(this._rtH);
+  }
+
+  getStats() {
+    const mode = this.getQualityMode();
+    return {
+      mode: mode.id,
+      rtWidth: this._rtW,
+      rtHeight: this._rtH,
+      dpr: this._dpr,
+      isHdr: this.isHdr,
+      bloomEnabled: Boolean(this.bloomPass && this.bloomPass.enabled)
+    };
   }
 
   resize(width, height) {
-    this._width = width;
-    this._height = height;
-    this._dpr = Math.min(this.renderer.getPixelRatio(), MAX_POSTFX_DPR);
+    if (this._disposed) return;
+    const safeW = Math.max(1, Math.floor(Number(width) || window.innerWidth || 1));
+    const safeH = Math.max(1, Math.floor(Number(height) || window.innerHeight || 1));
+    this._width = safeW;
+    this._height = safeH;
+    this._dpr = Math.min(this.renderer.getPixelRatio(), this._maxDpr);
 
-    const rtW = Math.max(1, Math.floor(width * this._dpr));
-    const rtH = Math.max(1, Math.floor(height * this._dpr));
+    const rtW = Math.max(1, Math.floor(safeW * this._dpr));
+    const rtH = Math.max(1, Math.floor(safeH * this._dpr));
+    this._rtW = rtW;
+    this._rtH = rtH;
 
     this.sceneTarget.setSize(rtW, rtH);
     this.composer.setPixelRatio(this._dpr);
-    this.composer.setSize(width, height);
+    this.composer.setSize(safeW, safeH);
 
     this.inkPass.uniforms.tColor.value = this.sceneTarget.texture;
     this.inkPass.uniforms.tDepth.value = this.sceneTarget.depthTexture;
@@ -285,7 +391,8 @@ export class BorderlandsComposer {
   }
 
   render() {
-    const mode = QUALITY_MODES[this.modeIndex];
+    if (this._disposed) return;
+    const mode = this.qualityModes[this.modeIndex];
     if (!mode.useComposer) {
       this.renderer.setRenderTarget(null);
       this.renderer.render(this.scene, this.camera);
@@ -305,6 +412,12 @@ export class BorderlandsComposer {
   }
 
   dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+
+    if (this.renderer) {
+      this.renderer.setRenderTarget(null);
+    }
     if (this.sceneTarget) {
       if (this.sceneTarget.depthTexture) this.sceneTarget.depthTexture.dispose();
       this.sceneTarget.dispose();
