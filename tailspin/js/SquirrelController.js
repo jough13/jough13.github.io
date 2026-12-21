@@ -96,6 +96,7 @@ export class SquirrelController {
     this.idleGlanceTarget = 0;
     this._kaijuVisualScale = 1.0;
     this._megaTailScale = 1.0;
+    this.trailEnabled = true;
 
     // Extensible registries (future powerups, zones, custom tricks & cosmetics)
     this.airTrickKeys = { ...DEFAULT_AIR_TRICK_KEYS };
@@ -244,6 +245,21 @@ export class SquirrelController {
       }
     }
     this.wallMaxTime = this.tuning.wallMaxTime;
+  }
+
+  setSpawnPosition(x, y, z) {
+    if (Number.isFinite(Number(x))) this.tuning.spawnPos.x = Number(x);
+    if (Number.isFinite(Number(y))) this.tuning.spawnPos.y = Number(y);
+    if (Number.isFinite(Number(z))) this.tuning.spawnPos.z = Number(z);
+  }
+
+  setTrailEnabled(flag) {
+    this.trailEnabled = Boolean(flag);
+    if (!this.trailEnabled && this.trailMesh) {
+      this.trailMesh.visible = false;
+      this._trailOpacity = 0;
+      this._trailInitialized = false;
+    }
   }
 
   registerAirTrickKey(code, type, popVy = 0) {
@@ -440,10 +456,19 @@ export class SquirrelController {
     this.squashVel += impulse;
   }
 
+  _cancelInwardVelocity(nx, nz) {
+    const vn = this.velocity.x * nx + this.velocity.z * nz;
+    if (vn < 0) {
+      this.velocity.x -= nx * vn;
+      this.velocity.z -= nz * vn;
+    }
+  }
+
   applyCosmetic(id) {
     this.equippedCosmetic = id || 'default';
     const c = this.rig.cosmetics;
-    for (const [key, obj] of Object.entries(c)) {
+    for (const key in c) {
+      const obj = c[key];
       if (!obj) continue;
       if (key === 'royalHead' || key === 'royalCape') {
         obj.visible = this.equippedCosmetic === 'royal';
@@ -547,6 +572,7 @@ export class SquirrelController {
       this.scene.remove(this.dropShadow);
       this.dropShadow.geometry.dispose();
       this.dropShadow.material.dispose();
+      this.dropShadow = null;
     }
     if (this._shadowTex) {
       this._shadowTex.dispose();
@@ -557,6 +583,8 @@ export class SquirrelController {
       this.scene.remove(this.trailMesh);
       this.trailMesh.geometry.dispose();
       this.trailMat.dispose();
+      this.trailMesh = null;
+      this.trailMat = null;
     }
 
     if (this.rig && this.rig.root && this.scene) {
@@ -1478,11 +1506,12 @@ export class SquirrelController {
     }
 
     if (this.state !== 'CLIMB' && this.state !== 'WALLRUN' && this.state !== 'GRIND') {
+      const postHorizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
       if (!this.grounded) {
         this.state = isGliding ? 'GLIDE' : 'AIRBORNE';
-      } else if (horizSpeed < 0.7) {
+      } else if (postHorizSpeed < 0.7) {
         this.state = 'IDLE';
-      } else if (sprinting && horizSpeed > 13.0) {
+      } else if (sprinting && postHorizSpeed > 13.0) {
         this.state = 'SPRINT';
       } else {
         this.state = 'SCURRY';
@@ -1888,7 +1917,9 @@ export class SquirrelController {
   }
 
   _resolveWorldCollisions(moveDir, hasInput, prevY = this.position.y) {
+    const kaijuScale = this.getKaijuScale();
     const radius = 0.34 * (this.mutators.giantKaiju ? 1.55 : 1.0);
+    const headClear = 0.35 * Math.min(1.6, kaijuScale);
 
     if (this.position.y <= 0) {
       this.position.y = 0;
@@ -1940,13 +1971,16 @@ export class SquirrelController {
           const penX = (halfW + radius) - Math.abs(lx);
           const penZ = (halfL + radius) - Math.abs(lz);
           if (penX < penZ) {
-            const nlx = (lx >= 0 ? 1 : -1) * (halfW + radius);
+            const sideX = lx >= 0 ? 1 : -1;
+            const nlx = sideX * (halfW + radius);
             this.position.x = r.x + nlx * r.cos + lz * r.sin;
             this.position.z = r.z - nlx * r.sin + lz * r.cos;
+            this._cancelInwardVelocity(sideX * r.cos, -sideX * r.sin);
           } else if (lz > 0) {
             const nlz = halfL + radius;
             this.position.x = r.x + lx * r.cos + nlz * r.sin;
             this.position.z = r.z - lx * r.sin + nlz * r.cos;
+            this._cancelInwardVelocity(r.sin, r.cos);
           }
         }
       }
@@ -1988,8 +2022,11 @@ export class SquirrelController {
       if (b.poleRadius > 0 && this.position.y < b.canopyY - 0.35) {
         const minD = b.poleRadius + radius;
         if (distXZ < minD && distXZ > 0.001) {
-          this.position.x = b.x + (dx / distXZ) * minD;
-          this.position.z = b.z + (dz / distXZ) * minD;
+          const nx = dx / distXZ;
+          const nz = dz / distXZ;
+          this.position.x = b.x + nx * minD;
+          this.position.z = b.z + nz * minD;
+          this._cancelInwardVelocity(nx, nz);
         }
       }
     }
@@ -2006,8 +2043,11 @@ export class SquirrelController {
       const dSq = dx * dx + dz * dz;
       if (dSq < minD * minD && dSq > 1e-6) {
         const d = Math.sqrt(dSq);
-        this.position.x = p.x + (dx / d) * minD;
-        this.position.z = p.z + (dz / d) * minD;
+        const nx = dx / d;
+        const nz = dz / d;
+        this.position.x = p.x + nx * minD;
+        this.position.z = p.z + nz * minD;
+        this._cancelInwardVelocity(nx, nz);
       }
     }
 
@@ -2053,6 +2093,8 @@ export class SquirrelController {
             this.sound.playJump(1.35);
             return;
           }
+
+          this._cancelInwardVelocity(nx, nz);
         }
       }
     }
@@ -2121,18 +2163,13 @@ export class SquirrelController {
               const nlx = side * rx;
               this.position.x = f.x + nlx * f.cos + lz * f.sin;
               this.position.z = f.z - nlx * f.sin + lz * f.cos;
-              const nx = f.normalPosX.x * side;
-              const nz = f.normalPosX.z * side;
-              const vn = this.velocity.x * nx + this.velocity.z * nz;
-              if (vn < 0) {
-                this.velocity.x -= nx * vn;
-                this.velocity.z -= nz * vn;
-              }
+              this._cancelInwardVelocity(f.normalPosX.x * side, f.normalPosX.z * side);
             } else {
               const end = lz >= 0 ? 1 : -1;
               const nlz = end * rz;
               this.position.x = f.x + lx * f.cos + nlz * f.sin;
               this.position.z = f.z - lx * f.sin + nlz * f.cos;
+              this._cancelInwardVelocity(f.tangentPosZ.x * end, f.tangentPosZ.z * end);
             }
           }
         }
@@ -2144,7 +2181,7 @@ export class SquirrelController {
       const b = boxes[i];
       const topY = b.y + b.hy;
       const botY = b.y - b.hy;
-      if (this.position.y > topY + 0.55 || this.position.y < botY - 0.4) continue;
+      if (this.position.y > topY + 0.55 || this.position.y < botY - headClear - 0.1) continue;
 
       const maxSpan = b.hx + b.hz + radius + 0.1;
       const dx = this.position.x - b.x;
@@ -2165,22 +2202,29 @@ export class SquirrelController {
         const crossedTop = prevY >= topY - 0.35 && this.position.y <= topY + 0.45;
         const insideTopSlab = this.position.y >= topY - 0.55 && this.position.y <= topY + 0.45;
         const canStepUp = this.grounded && topY > this.position.y && (topY - this.position.y) <= this.tuning.stepUpHeight;
-        const hitCeiling = botY > 0.6 && prevY <= botY - 0.15 && this.position.y > botY - 0.35 && this.velocity.y > 0;
+        const hitCeiling = botY > 0.6 && prevY <= botY - headClear * 0.45 && this.position.y > botY - headClear && this.velocity.y > 0;
 
         if (((crossedTop || insideTopSlab) && this.velocity.y <= 0.5) || canStepUp) {
           this.position.y = topY;
           if (this.velocity.y < 0) this.velocity.y = 0;
           this.grounded = true;
         } else if (hitCeiling) {
-          this.position.y = botY - 0.35;
+          this.position.y = botY - headClear;
           this.velocity.y = 0;
-        } else if (this.position.y < topY - 0.55 && this.position.y > botY - 0.3) {
+        } else if (this.position.y < topY - 0.15 && this.position.y > botY - headClear) {
           const penX = rx - Math.abs(lx);
           const penZ = rz - Math.abs(lz);
           let nlx = lx;
           let nlz = lz;
-          if (penX < penZ) nlx = (lx >= 0 ? 1 : -1) * rx;
-          else nlz = (lz >= 0 ? 1 : -1) * rz;
+          if (penX < penZ) {
+            const sideX = lx >= 0 ? 1 : -1;
+            nlx = sideX * rx;
+            this._cancelInwardVelocity(sideX * cos, -sideX * sin);
+          } else {
+            const sideZ = lz >= 0 ? 1 : -1;
+            nlz = sideZ * rz;
+            this._cancelInwardVelocity(sideZ * sin, sideZ * cos);
+          }
 
           this.position.x = b.x + nlx * cos + nlz * sin;
           this.position.z = b.z - nlx * sin + nlz * cos;
@@ -2202,9 +2246,19 @@ export class SquirrelController {
       return;
     }
 
-    let groundY = 0;
     const px = this.position.x;
     const pz = this.position.z;
+
+    // Fast path: when grounded on any surface, skip all 5 aerial projection loops!
+    if (this.grounded && this.state !== 'RAGDOLL') {
+      this.dropShadow.visible = true;
+      this.dropShadow.position.set(px, this.position.y + 0.06, pz);
+      this.dropShadow.scale.setScalar(this._kaijuVisualScale);
+      this.dropShadow.material.opacity = 0.56;
+      return;
+    }
+
+    let groundY = 0;
     const py = this.position.y + 0.18;
 
     const boxes = this.world.boxes;
@@ -2309,7 +2363,7 @@ export class SquirrelController {
 
     const isSpecial = this.tricks.isSpecialActive();
     const highSpeed = speed > 13.0 || this.state === 'GLIDE' || this.state === 'GRIND' || this.state === 'WALLRUN';
-    const wantTrail = this.rig.root.visible && this.state !== 'RAGDOLL' && (highSpeed || (isSpecial && speed > 6.5));
+    const wantTrail = this.trailEnabled && this.rig.root.visible && this.state !== 'RAGDOLL' && (highSpeed || (isSpecial && speed > 6.5));
     const targetOp = wantTrail ? (isSpecial ? 0.72 : (this.state === 'GLIDE' || this.state === 'GRIND' ? 0.56 : 0.42)) : 0;
 
     this._trailOpacity += (targetOp - this._trailOpacity) * Math.min(1, dt * 10);
@@ -2340,14 +2394,17 @@ export class SquirrelController {
       this._trailInitialized = true;
       this._trailSampleTimer = 0;
     } else {
-      this._trailSampleTimer -= dt;
-      while (this._trailSampleTimer <= 0) {
+      this._trailSampleTimer -= Math.min(dt, 0.1);
+      let steps = 0;
+      while (this._trailSampleTimer <= 0 && steps < 4) {
         this._trailSampleTimer += 0.018;
+        steps += 1;
         for (let i = TRAIL_SEGMENTS - 1; i > 0; i--) {
           this._trailPoints[i].copy(this._trailPoints[i - 1]);
         }
         this._trailPoints[0].copy(headPos);
       }
+      if (this._trailSampleTimer < 0) this._trailSampleTimer = 0;
       this._trailPoints[0].copy(headPos);
     }
 
