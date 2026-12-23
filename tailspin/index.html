@@ -35,9 +35,10 @@
   <link rel="modulepreload" href="https://unpkg.com/three@0.170.0/build/three.module.js" crossorigin />
   <link rel="modulepreload" href="js/main.js" />
   <link rel="modulepreload" href="js/GameEngine.js" />
+  <link rel="modulepreload" href="js/CharacterSelect.js" />
 </head>
 
-<body>
+<body class="frontend-active">
   <noscript>
     <div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#101a24;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:24px;z-index:999;">
       <div style="max-width:420px;border:2px solid #ffba42;border-radius:16px;padding:24px;background:#182636;">
@@ -85,6 +86,9 @@
     <div id="drama-sub">+2,500 PTS — "MY SPINE!!"</div>
   </div>
 
+  <!-- =====================================================================
+   * LIVE GAMEPLAY HUD
+   * ===================================================================== -->
   <div id="hud">
     <!-- Top Row -->
     <div class="hud-top">
@@ -141,8 +145,8 @@
             <span>🎩 WARDROBE</span>
             <span class="kbd">U</span>
           </button>
-          <button id="menu-btn" class="hud-pill menu-pill" type="button" title="Pause, Parks &amp; Settings (Esc)">
-            <span>⚙️ MENU</span>
+          <button id="menu-btn" class="hud-pill menu-pill" type="button" title="Pause Menu (Esc)">
+            <span>⚙️ PAUSE</span>
             <span class="kbd">ESC</span>
           </button>
         </div>
@@ -208,77 +212,160 @@
     </div>
   </div>
 
-  <!-- Acorn Wardrobe & Mutators Dark-Glass Modal -->
-  <div id="wardrobe-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="wardrobe-modal-title">
-    <div class="wardrobe-card-shell">
-      <div class="wardrobe-top">
-        <div>
-          <div class="wardrobe-kicker">LIVE CUSTOMIZATION &amp; CHAOS PHYSICS</div>
-          <h2 id="wardrobe-modal-title">🎩 ACORN WARDROBE &amp; MUTATORS</h2>
-          <div id="wardrobe-stats" class="wardrobe-stats">BEST ACORNS: 🌰 0 • GOALS CLEARED: 📋 0/6</div>
-        </div>
-        <button id="sandbox-unlock-btn" class="sandbox-btn" type="button">🔒 SANDBOX UNLOCK ALL: OFF</button>
-      </div>
-
-      <div class="wardrobe-section-title">COSMETICS (UNLOCK VIA GOLDEN ACORNS)</div>
-      <div id="wardrobe-hats-grid" class="wardrobe-grid hats"></div>
-
-      <div class="wardrobe-section-title">GOAT SIMULATOR MUTATORS (UNLOCK VIA CHAOS GOALS)</div>
-      <div id="wardrobe-mutators-grid" class="wardrobe-grid mutators"></div>
-
-      <div class="wardrobe-footer">
-        <button id="wardrobe-close" class="play-btn" type="button">BACK TO PARK [U]</button>
-      </div>
+  <!-- =====================================================================
+   * 1. KINETIC INTRO SPLASH SCREEN (Over Live 3D Park Orbit)
+   * ===================================================================== -->
+  <div id="splash-screen" role="dialog" aria-modal="true" aria-labelledby="splash-logo">
+    <div class="splash-inner">
+      <div class="splash-kicker">🌰 ACORN INTERACTIVE PRESENTS</div>
+      <h1 id="splash-logo" class="splash-logo">TAILSPIN</h1>
+      <div class="splash-tagline">DEFINITIVE EDITION • PRO SQUIRREL PARKOUR</div>
+      <button id="splash-continue-btn" class="splash-prompt" type="button">
+        PRESS ANY KEY OR CLICK TO PLAY
+      </button>
     </div>
   </div>
 
-  <!-- Proper Game Title / Pause / Settings Overlay -->
-  <div id="start-overlay" role="dialog" aria-modal="true" aria-labelledby="start-title">
-    <div class="start-card menu-shell">
-      <div class="menu-header">
-        <div id="menu-badge" class="start-badge">DEFINITIVE EDITION • 2 MASSIVE PARKS</div>
-        <h1 id="start-title">TAILSPIN</h1>
-        <div id="start-best-line" class="start-best">ALL-TIME HIGH SCORE: 0</div>
+  <!-- =====================================================================
+   * 2. THPS-STYLE LIVE 3D MAIN MENU (Open Viewport Showcase!)
+   * ===================================================================== -->
+  <div id="main-menu" class="hidden" role="dialog" aria-modal="true" aria-labelledby="mm-title">
+    <!-- Left Skewed Arcade Navigation Rail -->
+    <aside class="mm-rail">
+      <div class="mm-brand">
+        <div class="mm-edition">DEFINITIVE EDITION</div>
+        <h1 id="mm-title" class="mm-logo">TAILSPIN</h1>
+        <div id="start-best-line" class="mm-best">ALL-TIME HIGH SCORE: 0</div>
       </div>
 
-      <!-- Contextual Resume Button (shown when paused mid-session) -->
-      <div id="resume-row" class="resume-row" hidden>
-        <button id="btn-resume-play" class="play-btn resume-cta" type="button">▶ RESUME PARK</button>
-      </div>
+      <!-- Active Squirrel Mini-Card -->
+      <button id="mm-active-squirrel" class="mm-squirrel-chip" type="button" title="Change Squirrel">
+        <span id="mm-char-icon" class="mm-sq-icon">🐿️</span>
+        <span class="mm-sq-meta">
+          <span class="mm-sq-kicker">ACTIVE SQUIRREL</span>
+          <span id="mm-char-name" class="mm-sq-name">NUTMEG</span>
+        </span>
+        <span class="mm-sq-arrow" aria-hidden="true">▸</span>
+      </button>
 
-      <!-- Main Menu Navigation Tabs -->
-      <div class="menu-tabs" role="tablist" aria-label="Game Menu Sections">
-        <button class="menu-tab active" type="button" role="tab" aria-selected="true" data-tab="parks">🗺️ PARKS</button>
-        <button class="menu-tab" type="button" role="tab" aria-selected="false" data-tab="settings">⚙️ SETTINGS</button>
-        <button class="menu-tab" type="button" role="tab" aria-selected="false" data-tab="controls">🎮 CONTROLS</button>
-      </div>
+      <nav class="mm-nav" role="tablist" aria-label="Main Menu">
+        <button class="mm-nav-btn active" type="button" role="tab" aria-selected="true" data-mm-panel="play">
+          <span class="mm-nav-icon" aria-hidden="true">▶</span>
+          <span>PLAY &amp; PARKS</span>
+        </button>
+        <button class="mm-nav-btn" type="button" role="tab" aria-selected="false" data-mm-panel="characters">
+          <span class="mm-nav-icon" aria-hidden="true">🐿️</span>
+          <span>SQUIRREL SELECT</span>
+        </button>
+        <button id="btn-open-wardrobe" class="mm-nav-btn wardrobe-accent" type="button">
+          <span class="mm-nav-icon" aria-hidden="true">🎩</span>
+          <span>WARDROBE &amp; MUTATORS</span>
+        </button>
+        <button class="mm-nav-btn" type="button" role="tab" aria-selected="false" data-mm-panel="settings">
+          <span class="mm-nav-icon" aria-hidden="true">⚙️</span>
+          <span>SETTINGS</span>
+        </button>
+        <button class="mm-nav-btn" type="button" role="tab" aria-selected="false" data-mm-panel="controls">
+          <span class="mm-nav-icon" aria-hidden="true">🎮</span>
+          <span>CONTROLS</span>
+        </button>
+      </nav>
 
-      <!-- TAB 1: PARK SELECT & GAME MODES -->
-      <section class="menu-panel active" data-panel="parks" role="tabpanel">
+      <div class="mm-footer-hint">WASD + Mouse • Mobile Touch Ready</div>
+    </aside>
+
+    <!-- Right-Side Contextual Panel Dock (Leaves Center 3D Squirrel Wide Open!) -->
+    <main class="mm-dock">
+      <!-- PANEL 1: PLAY / MODE & PARK SELECT + GOAL TAPE -->
+      <section class="mm-panel active" data-mm-panel="play" role="tabpanel">
+        <div class="mm-panel-header">
+          <div class="mm-panel-kicker">PARK TOUR &amp; FREE-ROAM</div>
+          <h2>SELECT MODE &amp; PARK</h2>
+        </div>
+
+        <div class="mode-switch-bar" role="group" aria-label="Game Mode">
+          <button id="mm-mode-free" class="mode-pill-btn active" type="button">🌿 FREE-ROAM CHAOS</button>
+          <button id="mm-mode-attack" class="mode-pill-btn" type="button">⏱ 2-MIN SCORE ATTACK</button>
+        </div>
+
         <div class="park-select-grid">
-          <button id="btn-play-freeroam" class="park-card backyard" type="button">
+          <button id="mm-park-backyard" class="park-card backyard selected" type="button">
             <span class="park-card-icon" aria-hidden="true">☀️</span>
             <span class="park-card-name">BACKYARD PARK</span>
             <span class="park-card-desc">Treehouse Fort, Pool Oasis, Skate Bowl, Greenhouse &amp; HOA Mower Chaos</span>
-            <span class="park-card-cta">DROP IN</span>
+            <span class="park-card-cta">SELECTED</span>
           </button>
 
-          <button id="btn-play-christmas" class="park-card christmas" type="button">
+          <button id="mm-park-christmas" class="park-card christmas" type="button">
             <span class="park-card-icon" aria-hidden="true">🎄</span>
             <span class="park-card-name">CHRISTMAS TOWN</span>
             <span class="park-card-desc">Alpen-Blitz Coaster, Skyride Gondolas, Holiday Express &amp; Santa's Naughty List</span>
-            <span class="park-card-cta">DROP IN</span>
+            <span class="park-card-cta">PREVIEW PARK</span>
           </button>
         </div>
 
-        <div class="start-actions">
-          <button id="btn-play-attack" class="play-btn" type="button">⏱ 2-MIN SCORE ATTACK</button>
-          <button id="btn-open-wardrobe" class="play-btn wardrobe-cta" type="button">🎩 WARDROBE &amp; MUTATORS</button>
+        <!-- THPS-Style Goal Tape Preview -->
+        <div id="mm-goal-tape" class="mm-goal-tape">
+          <div id="mm-goal-tape-title" class="mm-goal-tape-title">📋 PARK GOALS PREVIEW</div>
+          <ul id="mm-goal-tape-list" class="mm-goal-tape-list"></ul>
+        </div>
+
+        <div class="mm-drop-row">
+          <button id="btn-drop-in" class="play-btn drop-in-cta" type="button">▶ DROP IN!!</button>
         </div>
       </section>
 
-      <!-- TAB 2: LIVE GAME SETTINGS -->
-      <section class="menu-panel" data-panel="settings" role="tabpanel" hidden>
+      <!-- PANEL 2: THPS-STYLE SQUIRREL SELECT -->
+      <section class="mm-panel" data-mm-panel="characters" role="tabpanel" hidden>
+        <div class="mm-panel-header">
+          <div class="mm-panel-kicker">PRO PARKOUR ROSTER</div>
+          <h2>SQUIRREL SELECT</h2>
+        </div>
+
+        <div id="char-roster-list" class="char-roster-list"></div>
+
+        <div id="char-inspector" class="char-inspector">
+          <div class="char-insp-top">
+            <div>
+              <div id="char-title" class="char-insp-title">THE PARK MENACE</div>
+              <h3 id="char-name" class="char-insp-name">NUTMEG</h3>
+            </div>
+            <span id="char-perk" class="char-perk-badge">ALL-ROUNDER • BALANCED FLOW</span>
+          </div>
+
+          <p id="char-bio" class="char-insp-bio"></p>
+
+          <div class="char-stats">
+            <div class="char-stat-row">
+              <span class="char-stat-lbl">SPEED</span>
+              <div class="char-stat-track"><div id="char-stat-speed" class="char-stat-fill spd"></div></div>
+            </div>
+            <div class="char-stat-row">
+              <span class="char-stat-lbl">AIR &amp; GLIDE</span>
+              <div class="char-stat-track"><div id="char-stat-air" class="char-stat-fill air"></div></div>
+            </div>
+            <div class="char-stat-row">
+              <span class="char-stat-lbl">BALANCE &amp; GRIP</span>
+              <div class="char-stat-track"><div id="char-stat-balance" class="char-stat-fill bal"></div></div>
+            </div>
+          </div>
+
+          <div id="char-lock-banner" class="char-lock-banner" hidden></div>
+
+          <div class="char-insp-actions">
+            <button id="btn-char-dropin" class="play-btn drop-in-cta" type="button">▶ DROP IN AS NUTMEG</button>
+            <button id="btn-char-wardrobe" class="play-btn wardrobe-cta" type="button">🎩 HATS</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- PANEL 3: LIVE GAME SETTINGS -->
+      <section class="mm-panel" data-mm-panel="settings" role="tabpanel" hidden>
+        <div class="mm-panel-header">
+          <div class="mm-panel-kicker">GRAPHICS, AUDIO &amp; INPUT</div>
+          <h2>GAME SETTINGS</h2>
+        </div>
+
         <div class="settings-grid">
           <button id="park-btn" class="setting-tile" type="button" title="Switch Active Park (T)">
             <span class="st-kicker">ACTIVE PARK</span>
@@ -332,8 +419,13 @@
         </div>
       </section>
 
-      <!-- TAB 3: CONTROLS & QUICK ACTIONS -->
-      <section class="menu-panel" data-panel="controls" role="tabpanel" hidden>
+      <!-- PANEL 4: CONTROLS REFERENCE -->
+      <section class="mm-panel" data-mm-panel="controls" role="tabpanel" hidden>
+        <div class="mm-panel-header">
+          <div class="mm-panel-kicker">PARKOUR &amp; TRICK INPUTS</div>
+          <h2>CONTROLS</h2>
+        </div>
+
         <div class="controls-sheet">
           <div class="ctrl-row"><span class="kbd">W A S D</span><span class="ctrl-desc">Scurry / Climb / Balance</span></div>
           <div class="ctrl-row"><span class="kbd">SHIFT / SPACE</span><span class="ctrl-desc">Sprint &amp; Air Dash / Jump &amp; Glide</span></div>
@@ -345,16 +437,67 @@
           <div class="ctrl-row"><span class="kbd">T / K / L / V / U</span><span class="ctrl-desc">Park / Ink / Mood / Cam / Wardrobe</span></div>
           <div class="ctrl-row"><span class="kbd">BACKSPACE</span><span class="ctrl-desc">Quick Respawn to Plaza</span></div>
         </div>
-        <div class="start-actions">
-          <button id="btn-respawn-plaza" class="play-btn alt" type="button">📍 RESPAWN TO PLAZA</button>
-        </div>
-      </section>
 
-      <div class="start-hint">Desktop: Mouse + WASD • Mobile: Stick + Drag Look + Pinch Zoom + Double-Tap Center</div>
+        <div class="start-hint">Desktop: Mouse + WASD • Mobile: Stick + Drag Look + Pinch Zoom + Double-Tap Center</div>
+      </section>
+    </main>
+
+    <!-- Floating Turntable Hint shown during Squirrel Select -->
+    <div id="char-spin-hint" class="char-spin-hint" hidden>
+      ↔ DRAG VIEWPORT TO SPIN SQUIRREL • ← / → TO SWITCH
     </div>
   </div>
 
-  <!-- Score Attack Finish Modal -->
+  <!-- =====================================================================
+   * 3. IN-GAME TACTICAL PAUSE MENU (Esc / Pause Pill)
+   * ===================================================================== -->
+  <div id="pause-overlay" class="hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="pause-title">
+    <div class="pause-card">
+      <div id="pause-badge" class="start-badge">PAUSED • BACKYARD PARK</div>
+      <h2 id="pause-title" class="pause-title">PAUSED</h2>
+      <div id="pause-meta" class="pause-meta">🐿️ NUTMEG • FREE-ROAM</div>
+
+      <div class="pause-stack">
+        <button id="btn-resume-play" class="play-btn resume-cta" type="button">▶ RESUME PARK</button>
+        <button id="btn-restart-run" class="play-btn alt" type="button">🔄 RESTART RUN</button>
+        <button id="btn-respawn-plaza" class="pause-item-btn" type="button">📍 RESPAWN TO PLAZA</button>
+        <button id="btn-pause-chars" class="pause-item-btn" type="button">🐿️ SQUIRREL SELECT</button>
+        <button id="btn-pause-wardrobe" class="pause-item-btn" type="button">🎩 WARDROBE &amp; MUTATORS</button>
+        <button id="btn-pause-settings" class="pause-item-btn" type="button">⚙️ SETTINGS &amp; CONTROLS</button>
+        <button id="btn-pause-mainmenu" class="pause-item-btn danger" type="button">🏠 MAIN MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+   * 4. ACORN WARDROBE & MUTATORS MODAL
+   * ===================================================================== -->
+  <div id="wardrobe-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="wardrobe-modal-title">
+    <div class="wardrobe-card-shell">
+      <div class="wardrobe-top">
+        <div>
+          <div class="wardrobe-kicker">LIVE CUSTOMIZATION &amp; CHAOS PHYSICS</div>
+          <h2 id="wardrobe-modal-title">🎩 ACORN WARDROBE &amp; MUTATORS</h2>
+          <div id="wardrobe-stats" class="wardrobe-stats">BEST ACORNS: 🌰 0 • GOALS CLEARED: 📋 0/6</div>
+        </div>
+        <button id="sandbox-unlock-btn" class="sandbox-btn" type="button">🔒 SANDBOX UNLOCK ALL: OFF</button>
+      </div>
+
+      <div class="wardrobe-section-title">COSMETICS (UNLOCK VIA GOLDEN ACORNS)</div>
+      <div id="wardrobe-hats-grid" class="wardrobe-grid hats"></div>
+
+      <div class="wardrobe-section-title">GOAT SIMULATOR MUTATORS (UNLOCK VIA CHAOS GOALS)</div>
+      <div id="wardrobe-mutators-grid" class="wardrobe-grid mutators"></div>
+
+      <div class="wardrobe-footer">
+        <button id="wardrobe-close" class="play-btn" type="button">DONE [U]</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+   * 5. THPS-STYLE SCORE ATTACK RUN COMPLETE SCORECARD
+   * ===================================================================== -->
   <div id="run-complete-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="run-complete-title">
     <div class="start-card">
       <div id="run-badge" class="start-badge">TIME'S UP!</div>
@@ -369,9 +512,30 @@
           <span id="run-high-score" class="run-stat-val gold">0</span>
         </div>
       </div>
+
+      <div id="run-stats-grid" class="run-stats-grid">
+        <div class="run-mini-stat">
+          <span class="rms-lbl">BEST COMBO</span>
+          <span id="run-stat-combo" class="rms-val">0</span>
+        </div>
+        <div class="run-mini-stat">
+          <span class="rms-lbl">LONGEST CHAIN</span>
+          <span id="run-stat-chain" class="rms-val">0</span>
+        </div>
+        <div class="run-mini-stat">
+          <span class="rms-lbl">GOALS CLEARED</span>
+          <span id="run-stat-goals" class="rms-val">0/6</span>
+        </div>
+        <div class="run-mini-stat">
+          <span class="rms-lbl">ACORNS GRABBED</span>
+          <span id="run-stat-acorns" class="rms-val">0</span>
+        </div>
+      </div>
+
       <div class="start-actions">
         <button id="btn-run-again" class="play-btn" type="button">PLAY AGAIN (2:00)</button>
-        <button id="btn-run-freeroam" class="play-btn alt" type="button">FREE-ROAM DRAMA</button>
+        <button id="btn-run-freeroam" class="play-btn alt" type="button">FREE-ROAM</button>
+        <button id="btn-run-mainmenu" class="play-btn wardrobe-cta" type="button">🏠 MAIN MENU</button>
       </div>
     </div>
   </div>
