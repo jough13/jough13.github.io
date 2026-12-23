@@ -37,6 +37,7 @@ export class BackyardEvents {
     this._letterHaloGeo = null;
     this._letterHaloMat = null;
     this._compassCache = [];
+    this._emptyCompass = [];
     this._v1 = new THREE.Vector3();
     this._v2 = new THREE.Vector3();
     this._v3 = new THREE.Vector3();
@@ -111,6 +112,32 @@ export class BackyardEvents {
     if (this.mower && this.mower.root) {
       this.mower.root.visible = this.mowerEnabled;
     }
+  }
+
+  resetMower() {
+    if (!this.mower) return;
+    this.mower.angle = 0;
+    this.mower.pos.set(this.mower.orbitRadius, 0, 0);
+    this.mower.root.position.copy(this.mower.pos);
+    this.mower.root.rotation.y = this.mower.angularSpeed >= 0 ? 0 : Math.PI;
+    this.mower.hitCooldown = 0;
+    this.mower.squish = 0;
+    this.mower.squishVel = 0;
+    this.mower.shellGroup.scale.set(1, 1, 1);
+  }
+
+  getStats() {
+    let lettersCollected = 0;
+    for (let i = 0; i < NUTS_CHARS.length; i++) {
+      if (this.letterState[NUTS_CHARS[i]]) lettersCollected += 1;
+    }
+    return {
+      mowerEnabled: this.mowerEnabled,
+      updrafts: this.updrafts.length,
+      boostRings: this.boostRings.length,
+      lettersCollected,
+      lettersTotal: NUTS_CHARS.length
+    };
   }
 
   /* =========================================================================
@@ -236,6 +263,8 @@ export class BackyardEvents {
    * 2. BACKYARD LEAF-BLOWER UPDRAFTS (Core + Expanded Outer Districts!)
    * ========================================================================= */
   addUpdraft(cfg) {
+    if (!cfg || !Number.isFinite(Number(cfg.x)) || !Number.isFinite(Number(cfg.z))) return null;
+
     if (!this._updraftGeos) {
       this._updraftGeos = {
         housing: this._trackGeo(new THREE.DodecahedronGeometry(0.95, 0)),
@@ -331,6 +360,10 @@ export class BackyardEvents {
    * 3. FLOATING AERIAL BOOST RINGS (GLIDE & LAUNCH FLOW HOOPS!)
    * ========================================================================= */
   addBoostRing(cfg) {
+    if (!cfg || !Number.isFinite(Number(cfg.x)) || !Number.isFinite(Number(cfg.y)) || !Number.isFinite(Number(cfg.z))) {
+      return null;
+    }
+
     if (!this._ringGeo) {
       this._ringGeo = this._trackGeo(new THREE.TorusGeometry(2.3, 0.18, 8, 26));
       this._ringInnerGeo = this._trackGeo(new THREE.TorusGeometry(1.9, 0.06, 6, 22));
@@ -491,7 +524,7 @@ export class BackyardEvents {
   }
 
   getCompassTargets() {
-    return this.mowerEnabled ? this._compassCache : [];
+    return this.mowerEnabled ? this._compassCache : this._emptyCompass;
   }
 
   /* =========================================================================
@@ -527,7 +560,8 @@ export class BackyardEvents {
     m.root.rotation.y = heading;
 
     m.bladeGroup.rotation.y += 28.0 * dt;
-    for (let i = 0; i < m.wheels.length; i++) m.wheels[i].rotation.x += 11.0 * dt;
+    const wheelSpin = 11.0 * (m.angularSpeed / 0.21) * dt;
+    for (let i = 0; i < m.wheels.length; i++) m.wheels[i].rotation.x += wheelSpin;
     m.beaconMat.emissiveIntensity = Math.sin(this.time * 14.0) > 0 ? 2.2 : 0.25;
 
     const acc = -150 * m.squish - 10 * m.squishVel;
@@ -614,7 +648,7 @@ export class BackyardEvents {
           awardBonus: false
         });
       }
-    } else if (sqPos.y < 0.95) {
+    } else if (sqPos.y < 0.85) {
       m.hitCooldown = 1.25;
       this._v1.set(fwdX, 0, fwdZ);
       this._v2.set(dx, 0, dz);
@@ -722,8 +756,13 @@ export class BackyardEvents {
         continue;
       }
 
-      const rSq = ring.radius * ring.radius;
-      if (ring.group.position.distanceToSquared(sqPos) <= rSq) {
+      const gp = ring.group.position;
+      const dx = gp.x - sqPos.x;
+      if (Math.abs(dx) > ring.radius) continue;
+      const dz = gp.z - sqPos.z;
+      if (Math.abs(dz) > ring.radius) continue;
+      const dy = gp.y - sqPos.y;
+      if (dx * dx + dy * dy + dz * dz <= ring.radius * ring.radius) {
         ring.cooldown = 8.0;
         ring.group.scale.setScalar(0.72);
         ring.innerMat.opacity = 0.18;
@@ -745,7 +784,7 @@ export class BackyardEvents {
         else this.sound.playJump(1.45);
 
         this.tricks.addTrick('SKY RING BOOST', 350, true, true);
-        this.world.spawnParticles(ring.group.position, 16, 0x38e8ff, 8.2, 0.55, 1.05);
+        this.world.spawnParticles(gp, 16, 0x38e8ff, 8.2, 0.55, 1.05);
         if (this.juice) {
           this.juice.addScreenShake(0.2);
           this.juice.spawnComicText('RING BOOST!!', '#38e8ff');
@@ -766,7 +805,14 @@ export class BackyardEvents {
       l.mesh.rotation.y += 2.1 * dt;
       l.mesh.position.y = l.baseY + Math.sin(this.time * 3.0 + l.phase) * 0.28;
 
-      if (l.mesh.position.distanceToSquared(sqPos) <= rSq) {
+      const lp = l.mesh.position;
+      const dx = lp.x - sqPos.x;
+      if (Math.abs(dx) > pickupRadius) continue;
+      const dz = lp.z - sqPos.z;
+      if (Math.abs(dz) > pickupRadius) continue;
+      const dy = lp.y - sqPos.y;
+
+      if (dx * dx + dy * dy + dz * dz <= rSq) {
         l.collected = true;
         l.mesh.visible = false;
         this.letterState[l.char] = true;
@@ -774,7 +820,7 @@ export class BackyardEvents {
         this.sound.playAcornPickup();
         this.tricks.addTrick(`LETTER "${l.char}"`, 500, true, true);
         this.hud.setNutsLetters(this.letterState);
-        this.world.spawnParticles(l.mesh.position, 18, 0xffd700, 7.5, 0.55, 1.1);
+        this.world.spawnParticles(lp, 18, 0xffd700, 7.5, 0.55, 1.1);
 
         if (this.juice) {
           this.juice.addScreenShake(0.2);
@@ -825,16 +871,7 @@ export class BackyardEvents {
   }
 
   onReset() {
-    if (this.mower) {
-      this.mower.angle = 0;
-      this.mower.pos.set(this.mower.orbitRadius, 0, 0);
-      this.mower.root.position.copy(this.mower.pos);
-      this.mower.root.rotation.y = 0;
-      this.mower.hitCooldown = 0;
-      this.mower.squish = 0;
-      this.mower.squishVel = 0;
-      this.mower.shellGroup.scale.set(1, 1, 1);
-    }
+    this.resetMower();
 
     for (let i = 0; i < this.updrafts.length; i++) {
       this.updrafts[i].boostCooldown = 0;
@@ -876,7 +913,11 @@ export class BackyardEvents {
 
   dispose() {
     const geos = new Set(this._sharedGeos);
-    const mats = new Set(this._matCache.values());
+    const mats = new Set();
+
+    for (const m of this._matCache.values()) {
+      if (m && !(m.userData && m.userData.sharedStyleAsset)) mats.add(m);
+    }
 
     if (this.mower && this.mower.root) {
       this.scene.remove(this.mower.root);
@@ -903,8 +944,14 @@ export class BackyardEvents {
     }
     this.letters.length = 0;
 
-    if (this._letterGoldMat) { mats.add(this._letterGoldMat); this._letterGoldMat = null; }
-    if (this._letterHaloMat) { mats.add(this._letterHaloMat); this._letterHaloMat = null; }
+    if (this._letterGoldMat && !(this._letterGoldMat.userData && this._letterGoldMat.userData.sharedStyleAsset)) {
+      mats.add(this._letterGoldMat);
+    }
+    if (this._letterHaloMat && !(this._letterHaloMat.userData && this._letterHaloMat.userData.sharedStyleAsset)) {
+      mats.add(this._letterHaloMat);
+    }
+    this._letterGoldMat = null;
+    this._letterHaloMat = null;
 
     for (const g of geos) g.dispose();
     for (const m of mats) m.dispose();
