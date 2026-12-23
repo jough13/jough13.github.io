@@ -19,6 +19,7 @@ const BORDERLANDS_INK_SHADER = {
     hatchStrength:  { value: 0.24 },
     vibrance:       { value: 0.16 },
     vignetteAmt:    { value: 0.22 },
+    distFadeRange:  { value: new THREE.Vector2(65.0, 175.0) },
     emissiveRange:  { value: new THREE.Vector2(0.95, 1.45) },
     inkColor:       { value: new THREE.Color(0x0c0e18) }
   },
@@ -40,6 +41,7 @@ const BORDERLANDS_INK_SHADER = {
     uniform float hatchStrength;
     uniform float vibrance;
     uniform float vignetteAmt;
+    uniform vec2 distFadeRange;
     uniform vec2 emissiveRange;
     uniform vec3 inkColor;
 
@@ -66,7 +68,7 @@ const BORDERLANDS_INK_SHADER = {
       float emissiveGuard = 1.0 - smoothstep(emissiveRange.x, emissiveRange.y, peakChannel);
 
       // Fade ink smoothly over distance so expanded outer districts stay sharp & fog stays clean
-      float distFade = 1.0 - smoothstep(65.0, 175.0, dC);
+      float distFade = 1.0 - smoothstep(distFadeRange.x, distFadeRange.y, dC);
 
       float edge = 0.0;
       float hatch = 0.0;
@@ -143,6 +145,7 @@ export class BorderlandsComposer {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
+    this.enabled = true;
     this._disposed = false;
 
     this.qualityModes = DEFAULT_QUALITY_MODES.map((m) => ({ ...m }));
@@ -191,8 +194,14 @@ export class BorderlandsComposer {
       stencilBuffer: false
     });
     this.composer = new EffectComposer(renderer, compTarget);
-    this.composer.setPixelRatio(this._dpr);
-    this.composer.setSize(this._width, this._height);
+    // Sync internal pixelRatio before sizing once so targets are never double-allocated on boot!
+    if (typeof this.composer._pixelRatio === 'number') {
+      this.composer._pixelRatio = this._dpr;
+      this.composer.setSize(this._width, this._height);
+    } else {
+      this.composer.setPixelRatio(this._dpr);
+      this.composer.setSize(this._width, this._height);
+    }
 
     this.inkPass = new ShaderPass(BORDERLANDS_INK_SHADER);
     this.inkPass.uniforms.tColor.value = this.sceneTarget.texture;
@@ -208,21 +217,38 @@ export class BorderlandsComposer {
     }
     this.composer.addPass(this.inkPass);
 
-    // Half-resolution selective HDR Bloom (75% faster GPU fill-rate & single resize allocation!)
+    // Half-resolution selective HDR Bloom (75% faster GPU fill-rate & guarded resize allocation!)
+    let lastBloomW = Math.max(1, Math.floor(rtW * 0.5));
+    let lastBloomH = Math.max(1, Math.floor(rtH * 0.5));
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.max(1, Math.floor(rtW * 0.5)), Math.max(1, Math.floor(rtH * 0.5))),
+      new THREE.Vector2(lastBloomW, lastBloomH),
       0.42,
       0.45,
       0.88
     );
     const origBloomSetSize = this.bloomPass.setSize.bind(this.bloomPass);
     this.bloomPass.setSize = (w, h) => {
-      origBloomSetSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+      const bw = Math.max(1, Math.floor(w * 0.5));
+      const bh = Math.max(1, Math.floor(h * 0.5));
+      if (bw === lastBloomW && bh === lastBloomH) return;
+      lastBloomW = bw;
+      lastBloomH = bh;
+      origBloomSetSize(bw, bh);
     };
     this.composer.addPass(this.bloomPass);
 
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
+
+    // Reusable zero-GC telemetry object
+    this._stats = {
+      mode: 'ultra',
+      rtWidth: rtW,
+      rtHeight: rtH,
+      dpr: this._dpr,
+      isHdr: this.isHdr,
+      bloomEnabled: true
+    };
 
     this._syncTuningUniforms(rtH);
     this._applyQualityMode();
@@ -244,6 +270,13 @@ export class BorderlandsComposer {
     this.inkPass.uniforms.vibrance.value = mode.vibrance;
     this.inkPass.uniforms.edgeScale.value = resScale * mode.edgeBoost;
     this.inkPass.uniforms.vignetteAmt.value = (custom && Number.isFinite(custom.vignetteAmt)) ? custom.vignetteAmt : 0.22;
+
+    if (custom && Number.isFinite(custom.distFadeNear) && Number.isFinite(custom.distFadeFar)) {
+      this.inkPass.uniforms.distFadeRange.value.set(custom.distFadeNear, custom.distFadeFar);
+    } else {
+      this.inkPass.uniforms.distFadeRange.value.set(65.0, 175.0);
+    }
+
     if (custom && custom.inkColor !== undefined) {
       this.inkPass.uniforms.inkColor.value.set(custom.inkColor);
     } else {
@@ -267,6 +300,10 @@ export class BorderlandsComposer {
   /* =========================================================================
    * PUBLIC QUALITY, FILTER & EXPANDABILITY API
    * ========================================================================= */
+  setEnabled(flag) {
+    this.enabled = Boolean(flag);
+  }
+
   registerQualityMode(mode) {
     if (!mode || !mode.id) return false;
     const entry = {
@@ -314,6 +351,7 @@ export class BorderlandsComposer {
    * Runtime uniform override API for Photo Mode filters or future park themes.
    */
   setInkConfig(opts = {}) {
+    if (!this.inkPass) return;
     const u = this.inkPass.uniforms;
     if (Number.isFinite(opts.inkStrength)) u.inkStrength.value = opts.inkStrength;
     if (Number.isFinite(opts.hatchStrength)) u.hatchStrength.value = opts.hatchStrength;
@@ -323,7 +361,26 @@ export class BorderlandsComposer {
     if (opts.inkColor !== undefined) u.inkColor.value.set(opts.inkColor);
   }
 
+  setDistFadeRange(near = 65.0, far = 175.0) {
+    if (!this.inkPass) return;
+    const n = Number(near);
+    const f = Number(far);
+    if (Number.isFinite(n) && Number.isFinite(f) && f > n) {
+      this.inkPass.uniforms.distFadeRange.value.set(n, f);
+    }
+  }
+
+  setEmissiveRange(low = 0.95, high = 1.45) {
+    if (!this.inkPass) return;
+    const lo = Number(low);
+    const hi = Number(high);
+    if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) {
+      this.inkPass.uniforms.emissiveRange.value.set(lo, hi);
+    }
+  }
+
   resetInkConfig() {
+    if (!this.inkPass) return;
     this._syncTuningUniforms(this._rtH);
   }
 
@@ -357,32 +414,52 @@ export class BorderlandsComposer {
 
   getStats() {
     const mode = this.getQualityMode();
-    return {
-      mode: mode.id,
-      rtWidth: this._rtW,
-      rtHeight: this._rtH,
-      dpr: this._dpr,
-      isHdr: this.isHdr,
-      bloomEnabled: Boolean(this.bloomPass && this.bloomPass.enabled)
-    };
+    const s = this._stats;
+    s.mode = mode.id;
+    s.rtWidth = this._rtW;
+    s.rtHeight = this._rtH;
+    s.dpr = this._dpr;
+    s.isHdr = this.isHdr;
+    s.bloomEnabled = Boolean(this.bloomPass && this.bloomPass.enabled);
+    return s;
   }
 
   resize(width, height) {
     if (this._disposed) return;
     const safeW = Math.max(1, Math.floor(Number(width) || window.innerWidth || 1));
     const safeH = Math.max(1, Math.floor(Number(height) || window.innerHeight || 1));
+    const nextDpr = Math.min(this.renderer.getPixelRatio(), this._maxDpr);
+
+    const rtW = Math.max(1, Math.floor(safeW * nextDpr));
+    const rtH = Math.max(1, Math.floor(safeH * nextDpr));
+
+    if (
+      safeW === this._width &&
+      safeH === this._height &&
+      rtW === this._rtW &&
+      rtH === this._rtH &&
+      Math.abs(nextDpr - this._dpr) < 0.001
+    ) {
+      return;
+    }
+
+    const dprChanged = Math.abs(nextDpr - this._dpr) >= 0.001;
     this._width = safeW;
     this._height = safeH;
-    this._dpr = Math.min(this.renderer.getPixelRatio(), this._maxDpr);
-
-    const rtW = Math.max(1, Math.floor(safeW * this._dpr));
-    const rtH = Math.max(1, Math.floor(safeH * this._dpr));
+    this._dpr = nextDpr;
     this._rtW = rtW;
     this._rtH = rtH;
 
     this.sceneTarget.setSize(rtW, rtH);
-    this.composer.setPixelRatio(this._dpr);
-    this.composer.setSize(safeW, safeH);
+
+    // Update composer pixelRatio + size in a single allocation pass (no double bloom resize!)
+    if (typeof this.composer._pixelRatio === 'number') {
+      this.composer._pixelRatio = this._dpr;
+      this.composer.setSize(safeW, safeH);
+    } else {
+      if (dprChanged) this.composer.setPixelRatio(this._dpr);
+      this.composer.setSize(safeW, safeH);
+    }
 
     this.inkPass.uniforms.tColor.value = this.sceneTarget.texture;
     this.inkPass.uniforms.tDepth.value = this.sceneTarget.depthTexture;
@@ -393,7 +470,7 @@ export class BorderlandsComposer {
   render() {
     if (this._disposed) return;
     const mode = this.qualityModes[this.modeIndex];
-    if (!mode.useComposer) {
+    if (!this.enabled || !mode.useComposer) {
       this.renderer.setRenderTarget(null);
       this.renderer.render(this.scene, this.camera);
       return;
@@ -427,5 +504,13 @@ export class BorderlandsComposer {
     if (this.bloomPass && typeof this.bloomPass.dispose === 'function') this.bloomPass.dispose();
     if (this.outputPass && typeof this.outputPass.dispose === 'function') this.outputPass.dispose();
     if (this.composer && typeof this.composer.dispose === 'function') this.composer.dispose();
+
+    this.inkPass = null;
+    this.bloomPass = null;
+    this.outputPass = null;
+    this.composer = null;
+    this.renderer = null;
+    this.scene = null;
+    this.camera = null;
   }
 }
