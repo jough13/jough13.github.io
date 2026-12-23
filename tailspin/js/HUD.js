@@ -138,7 +138,10 @@ export class HUD {
 
     this.minimalMode = false;
     this._isPlaying = false;
+    this._lastChromeMinimal = null;
+    this._lastChromeBrandHidden = null;
     this._huntTiles = [];
+    this.nutsTilesWrap = null;
 
     this._mountSpecialMeter();
     this._mountNutsTracker();
@@ -198,6 +201,7 @@ export class HUD {
   _bindDomRefs() {
     const byId = (id) => document.getElementById(id);
 
+    this.hudRoot = byId('hud');
     this.statePanel = document.querySelector('.state-panel');
     this.stateBadge = byId('state-badge');
     this.stateDot = byId('state-dot');
@@ -286,6 +290,7 @@ export class HUD {
     this._on(window, 'keydown', (e) => {
       if (e.code !== 'KeyH' || e.repeat) return;
       if (!this._isPlaying) return;
+      if (this.hudRoot && this.hudRoot.style.visibility === 'hidden') return; // Ignore during Photo Mode!
       const target = e.target;
       const tag = target && target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
@@ -300,16 +305,30 @@ export class HUD {
   }
 
   _syncChromeVisibility() {
-    const hideMinimal = this.minimalMode ? 'none' : '';
-    // Keep the top-left crisp during active play by hiding the static title banner once playing
-    if (this.brandBlock) {
-      this.brandBlock.style.display = (this.minimalMode || this._isPlaying) ? 'none' : '';
+    const brandHidden = this.minimalMode || this._isPlaying;
+    if (brandHidden !== this._lastChromeBrandHidden) {
+      this._lastChromeBrandHidden = brandHidden;
+      // Keep the top-left crisp during active play by hiding the static title banner once playing
+      if (this.brandBlock) {
+        this.brandBlock.style.display = brandHidden ? 'none' : '';
+      }
     }
-    if (this.checklistPanel) this.checklistPanel.style.display = hideMinimal;
-    // Keep #menu-btn accessible even in Minimal HUD so touch/mobile players can always open Settings!
-    if (this.wardrobeBtn) this.wardrobeBtn.style.display = hideMinimal;
-    if (this.nutsTracker) this.nutsTracker.style.display = hideMinimal;
-    if (this.statePanel) this.statePanel.style.display = hideMinimal;
+
+    if (this.minimalMode !== this._lastChromeMinimal) {
+      this._lastChromeMinimal = this.minimalMode;
+      const hideMinimal = this.minimalMode ? 'none' : '';
+      if (this.checklistPanel) this.checklistPanel.style.display = hideMinimal;
+      // Keep #menu-btn accessible even in Minimal HUD so touch/mobile players can always open Settings!
+      if (this.wardrobeBtn) this.wardrobeBtn.style.display = hideMinimal;
+      if (this.nutsTracker) this.nutsTracker.style.display = hideMinimal;
+      if (this.statePanel) this.statePanel.style.display = hideMinimal;
+    }
+  }
+
+  setVisible(flag) {
+    if (this.hudRoot) {
+      this.hudRoot.style.display = flag ? '' : 'none';
+    }
   }
 
   setMinimalMode(flag) {
@@ -415,6 +434,7 @@ export class HUD {
     if (existing) {
       this.nutsTracker = existing;
       this.nutsRewardEl = document.getElementById('nuts-reward');
+      this.nutsTilesWrap = existing.querySelector('.nuts-tiles');
       this._indexHuntTiles(existing);
       return;
     }
@@ -438,6 +458,7 @@ export class HUD {
     statsRow.insertAdjacentElement('afterend', tracker);
     this.nutsTracker = tracker;
     this.nutsRewardEl = document.getElementById('nuts-reward');
+    this.nutsTilesWrap = tracker.querySelector('.nuts-tiles');
     this._indexHuntTiles(tracker);
   }
 
@@ -454,9 +475,17 @@ export class HUD {
   }
 
   setHuntWord(word = 'NUTS', rewardLabel = '+10K') {
-    if (!this.nutsTracker) return;
-    const chars = String(word).toUpperCase().split('').slice(0, 4);
-    const tileEls = this.nutsTracker.querySelectorAll('.nuts-tile');
+    if (!this.nutsTracker || !this.nutsTilesWrap) return;
+    const chars = String(word).toUpperCase().replace(/\s+/g, '').split('').slice(0, 6);
+    let tileEls = Array.from(this.nutsTilesWrap.querySelectorAll('.nuts-tile'));
+
+    while (tileEls.length < chars.length) {
+      const span = document.createElement('span');
+      span.className = 'nuts-tile';
+      this.nutsTilesWrap.appendChild(span);
+      tileEls.push(span);
+    }
+
     this._huntTiles = [];
     this.nutsTiles = {};
 
@@ -466,6 +495,7 @@ export class HUD {
       el.dataset.letter = ch;
       el.textContent = ch;
       el.classList.remove('collected');
+      el.style.display = ch ? '' : 'none';
       if (ch) {
         this._huntTiles.push({ char: ch, el });
         this.nutsTiles[ch] = el;
@@ -1215,6 +1245,7 @@ export class HUD {
     this._cleanupFns.length = 0;
 
     this._isPlaying = false;
+    this.setVisible(true);
     this.setMinimalMode(false);
     this.clearTransientNotifications();
 
