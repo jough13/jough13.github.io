@@ -466,6 +466,7 @@ export class GameEngine {
       const el = byId(PHOTO_HIDE_IDS[i]);
       if (el) photoHideEls.push(el);
     }
+    const musicNextBtn = byId('music-next-btn');
     return {
       menuTabs: Array.from(document.querySelectorAll('.menu-tab')),
       menuPanels: Array.from(document.querySelectorAll('.menu-panel')),
@@ -475,6 +476,7 @@ export class GameEngine {
       styleLabel: byId('style-label'),
       musicToggleBtn: byId('music-toggle-btn'),
       musicLabel: byId('music-label'),
+      musicNextVal: musicNextBtn ? musicNextBtn.querySelector('.st-val') : null,
       settingsTouchBtn: byId('settings-touch-btn'),
       settingsTouchLabel: byId('settings-touch-label'),
       settingsHudBtn: byId('settings-hud-btn'),
@@ -543,6 +545,7 @@ export class GameEngine {
       bannerColor: config.bannerColor || '#7ee8fa',
       isChristmas: Boolean(config.isChristmas),
       huntWord: config.huntWord || 'NUTS',
+      themeConfig: config.themeConfig ? { ...config.themeConfig } : null,
       moods: Array.isArray(config.moods) && config.moods.length > 0 ? config.moods : DEFAULT_LIGHTING_MOODS,
       createWorld: config.createWorld,
       createSplines: config.createSplines || ((scene, world) => new SplineNetwork(scene, world)),
@@ -554,6 +557,14 @@ export class GameEngine {
   unregisterPark(id) {
     if (id === this.currentPark || !this._parks.has(id)) return false;
     return this._parks.delete(id);
+  }
+
+  getCurrentPark() {
+    return this.currentPark;
+  }
+
+  isPaused() {
+    return !this.gameActive || this.photoMode || this.runFinished || Boolean(this.wardrobe && this.wardrobe.isOpen());
   }
 
   getParkInfo(id = this.currentPark) {
@@ -787,7 +798,18 @@ export class GameEngine {
     this.hud.setAcornCount(0, this.world.acorns.length);
     this.hud.setHighScore(this.getActiveHighScore());
     if (typeof this.hud.setParkTheme === 'function') {
-      this.hud.setParkTheme(isXmas);
+      if (spec.themeConfig) {
+        this.hud.setParkTheme({ isChristmas: isXmas, parkLabel: spec.name, ...spec.themeConfig });
+      } else if (targetPark !== 'backyard' && targetPark !== 'christmas') {
+        this.hud.setParkTheme({
+          isChristmas: isXmas,
+          parkLabel: spec.name,
+          subtitle: `CUSTOM PARK // ${spec.shortName}`,
+          checklistTitle: `🗺️ ${spec.shortName} GOALS`
+        });
+      } else {
+        this.hud.setParkTheme(isXmas);
+      }
     }
     this._syncMenuUI();
 
@@ -964,6 +986,18 @@ export class GameEngine {
       ui.musicLabel.textContent = musicOff ? '🔇 OFF' : '🎵 ON';
     }
 
+    if (ui.musicNextVal && this.sound) {
+      const cur = typeof this.sound.getCurrentTrack === 'function' ? this.sound.getCurrentTrack() : null;
+      if (this.sound._musicExhausted) {
+        ui.musicNextVal.textContent = '⏭ NO MP3s LOADED';
+      } else if (cur && this.sound._musicStarted) {
+        const shortTitle = cur.title.length > 16 ? `${cur.title.slice(0, 15)}…` : cur.title;
+        ui.musicNextVal.textContent = `⏭ ${shortTitle.toUpperCase()}`;
+      } else {
+        ui.musicNextVal.textContent = '⏭ NEXT SONG';
+      }
+    }
+
     if (ui.settingsTouchBtn && ui.settingsTouchLabel && this.mobile) {
       const touchOn = Boolean(this.mobile.enabled);
       ui.settingsTouchBtn.classList.toggle('active', touchOn);
@@ -1029,6 +1063,9 @@ export class GameEngine {
         this.isFirstPerson = false;
         this.squirrel.setFirstPerson(false);
         this.juice.setFirstPersonVisible(false);
+      }
+      if (this.sound && typeof this.sound.hideMusicToast === 'function') {
+        this.sound.hideMusicToast();
       }
       if (this.hud) this.hud.setMinimalMode(true);
       if (this.compass) this.compass.setVisible(false);
@@ -1128,6 +1165,7 @@ export class GameEngine {
   _resetParkSession(mode) {
     this.tricks.resetRun();
     this.squirrel.resetPosition();
+    this.squirrel.syncVisuals(0);
     this.world.resetAcorns();
     this.hud.setAcornCount(0, this.world.acorns.length);
     this.expansions.resetAll({ mode });
@@ -1138,7 +1176,7 @@ export class GameEngine {
     this.camLookTarget.set(0, 1.4, 22);
   }
 
-  _startMode(isScoreAttack) {
+  _startMode(isScoreAttack, enterPlay = true) {
     const leavingScoreAttack = this.scoreAttackMode || this.runFinished;
 
     this._exitPhotoModeIfActive();
@@ -1155,24 +1193,31 @@ export class GameEngine {
       this.scoreAttackTime = ENGINE_CONFIG.scoreAttackDuration;
       this.hud.updateTimer(this.scoreAttackTime);
       this._resetParkSession('scoreAttack');
-      this.juice.spawnComicText('2:00 GO!!', '#7ee8fa', 50, 40);
+      if (enterPlay) this.juice.spawnComicText('2:00 GO!!', '#7ee8fa', 50, 40);
     } else if (leavingScoreAttack) {
       // Prevent Score Attack points from carrying over and overwriting Free-Roam high score
       this._resetParkSession('freeroam');
-    } else if (!this._hasStartedOnce) {
+    } else if (!this._hasStartedOnce && enterPlay) {
       this.camYaw = 0;
       this.camPitch = 0.24;
       this.camCurrentPos.set(0, 5, 29);
       this.camLookTarget.set(0, 1.4, 22);
     }
 
-    this._hasStartedOnce = true;
+    if (enterPlay) {
+      this._hasStartedOnce = true;
+    }
     this._syncMenuUI();
     this.bus.emit('run:started', {
       mode: this.scoreAttackMode ? 'scoreAttack' : 'freeroam',
       parkId: this.currentPark
     });
-    this._enterPlaySession();
+
+    if (enterPlay) {
+      this._enterPlaySession();
+    } else {
+      this._syncOverlayVisibility();
+    }
   }
 
   _finishScoreAttack() {
@@ -1292,7 +1337,7 @@ export class GameEngine {
       this._enterPlaySession();
     });
 
-    // Settings Grid & Quick Controls
+    // Settings Grid & Quick Controls (all toggle cleanly in-place inside Settings!)
     this._on(parkBtn, 'click', (e) => {
       e.stopPropagation();
       this.cyclePark();
@@ -1301,7 +1346,10 @@ export class GameEngine {
     this._on(muteBtn, 'click', (e) => { e.stopPropagation(); this._toggleMute(); });
     this._on(camBtn, 'click', (e) => { e.stopPropagation(); this._toggleFirstPerson(); });
     this._on(lightBtn, 'click', (e) => { e.stopPropagation(); this._applyLightingMood(this.moodIndex + 1); });
-    this._on(modeBtn, 'click', (e) => { e.stopPropagation(); this._startMode(!this.scoreAttackMode); });
+    this._on(modeBtn, 'click', (e) => {
+      e.stopPropagation();
+      this._startMode(!this.scoreAttackMode, this.gameActive);
+    });
     this._on(wardrobeBtn, 'click', (e) => { e.stopPropagation(); this._toggleWardrobe(); });
     this._on(startWardrobeBtn, 'click', (e) => { e.stopPropagation(); this._toggleWardrobe(); });
     this._on(checklistBtn, 'click', (e) => { e.stopPropagation(); this.hud.toggleChecklist(); });
@@ -1337,16 +1385,16 @@ export class GameEngine {
     this._on(btnPlayFree, 'click', (e) => {
       e.stopPropagation();
       this.switchPark('backyard');
-      this._startMode(false);
+      this._startMode(false, true);
     });
     this._on(btnPlayChristmas, 'click', (e) => {
       e.stopPropagation();
       this.switchPark('christmas');
-      this._startMode(false);
+      this._startMode(false, true);
     });
-    this._on(btnPlayAttack, 'click', (e) => { e.stopPropagation(); this._startMode(true); });
-    this._on(btnRunAgain, 'click', (e) => { e.stopPropagation(); this._startMode(true); });
-    this._on(btnRunFree, 'click', (e) => { e.stopPropagation(); this._startMode(false); });
+    this._on(btnPlayAttack, 'click', (e) => { e.stopPropagation(); this._startMode(true, true); });
+    this._on(btnRunAgain, 'click', (e) => { e.stopPropagation(); this._startMode(true, true); });
+    this._on(btnRunFree, 'click', (e) => { e.stopPropagation(); this._startMode(false, true); });
 
     this._on(this.renderer.domElement, 'click', () => {
       this.sound.unlock();
@@ -1364,6 +1412,7 @@ export class GameEngine {
     this._on(document, 'pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
       if (!this.mobile.enabled) {
+        const wasActive = this.gameActive;
         if (!this.pointerLocked) {
           this._exitPhotoModeIfActive();
           this._releaseActiveInputs();
@@ -1371,6 +1420,9 @@ export class GameEngine {
         this.gameActive = this.pointerLocked;
         this._syncMenuUI();
         this._syncOverlayVisibility();
+        if (wasActive && !this.gameActive && !this.wardrobe.isOpen() && !this.runFinished) {
+          this.bus.emit('menu:opened', { tab: null });
+        }
       }
     });
 
@@ -1452,11 +1504,14 @@ export class GameEngine {
       if (e.code === 'KeyM' && !e.repeat) { this._toggleMute(); return; }
       if (e.code === 'KeyL' && !e.repeat) { this._applyLightingMood(this.moodIndex + 1); return; }
       if (e.code === 'KeyK' && !e.repeat) { this._cycleGraphicsStyle(); return; }
-      if (e.code === 'KeyG' && !e.repeat) { this._startMode(!this.scoreAttackMode); return; }
+      if (e.code === 'KeyG' && !e.repeat) {
+        this._startMode(!this.scoreAttackMode, this.gameActive || this.runFinished);
+        return;
+      }
       if (e.code === 'KeyT' && !e.repeat) { this.cyclePark(); return; }
       if (e.code === 'Tab' && !e.repeat)  { this.hud.toggleChecklist(); return; }
       if (e.code === 'KeyP' && !e.repeat) { this.togglePhotoMode(); return; }
-      if ((e.code === 'KeyB' || e.code === 'KeyH') && !e.repeat) {
+      if ((e.code === 'KeyB' || e.code === 'KeyN' || e.code === 'KeyH') && !e.repeat) {
         // Keep Settings tiles in sync after SoundEngine / HUD handle their hotkeys
         queueMicrotask(() => this._syncMenuUI());
       }
