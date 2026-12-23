@@ -131,6 +131,7 @@ export class HUD {
     this._checklistRows = new Map();
     this._seenGoalIds = new Set();
     this._lastChecklistProgress = '';
+    this._lastGoalTapeSig = '';
     this._bannerQueue = [];
     this._toastQueue = [];
     this._lastPortraitId = '';
@@ -138,6 +139,7 @@ export class HUD {
 
     this.minimalMode = false;
     this._isPlaying = false;
+    this._frontendActive = true;
     this._lastChromeMinimal = null;
     this._lastChromeBrandHidden = null;
     this._huntTiles = [];
@@ -213,6 +215,7 @@ export class HUD {
     this.chatterPop = byId('chatter-pop');
     this.reticle = byId('reticle');
     this.startOverlay = byId('start-overlay');
+    this.pauseOverlay = byId('pause-overlay');
     this.startBestLine = byId('start-best-line');
     this.wardrobeModal = byId('wardrobe-modal');
     this.totalScoreEl = byId('total-score');
@@ -245,6 +248,13 @@ export class HUD {
     this.runBadge = byId('run-badge');
     this.runFinalScore = byId('run-final-score');
     this.runHighScore = byId('run-high-score');
+    this.runStatCombo = byId('run-stat-combo');
+    this.runStatChain = byId('run-stat-chain');
+    this.runStatGoals = byId('run-stat-goals');
+    this.runStatAcorns = byId('run-stat-acorns');
+
+    this.goalTapeTitle = byId('mm-goal-tape-title');
+    this.goalTapeList = byId('mm-goal-tape-list');
 
     this.dramaToast = byId('drama-toast');
     this.dramaPortrait = byId('drama-portrait');
@@ -286,16 +296,17 @@ export class HUD {
   }
 
   _setupMinimalControls() {
-    // Pressing H during active play toggles Zen Minimal HUD Mode (keeps Score, Combo, Balance, Speed & Menu access!)
+    // Pressing H during active play toggles Zen Minimal HUD Mode (keeps Score, Combo, Balance, Speed & Pause access!)
     this._on(window, 'keydown', (e) => {
       if (e.code !== 'KeyH' || e.repeat) return;
-      if (!this._isPlaying) return;
+      if (!this._isPlaying || this._frontendActive) return;
       if (this.hudRoot && this.hudRoot.style.visibility === 'hidden') return; // Ignore during Photo Mode!
       const target = e.target;
       const tag = target && target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
       if (this.wardrobeModal && this.wardrobeModal.classList.contains('visible')) return;
       if (this.runModal && this.runModal.classList.contains('visible')) return;
+      if (this.pauseOverlay && !this.pauseOverlay.classList.contains('hidden')) return;
 
       this.setMinimalMode(!this.minimalMode);
       if (this.flashTimer <= 0) {
@@ -308,7 +319,6 @@ export class HUD {
     const brandHidden = this.minimalMode || this._isPlaying;
     if (brandHidden !== this._lastChromeBrandHidden) {
       this._lastChromeBrandHidden = brandHidden;
-      // Keep the top-left crisp during active play by hiding the static title banner once playing
       if (this.brandBlock) {
         this.brandBlock.style.display = brandHidden ? 'none' : '';
       }
@@ -318,10 +328,17 @@ export class HUD {
       this._lastChromeMinimal = this.minimalMode;
       const hideMinimal = this.minimalMode ? 'none' : '';
       if (this.checklistPanel) this.checklistPanel.style.display = hideMinimal;
-      // Keep #menu-btn accessible even in Minimal HUD so touch/mobile players can always open Settings!
       if (this.wardrobeBtn) this.wardrobeBtn.style.display = hideMinimal;
       if (this.nutsTracker) this.nutsTracker.style.display = hideMinimal;
       if (this.statePanel) this.statePanel.style.display = hideMinimal;
+    }
+  }
+
+  setFrontendActive(flag) {
+    this._frontendActive = Boolean(flag);
+    document.body.classList.toggle('frontend-active', this._frontendActive);
+    if (this._frontendActive) {
+      this.clearTransientNotifications();
     }
   }
 
@@ -477,7 +494,7 @@ export class HUD {
   setHuntWord(word = 'NUTS', rewardLabel = '+10K') {
     if (!this.nutsTracker || !this.nutsTilesWrap) return;
     const chars = String(word).toUpperCase().replace(/\s+/g, '').split('').slice(0, 6);
-    let tileEls = Array.from(this.nutsTilesWrap.querySelectorAll('.nuts-tile'));
+    const tileEls = Array.from(this.nutsTilesWrap.querySelectorAll('.nuts-tile'));
 
     while (tileEls.length < chars.length) {
       const span = document.createElement('span');
@@ -560,6 +577,7 @@ export class HUD {
     if (this.themeMeta) this.themeMeta.setAttribute('content', themeColor);
     if (this.brandSub) this.brandSub.textContent = subtitle;
     if (this.checklistTitleEl) this.checklistTitleEl.textContent = checklistTitle;
+    if (this.goalTapeTitle) this.goalTapeTitle.textContent = checklistTitle;
     if (this.parkLabel) this.parkLabel.textContent = parkLabel;
     if (this.parkBtn) this.parkBtn.classList.toggle('active', xmas || Boolean(this._activeCustomThemeClass));
 
@@ -580,7 +598,10 @@ export class HUD {
       this.startOverlay.classList.toggle('hidden', this._isPlaying || modalVisible || wardrobeVisible);
     }
     if (this.reticle) {
-      this.reticle.classList.toggle('visible', Boolean(showReticle) && !modalVisible && !wardrobeVisible);
+      this.reticle.classList.toggle(
+        'visible',
+        Boolean(showReticle) && !this._frontendActive && !modalVisible && !wardrobeVisible
+      );
     }
     this._syncChromeVisibility();
   }
@@ -658,7 +679,7 @@ export class HUD {
     return 'PARK ROOKIE';
   }
 
-  showRunComplete(finalScore, highScore, isNewRecord) {
+  showRunComplete(finalScore, highScore, isNewRecord, runStats = null) {
     const score = Math.round(finalScore || 0);
     const rank = this._getRunRankTitle(score);
     if (this.runBadge) {
@@ -668,11 +689,28 @@ export class HUD {
     }
     if (this.runFinalScore) this.runFinalScore.textContent = score.toLocaleString();
     if (this.runHighScore) this.runHighScore.textContent = Math.round(highScore || 0).toLocaleString();
+
+    if (runStats) {
+      if (this.runStatCombo) {
+        this.runStatCombo.textContent = Math.round(runStats.bestCombo || 0).toLocaleString();
+      }
+      if (this.runStatChain) {
+        this.runStatChain.textContent = `${Math.round(runStats.longestChain || 0)} TRICKS`;
+      }
+      if (this.runStatGoals) {
+        this.runStatGoals.textContent = `${runStats.goalsDone || 0}/${runStats.goalsTotal || 0}`;
+      }
+      if (this.runStatAcorns) {
+        this.runStatAcorns.textContent = `🌰 ${runStats.acorns || 0}/${runStats.acornsTotal || 0}`;
+      }
+    }
+
     if (this.runModal) {
       this.runModal.classList.add('visible');
       this.runModal.setAttribute('aria-hidden', 'false');
     }
     if (this.startOverlay) this.startOverlay.classList.add('hidden');
+    if (this.pauseOverlay) this.pauseOverlay.classList.add('hidden');
     if (this.reticle) this.reticle.classList.remove('visible');
   }
 
@@ -715,7 +753,7 @@ export class HUD {
   }
 
   showDramaToast(rivalId, name, role, quote, accentColor = '#ffba42') {
-    if (!this.dramaToast) return;
+    if (!this.dramaToast || this._frontendActive) return;
     const payload = { rivalId, name, role, quote, accentColor: accentColor || '#ffba42' };
     if (this.toastTimer > 0.35 && this._toastQueue.length < 3) {
       const last = this._toastQueue[this._toastQueue.length - 1];
@@ -744,8 +782,32 @@ export class HUD {
     this.toastTimer = 3.6;
   }
 
+  _syncGoalTapePreview(goals) {
+    if (!this.goalTapeList || !Array.isArray(goals)) return;
+    let sig = '';
+    for (let i = 0; i < goals.length; i++) {
+      const g = goals[i];
+      if (!g) continue;
+      sig += `${g.id || i}:${g.title || ''}:${g.done ? 1 : 0}|`;
+    }
+    if (sig === this._lastGoalTapeSig) return;
+    this._lastGoalTapeSig = sig;
+
+    this.goalTapeList.textContent = '';
+    for (let i = 0; i < goals.length; i++) {
+      const g = goals[i];
+      if (!g) continue;
+      const li = document.createElement('li');
+      if (g.done) li.className = 'done';
+      li.textContent = `${g.done ? '✓' : '▸'} ${g.title || ''}`;
+      this.goalTapeList.appendChild(li);
+    }
+  }
+
   renderChecklist(goals) {
-    if (!this.checklistItemsEl || !Array.isArray(goals)) return;
+    if (!Array.isArray(goals)) return;
+    this._syncGoalTapePreview(goals);
+    if (!this.checklistItemsEl) return;
 
     let doneCount = 0;
     const seenIds = this._seenGoalIds;
@@ -903,7 +965,7 @@ export class HUD {
   }
 
   _enqueueBanner(entry) {
-    if (!this.dramaBanner) return;
+    if (!this.dramaBanner || this._frontendActive) return;
     if (this.dramaTimer > 0.25 && this._bannerQueue.length < 4) {
       this._bannerQueue.push(entry);
       return;
@@ -1245,11 +1307,13 @@ export class HUD {
     this._cleanupFns.length = 0;
 
     this._isPlaying = false;
+    this.setFrontendActive(false);
     this.setVisible(true);
     this.setMinimalMode(false);
     this.clearTransientNotifications();
 
     if (this.checklistItemsEl) this.checklistItemsEl.textContent = '';
+    if (this.goalTapeList) this.goalTapeList.textContent = '';
     this._checklistRows.clear();
     this._seenGoalIds.clear();
     document.body.classList.remove('theme-christmas');
