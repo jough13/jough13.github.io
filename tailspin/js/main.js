@@ -1,4 +1,5 @@
 import { GameEngine } from './GameEngine.js';
+import { FUR_PALETTES } from './SquirrelMesh.js';
 
 function hasWebGL2Support() {
   try {
@@ -117,6 +118,29 @@ function setContextLostBanner(visible) {
     'box-shadow:0 12px 36px rgba(0,0,0,0.5)'
   ].join(';');
   document.body.appendChild(banner);
+}
+
+function applyFurPreset(engine, preset) {
+  if (!engine || !engine.squirrel || !engine.squirrel.rig) return false;
+  const key = String(preset || '').toLowerCase();
+  const ok = typeof engine.squirrel.rig.setFurPreset === 'function'
+    && engine.squirrel.rig.setFurPreset(key);
+  if (ok && engine.juice && typeof engine.juice.setPawPalette === 'function') {
+    const pal = FUR_PALETTES[key];
+    if (pal) engine.juice.setPawPalette(pal.main, pal.cream);
+  }
+  return ok;
+}
+
+function applyFurPalette(engine, main, rich, dark, cream, wing = null) {
+  if (!engine || !engine.squirrel || !engine.squirrel.rig) return false;
+  if (typeof engine.squirrel.rig.setFurPalette === 'function') {
+    engine.squirrel.rig.setFurPalette(main, rich, dark, cream, wing);
+  }
+  if (engine.juice && typeof engine.juice.setPawPalette === 'function') {
+    engine.juice.setPawPalette(main, cream);
+  }
+  return true;
 }
 
 function releaseHeldInputs(engine) {
@@ -279,8 +303,8 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
   }
 
   const fur = (params.get('fur') || '').toLowerCase();
-  if (fur && engine.squirrel && engine.squirrel.rig && typeof engine.squirrel.rig.setFurPreset === 'function') {
-    engine.squirrel.rig.setFurPreset(fur);
+  if (fur) {
+    applyFurPreset(engine, fur);
   }
 
   const timeScale = params.get('timescale');
@@ -300,9 +324,13 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
     engine.hud.setMinimalMode(true);
   }
 
-  if ((params.get('sandbox') === '1' || params.get('sandbox') === 'true') && engine.wardrobe && engine.wardrobe.state) {
-    engine.wardrobe.state.sandboxUnlockAll = true;
-    engine.wardrobe.render();
+  if ((params.get('sandbox') === '1' || params.get('sandbox') === 'true') && engine.wardrobe) {
+    if (typeof engine.wardrobe.setSandboxUnlockAll === 'function') {
+      engine.wardrobe.setSandboxUnlockAll(true, false);
+    } else if (engine.wardrobe.state) {
+      engine.wardrobe.state.sandboxUnlockAll = true;
+      engine.wardrobe.render();
+    }
   }
 
   if (params.get('perf') === '1' || params.get('perf') === 'true') {
@@ -389,16 +417,20 @@ function attachRuntimeGuards(engine, perfOverlay) {
         engine.renderer.setSize(w, h);
       }
       if (engine.styleKit) {
-        if (engine.styleKit._gradients && typeof engine.styleKit._gradients.values === 'function') {
-          for (const grad of engine.styleKit._gradients.values()) {
-            if (grad) grad.needsUpdate = true;
+        if (typeof engine.styleKit.refreshTextures === 'function') {
+          engine.styleKit.refreshTextures();
+        } else {
+          if (engine.styleKit._gradients && typeof engine.styleKit._gradients.values === 'function') {
+            for (const grad of engine.styleKit._gradients.values()) {
+              if (grad) grad.needsUpdate = true;
+            }
+          } else if (engine.styleKit.toonGradient) {
+            engine.styleKit.toonGradient.needsUpdate = true;
           }
-        } else if (engine.styleKit.toonGradient) {
-          engine.styleKit.toonGradient.needsUpdate = true;
-        }
-        if (engine.styleKit.textures) {
-          for (const tex of Object.values(engine.styleKit.textures)) {
-            if (tex) tex.needsUpdate = true;
+          if (engine.styleKit.textures) {
+            for (const tex of Object.values(engine.styleKit.textures)) {
+              if (tex) tex.needsUpdate = true;
+            }
           }
         }
       }
@@ -409,6 +441,8 @@ function attachRuntimeGuards(engine, perfOverlay) {
         engine.squirrel._shadowTex.needsUpdate = true;
       }
       if (engine.composer && typeof engine.composer.resize === 'function') {
+        // Force GPU render-target reallocation even when viewport dimensions are unchanged
+        engine.composer._rtW = 0;
         engine.composer.resize(w, h);
       }
       if (engine.juice && typeof engine.juice.resize === 'function') {
@@ -491,20 +525,13 @@ window.__TAILSPIN_API__ = {
   togglePerfOverlay: () => activePerfOverlay && activePerfOverlay.toggle(),
   openMenu: (tab = 'settings') => window.__TAILSPIN__ && window.__TAILSPIN__.openPauseMenu(tab),
   switchPark: (parkId) => window.__TAILSPIN__ && window.__TAILSPIN__.switchPark(parkId),
+  cyclePark: () => window.__TAILSPIN__ && window.__TAILSPIN__.cyclePark(),
   setMood: (mood) => window.__TAILSPIN__ && window.__TAILSPIN__.setLightingMood(mood),
   setTimeScale: (scale) => window.__TAILSPIN__ && window.__TAILSPIN__.setTimeScale(scale),
-  setFurPreset: (preset) => {
-    const eng = window.__TAILSPIN__;
-    return Boolean(eng && eng.squirrel && eng.squirrel.rig && eng.squirrel.rig.setFurPreset(preset));
-  },
-  setFurPalette: (main, rich, dark, cream, wing = null) => {
-    const eng = window.__TAILSPIN__;
-    if (eng && eng.squirrel && eng.squirrel.rig) {
-      eng.squirrel.rig.setFurPalette(main, rich, dark, cream, wing);
-      return true;
-    }
-    return false;
-  },
+  getFurPresets: () => Object.keys(FUR_PALETTES),
+  setFurPreset: (preset) => applyFurPreset(window.__TAILSPIN__, preset),
+  setFurPalette: (main, rich, dark, cream, wing = null) =>
+    applyFurPalette(window.__TAILSPIN__, main, rich, dark, cream, wing),
   setQuality: (mode) => {
     const eng = window.__TAILSPIN__;
     if (!eng || !eng.composer || typeof eng.composer.setQualityMode !== 'function') return false;
