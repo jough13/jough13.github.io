@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 const DEFAULT_SPLINE_CONFIG = {
-  visionRange: 30.0,
+  visionRange: 32.0,
   visionSpeedThreshold: 10.0,
   visionSpeedSpan: 7.5,
   visionSmoothRate: 8.0,
@@ -70,12 +70,29 @@ export class SplineNetwork {
     this._buildFenceRails();
     this._buildBackyardZiplines();
 
-    // Expanded outer backyard district network (Treehouse, Pool, Skate Bowl, Greenhouse)
+    // Expanded hand-crafted outer neighborhood network
+    // (Cul-de-Sac Street, Treehouse Citadel, Pool Oasis, Skate Bowl, Creek Ravine, Orchard & Dog Park)
     this._buildOuterDistrictNetwork();
 
     // Batch all organic foliage tufts, fork twigs, café bulbs, blossoms & clothespins into InstancedMeshes
     this._buildOrganicDetailMeshes();
     this._populateSplineFlowAcorns();
+  }
+
+  /* =========================================================================
+   * TERRAIN & TREE HEIGHT HELPERS
+   * ========================================================================= */
+  _getTerrainY(x, z) {
+    if (this.world && typeof this.world.getTerrainHeight === 'function') {
+      return this.world.getTerrainHeight(x, z);
+    }
+    return 0;
+  }
+
+  _treeY(tree, frac) {
+    const baseY = tree.baseY || 0;
+    const topY = tree.topY !== undefined ? tree.topY : tree.height;
+    return baseY + (topY - baseY) * frac;
   }
 
   /* =========================================================================
@@ -139,8 +156,7 @@ export class SplineNetwork {
   }
 
   _initSharedAssets() {
-    const poleHeight = 13.8;
-    this._geoPolePost = this._trackGeo(new THREE.CylinderGeometry(0.2, 0.28, poleHeight, 8));
+    this._geoPoleUnit = this._trackGeo(new THREE.CylinderGeometry(0.2, 0.28, 1.0, 8));
     this._geoCrossarm = this._trackGeo(new THREE.BoxGeometry(2.6, 0.22, 0.22));
     this._geoInsulator = this._trackGeo(new THREE.CylinderGeometry(0.1, 0.12, 0.26, 7));
     this._geoShirtBody = this._trackGeo(new THREE.BoxGeometry(0.1, 0.72, 0.56));
@@ -149,6 +165,66 @@ export class SplineNetwork {
     this._geoSock = this._trackGeo(new THREE.BoxGeometry(0.08, 0.42, 0.22));
     this._geoClothespin = this._trackGeo(new THREE.BoxGeometry(0.05, 0.14, 0.05));
     this._geoPennant = this._trackGeo(new THREE.ConeGeometry(0.24, 0.56, 3));
+  }
+
+  _buildUtilityPoleBatch(poleSpecs) {
+    const pCount = poleSpecs.length;
+    if (pCount === 0) return;
+
+    const poleMat = this._cachedMat(0x6b4b32, 0.92, 0.02);
+    const insMat = this._cachedMat(0x9be7ff, 0.35, 0.1);
+
+    const postInst = new THREE.InstancedMesh(this._geoPoleUnit, poleMat, pCount);
+    postInst.castShadow = true;
+    postInst.receiveShadow = true;
+
+    const crossInst = new THREE.InstancedMesh(this._geoCrossarm, poleMat, pCount);
+    crossInst.castShadow = true;
+
+    const insInst = new THREE.InstancedMesh(this._geoInsulator, insMat, pCount * 3);
+    let insIdx = 0;
+
+    for (let i = 0; i < pCount; i++) {
+      const p = poleSpecs[i];
+      const gy = p.baseY;
+      const h = p.height;
+      const topY = gy + h;
+      const crossYaw = p.crossYaw;
+
+      this._dummy.position.set(p.x, gy + h * 0.5 - 0.3, p.z);
+      this._dummy.rotation.set(0, 0, 0);
+      this._dummy.scale.set(1, h + 0.6, 1);
+      this._dummy.updateMatrix();
+      postInst.setMatrixAt(i, this._dummy.matrix);
+
+      this._dummy.scale.set(1, 1, 1);
+      this._dummy.position.set(p.x, topY - 0.55, p.z);
+      this._dummy.rotation.set(0, crossYaw, 0);
+      this._dummy.updateMatrix();
+      crossInst.setMatrixAt(i, this._dummy.matrix);
+
+      this._dummy.rotation.set(0, 0, 0);
+      this._dummy.position.set(p.x, topY - 0.32, p.z);
+      this._dummy.updateMatrix();
+      insInst.setMatrixAt(insIdx++, this._dummy.matrix);
+
+      const cosY = Math.cos(crossYaw);
+      const sinY = Math.sin(crossYaw);
+      for (const side of [-1, 1]) {
+        this._dummy.position.set(p.x + cosY * side * 0.95, topY - 0.34, p.z - sinY * side * 0.95);
+        this._dummy.updateMatrix();
+        insInst.setMatrixAt(insIdx++, this._dummy.matrix);
+      }
+
+      this.poles.push({ x: p.x, z: p.z, baseY: gy, radius: 0.3, height: h, topY });
+    }
+
+    postInst.instanceMatrix.needsUpdate = true;
+    crossInst.instanceMatrix.needsUpdate = true;
+    insInst.instanceMatrix.needsUpdate = true;
+    this._addToScene(postInst);
+    this._addToScene(crossInst);
+    this._addToScene(insInst);
   }
 
   /**
@@ -163,8 +239,7 @@ export class SplineNetwork {
       const u = i / tubularSegments;
       curve.getPointAt(u, this._vA);
 
-      // Natural flared collar where branch merges into tree trunks (u=0 and u=1)
-      const endDist = 2 * u - 1; // -1..+1
+      const endDist = 2 * u - 1;
       const collar = isVine ? 1.0 : (0.86 + 0.44 * endDist * endDist * endDist * endDist);
 
       for (let j = 0; j < ringStride; j++) {
@@ -197,7 +272,6 @@ export class SplineNetwork {
       const tan = curve.getTangentAt(clampedT).normalize();
       const side = (k + seed) % 2 === 0 ? 1 : -1;
 
-      // Side perpendicular vector in XZ plane
       const px = -tan.z * side;
       const pz = tan.x * side;
       const pLen = Math.hypot(px, pz) || 1;
@@ -205,7 +279,6 @@ export class SplineNetwork {
       const nz = pz / pLen;
 
       if (!isVine && k % 2 === 0) {
-        // Sprouting woody fork twig stub angled outward & upward
         this._twigPlacements.push({
           x: pt.x + nx * (radius * 0.85),
           y: pt.y + 0.12,
@@ -219,7 +292,6 @@ export class SplineNetwork {
         });
       }
 
-      // Lush organic leaf cluster sprouting off the side/underside (keeps top grind path clean!)
       const leafOffset = isVine ? (radius + 0.2) : (radius + 0.55);
       const leafY = isVine ? -0.05 : -0.18 + (k % 3) * 0.16;
       const sc = isVine ? (0.45 + (k % 3) * 0.14) : (0.68 + (k % 4) * 0.18);
@@ -257,9 +329,6 @@ export class SplineNetwork {
     }
   }
 
-  /**
-   * Internal spline constructor (keeps exact data contract for SquirrelController).
-   */
   _addSpline(name, type, controlPoints, radius, color, tubularSegments = 48, closed = false) {
     const curve = new THREE.CatmullRomCurve3(controlPoints, closed, 'catmullrom', 0.42);
     const length = curve.getLength();
@@ -324,9 +393,6 @@ export class SplineNetwork {
     return splineObj;
   }
 
-  /**
-   * Public runtime API for future expansions to register new grindable splines.
-   */
   addSpline(cfg) {
     if (!cfg || !Array.isArray(cfg.controlPoints) || cfg.controlPoints.length < 2) {
       return null;
@@ -377,7 +443,7 @@ export class SplineNetwork {
       [3, 4, 0.82, -1.6], [4, 5, 0.80, -1.7], [5, 0, 0.82, -1.8],
       // Cross-park high branches over central fountain (id 6 = 'T' letter host!)
       [0, 3, 0.78, -3.2], [1, 4, 0.78, -3.0],
-      // Outer canopy loop connecting giant oaks & pines
+      // Outer core canopy loop connecting giant oaks & pines
       [6, 7, 0.72, -2.0], [7, 8, 0.74, -2.0], [8, 9, 0.72, -2.2],
       [9, 10, 0.74, -2.0], [10, 11, 0.74, -2.0], [11, 12, 0.72, -2.2],
       [12, 13, 0.74, -2.0], [13, 14, 0.74, -2.0], [14, 15, 0.72, -2.2],
@@ -392,8 +458,8 @@ export class SplineNetwork {
       const b = t[idxB];
       if (!a || !b) continue;
 
-      const p0 = new THREE.Vector3(a.x, a.height * heightFrac, a.z);
-      const p3 = new THREE.Vector3(b.x, b.height * heightFrac, b.z);
+      const p0 = new THREE.Vector3(a.x, this._treeY(a, heightFrac), a.z);
+      const p3 = new THREE.Vector3(b.x, this._treeY(b, heightFrac), b.z);
       this._vA.copy(p3).sub(p0);
       this._vB.set(-this._vA.z, 0, this._vA.x).normalize();
 
@@ -446,69 +512,31 @@ export class SplineNetwork {
     ];
 
     const poleHeight = 13.8;
-    const poleMat = this._cachedMat(0x6b4b32, 0.92, 0.02);
-    const insMat = this._cachedMat(0x9be7ff, 0.35, 0.1);
-    const loopPts = [];
+    const poleSpecs = [];
+    const anchors = [];
 
-    // Batch all 11 poles, 11 crossarms & 33 glass insulators into 3 InstancedMeshes (saves 52 draw calls!)
-    const pCount = poleCoords.length;
-    const postInst = new THREE.InstancedMesh(this._geoPolePost, poleMat, pCount);
-    postInst.castShadow = true;
-    postInst.receiveShadow = true;
-
-    const crossInst = new THREE.InstancedMesh(this._geoCrossarm, poleMat, pCount);
-    crossInst.castShadow = true;
-
-    const insInst = new THREE.InstancedMesh(this._geoInsulator, insMat, pCount * 3);
-    let insIdx = 0;
-
-    for (let i = 0; i < pCount; i++) {
+    for (let i = 0; i < poleCoords.length; i++) {
       const p = poleCoords[i];
-      const next = poleCoords[(i + 1) % pCount];
+      const next = poleCoords[(i + 1) % poleCoords.length];
+      const gy = this._getTerrainY(p.x, p.z);
       const crossYaw = Math.atan2(next.x - p.x, next.z - p.z) + Math.PI / 2;
 
-      this._dummy.scale.set(1, 1, 1);
+      poleSpecs.push({ x: p.x, z: p.z, baseY: gy, height: poleHeight, crossYaw });
+      anchors.push(new THREE.Vector3(p.x, gy + poleHeight - 0.22, p.z));
+    }
 
-      this._dummy.position.set(p.x, poleHeight * 0.5, p.z);
-      this._dummy.rotation.set(0, 0, 0);
-      this._dummy.updateMatrix();
-      postInst.setMatrixAt(i, this._dummy.matrix);
+    this._buildUtilityPoleBatch(poleSpecs);
 
-      this._dummy.position.set(p.x, poleHeight - 0.55, p.z);
-      this._dummy.rotation.set(0, crossYaw, 0);
-      this._dummy.updateMatrix();
-      crossInst.setMatrixAt(i, this._dummy.matrix);
-
-      this._dummy.rotation.set(0, 0, 0);
-      this._dummy.position.set(p.x, poleHeight - 0.32, p.z);
-      this._dummy.updateMatrix();
-      insInst.setMatrixAt(insIdx++, this._dummy.matrix);
-
-      const cosY = Math.cos(crossYaw);
-      const sinY = Math.sin(crossYaw);
-      for (const side of [-1, 1]) {
-        this._dummy.position.set(p.x + cosY * side * 0.95, poleHeight - 0.34, p.z - sinY * side * 0.95);
-        this._dummy.updateMatrix();
-        insInst.setMatrixAt(insIdx++, this._dummy.matrix);
-      }
-
-      this.poles.push({ x: p.x, z: p.z, radius: 0.3, height: poleHeight });
-
-      const anchor = new THREE.Vector3(p.x, poleHeight - 0.22, p.z);
-      const nextAnchor = new THREE.Vector3(next.x, poleHeight - 0.22, next.z);
+    const loopPts = [];
+    for (let i = 0; i < anchors.length; i++) {
+      const anchor = anchors[i];
+      const nextAnchor = anchors[(i + 1) % anchors.length];
       const sagMid = anchor.clone().lerp(nextAnchor, 0.5);
       sagMid.y -= 2.4;
       loopPts.push(anchor, sagMid);
     }
 
-    postInst.instanceMatrix.needsUpdate = true;
-    crossInst.instanceMatrix.needsUpdate = true;
-    insInst.instanceMatrix.needsUpdate = true;
-    this._addToScene(postInst);
-    this._addToScene(crossInst);
-    this._addToScene(insInst);
-
-    // Continuous closed Perimeter Powerline Loop
+    // Continuous closed Perimeter Powerline Loop (Powerline Menace goal host!)
     this.perimeterLoopSpline = this._addSpline(
       'PERIMETER POWERLINE LOOP',
       'powerline',
@@ -520,20 +548,22 @@ export class SplineNetwork {
     );
 
     const crossA = [
-      new THREE.Vector3(-R, poleHeight - 0.22, -28),
+      anchors[10].clone(),
       new THREE.Vector3(-28, 10.6, -12),
       new THREE.Vector3(28, 10.4, 8),
-      new THREE.Vector3(R, poleHeight - 0.22, 28)
+      anchors[4].clone()
     ];
     this._addSpline('POWERLINE GRIND', 'powerline', crossA, 0.095, 0x262c34, 72, false);
 
     const crossB = [
-      new THREE.Vector3(0, poleHeight - 0.22, -R),
+      anchors[1].clone(),
       new THREE.Vector3(-12, 10.2, -16),
       new THREE.Vector3(10, 10.2, 28),
-      new THREE.Vector3(28, poleHeight - 0.22, R)
+      anchors[6].clone()
     ];
     this._addSpline('POWERLINE GRIND', 'powerline', crossB, 0.095, 0x262c34, 72, false);
+
+    this._perimeterAnchors = anchors;
   }
 
   _hangLaundryAlongSpline(spline, itemCount, colorOffset = 0) {
@@ -571,7 +601,6 @@ export class SplineNetwork {
         }
       }
 
-      // Queue twin wooden clothespins stationary on the rope (batched into 1 InstancedMesh!)
       if (!this._organicsBaked) {
         const sinY = Math.sin(yaw);
         const cosY = Math.cos(yaw);
@@ -640,7 +669,6 @@ export class SplineNetwork {
       const mid = a.clone().lerp(b, 0.5);
       mid.y -= 1.5;
 
-      // Warm braided hemp rope instead of stark white wire!
       const spline = this._addSpline('CLOTHESLINE GRIND', 'clothesline', [a, mid, b], 0.082, 0xc8ae82, 42, false);
       this._hangLaundryAlongSpline(spline, 7, iA * 2);
     }
@@ -648,7 +676,7 @@ export class SplineNetwork {
 
   _buildFenceRails() {
     for (const f of this.world.fences) {
-      const topY = f.height + 0.18;
+      const topY = (f.baseY || 0) + f.height + 0.18;
       const start = new THREE.Vector3(
         f.x - f.tangentPosZ.x * (f.halfZ - 0.15),
         topY,
@@ -667,7 +695,6 @@ export class SplineNetwork {
   _buildBackyardZiplines() {
     const d = this.world.decks;
 
-    // 1. Festive Shed-to-Gazebo Bunting Zipline (warm hemp cable + fluttering pennants)
     const zipPts = [
       new THREE.Vector3(48, 7.6, -44),
       new THREE.Vector3(20, 6.7, -36),
@@ -677,7 +704,6 @@ export class SplineNetwork {
     const zipline = this._addSpline('SHED-TO-GAZEBO ZIPLINE', 'powerline', zipPts, 0.095, 0x3b444f, 68, false);
     this._hangPennantsAlongSpline(zipline, 18);
 
-    // 2. Cozy Patio Edison Café String-Lights (Deck 4 -> Shed & Gazebo -> Deck 0)
     if (d[4]) {
       const pStart = new THREE.Vector3(d[4].x, d[4].y, d[4].z);
       const pEnd = new THREE.Vector3(48, 7.5, -44);
@@ -698,37 +724,100 @@ export class SplineNetwork {
   }
 
   /* =========================================================================
-   * EXPANDED OUTER BACKYARD DISTRICT SPLINES (Treehouse, Pool, Skate, Greenhouse)
+   * HAND-CRAFTED OUTER NEIGHBORHOOD SPLINES
+   * (Cul-de-Sac Street, Treehouse Citadel, Pool Oasis, Skate Bowl, Creek Ravine, Orchard & Dog Park)
    * ========================================================================= */
   _buildOuterDistrictNetwork() {
     const t = this.world.trees;
     if (t.length <= 18) return;
 
-    // 1. Outer-ring organic canopy branch bridges linking the 4 corner districts into the core oak ring
+    const anchors = this._perimeterAnchors || [];
+    const nwPole = anchors[0] || new THREE.Vector3(-84, 13.6, -84);
+    const nPole  = anchors[1] || new THREE.Vector3(  0, 13.6, -84);
+    const nePole = anchors[2] || new THREE.Vector3( 84, 13.6, -84);
+    const ePoleS = anchors[4] || new THREE.Vector3( 84, 13.6,  28);
+    const sePole = anchors[5] || new THREE.Vector3( 84, 13.6,  84);
+    const swPole = anchors[8] || new THREE.Vector3(-84, 13.6,  84);
+
+    // 1. Elevated North Cul-de-Sac Street Utility Powerline Highway!
+    const streetPoleXs = [-128, -68, -10, 52, 114];
+    const streetSpecs = [];
+    const streetPts = [];
+    const streetPoleH = 11.4;
+
+    for (let i = 0; i < streetPoleXs.length; i++) {
+      const px = streetPoleXs[i];
+      const pz = -124.2;
+      const gy = this._getTerrainY(px, pz);
+      streetSpecs.push({ x: px, z: pz, baseY: gy, height: streetPoleH, crossYaw: 0 });
+      const topPt = new THREE.Vector3(px, gy + streetPoleH - 0.22, pz);
+      if (i > 0) {
+        const prev = streetPts[streetPts.length - 1];
+        const mid = prev.clone().lerp(topPt, 0.5);
+        mid.y -= 1.8;
+        streetPts.push(mid);
+      }
+      streetPts.push(topPt);
+    }
+    this._buildUtilityPoleBatch(streetSpecs);
+    this._addSpline('CUL-DE-SAC STREET WIRE', 'powerline', streetPts, 0.1, 0x262c34, 120, false);
+
+    // Feeder wire dropping smoothly from the Cul-de-Sac Street down to the North Park Pole!
+    const streetMidAnchor = streetPts[4]; // x = -10 street pole
+    if (streetMidAnchor) {
+      const feederMid = streetMidAnchor.clone().lerp(nPole, 0.5);
+      feederMid.y -= 1.5;
+      this._addSpline('HILLSIDE FEEDER LINE', 'powerline', [streetMidAnchor.clone(), feederMid, nPole.clone()], 0.095, 0x262c34, 42, false);
+    }
+
+    // 2. Outer Organic Canopy Branch Bridges linking all 6 Outer Districts into the Core Oaks!
     const outerBranchLinks = [
-      [18, 6,  0.76, -1.8], // Treehouse Mega-Oak -> NW Core Pine
-      [18, 19, 0.72, -1.6], // Treehouse -> NW Pine
-      [18, 20, 0.74, -1.6], // Treehouse -> N-NW Oak
-      [20, 7,  0.74, -1.7], // N-NW Oak -> North Oak
-      [21, 8,  0.74, -1.8], // NE Pool Oak -> North Pine
-      [21, 9,  0.74, -1.6], // NE Pool Oak -> NE Core Oak
-      [22, 9,  0.72, -1.8], // East Pool Pine -> NE Core Oak
-      [22, 10, 0.74, -1.7], // East Pool Pine -> East Core Pine
-      [23, 11, 0.74, -1.7], // SE Skate Oak -> East Core Oak
-      [23, 12, 0.72, -1.8], // SE Skate Oak -> SE Core Pine
-      [24, 12, 0.74, -1.7], // South Skate Pine -> SE Core Pine
-      [24, 13, 0.74, -1.7], // South Skate Pine -> South Oak
-      [25, 15, 0.74, -1.7], // SW Greenhouse Oak -> SW Core Oak
-      [26, 14, 0.74, -1.7]  // South Greenhouse Pine -> SW Core Pine
+      // NW Treehouse Citadel Bluff
+      [18, 6,  0.76, -1.8],
+      [18, 19, 0.74, -1.6],
+      [18, 20, 0.74, -1.6],
+      [20, 7,  0.74, -1.7],
+      // NE Resort Pool Oasis
+      [21, 8,  0.74, -1.8],
+      [21, 9,  0.74, -1.6],
+      [22, 9,  0.72, -1.8],
+      [22, 10, 0.74, -1.7],
+      // SE Sunken Skate Bowl
+      [23, 11, 0.74, -1.7],
+      [23, 12, 0.72, -1.8],
+      [24, 12, 0.74, -1.7],
+      [24, 13, 0.74, -1.7],
+      // SW Creek Ravine & Greenhouse
+      [25, 15, 0.74, -1.7],
+      [26, 14, 0.74, -1.7]
     ];
+
+    // Far West Apple Orchard Canopy Loop (trees[27..30]) & Far East Dog-Park Oak (trees[31])!
+    if (t.length >= 31) {
+      outerBranchLinks.push(
+        [19, 27, 0.74, -1.6],
+        [27, 28, 0.76, -1.4],
+        [28, 29, 0.76, -1.4],
+        [29, 30, 0.76, -1.4],
+        [30, 25, 0.74, -1.6],
+        [28, 16, 0.76, -1.8]
+      );
+    }
+    if (t.length >= 32) {
+      outerBranchLinks.push(
+        [31, 11, 0.74, -1.8],
+        [31, 23, 0.74, -1.8],
+        [31, 22, 0.74, -2.0]
+      );
+    }
 
     for (const [idxA, idxB, heightFrac, droop] of outerBranchLinks) {
       const a = t[idxA];
       const b = t[idxB];
       if (!a || !b) continue;
 
-      const p0 = new THREE.Vector3(a.x, a.height * heightFrac, a.z);
-      const p3 = new THREE.Vector3(b.x, b.height * heightFrac, b.z);
+      const p0 = new THREE.Vector3(a.x, this._treeY(a, heightFrac), a.z);
+      const p3 = new THREE.Vector3(b.x, this._treeY(b, heightFrac), b.z);
       this._vA.copy(p3).sub(p0);
       this._vB.set(-this._vA.z, 0, this._vA.x).normalize();
 
@@ -740,72 +829,77 @@ export class SplineNetwork {
       this._addSpline('OUTER CANOPY BRANCH', 'branch', [p0, p1, p2, p3], 0.31, 0x70462a, 42, false);
     }
 
-    // 2. NW Treehouse Fort Rope Zipline (Treehouse Lookout -> NW Powerline Pole)
+    // 3. NW Treehouse Citadel Downhill Rope Zipline (Crow's-Nest -> NW Powerline Pole!)
+    const thY = this._getTerrainY(-126, -108);
     const treeZip = this._addSpline(
-      'TREEHOUSE ROPE ZIPLINE',
+      'TREEHOUSE CITADEL ZIPLINE',
       'clothesline',
       [
-        new THREE.Vector3(-100, 10.6, -96),
-        new THREE.Vector3(-92, 11.4, -90),
-        new THREE.Vector3(-84, 13.6, -84)
+        new THREE.Vector3(-121.6, thY + 10.6, -103.6),
+        new THREE.Vector3(-103.0, Math.max(thY + 6.4, nwPole.y + 1.8), -94.0),
+        nwPole.clone()
       ],
-      0.09,
+      0.095,
       0xc8ae82,
-      36,
+      44,
       false
     );
-    this._hangPennantsAlongSpline(treeZip, 10);
+    this._hangPennantsAlongSpline(treeZip, 12);
 
-    // 3. NE Pool Oasis Café String-Lights (Diving Board Tower -> Poolside -> NE Powerline Pole)
+    // 4. NE Terraced Pool Oasis Café Lights (Diving Tower -> Pergola -> NE Powerline Pole!)
+    const poolY = this._getTerrainY(118, -106);
     const poolLights = this._addSpline(
       'POOLSIDE CAFÉ LIGHTS',
       'clothesline',
       [
-        new THREE.Vector3(114, 5.8, -100),
-        new THREE.Vector3(102, 7.6, -94),
-        new THREE.Vector3(93, 10.2, -89),
-        new THREE.Vector3(84, 13.6, -84)
+        new THREE.Vector3(129.2, poolY + 5.8, -106),
+        new THREE.Vector3(116.0, poolY + 6.8, -112),
+        new THREE.Vector3(102.0, Math.max(poolY + 6.6, nePole.y - 2.4), -98),
+        nePole.clone()
       ],
       0.082,
       0x3a4048,
-      46,
+      54,
       false
     );
-    this._queueCafeBulbs(poolLights, 12);
+    this._queueCafeBulbs(poolLights, 14);
 
-    // 4. SE Skate Bowl High Pennant Zipline (SE Powerline Pole over Mega Trampoline -> SE Oak)
+    // 5. SE Sunken Skate Bowl High-Flying Zipline (SE Pole -> Over Mega Trampoline -> SE Oak!)
     if (t[23]) {
+      const bowlFloor = this._getTerrainY(122, 106);
       const skateZip = this._addSpline(
         'SKATE BOWL ZIPLINE',
         'powerline',
         [
-          new THREE.Vector3(84, 13.6, 84),
-          new THREE.Vector3(104, 11.8, 100),
-          new THREE.Vector3(t[23].x, 14.2, t[23].z)
+          sePole.clone(),
+          new THREE.Vector3(122, bowlFloor + 13.8, 106),
+          new THREE.Vector3(t[23].x, this._treeY(t[23], 0.68), t[23].z)
         ],
         0.095,
         0x3b444f,
-        48,
+        56,
         false
       );
-      this._hangPennantsAlongSpline(skateZip, 14);
+      this._hangPennantsAlongSpline(skateZip, 16);
     }
 
-    // 5. SW Botanical Greenhouse Blooming Ivy Vine Arch + Direct SW Powerline Trellis Connector!
+    // 6. SW Botanical Greenhouse & Sunken Creek Ravine Blooming Ivy Vine Highway!
     if (t[25] && t[26]) {
+      const ghY = this._getTerrainY(-136, 72);
       this._addSpline(
-        'GREENHOUSE IVY VINE',
+        'CREEK RAVINE IVY VINE',
         'vine',
         [
-          new THREE.Vector3(t[25].x, 12.2, t[25].z),
-          new THREE.Vector3(-108, 9.2, 86),
-          new THREE.Vector3(-104, 7.9, 100),
-          new THREE.Vector3(-88, 9.5, 108),
-          new THREE.Vector3(t[26].x, 12.8, t[26].z)
+          new THREE.Vector3(t[25].x, this._treeY(t[25], 0.56), t[25].z),
+          new THREE.Vector3(-136, ghY + 8.4, 72),
+          new THREE.Vector3(-124, 5.2, 92),
+          new THREE.Vector3(-108, 4.4, 109.5),
+          new THREE.Vector3(-90, 5.8, 120),
+          new THREE.Vector3(t[26].x, this._treeY(t[26], 0.56), t[26].z)
         ],
         0.24,
         0x3b8c42,
-        64,
+        78,
         false
       );
 
@@ -813,15 +907,62 @@ export class SplineNetwork {
         'GREENHOUSE TRELLIS VINE',
         'vine',
         [
-          new THREE.Vector3(-84, 13.6, 84),
-          new THREE.Vector3(-94, 10.2, 92),
-          new THREE.Vector3(-104, 8.2, 100)
+          swPole.clone(),
+          new THREE.Vector3(-108, 9.2, 82),
+          new THREE.Vector3(-136, ghY + 8.6, 72)
         ],
         0.22,
         0x3b8c42,
-        40,
+        46,
         false
       );
+    }
+
+    // 7. Grindable Handrails along BOTH sides of the Arched Creek Timber Footbridge!
+    const bx = -108;
+    const bz = 109.5;
+    const bridgeYaw = -Math.atan2(0.24, 1);
+    const cosB = Math.cos(bridgeYaw);
+    const sinB = Math.sin(bridgeYaw);
+    const toBridgeWorld = (lx, ly, lz) => new THREE.Vector3(
+      bx + lx * cosB + lz * sinB,
+      ly,
+      bz - lx * sinB + lz * cosB
+    );
+    for (const sideX of [-2.45, 2.45]) {
+      this._addSpline(
+        'CREEK BRIDGE RAIL',
+        'rail',
+        [
+          toBridgeWorld(sideX, 1.72, -10.8),
+          toBridgeWorld(sideX, 1.72, 0),
+          toBridgeWorld(sideX, 1.72, 10.8)
+        ],
+        0.13,
+        0xa86b34,
+        24,
+        false
+      );
+    }
+
+    // 8. Far East Dog-Park Hillside Zipline (Dog-Park Oak -> Over Agility Ramps -> East Powerline!)
+    if (t[31]) {
+      const dogY = this._getTerrainY(146, 4);
+      const dogZip = this._addSpline(
+        'DOG-PARK ZIPLINE',
+        'powerline',
+        [
+          new THREE.Vector3(t[31].x, this._treeY(t[31], 0.7), t[31].z),
+          new THREE.Vector3(144, dogY + 8.2, 6),
+          new THREE.Vector3(114, 11.2, 17),
+          ePoleS.clone()
+        ],
+        0.095,
+        0x3b444f,
+        52,
+        false
+      );
+      this._hangPennantsAlongSpline(dogZip, 14);
     }
   }
 
@@ -831,7 +972,6 @@ export class SplineNetwork {
   _buildOrganicDetailMeshes() {
     this._organicsBaked = true;
 
-    // 1. Leafy Canopy Foliage Tufts along all Oak Branches & Ivy Vines
     if (this._leafTuftPlacements.length > 0) {
       const geo = this._trackGeo(new THREE.DodecahedronGeometry(0.62, 0));
       const mat = new THREE.MeshStandardMaterial({
@@ -858,7 +998,6 @@ export class SplineNetwork {
       this._addToScene(inst);
     }
 
-    // 2. Woody Side-Twig Stubs sprouting from Oak Branches
     if (this._twigPlacements.length > 0) {
       const geo = this._trackGeo(new THREE.ConeGeometry(0.11, 1.05, 5));
       const mat = this._cachedMat(0x6b4328, 0.92, 0.02);
@@ -877,7 +1016,6 @@ export class SplineNetwork {
       this._addToScene(inst);
     }
 
-    // 3. Glowing Warm Edison Café Bulbs hanging from Garden, Gazebo & Pool String Lines
     if (this._bulbPlacements.length > 0) {
       const geo = this._trackGeo(new THREE.SphereGeometry(0.16, 8, 6));
       const mat = new THREE.MeshStandardMaterial({
@@ -901,7 +1039,6 @@ export class SplineNetwork {
       this._addToScene(inst);
     }
 
-    // 4. Colorful Blossoms tucked along the Greenhouse Ivy Vine
     if (this._blossomPlacements.length > 0) {
       const geo = this._trackGeo(new THREE.DodecahedronGeometry(1.0, 0));
       const mat = new THREE.MeshStandardMaterial({
@@ -926,7 +1063,6 @@ export class SplineNetwork {
       this._addToScene(inst);
     }
 
-    // 5. Batched Wooden Clothespins gripping the hemp clotheslines (1 draw call instead of 48!)
     if (this._clothespinPlacements.length > 0) {
       const pinMat = this._cachedMat(0xc48a47, 0.85, 0.02);
       const inst = new THREE.InstancedMesh(this._geoClothespin, pinMat, this._clothespinPlacements.length);
@@ -958,7 +1094,18 @@ export class SplineNetwork {
           pt.y += 1.05;
           this.world.addGoldenAcorn(pt);
         }
-      } else if (s.name === 'SHED-TO-GAZEBO ZIPLINE' || s.name === 'SKATE BOWL ZIPLINE') {
+      } else if (s.name === 'CUL-DE-SAC STREET WIRE') {
+        for (const t of [0.15, 0.35, 0.55, 0.75, 0.9]) {
+          const pt = s.curve.getPointAt(t).clone();
+          pt.y += 1.05;
+          this.world.addGoldenAcorn(pt);
+        }
+      } else if (
+        s.name === 'SHED-TO-GAZEBO ZIPLINE' ||
+        s.name === 'SKATE BOWL ZIPLINE' ||
+        s.name === 'TREEHOUSE CITADEL ZIPLINE' ||
+        s.name === 'DOG-PARK ZIPLINE'
+      ) {
         for (const t of [0.22, 0.5, 0.78]) {
           const pt = s.curve.getPointAt(t).clone();
           pt.y += 1.0;
@@ -1002,7 +1149,6 @@ export class SplineNetwork {
     this._vA.copy(center.pos);
     this._vB.copy(center.tan);
 
-    // Check both adjacent sub-segments for sub-centimeter snap accuracy
     for (let dir = -1; dir <= 1; dir += 2) {
       let nIdx = sampleIdx + dir;
       if (spline.closed) {
@@ -1268,5 +1414,6 @@ export class SplineNetwork {
     this.poles.length = 0;
     this.laundryItems.length = 0;
     this.perimeterLoopSpline = null;
+    this._perimeterAnchors = null;
   }
 }
