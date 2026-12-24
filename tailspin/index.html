@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="description" content="TAILSPIN — 3D open-world squirrel parkour, trick combos, expanded backyard chaos, and Christmas Town Winter Wonderland built with Three.js." />
+  <meta name="description" content="TAILSPIN — 3D open-world squirrel parkour, trick combos, Backyard Park, Christmas Town, and Virginia Beach Neptune Boardwalk Pier built with Three.js." />
   <meta name="theme-color" content="#67c5ff" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -17,7 +17,7 @@
     href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23101a24'/%3E%3Cpath d='M32 10c2 0 4 2 4 5h-8c0-3 2-5 4-5z' fill='%238c4d18'/%3E%3Cellipse cx='32' cy='24' rx='19' ry='10' fill='%239c5a21'/%3E%3Cpath d='M16 26h32c0 16-7 27-16 30-9-3-16-14-16-30z' fill='%23ffd700'/%3E%3Cpath d='M23 30c1 9 4 16 9 20-3-1-9-8-11-20z' fill='%23fff8b8' opacity='0.65'/%3E%3C/svg%3E"
   />
 
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=3" />
 
   <!-- Import map MUST appear BEFORE any modulepreload or module script! -->
   <script type="importmap">
@@ -33,7 +33,7 @@
   <link rel="dns-prefetch" href="https://unpkg.com" />
   <link rel="preconnect" href="https://unpkg.com" crossorigin />
   <link rel="modulepreload" href="https://unpkg.com/three@0.170.0/build/three.module.js" crossorigin />
-  <link rel="modulepreload" href="js/main.js" />
+  <link rel="modulepreload" href="js/main.js?v=3" />
   <link rel="modulepreload" href="js/GameEngine.js" />
   <link rel="modulepreload" href="js/CharacterSelect.js" />
 </head>
@@ -219,7 +219,7 @@
     <div class="splash-inner">
       <div class="splash-kicker">🌰 ACORN INTERACTIVE PRESENTS</div>
       <h1 id="splash-logo" class="splash-logo">TAILSPIN</h1>
-      <div class="splash-tagline">DEFINITIVE EDITION • PRO SQUIRREL PARKOUR</div>
+      <div class="splash-tagline">DEFINITIVE EDITION • 3 MASSIVE PARKS</div>
       <button id="splash-continue-btn" class="splash-prompt" type="button">
         PRESS ANY KEY OR CLICK TO PLAY
       </button>
@@ -233,7 +233,7 @@
     <!-- Left Skewed Arcade Navigation Rail -->
     <aside class="mm-rail">
       <div class="mm-brand">
-        <div class="mm-edition">DEFINITIVE EDITION</div>
+        <div class="mm-edition">DEFINITIVE EDITION • 3 PARKS</div>
         <h1 id="mm-title" class="mm-logo">TAILSPIN</h1>
         <div id="start-best-line" class="mm-best">ALL-TIME HIGH SCORE: 0</div>
       </div>
@@ -288,18 +288,25 @@
           <button id="mm-mode-attack" class="mode-pill-btn" type="button">⏱ 2-MIN SCORE ATTACK</button>
         </div>
 
-        <div class="park-select-grid">
+        <div class="park-select-grid three-parks">
           <button id="mm-park-backyard" class="park-card backyard selected" type="button">
             <span class="park-card-icon" aria-hidden="true">☀️</span>
             <span class="park-card-name">BACKYARD PARK</span>
-            <span class="park-card-desc">Treehouse Fort, Pool Oasis, Skate Bowl, Greenhouse &amp; HOA Mower Chaos</span>
-            <span class="park-card-cta">SELECTED</span>
+            <span class="park-card-desc">Treehouse, Pool Oasis, Skate Bowl &amp; HOA Mower</span>
+            <span class="park-card-cta">★ SELECTED</span>
           </button>
 
           <button id="mm-park-christmas" class="park-card christmas" type="button">
             <span class="park-card-icon" aria-hidden="true">🎄</span>
             <span class="park-card-name">CHRISTMAS TOWN</span>
-            <span class="park-card-desc">Alpen-Blitz Coaster, Skyride Gondolas, Holiday Express &amp; Santa's Naughty List</span>
+            <span class="park-card-desc">Alpen-Blitz Coaster, Skyride &amp; Santa's Workshop</span>
+            <span class="park-card-cta">PREVIEW PARK</span>
+          </button>
+
+          <button id="mm-park-boardwalk" class="park-card boardwalk" type="button">
+            <span class="park-card-icon" aria-hidden="true">🔱</span>
+            <span class="park-card-name">NEPTUNE BOARDWALK</span>
+            <span class="park-card-desc">King Neptune Statue, Fishing Pier, Lighthouse &amp; Shark Coaster</span>
             <span class="park-card-cta">PREVIEW PARK</span>
           </button>
         </div>
@@ -540,6 +547,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/main.js?v=3"></script>
 </body>
 </html>
