@@ -15,6 +15,9 @@ import { BackyardEvents } from './BackyardEvents.js';
 import { ChristmasWorld } from './ChristmasWorld.js';
 import { ChristmasSplines } from './ChristmasSplines.js';
 import { ChristmasTownEvents } from './ChristmasTownEvents.js';
+import { BoardwalkWorld } from './BoardwalkWorld.js';
+import { BoardwalkSplines } from './BoardWalkSplines.js';
+import { BoardwalkEvents } from './BoardWalkEvents.js';
 import { TrickEngine } from './TrickEngine.js';
 import { SquirrelController } from './SquirrelController.js';
 import { JuiceFX } from './JuiceFX.js';
@@ -248,6 +251,114 @@ const CHRISTMAS_LIGHTING_MOODS = [
   }
 ];
 
+const BOARDWALK_LIGHTING_MOODS = [
+  {
+    id: 'vb_sunset',
+    name: '🌅 VB SUNSET',
+    sky: 0xff9460,
+    fog: 0xffbe88,
+    fogDensity: 0.0025,
+    hemiSky: 0xffc899,
+    hemiGround: 0x5a4c6e,
+    hemiInt: 0.94,
+    sunColor: 0xffbd59,
+    sunInt: 2.2,
+    rimColor: 0x38e8ff,
+    rimInt: 1.08,
+    sunOffset: new THREE.Vector3(-56, 26, -34),
+    sunDiscColor: 0xffd166,
+    sunDiscPos: new THREE.Vector3(-165, 62, -105),
+    exposure: 1.12,
+    storm: false,
+    snowIntensity: 0,
+    waveIntensity: 1.0
+  },
+  {
+    id: 'ocean_noon',
+    name: '☀️ OCEAN NOON',
+    sky: 0x5cc8ff,
+    fog: 0x9ce2ff,
+    fogDensity: 0.0021,
+    hemiSky: 0xc8f1ff,
+    hemiGround: 0xc8a46e,
+    hemiInt: 0.98,
+    sunColor: 0xfff7e0,
+    sunInt: 2.0,
+    rimColor: 0x7ee8fa,
+    rimInt: 0.9,
+    sunOffset: new THREE.Vector3(38, 62, 24),
+    sunDiscColor: 0xfff5bd,
+    sunDiscPos: new THREE.Vector3(135, 162, 92),
+    exposure: 1.08,
+    storm: false,
+    snowIntensity: 0,
+    waveIntensity: 1.15
+  },
+  {
+    id: 'beach_dawn',
+    name: '🌴 BEACH DAWN',
+    sky: 0xffb4a2,
+    fog: 0xffd6c9,
+    fogDensity: 0.0025,
+    hemiSky: 0xffe0d6,
+    hemiGround: 0x7b6d8d,
+    hemiInt: 0.92,
+    sunColor: 0xffe0a3,
+    sunInt: 1.88,
+    rimColor: 0xff758f,
+    rimInt: 1.02,
+    sunOffset: new THREE.Vector3(64, 22, 18),
+    sunDiscColor: 0xffe8a3,
+    sunDiscPos: new THREE.Vector3(178, 56, 48),
+    exposure: 1.1,
+    storm: false,
+    snowIntensity: 0,
+    waveIntensity: 0.75
+  },
+  {
+    id: 'pier_night',
+    name: '🌆 PIER NIGHT',
+    sky: 0x132042,
+    fog: 0x22305c,
+    fogDensity: 0.0031,
+    hemiSky: 0x5c7be0,
+    hemiGround: 0x263547,
+    hemiInt: 0.84,
+    sunColor: 0xcce2ff,
+    sunInt: 1.25,
+    rimColor: 0xff4d8d,
+    rimInt: 1.2,
+    sunOffset: new THREE.Vector3(44, 48, -28),
+    sunDiscColor: 0xf4f8ff,
+    sunDiscPos: new THREE.Vector3(145, 134, -95),
+    exposure: 1.16,
+    storm: false,
+    snowIntensity: 0,
+    waveIntensity: 0.95
+  },
+  {
+    id: 'noreaster',
+    name: "⛈️ NOR'EASTER",
+    sky: 0x25384c,
+    fog: 0x344c63,
+    fogDensity: 0.0044,
+    hemiSky: 0x7fa4c4,
+    hemiGround: 0x263b47,
+    hemiInt: 0.74,
+    sunColor: 0xc4e0ff,
+    sunInt: 1.05,
+    rimColor: 0x38e8ff,
+    rimInt: 1.0,
+    sunOffset: new THREE.Vector3(34, 46, -24),
+    sunDiscColor: 0x8faac2,
+    sunDiscPos: new THREE.Vector3(110, 125, -90),
+    exposure: 0.98,
+    storm: true,
+    snowIntensity: 0,
+    waveIntensity: 2.0
+  }
+];
+
 function cloneMoodList(source) {
   return source.map((m) => ({
     ...m,
@@ -325,11 +436,12 @@ export class GameEngine {
     this._hasStartedOnce = false;
     this._manualLookIdleTime = 0;
 
-    // Extensible Park Registry ('backyard', 'christmas', plus any future plugins)
+    // Extensible Park Registry ('backyard', 'christmas', 'boardwalk', plus any future plugins)
     this._parks = new Map();
     this._registerBuiltInParks();
     this.currentPark = 'backyard';
     this.christmasEvents = null;
+    this.boardwalkEvents = null;
 
     // Extensible lighting mood presets & storm flash state
     this.lightingMoods = cloneMoodList(DEFAULT_LIGHTING_MOODS);
@@ -417,7 +529,7 @@ export class GameEngine {
     // Borderlands 4 Cel-Shading, Hand-Inked Textures & Post-Processing Pipeline
     this.styleKit = new StyleKit();
     this.composer = new BorderlandsComposer(this.renderer, this.scene, this.camera);
-    this._applyBorderlandsPass(false);
+    this._applyBorderlandsPass(this._parks.get('backyard'));
 
     this.wardrobe = new WardrobeSystem(
       (equipped, mutators) => {
@@ -540,6 +652,7 @@ export class GameEngine {
       mmModeAttack: byId('mm-mode-attack'),
       mmParkBackyard: byId('mm-park-backyard'),
       mmParkChristmas: byId('mm-park-christmas'),
+      mmParkBoardwalk: byId('mm-park-boardwalk'),
       dropInBtn: byId('btn-drop-in'),
       charSpinHint: byId('char-spin-hint'),
       photoHideEls,
@@ -568,10 +681,12 @@ export class GameEngine {
       isChristmas: false,
       huntWord: 'NUTS',
       moods: DEFAULT_LIGHTING_MOODS,
+      composerTuning: false,
       createWorld: (scene) => new CanopyWorld(scene),
       createSplines: (scene, world) => new SplineNetwork(scene, world),
       mountExpansions: (engine) => {
         engine.christmasEvents = null;
+        engine.boardwalkEvents = null;
         const [chaosProps, drama, backyardEvents] = engine.expansions.registerMany([
           ['chaosProps', new ChaosProps()],
           ['drama', new DramaDirector()],
@@ -590,13 +705,52 @@ export class GameEngine {
       isChristmas: true,
       huntWord: 'SNOW',
       moods: CHRISTMAS_LIGHTING_MOODS,
+      composerTuning: true,
       createWorld: (scene) => new ChristmasWorld(scene),
       createSplines: (scene, world) => new ChristmasSplines(scene, world),
       mountExpansions: (engine) => {
         engine.chaosProps = null;
         engine.drama = null;
         engine.backyardEvents = null;
+        engine.boardwalkEvents = null;
         engine.christmasEvents = engine.expansions.register('christmasEvents', new ChristmasTownEvents());
+      }
+    });
+
+    this.registerPark('boardwalk', {
+      name: '🔱 NEPTUNE BOARDWALK!!',
+      shortName: 'NEPTUNE BOARDWALK',
+      bannerColor: '#ffbe0b',
+      isChristmas: false,
+      huntWord: 'SURF',
+      themeConfig: {
+        isChristmas: false,
+        themeClass: 'theme-boardwalk',
+        themeColor: '#ff9460',
+        subtitle: 'VIRGINIA BEACH // NEPTUNE BOARDWALK',
+        checklistTitle: '🔱 NEPTUNE BOARDWALK GOALS',
+        parkLabel: '🔱 BOARDWALK',
+        chatterPhrases: [
+          'MINE!! FRIES!!', 'NEPTUNE RISES!!', 'HIGH TIDE!!', 'CHKK-CHKK!!',
+          'BOARDWALK CHAOS!!', 'SHARK BAIT!!', "SURF'S UP!!", 'TAILSPIN!!'
+        ]
+      },
+      moods: BOARDWALK_LIGHTING_MOODS,
+      composerTuning: {
+        isChristmas: false,
+        baseInk: 0.88,
+        baseHatch: 0.22,
+        bloomStrength: 0.48,
+        bloomThreshold: 0.85
+      },
+      createWorld: (scene) => new BoardwalkWorld(scene),
+      createSplines: (scene, world) => new BoardwalkSplines(scene, world),
+      mountExpansions: (engine) => {
+        engine.chaosProps = null;
+        engine.drama = null;
+        engine.backyardEvents = null;
+        engine.christmasEvents = null;
+        engine.boardwalkEvents = engine.expansions.register('boardwalkEvents', new BoardwalkEvents());
       }
     });
   }
@@ -620,6 +774,7 @@ export class GameEngine {
       isChristmas: Boolean(config.isChristmas),
       huntWord: config.huntWord || 'NUTS',
       themeConfig: config.themeConfig ? { ...config.themeConfig } : null,
+      composerTuning: config.composerTuning !== undefined ? config.composerTuning : Boolean(config.isChristmas),
       moods: Array.isArray(config.moods) && config.moods.length > 0 ? config.moods : DEFAULT_LIGHTING_MOODS,
       createWorld: config.createWorld,
       createSplines: config.createSplines || ((scene, world) => new SplineNetwork(scene, world)),
@@ -870,7 +1025,8 @@ export class GameEngine {
       sunDiscPos: mood.sunDiscPos ? mood.sunDiscPos.clone() : new THREE.Vector3(135, 148, 105),
       exposure: mood.exposure ?? 1.08,
       storm: Boolean(mood.storm),
-      snowIntensity: Number.isFinite(mood.snowIntensity) ? mood.snowIntensity : 1.0
+      snowIntensity: Number.isFinite(mood.snowIntensity) ? mood.snowIntensity : 1.0,
+      waveIntensity: Number.isFinite(mood.waveIntensity) ? mood.waveIntensity : 1.0
     };
     this.lightingMoods.push(entry);
     return this.lightingMoods.length - 1;
@@ -888,7 +1044,7 @@ export class GameEngine {
     }
   }
 
-  _applyBorderlandsPass(isChristmas) {
+  _applyBorderlandsPass(specOrIsChristmas) {
     if (!this.styleKit) return;
 
     this.styleKit.upgradeSceneToBorderlands({
@@ -897,6 +1053,23 @@ export class GameEngine {
       splines: this.splines,
       expansions: this.expansions
     });
+
+    // Re-link BoardwalkEvents dynamic toon materials (Lifeguard Buggy strobe & S-U-R-F letters)
+    if (this.boardwalkEvents) {
+      const be = this.boardwalkEvents;
+      if (be.buggy && be.buggy.shell && be.buggy.shell.children.length > 0) {
+        const strobeMesh = be.buggy.shell.children[be.buggy.shell.children.length - 1];
+        if (strobeMesh && strobeMesh.isMesh && strobeMesh.material) {
+          be.buggy.strobeMat = strobeMesh.material;
+        }
+      }
+      if (be.letters && be.letters.length > 0) {
+        const barMesh = be.letters[0].mesh && be.letters[0].mesh.children[0];
+        if (barMesh && barMesh.isMesh && barMesh.material) {
+          be._surfLetterMat = barMesh.material;
+        }
+      }
+    }
 
     // Chunky hand-inked Borderlands silhouettes on the Hero Squirrel & any expansion rivals!
     this.styleKit.addHeroInkOutlines(this.squirrel.rig.torsoGroup, 1.08);
@@ -911,7 +1084,10 @@ export class GameEngine {
     });
 
     if (this.composer) {
-      this.composer.setParkTuning(Boolean(isChristmas));
+      const tuning = specOrIsChristmas && typeof specOrIsChristmas === 'object'
+        ? specOrIsChristmas.composerTuning
+        : Boolean(specOrIsChristmas);
+      this.composer.setParkTuning(tuning);
       if (this._ui.styleLabel) {
         this._ui.styleLabel.textContent = this.composer.getQualityMode().label;
       }
@@ -919,10 +1095,15 @@ export class GameEngine {
   }
 
   /**
-   * Live-swap between any registered park ('backyard', 'christmas', or custom parks).
+   * Live-swap between any registered park ('backyard', 'christmas', 'boardwalk', or custom parks).
    */
   switchPark(parkId = 'christmas') {
-    const targetPark = this._parks.has(parkId) ? parkId : 'backyard';
+    const raw = String(parkId || '').toLowerCase();
+    const alias =
+      (raw === 'xmas' || raw === 'winter')
+        ? 'christmas'
+        : ((raw === 'vb' || raw === 'neptune' || raw === 'beach' || raw === 'pier') ? 'boardwalk' : raw);
+    const targetPark = this._parks.has(alias) ? alias : 'backyard';
     if (this.currentPark === targetPark) return;
 
     const spec = this._parks.get(targetPark);
@@ -970,7 +1151,7 @@ export class GameEngine {
     }
 
     // 6. Upgrade newly mounted park to Borderlands 4 cel-shaded + inked style!
-    this._applyBorderlandsPass(isXmas);
+    this._applyBorderlandsPass(spec);
 
     // 7. Switch lighting presets for the active park
     this.lightingMoods = cloneMoodList(spec.moods);
@@ -1126,6 +1307,9 @@ export class GameEngine {
     if (this.world && typeof this.world.setNightSkyVisibility === 'function') {
       this.world.setNightSkyVisibility(m.id === 'snow_day' ? 0 : 1);
     }
+    if (this.world && typeof this.world.setWaveIntensity === 'function') {
+      this.world.setWaveIntensity(m.waveIntensity ?? 1.0);
+    }
     this.juice.setStormMode(Boolean(m.storm));
     this.hud.setLightingLabel(m.name);
 
@@ -1164,18 +1348,17 @@ export class GameEngine {
     if (ui.mmModeFree) ui.mmModeFree.classList.toggle('active', !this.scoreAttackMode);
     if (ui.mmModeAttack) ui.mmModeAttack.classList.toggle('active', this.scoreAttackMode);
 
-    if (ui.mmParkBackyard) {
-      const sel = this.currentPark === 'backyard';
-      ui.mmParkBackyard.classList.toggle('selected', sel);
-      const cta = ui.mmParkBackyard.querySelector('.park-card-cta');
+    const syncParkCard = (cardEl, parkId) => {
+      if (!cardEl) return;
+      const sel = this.currentPark === parkId;
+      cardEl.classList.toggle('selected', sel);
+      const cta = cardEl.querySelector('.park-card-cta');
       if (cta) cta.textContent = sel ? '★ SELECTED' : 'PREVIEW PARK';
-    }
-    if (ui.mmParkChristmas) {
-      const sel = this.currentPark === 'christmas';
-      ui.mmParkChristmas.classList.toggle('selected', sel);
-      const cta = ui.mmParkChristmas.querySelector('.park-card-cta');
-      if (cta) cta.textContent = sel ? '★ SELECTED' : 'PREVIEW PARK';
-    }
+    };
+
+    syncParkCard(ui.mmParkBackyard, 'backyard');
+    syncParkCard(ui.mmParkChristmas, 'christmas');
+    syncParkCard(ui.mmParkBoardwalk, 'boardwalk');
 
     if (ui.dropInBtn) {
       ui.dropInBtn.textContent = this.scoreAttackMode
@@ -1558,6 +1741,12 @@ export class GameEngine {
       this.sound.unlock();
       this.sound.playGrindSnap();
       this.switchPark('christmas');
+    });
+    this._on(ui.mmParkBoardwalk, 'click', (e) => {
+      e.stopPropagation();
+      this.sound.unlock();
+      this.sound.playGrindSnap();
+      this.switchPark('boardwalk');
     });
     this._on(ui.dropInBtn, 'click', (e) => {
       e.stopPropagation();
@@ -2089,14 +2278,14 @@ export class GameEngine {
 
       this.juice.updateFirstPersonPaws(dt, this.squirrel.state, speed, this.squirrel.balance);
     } else {
-      const climbingGiantTree =
+      const climbType = this.squirrel.climbTree && this.squirrel.climbTree.type;
+      const climbingGiantLandmark =
         this.squirrel.state === 'CLIMB' &&
-        this.squirrel.climbTree &&
-        this.squirrel.climbTree.type === 'tannenbaum';
+        (climbType === 'tannenbaum' || climbType === 'neptune' || climbType === 'lighthouse');
 
       const stateDist = this.photoMode
         ? 5.2
-        : (climbingGiantTree
+        : (climbingGiantLandmark
           ? 8.8
           : (this.squirrel.state === 'GLIDE'
             ? 7.2
@@ -2217,7 +2406,7 @@ export class GameEngine {
 
       // Deterministic frame simulation pipeline:
       // 1. Squirrel kinematics & collisions
-      // 2. Modular expansions (Backyard, Christmas Town, or custom parks)
+      // 2. Modular expansions (Backyard, Christmas Town, Neptune Boardwalk, or custom parks)
       // 3. Trick engine, Runner's Vision splines, continuous audio, rig visuals & world FX
       this.squirrel.update(simDt, this.camYaw);
       this.expansions.update(simDt);
