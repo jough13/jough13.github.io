@@ -51,7 +51,7 @@ const DEFAULT_LIGHTING_MOODS = [
     name: '☀️ MORNING',
     sky: 0x76ceff,
     fog: 0xa4e0ff,
-    fogDensity: 0.0024,
+    fogDensity: 0.0021,
     hemiSky: 0xbbeeff,
     hemiGround: 0x5ca844,
     hemiInt: 0.88,
@@ -61,7 +61,7 @@ const DEFAULT_LIGHTING_MOODS = [
     rimInt: 0.85,
     sunOffset: new THREE.Vector3(36, 56, 28),
     sunDiscColor: 0xfff3b0,
-    sunDiscPos: new THREE.Vector3(135, 148, 105),
+    sunDiscPos: new THREE.Vector3(165, 168, 125),
     exposure: 1.08,
     storm: false,
     snowIntensity: 0
@@ -71,7 +71,7 @@ const DEFAULT_LIGHTING_MOODS = [
     name: '🌸 SAKURA DAWN',
     sky: 0xffb3c6,
     fog: 0xffd6e0,
-    fogDensity: 0.0027,
+    fogDensity: 0.0024,
     hemiSky: 0xffd6e8,
     hemiGround: 0x6ea862,
     hemiInt: 0.94,
@@ -81,7 +81,7 @@ const DEFAULT_LIGHTING_MOODS = [
     rimInt: 1.0,
     sunOffset: new THREE.Vector3(-52, 34, 42),
     sunDiscColor: 0xffe5ec,
-    sunDiscPos: new THREE.Vector3(-155, 92, 125),
+    sunDiscPos: new THREE.Vector3(-185, 102, 145),
     exposure: 1.1,
     storm: false,
     snowIntensity: 0
@@ -91,7 +91,7 @@ const DEFAULT_LIGHTING_MOODS = [
     name: '🌅 SUNSET',
     sky: 0xff8c5a,
     fog: 0xffb17a,
-    fogDensity: 0.0031,
+    fogDensity: 0.0027,
     hemiSky: 0xffb38a,
     hemiGround: 0x6b4a6e,
     hemiInt: 0.92,
@@ -101,7 +101,7 @@ const DEFAULT_LIGHTING_MOODS = [
     rimInt: 1.05,
     sunOffset: new THREE.Vector3(62, 24, -36),
     sunDiscColor: 0xffcc66,
-    sunDiscPos: new THREE.Vector3(175, 58, -110),
+    sunDiscPos: new THREE.Vector3(210, 68, -135),
     exposure: 1.12,
     storm: false,
     snowIntensity: 0
@@ -111,7 +111,7 @@ const DEFAULT_LIGHTING_MOODS = [
     name: '🌙 TWILIGHT',
     sky: 0x1b2348,
     fog: 0x352c5c,
-    fogDensity: 0.0034,
+    fogDensity: 0.0029,
     hemiSky: 0x7b8cde,
     hemiGround: 0x26333d,
     hemiInt: 0.78,
@@ -121,7 +121,7 @@ const DEFAULT_LIGHTING_MOODS = [
     rimInt: 1.1,
     sunOffset: new THREE.Vector3(-42, 46, -24),
     sunDiscColor: 0xf4f7ff,
-    sunDiscPos: new THREE.Vector3(-145, 132, -92),
+    sunDiscPos: new THREE.Vector3(-175, 148, -112),
     exposure: 1.14,
     storm: false,
     snowIntensity: 0
@@ -131,7 +131,7 @@ const DEFAULT_LIGHTING_MOODS = [
     name: '⛈️ STORM',
     sky: 0x304254,
     fog: 0x3e5266,
-    fogDensity: 0.0044,
+    fogDensity: 0.004,
     hemiSky: 0x89a9c7,
     hemiGround: 0x2a4538,
     hemiInt: 0.72,
@@ -141,7 +141,7 @@ const DEFAULT_LIGHTING_MOODS = [
     rimInt: 0.9,
     sunOffset: new THREE.Vector3(-28, 48, 30),
     sunDiscColor: 0x9ab4cc,
-    sunDiscPos: new THREE.Vector3(-105, 130, 115),
+    sunDiscPos: new THREE.Vector3(-125, 145, 135),
     exposure: 0.96,
     storm: true,
     snowIntensity: 0
@@ -154,7 +154,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     name: '🎄 XMAS EVE',
     sky: 0x0d1736,
     fog: 0x16254a,
-    fogDensity: 0.0027,
+    fogDensity: 0.0023,
     hemiSky: 0x6f8fe8,
     hemiGround: 0x2d3b59,
     hemiInt: 0.92,
@@ -164,7 +164,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     rimInt: 1.15,
     sunOffset: new THREE.Vector3(-38, 52, -32),
     sunDiscColor: 0xf6f9ff,
-    sunDiscPos: new THREE.Vector3(-140, 136, -110),
+    sunDiscPos: new THREE.Vector3(-175, 156, -135),
     exposure: 1.18,
     storm: false,
     snowIntensity: 1.0
@@ -174,7 +174,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     name: '🕯️ CANDLELIGHT',
     sky: 0x241634,
     fog: 0x3b2242,
-    fogDensity: 0.0029,
+    fogDensity: 0.0025,
     hemiSky: 0xffbe76,
     hemiGround: 0x472836,
     hemiInt: 0.96,
@@ -184,7 +184,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     rimInt: 1.25,
     sunOffset: new THREE.Vector3(46, 32, 34),
     sunDiscColor: 0xffe08a,
-    sunDiscPos: new THREE.Vector3(148, 84, 108),
+    sunDiscPos: new THREE.Vector3(175, 98, 128),
     exposure: 1.16,
     storm: false,
     snowIntensity: 0.85
@@ -194,7 +194,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     name: '🌌 AURORA',
     sky: 0x0c2838,
     fog: 0x194252,
-    fogDensity: 0.003,
+    fogDensity: 0.0026,
     hemiSky: 0x52f2c8,
     hemiGround: 0x3b2c5c,
     hemiInt: 0.95,
@@ -204,7 +204,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     rimInt: 1.2,
     sunOffset: new THREE.Vector3(44, 48, -36),
     sunDiscColor: 0xc8ffef,
-    sunDiscPos: new THREE.Vector3(140, 130, -110),
+    sunDiscPos: new THREE.Vector3(170, 148, -135),
     exposure: 1.18,
     storm: false,
     snowIntensity: 0.75
@@ -214,7 +214,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     name: '❄️ BLIZZARD',
     sky: 0x223348,
     fog: 0x3a5270,
-    fogDensity: 0.0049,
+    fogDensity: 0.0044,
     hemiSky: 0xa6c8e8,
     hemiGround: 0x526b85,
     hemiInt: 0.88,
@@ -224,7 +224,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     rimInt: 1.0,
     sunOffset: new THREE.Vector3(-28, 48, 30),
     sunDiscColor: 0xb5cee6,
-    sunDiscPos: new THREE.Vector3(-105, 130, 115),
+    sunDiscPos: new THREE.Vector3(-125, 145, 135),
     exposure: 1.04,
     storm: false,
     snowIntensity: 2.35
@@ -234,7 +234,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     name: '⛄ SNOW DAY',
     sky: 0x86ccff,
     fog: 0xc2e6ff,
-    fogDensity: 0.0021,
+    fogDensity: 0.0019,
     hemiSky: 0xdff5ff,
     hemiGround: 0x99b8d4,
     hemiInt: 1.05,
@@ -244,7 +244,7 @@ const CHRISTMAS_LIGHTING_MOODS = [
     rimInt: 0.85,
     sunOffset: new THREE.Vector3(38, 54, 28),
     sunDiscColor: 0xfff6bd,
-    sunDiscPos: new THREE.Vector3(135, 148, 105),
+    sunDiscPos: new THREE.Vector3(165, 168, 125),
     exposure: 1.1,
     storm: false,
     snowIntensity: 1.15
@@ -257,7 +257,7 @@ const BOARDWALK_LIGHTING_MOODS = [
     name: '🌅 VB SUNSET',
     sky: 0xff9460,
     fog: 0xffbe88,
-    fogDensity: 0.0025,
+    fogDensity: 0.0021,
     hemiSky: 0xffc899,
     hemiGround: 0x5a4c6e,
     hemiInt: 0.94,
@@ -267,7 +267,7 @@ const BOARDWALK_LIGHTING_MOODS = [
     rimInt: 1.08,
     sunOffset: new THREE.Vector3(-56, 26, -34),
     sunDiscColor: 0xffd166,
-    sunDiscPos: new THREE.Vector3(-165, 62, -105),
+    sunDiscPos: new THREE.Vector3(-215, 72, -125),
     exposure: 1.12,
     storm: false,
     snowIntensity: 0,
@@ -278,7 +278,7 @@ const BOARDWALK_LIGHTING_MOODS = [
     name: '☀️ OCEAN NOON',
     sky: 0x5cc8ff,
     fog: 0x9ce2ff,
-    fogDensity: 0.0021,
+    fogDensity: 0.0018,
     hemiSky: 0xc8f1ff,
     hemiGround: 0xc8a46e,
     hemiInt: 0.98,
@@ -288,7 +288,7 @@ const BOARDWALK_LIGHTING_MOODS = [
     rimInt: 0.9,
     sunOffset: new THREE.Vector3(38, 62, 24),
     sunDiscColor: 0xfff5bd,
-    sunDiscPos: new THREE.Vector3(135, 162, 92),
+    sunDiscPos: new THREE.Vector3(170, 185, 112),
     exposure: 1.08,
     storm: false,
     snowIntensity: 0,
@@ -299,7 +299,7 @@ const BOARDWALK_LIGHTING_MOODS = [
     name: '🌴 BEACH DAWN',
     sky: 0xffb4a2,
     fog: 0xffd6c9,
-    fogDensity: 0.0025,
+    fogDensity: 0.0022,
     hemiSky: 0xffe0d6,
     hemiGround: 0x7b6d8d,
     hemiInt: 0.92,
@@ -309,7 +309,7 @@ const BOARDWALK_LIGHTING_MOODS = [
     rimInt: 1.02,
     sunOffset: new THREE.Vector3(64, 22, 18),
     sunDiscColor: 0xffe8a3,
-    sunDiscPos: new THREE.Vector3(178, 56, 48),
+    sunDiscPos: new THREE.Vector3(230, 64, 58),
     exposure: 1.1,
     storm: false,
     snowIntensity: 0,
@@ -320,7 +320,7 @@ const BOARDWALK_LIGHTING_MOODS = [
     name: '🌆 PIER NIGHT',
     sky: 0x132042,
     fog: 0x22305c,
-    fogDensity: 0.0031,
+    fogDensity: 0.0026,
     hemiSky: 0x5c7be0,
     hemiGround: 0x263547,
     hemiInt: 0.84,
@@ -330,7 +330,7 @@ const BOARDWALK_LIGHTING_MOODS = [
     rimInt: 1.2,
     sunOffset: new THREE.Vector3(44, 48, -28),
     sunDiscColor: 0xf4f8ff,
-    sunDiscPos: new THREE.Vector3(145, 134, -95),
+    sunDiscPos: new THREE.Vector3(185, 152, -115),
     exposure: 1.16,
     storm: false,
     snowIntensity: 0,
@@ -341,7 +341,7 @@ const BOARDWALK_LIGHTING_MOODS = [
     name: "⛈️ NOR'EASTER",
     sky: 0x25384c,
     fog: 0x344c63,
-    fogDensity: 0.0044,
+    fogDensity: 0.004,
     hemiSky: 0x7fa4c4,
     hemiGround: 0x263b47,
     hemiInt: 0.74,
@@ -351,7 +351,7 @@ const BOARDWALK_LIGHTING_MOODS = [
     rimInt: 1.0,
     sunOffset: new THREE.Vector3(34, 46, -24),
     sunDiscColor: 0x8faac2,
-    sunDiscPos: new THREE.Vector3(110, 125, -90),
+    sunDiscPos: new THREE.Vector3(145, 145, -110),
     exposure: 0.98,
     storm: true,
     snowIntensity: 0,
@@ -363,7 +363,7 @@ function cloneMoodList(source) {
   return source.map((m) => ({
     ...m,
     sunOffset: m.sunOffset ? m.sunOffset.clone() : new THREE.Vector3(36, 56, 28),
-    sunDiscPos: m.sunDiscPos ? m.sunDiscPos.clone() : new THREE.Vector3(135, 148, 105)
+    sunDiscPos: m.sunDiscPos ? m.sunDiscPos.clone() : new THREE.Vector3(165, 168, 125)
   }));
 }
 
@@ -393,7 +393,8 @@ export class GameEngine {
     if (this.container) this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(66, initW / initH, 0.08, 460);
+    // Extended 760m far plane for sweeping hand-crafted coastal, alpine & neighborhood vistas!
+    this.camera = new THREE.PerspectiveCamera(66, initW / initH, 0.08, 760);
     this.camYaw = 0.4;
     this.camPitch = 0.25;
     this.camZoomOffset = 0;
@@ -459,9 +460,10 @@ export class GameEngine {
     this._runPrevAttackHigh = this.attackHighScore;
     this.progressSyncTimer = 0;
 
-    // Rolling FPS diagnostics & reusable stats snapshot
+    // Rolling FPS diagnostics & reusable stats/bounds snapshots
     this._fpsSmooth = 60;
     this._perfStats = { fps: 60, calls: 0, triangles: 0, geometries: 0, textures: 0 };
+    this._boundsScratch = { minX: -120, maxX: 120, minZ: -120, maxZ: 120 };
 
     // Pre-allocated scratch math objects (zero allocations in 60 FPS loop)
     this._camAnchor = new THREE.Vector3();
@@ -472,7 +474,7 @@ export class GameEngine {
     this._skyColor = new THREE.Color(0x76ceff);
     this._flashSkyColor = new THREE.Color(0xcce6ff);
     this._fogColor = new THREE.Color(0xa4e0ff);
-    this._sceneFog = new THREE.FogExp2(0xa4e0ff, 0.0024);
+    this._sceneFog = new THREE.FogExp2(0xa4e0ff, 0.0021);
     this.scene.background = this._skyColor;
     this.scene.fog = this._sceneFog;
 
@@ -623,10 +625,54 @@ export class GameEngine {
     this._syncMenuUI();
 
     // Pose the squirrel cleanly on frame 0 for the scenic title diorama
+    this.squirrel.resetPosition();
     this.squirrel.syncVisuals(0);
 
     this._bindEvents();
     this._rafId = requestAnimationFrame(this._boundAnimate);
+  }
+
+  /* =========================================================================
+   * TERRAIN & ASYMMETRIC BOUNDS HELPERS
+   * ========================================================================= */
+  _getTerrainY(x, z) {
+    if (this.world && typeof this.world.getTerrainHeight === 'function') {
+      return this.world.getTerrainHeight(x, z);
+    }
+    return 0;
+  }
+
+  _getWorldBounds(margin = 1.4) {
+    const b = this.world && this.world.bounds;
+    if (b) {
+      this._boundsScratch.minX = b.minX + margin;
+      this._boundsScratch.maxX = b.maxX - margin;
+      this._boundsScratch.minZ = b.minZ + margin;
+      this._boundsScratch.maxZ = b.maxZ - margin;
+    } else {
+      const H = (this.world ? this.world.worldHalf : 128) - margin;
+      this._boundsScratch.minX = -H;
+      this._boundsScratch.maxX = H;
+      this._boundsScratch.minZ = -H;
+      this._boundsScratch.maxZ = H;
+    }
+    return this._boundsScratch;
+  }
+
+  _positionCameraBehindSquirrel(dist = 7.2, height = 3.6, pitch = 0.24) {
+    const sq = this.squirrel;
+    if (!sq) return;
+    this.camYaw = sq.facingYaw + Math.PI;
+    this.camPitch = pitch;
+    this.camRoll = 0;
+
+    const p = sq.position;
+    this.camCurrentPos.set(
+      p.x + Math.sin(this.camYaw) * dist,
+      p.y + height,
+      p.z + Math.cos(this.camYaw) * dist
+    );
+    this.camLookTarget.set(p.x, p.y + 1.2, p.z);
   }
 
   _cacheUiRefs() {
@@ -681,7 +727,11 @@ export class GameEngine {
       isChristmas: false,
       huntWord: 'NUTS',
       moods: DEFAULT_LIGHTING_MOODS,
-      composerTuning: false,
+      composerTuning: {
+        isChristmas: false,
+        distFadeNear: 85,
+        distFadeFar: 250
+      },
       createWorld: (scene) => new CanopyWorld(scene),
       createSplines: (scene, world) => new SplineNetwork(scene, world),
       mountExpansions: (engine) => {
@@ -705,7 +755,11 @@ export class GameEngine {
       isChristmas: true,
       huntWord: 'SNOW',
       moods: CHRISTMAS_LIGHTING_MOODS,
-      composerTuning: true,
+      composerTuning: {
+        isChristmas: true,
+        distFadeNear: 90,
+        distFadeFar: 270
+      },
       createWorld: (scene) => new ChristmasWorld(scene),
       createSplines: (scene, world) => new ChristmasSplines(scene, world),
       mountExpansions: (engine) => {
@@ -741,7 +795,9 @@ export class GameEngine {
         baseInk: 0.88,
         baseHatch: 0.22,
         bloomStrength: 0.48,
-        bloomThreshold: 0.85
+        bloomThreshold: 0.85,
+        distFadeNear: 95,
+        distFadeFar: 280
       },
       createWorld: (scene) => new BoardwalkWorld(scene),
       createSplines: (scene, world) => new BoardwalkSplines(scene, world),
@@ -1012,7 +1068,7 @@ export class GameEngine {
       name: String(mood.name),
       sky: mood.sky ?? 0x76ceff,
       fog: mood.fog ?? 0xa4e0ff,
-      fogDensity: mood.fogDensity ?? 0.0026,
+      fogDensity: mood.fogDensity ?? 0.0024,
       hemiSky: mood.hemiSky ?? 0xbbeeff,
       hemiGround: mood.hemiGround ?? 0x5ca844,
       hemiInt: mood.hemiInt ?? 0.85,
@@ -1022,7 +1078,7 @@ export class GameEngine {
       rimInt: mood.rimInt ?? 0.9,
       sunOffset: mood.sunOffset ? mood.sunOffset.clone() : new THREE.Vector3(36, 56, 28),
       sunDiscColor: mood.sunDiscColor ?? 0xfff3b0,
-      sunDiscPos: mood.sunDiscPos ? mood.sunDiscPos.clone() : new THREE.Vector3(135, 148, 105),
+      sunDiscPos: mood.sunDiscPos ? mood.sunDiscPos.clone() : new THREE.Vector3(165, 168, 125),
       exposure: mood.exposure ?? 1.08,
       storm: Boolean(mood.storm),
       snowIntensity: Number.isFinite(mood.snowIntensity) ? mood.snowIntensity : 1.0,
@@ -1157,7 +1213,7 @@ export class GameEngine {
     this.lightingMoods = cloneMoodList(spec.moods);
     this._applyLightingMood(0);
 
-    // 8. Reset run, timer (if in Score Attack), squirrel, & scenic entrance camera
+    // 8. Reset run, timer (if in Score Attack), squirrel, & spawn-relative entrance camera
     this.tricks.resetRun();
     if (this.scoreAttackMode) {
       this._runPrevAttackHigh = this.attackHighScore;
@@ -1168,12 +1224,7 @@ export class GameEngine {
 
     this.squirrel.resetPosition();
     this.squirrel.syncVisuals(0);
-
-    this.camYaw = 0.25;
-    this.camPitch = 0.24;
-    this.camRoll = 0;
-    this.camCurrentPos.set(0, 5.5, 29.5);
-    this.camLookTarget.set(0, 2.0, 20);
+    this._positionCameraBehindSquirrel(8.0, 4.4, 0.24);
 
     this.hud.setAcornCount(0, this.world.acorns.length);
     this.hud.setHighScore(this.getActiveHighScore());
@@ -1251,7 +1302,7 @@ export class GameEngine {
     this.sun.shadow.mapSize.width = this._shadowMapSize;
     this.sun.shadow.mapSize.height = this._shadowMapSize;
     this.sun.shadow.camera.near = 5;
-    this.sun.shadow.camera.far = 165;
+    this.sun.shadow.camera.far = 210;
     const d = ENGINE_CONFIG.shadowExtent;
     this.sun.shadow.camera.left = -d;
     this.sun.shadow.camera.right = d;
@@ -1267,8 +1318,8 @@ export class GameEngine {
     this.scene.add(this.rimLight);
 
     this.sunDiscMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0 });
-    this.sunDisc = new THREE.Mesh(new THREE.IcosahedronGeometry(7.5, 1), this.sunDiscMat);
-    this.sunDisc.position.set(135, 148, 105);
+    this.sunDisc = new THREE.Mesh(new THREE.IcosahedronGeometry(8.5, 1), this.sunDiscMat);
+    this.sunDisc.position.set(165, 168, 125);
     this.scene.add(this.sunDisc);
   }
 
@@ -1529,13 +1580,23 @@ export class GameEngine {
   _quickRespawnToPlaza() {
     this._exitPhotoModeIfActive();
     this.squirrel.resetPosition();
-    this.squirrel.position.set(0, 2.2, 12.2);
+
+    const customPlaza = this.world && (this.world.plazaRespawnPos || this.world.spawnPos);
+    const rx = customPlaza ? customPlaza.x : 0;
+    const rz = customPlaza ? customPlaza.z : 12.2;
+    const terrainY = this._getTerrainY(rx, rz);
+    const ry = customPlaza && Number.isFinite(customPlaza.y)
+      ? Math.max(customPlaza.y, terrainY + 1.8)
+      : terrainY + 2.2;
+
+    this.squirrel.position.set(rx, ry, rz);
     this.squirrel.velocity.set(0, -1.5, 0);
-    this.camYaw = 0;
-    this.camPitch = 0.24;
-    this.camRoll = 0;
-    this.camCurrentPos.set(0, 5.5, 19);
-    this.camLookTarget.set(0, 1.5, 12.2);
+    if (this.world && Number.isFinite(this.world.plazaRespawnYaw)) {
+      this.squirrel.facingYaw = this.world.plazaRespawnYaw;
+      this.squirrel.visualYaw = this.world.plazaRespawnYaw;
+    }
+
+    this._positionCameraBehindSquirrel(6.8, 3.3, 0.24);
     this.world.spawnParticles(this.squirrel.position, 14, 0x7ee8fa, 5.8, 0.45, 0.95);
     this.sound.playJump(1.38);
     this.juice.spawnComicText('RELOCATED!', '#7ee8fa', 50, 38);
@@ -1548,11 +1609,7 @@ export class GameEngine {
     this.world.resetAcorns();
     this.hud.setAcornCount(0, this.world.acorns.length);
     this.expansions.resetAll({ mode });
-    this.camYaw = 0;
-    this.camPitch = mode === 'scoreAttack' ? 0.22 : 0.24;
-    this.camRoll = 0;
-    this.camCurrentPos.set(0, 5, 29);
-    this.camLookTarget.set(0, 1.4, 22);
+    this._positionCameraBehindSquirrel(7.2, 4.0, mode === 'scoreAttack' ? 0.22 : 0.24);
   }
 
   _startMode(isScoreAttack, enterPlay = true) {
@@ -1576,8 +1633,7 @@ export class GameEngine {
       // Prevent Score Attack points from carrying over and overwriting Free-Roam high score
       this._resetParkSession('freeroam');
     } else if (!this._hasStartedOnce && enterPlay) {
-      this.camYaw = 0;
-      this.camPitch = 0.24;
+      this._positionCameraBehindSquirrel(7.2, 4.0, 0.24);
     }
 
     if (enterPlay) {
@@ -2071,10 +2127,12 @@ export class GameEngine {
   }
 
   _clampThirdPersonCamera(desiredPos, anchor) {
-    const camBound = this.world.worldHalf - 1.4;
-    desiredPos.x = THREE.MathUtils.clamp(desiredPos.x, -camBound, camBound);
-    desiredPos.z = THREE.MathUtils.clamp(desiredPos.z, -camBound, camBound);
-    if (desiredPos.y < 0.7) desiredPos.y = 0.7;
+    const bounds = this._getWorldBounds(1.4);
+    desiredPos.x = THREE.MathUtils.clamp(desiredPos.x, bounds.minX, bounds.maxX);
+    desiredPos.z = THREE.MathUtils.clamp(desiredPos.z, bounds.minZ, bounds.maxZ);
+
+    const minCamY = this._getTerrainY(desiredPos.x, desiredPos.z) + 0.7;
+    if (desiredPos.y < minCamY) desiredPos.y = minCamY;
 
     const boxes = this.world.boxes;
     for (let i = 0; i < boxes.length; i++) {
@@ -2125,17 +2183,19 @@ export class GameEngine {
       }
 
       const sqPos = this.squirrel.position;
-      const baseAnchorY = sqPos.y + 1.15 * this.squirrel.getKaijuScale();
-      const minOffY = 0.5 - baseAnchorY;
-      if (this._photoPanOffset.y < minOffY) this._photoPanOffset.y = minOffY;
-
-      const bound = this.world.worldHalf - 2.0;
+      const bounds = this._getWorldBounds(2.0);
       const absX = sqPos.x + this._photoPanOffset.x;
       const absZ = sqPos.z + this._photoPanOffset.z;
-      if (absX > bound) this._photoPanOffset.x = bound - sqPos.x;
-      else if (absX < -bound) this._photoPanOffset.x = -bound - sqPos.x;
-      if (absZ > bound) this._photoPanOffset.z = bound - sqPos.z;
-      else if (absZ < -bound) this._photoPanOffset.z = -bound - sqPos.z;
+      if (absX > bounds.maxX) this._photoPanOffset.x = bounds.maxX - sqPos.x;
+      else if (absX < bounds.minX) this._photoPanOffset.x = bounds.minX - sqPos.x;
+      if (absZ > bounds.maxZ) this._photoPanOffset.z = bounds.maxZ - sqPos.z;
+      else if (absZ < bounds.minZ) this._photoPanOffset.z = bounds.minZ - sqPos.z;
+
+      const clampedX = sqPos.x + this._photoPanOffset.x;
+      const clampedZ = sqPos.z + this._photoPanOffset.z;
+      const baseAnchorY = sqPos.y + 1.15 * this.squirrel.getKaijuScale();
+      const minOffY = (this._getTerrainY(clampedX, clampedZ) + 0.5) - baseAnchorY;
+      if (this._photoPanOffset.y < minOffY) this._photoPanOffset.y = minOffY;
     }
 
     if (tilt !== 0) {
@@ -2155,12 +2215,18 @@ export class GameEngine {
     // 1. Dedicated Frontend Showcase Cameras (Splash Orbit, Main Menu Hero, Character Turntable!)
     if (this.uiScreen === 'SPLASH') {
       this.camYaw += dt * 0.22;
-      const orbitR = 26.0;
-      this._camAnchor.set(0, 4.5, 0);
+      const orbit = this.world && this.world.splashOrbit;
+      const orbitR = (orbit && Number.isFinite(orbit.radius)) ? orbit.radius : 26.0;
+      const centerX = (orbit && orbit.center) ? orbit.center.x : 0;
+      const centerY = (orbit && orbit.center) ? orbit.center.y : 4.5;
+      const centerZ = (orbit && orbit.center) ? orbit.center.z : 0;
+      const orbitH = (orbit && Number.isFinite(orbit.height)) ? orbit.height : 10.5;
+
+      this._camAnchor.set(centerX, centerY, centerZ);
       this._camDesired.set(
-        Math.sin(this.camYaw) * orbitR,
-        10.5 + Math.sin(this.camYaw * 0.6) * 2.0,
-        Math.cos(this.camYaw) * orbitR
+        centerX + Math.sin(this.camYaw) * orbitR,
+        orbitH + Math.sin(this.camYaw * 0.6) * 2.0,
+        centerZ + Math.cos(this.camYaw) * orbitR
       );
       this.camCurrentPos.lerp(this._camDesired, 1 - Math.exp(-3.5 * dt));
       this.camLookTarget.lerp(this._camAnchor, 1 - Math.exp(-4.5 * dt));
@@ -2329,12 +2395,13 @@ export class GameEngine {
   }
 
   _updateSunAndStorm(dt, sqPos) {
-    // Texel-snapped sun shadow follow prevents shadow-edge swimming
+    // Texel-snapped sun shadow follow (tracks terrain elevation across hills, cliffs & gorges!)
     const texelSize = (ENGINE_CONFIG.shadowExtent * 2) / this._shadowMapSize;
     const snapX = Math.round(sqPos.x / texelSize) * texelSize;
     const snapZ = Math.round(sqPos.z / texelSize) * texelSize;
-    this.sun.target.position.set(snapX, 0, snapZ);
-    this.sun.position.set(snapX + this.sunOffset.x, this.sunOffset.y, snapZ + this.sunOffset.z);
+    const snapY = Math.round(this._getTerrainY(snapX, snapZ) / texelSize) * texelSize;
+    this.sun.target.position.set(snapX, snapY, snapZ);
+    this.sun.position.set(snapX + this.sunOffset.x, snapY + this.sunOffset.y, snapZ + this.sunOffset.z);
 
     // Storm lightning illumination & sky pulse (only active on true storm moods)
     const mood = this.lightingMoods[this.moodIndex];
