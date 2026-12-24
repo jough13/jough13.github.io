@@ -1,24 +1,39 @@
 import * as THREE from 'three';
+import { createTerrainMesh, computeTerrainNormal, smoothstep } from './TerrainUtils.js';
 
 const WORLD_CONFIG = {
-  worldHalf: 128, // Massive 256x256 suburban park & 4 outer backyard districts!
-  maxParticles: 360,
+  bounds: { minX: -170, maxX: 170, minZ: -150, maxZ: 150 },
+  worldHalf: 150, // Backwards-compat fallback
+  maxParticles: 380,
   shockwavePoolSize: 16,
-  wildflowerCount: 320,
-  butterflyCount: 24,
-  pollenCount: 96,
+  wildflowerCount: 440,
+  butterflyCount: 28,
+  pollenCount: 120,
   fountainDropletCount: 14
 };
 
 const FLOWER_COLORS = [0xfff35c, 0xff6b9d, 0x7ee8fa, 0xffffff, 0xc77dff, 0xff924c];
 const BUTTERFLY_COLORS = [0xffe066, 0x7ee8fa, 0xff758f, 0xc77dff, 0xffba42];
 const PINWHEEL_COLORS = [0xff4d6d, 0x38e8ff, 0xffe066, 0x48e5c2, 0xc77dff];
+const CAR_COLORS = [0xe63946, 0x1982c4, 0xffbe0b, 0x2a9d8f, 0x9b5de5];
 
 export class CanopyWorld {
   constructor(scene) {
     this.scene = scene;
+    this.bounds = { ...WORLD_CONFIG.bounds };
     this.worldHalf = WORLD_CONFIG.worldHalf;
     this.theme = 'backyard';
+
+    // Per-world spawn, plaza respawn & scenic Splash Screen orbit vista
+    this.spawnPos = { x: 0, y: 0.6, z: 24 };
+    this.spawnYaw = Math.PI;
+    this.plazaRespawnPos = { x: 0, y: 2.2, z: 12.2 };
+    this.plazaRespawnYaw = Math.PI;
+    this.splashOrbit = {
+      center: { x: 0, y: 6.5, z: -14 },
+      radius: 46,
+      height: 20
+    };
 
     this.trees = [];
     this.fences = [];
@@ -39,6 +54,7 @@ export class CanopyWorld {
     this.fountainRings = [];
     this.fountainDroplets = [];
     this.poolRings = [];
+    this.creekRipples = [];
     this.poolFloatie = null;
     this.treehouseLantern = null;
     this.butterflies = [];
@@ -52,10 +68,14 @@ export class CanopyWorld {
       gazebo: new THREE.Vector3(-42, 0, -18),
       shed: new THREE.Vector3(48, 0, -44),
       picnic: new THREE.Vector3(31, 0, 26),
-      treehouse: new THREE.Vector3(-104, 0, -100),
-      pool: new THREE.Vector3(104, 0, -100),
-      skateBowl: new THREE.Vector3(104, 0, 100),
-      greenhouse: new THREE.Vector3(-104, 0, 100)
+      culDeSac: new THREE.Vector3(-22, 5.6, -134),
+      treehouse: new THREE.Vector3(-126, 7.2, -108),
+      pool: new THREE.Vector3(118, 3.2, -106),
+      skateBowl: new THREE.Vector3(122, -2.0, 106),
+      creekRavine: new THREE.Vector3(-114, -4.0, 108),
+      greenhouse: new THREE.Vector3(-136, 2.4, 72),
+      orchard: new THREE.Vector3(-148, 3.8, -10),
+      dogPark: new THREE.Vector3(146, 3.6, 4)
     };
 
     this.time = 0;
@@ -77,7 +97,7 @@ export class CanopyWorld {
     this._colorScratch = new THREE.Color();
     this._vecScratch = new THREE.Vector3();
 
-    // Shared unit geometries (reduces GPU buffer allocations across trees, fences & hills)
+    // Shared unit geometries
     this._unitTrunkGeo = this._trackGeo(new THREE.CylinderGeometry(0.82, 1.15, 1, 9));
     this._unitCone8 = this._trackGeo(new THREE.ConeGeometry(1, 1, 8));
     this._unitDodeca1 = this._trackGeo(new THREE.DodecahedronGeometry(1, 1));
@@ -115,8 +135,8 @@ export class CanopyWorld {
     this._shockwaveGeo = this._trackGeo(new THREE.TorusGeometry(0.65, 0.095, 6, 22));
     this._initShockwavePool();
 
-    // Core Suburban Park (exact indices preserved for SplineNetwork, DramaDirector & ChaosProps)
-    this._buildTerrainAndPicketPerimeter();
+    // 1. Sculpted 340x300 Suburban Terrain, Cul-de-Sac Street & Picket Perimeter
+    this._buildSculptedTerrainAndPerimeter();
     this._buildFountain();
     this._buildPicnicArea();
     this._buildGardenShedAndGazebo();
@@ -126,13 +146,15 @@ export class CanopyWorld {
     this._buildShepherdHooks();
     this._buildGiantTrees();
 
-    // Expanded 4 Outer Backyard Districts (indices appended after core assets!)
-    this._buildTreehouseDistrict();
+    // 2. Hand-Crafted Asymmetric Neighborhood Districts!
+    this._buildNorthCulDeSacDistrict();
+    this._buildTreehouseCitadelDistrict();
     this._buildPoolOasisDistrict();
     this._buildSkateBowlDistrict();
-    this._buildGreenhouseDistrict();
+    this._buildCreekRavineAndGreenhouseDistrict();
+    this._buildOrchardAndDogParkMeadows();
 
-    // Bake all queued tree root buttresses into 1 single draw call
+    // 3. Bake all queued tree root buttresses into 1 single draw call
     this._bakeQueuedTreeRoots();
 
     this._buildParkLandmarksAndLife();
@@ -140,7 +162,109 @@ export class CanopyWorld {
   }
 
   /* =========================================================================
-   * EXTENSIBILITY & QUERY API (Symmetric with ChristmasWorld)
+   * ANALYTIC SCULPTED TERRAIN HEIGHT & COLOR FUNCTIONS
+   * ========================================================================= */
+  getTerrainHeight(x, z) {
+    const r = Math.hypot(x, z);
+    // Keep core park meadow (Fountain, Gazebo, Shed, Picnic Lawn, Mower Loop r=57.6) crisp & flat at y = 0!
+    if (r < 64) return 0;
+
+    const outerMask = smoothstep(64, 82, r);
+    let h = 0;
+
+    // 1. North Elevated Suburban Cul-de-Sac Street & Hillside Embankment (y = +5.6m)
+    const northSlope = smoothstep(-98, -124, z);
+    h = Math.max(h, northSlope * 5.6);
+
+    // 2. NW Treehouse Citadel Wooded Bluff (rises to +7.8m around (-130, -110))
+    const thDist = Math.hypot((x + 130) * 0.9, (z + 110) * 0.95);
+    const thHill = (1 - smoothstep(18, 44, thDist)) * 7.8;
+    h = Math.max(h, thHill);
+
+    // 3. NE Split-Level Pool Oasis Terraced Stone Yard (+3.2m around (118, -106))
+    const poolDist = Math.hypot((x - 118) * 0.85, (z + 106) * 0.95);
+    const poolTerrace = (1 - smoothstep(18, 36, poolDist)) * 3.2;
+    h = Math.max(h, poolTerrace);
+
+    // 4. Far West Apple Orchard Hill (+4.2m around (-148, -10))
+    const westDist = Math.hypot((x + 148) * 0.95, (z + 10) * 0.55);
+    const westHill = (1 - smoothstep(12, 42, westDist)) * 4.2;
+    h = Math.max(h, westHill);
+
+    // 5. Far East Dog-Park Ridge (+3.8m around (146, 4))
+    const eastDist = Math.hypot((x - 146) * 0.95, (z - 4) * 0.58);
+    const eastHill = (1 - smoothstep(12, 40, eastDist)) * 3.8;
+    h = Math.max(h, eastHill);
+
+    // 6. SW Botanical Greenhouse Overlook Terrace (+2.5m around (-136, 72))
+    const ghDist = Math.hypot((x + 136) * 0.95, (z - 72) * 1.05);
+    const ghTerrace = (1 - smoothstep(13, 28, ghDist)) * 2.5;
+    h = Math.max(h, ghTerrace);
+
+    // 7. Gentle rolling outer lawn undulation
+    const gentleRoll = (Math.sin(x * 0.032) * Math.cos(z * 0.035) + 0.5) * 0.85;
+    h += gentleRoll * smoothstep(78, 115, r) * (1 - northSlope * 0.85);
+
+    // 8. SW Sunken Creek Ravine & Concrete Storm Culvert (carves smoothly DOWN to -4.0m!)
+    const creekCenterZ = 108 + (x + 114) * 0.24;
+    const creekSpanX = 1 - smoothstep(42, 68, Math.abs(x + 114));
+    const creekCross = Math.abs(z - creekCenterZ);
+    const creekCarve = (1 - smoothstep(7, 23, creekCross)) * creekSpanX * smoothstep(70, 88, r);
+    if (creekCarve > 0.001) {
+      h = THREE.MathUtils.lerp(h, -4.0, creekCarve);
+    }
+
+    // 9. SE Sunken Concrete Skate Bowl (-2.0m center) Ringed by Dirt Pump-Track Berms (+2.6m at r=24m)!
+    const sbDist = Math.hypot(x - 122, z - 106);
+    if (sbDist < 42) {
+      const bowlBlend = 1 - smoothstep(30, 42, sbDist);
+      const bermRing = Math.exp(-Math.pow((sbDist - 24.5) / 6.2, 2)) * 2.6;
+      const bowlPit = (1 - smoothstep(12, 21, sbDist)) * -2.0;
+      const sbTarget = bermRing + bowlPit;
+      h = THREE.MathUtils.lerp(h, sbTarget, bowlBlend);
+    }
+
+    return h * outerMask;
+  }
+
+  getTerrainNormal(x, z, outVec = null) {
+    return computeTerrainNormal((px, pz) => this.getTerrainHeight(px, pz), x, z, outVec, 0.5);
+  }
+
+  _getTerrainColor(x, y, z, outColor) {
+    // North Cul-de-Sac Asphalt Street + Turnaround Circle
+    const onStreet = z <= -127 && z >= -141 && Math.abs(x) < 164;
+    const inCulDeSac = Math.hypot(x + 22, z + 134) < 14.5;
+    if (onStreet || inCulDeSac) {
+      return outColor.setHex(0x4b5563);
+    }
+    // Concrete sidewalk border flanking the Cul-de-Sac street
+    const onSidewalk = ((z <= -124.5 && z > -127) || (z < -141 && z >= -143.5)) && Math.abs(x) < 164;
+    if (onSidewalk || Math.hypot(x + 22, z + 134) < 16.5) {
+      return outColor.setHex(0xd6d2c4);
+    }
+
+    // SE Skate Bowl Concrete Floor & Tan Dirt Pump-Track Berm Ring
+    const sbDist = Math.hypot(x - 122, z - 106);
+    if (sbDist < 18.5) return outColor.setHex(0x9aa6b2);
+    if (sbDist < 31.5) return outColor.setHex(0xc99c63);
+
+    // SW Sunken Creek Ravine Pebble Bed & Mossy Banks
+    if (y < -2.3) return outColor.setHex(0x4a7b7c);
+    if (y < -0.7) return outColor.setHex(0x4e944f);
+
+    // Elevated sunny wooded bluffs vs rich park meadow grass
+    if (y > 5.0) return outColor.setHex(0x4cb944);
+    if (y > 2.2) return outColor.setHex(0x5ac449);
+
+    const lushMix = 0.5 + 0.5 * Math.sin(x * 0.05) * Math.cos(z * 0.05);
+    outColor.setHex(0x63c74d);
+    if (lushMix > 0.65) outColor.offsetHSL(0.012, 0.03, 0.035);
+    return outColor;
+  }
+
+  /* =========================================================================
+   * EXTENSIBILITY & QUERY API (Symmetric with ChristmasWorld & BoardwalkWorld)
    * ========================================================================= */
   addLandmark(id, pos) {
     if (typeof id === 'string' && id && pos) {
@@ -190,10 +314,10 @@ export class CanopyWorld {
   }
 
   /**
-   * Query the highest walkable surface (ground, box, patio, deck, or ramp) at (x, z) below maxY.
+   * Query the highest walkable surface (sculpted terrain, box, patio, deck, or ramp) at (x, z) below maxY.
    */
   getSurfaceHeightAt(x, z, maxY = Infinity) {
-    let bestY = 0;
+    let bestY = this.getTerrainHeight(x, z);
 
     const boxes = this.boxes;
     for (let i = 0; i < boxes.length; i++) {
@@ -216,7 +340,8 @@ export class CanopyWorld {
     const ramps = this.ramps;
     for (let i = 0; i < ramps.length; i++) {
       const r = ramps[i];
-      if (r.height <= bestY) continue;
+      const rBaseY = r.baseY || 0;
+      if (rBaseY + r.height <= bestY) continue;
       const halfW = r.width * 0.5;
       const halfL = r.length * 0.5;
       const maxSpan = halfW + halfL;
@@ -228,7 +353,7 @@ export class CanopyWorld {
       const lx = dx * r.cos - dz * r.sin;
       const lz = dx * r.sin + dz * r.cos;
       if (Math.abs(lx) <= halfW && Math.abs(lz) <= halfL) {
-        const surfY = ((lz + halfL) / r.length) * r.height;
+        const surfY = rBaseY + ((lz + halfL) / r.length) * r.height;
         if (surfY <= maxY && surfY > bestY) bestY = surfY;
       }
     }
@@ -267,7 +392,6 @@ export class CanopyWorld {
   }
 
   _mat(color, roughness = 0.86, metalness = 0.02, emissiveColor = null) {
-    // Emissive Runner's Vision materials are mutated per-object, so keep them unique
     if (emissiveColor !== null) {
       return new THREE.MeshStandardMaterial({
         color,
@@ -380,110 +504,80 @@ export class CanopyWorld {
     return this.addBox(x, y, z, hx, hy, hz, yaw);
   }
 
-  _buildTerrainAndPicketPerimeter() {
-    const H = this.worldHalf;
+  /* =========================================================================
+   * 1. SCULPTED 340x300 SUBURBAN TERRAIN, PATHS, PICKET FENCE & NEIGHBORHOOD
+   * ========================================================================= */
+  _buildSculptedTerrainAndPerimeter() {
+    const { minX, maxX, minZ, maxZ } = this.bounds;
 
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(340, 340),
-      this._mat(0x63c74d, 0.94)
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    this._addToScene(ground);
+    // Single vertex-colored sculpted heightmap mesh (replaces flat plane!)
+    const terrainMesh = createTerrainMesh({
+      bounds: this.bounds,
+      skirt: 52,
+      segmentsX: 128,
+      segmentsZ: 112,
+      getHeight: (x, z) => this.getTerrainHeight(x, z),
+      getColor: (x, y, z, out) => this._getTerrainColor(x, y, z, out),
+      uvTileMeters: 16,
+      roughness: 0.94,
+      flatShading: true
+    });
+    this._addToScene(terrainMesh);
 
     const pathMat = this._mat(0xe0c48e, 0.95);
-    const grassPatchMat = this._mat(0x76d95b, 0.95);
 
-    const centralPlaza = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 14, 0.06, 20), pathMat);
-    centralPlaza.position.y = 0.02;
+    // Core park plaza & gravel walkways (sit cleanly on the flat r < 64 meadow)
+    const centralPlaza = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 14, 0.06, 24), pathMat);
+    centralPlaza.position.y = 0.025;
     centralPlaza.receiveShadow = true;
     this._addToScene(centralPlaza);
 
-    const walkLen = H * 2 - 12;
-    const walkNS = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.04, walkLen), pathMat);
-    walkNS.position.y = 0.015;
+    const walkNS = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.05, 124), pathMat);
+    walkNS.position.y = 0.02;
     walkNS.receiveShadow = true;
     this._addToScene(walkNS);
 
-    const walkEW = new THREE.Mesh(new THREE.BoxGeometry(walkLen, 0.04, 5.5), pathMat);
-    walkEW.position.y = 0.015;
+    const walkEW = new THREE.Mesh(new THREE.BoxGeometry(124, 0.05, 5.5), pathMat);
+    walkEW.position.y = 0.02;
     walkEW.receiveShadow = true;
     this._addToScene(walkEW);
 
     // Core mower gravel ring (r = 56..61.5, matches BackyardEvents mower orbitRadius = 57.6)
-    const outerLoop = new THREE.Mesh(new THREE.RingGeometry(56, 61.5, 48), pathMat);
+    const outerLoop = new THREE.Mesh(new THREE.RingGeometry(56, 61.5, 56), pathMat);
     outerLoop.rotation.x = -Math.PI / 2;
-    outerLoop.position.y = 0.025;
+    outerLoop.position.y = 0.03;
     outerLoop.receiveShadow = true;
     this._addToScene(outerLoop);
 
-    // Diagonal garden connector paths leading out to the 4 corner backyard districts!
-    const diagLen = 58;
-    const diagGeo = this._trackGeo(new THREE.BoxGeometry(3.8, 0.04, diagLen));
-    for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      const diag = new THREE.Mesh(diagGeo, pathMat);
-      diag.position.set(sx * 78, 0.018, sz * 76);
-      diag.rotation.y = Math.atan2(sx, sz);
-      diag.receiveShadow = true;
-      this._addToScene(diag);
+    // Terrain-conforming White Picket Perimeter Fence around the asymmetric 340x300 neighborhood!
+    const picketMat = this._mat(0xf7f7f2, 0.78);
+    const picketGeo = this._trackGeo(new THREE.BoxGeometry(0.42, 2.2, 0.14));
+    const picketSpots = [];
+    const step = 2.0;
+
+    for (let x = minX; x <= maxX; x += step) {
+      picketSpots.push({ x, z: minZ, rotY: 0 }, { x, z: maxZ, rotY: 0 });
+    }
+    for (let z = minZ + step; z <= maxZ - step; z += step) {
+      picketSpots.push({ x: minX, z, rotY: Math.PI / 2 }, { x: maxX, z, rotY: Math.PI / 2 });
     }
 
-    const patchGeo = this._trackGeo(new THREE.CylinderGeometry(5.5, 6.2, 0.03, 7));
-    const patchInst = new THREE.InstancedMesh(patchGeo, grassPatchMat, 36);
-    patchInst.receiveShadow = true;
-    for (let i = 0; i < 36; i++) {
-      const a = (i / 36) * Math.PI * 2;
-      const dist = 24 + (i % 5) * 21;
-      this._dummy.position.set(Math.cos(a) * dist, 0.01, Math.sin(a) * dist);
-      this._dummy.rotation.set(0, a, 0);
+    const picketInst = new THREE.InstancedMesh(picketGeo, picketMat, picketSpots.length);
+    picketInst.castShadow = true;
+    picketInst.receiveShadow = true;
+    for (let i = 0; i < picketSpots.length; i++) {
+      const p = picketSpots[i];
+      const gy = this.getTerrainHeight(p.x, p.z);
+      this._dummy.position.set(p.x, gy + 1.05, p.z);
+      this._dummy.rotation.set(0, p.rotY, 0);
       this._dummy.scale.set(1, 1, 1);
       this._dummy.updateMatrix();
-      patchInst.setMatrixAt(i, this._dummy.matrix);
+      picketInst.setMatrixAt(i, this._dummy.matrix);
     }
-    patchInst.instanceMatrix.needsUpdate = true;
-    this._addToScene(patchInst);
+    picketInst.instanceMatrix.needsUpdate = true;
+    this._addToScene(picketInst);
 
-    // White Picket Perimeter Fence at ±worldHalf (128m)
-    const picketMat = this._mat(0xf7f7f2, 0.78);
-    const railMat = this._mat(0xe8e8e0, 0.8);
-
-    const buildSide = (isZ, sign) => {
-      const railLen = H * 2;
-      for (const ry of [0.55, 1.45]) {
-        const rail = new THREE.Mesh(
-          new THREE.BoxGeometry(isZ ? railLen : 0.16, 0.16, isZ ? 0.16 : railLen),
-          railMat
-        );
-        rail.position.set(isZ ? 0 : sign * H, ry, isZ ? sign * H : 0);
-        rail.castShadow = true;
-        rail.receiveShadow = true;
-        this._addToScene(rail);
-      }
-
-      const step = 1.6;
-      const count = Math.floor(railLen / step);
-      const picketGeo = this._trackGeo(new THREE.BoxGeometry(isZ ? 0.42 : 0.12, 2.1, isZ ? 0.12 : 0.42));
-      const inst = new THREE.InstancedMesh(picketGeo, picketMat, count);
-      inst.castShadow = true;
-      inst.receiveShadow = true;
-      for (let i = 0; i < count; i++) {
-        const offset = -H + i * step + 0.8;
-        this._dummy.position.set(isZ ? offset : sign * H, 1.05, isZ ? sign * H : offset);
-        this._dummy.rotation.set(0, 0, 0);
-        this._dummy.scale.set(1, 1, 1);
-        this._dummy.updateMatrix();
-        inst.setMatrixAt(i, this._dummy.matrix);
-      }
-      inst.instanceMatrix.needsUpdate = true;
-      this._addToScene(inst);
-    };
-
-    buildSide(true, -1);
-    buildSide(true, 1);
-    buildSide(false, -1);
-    buildSide(false, 1);
-
-    // 20 Suburban Neighborhood Houses + 20 Hedges batched into 4 InstancedMeshes (saves 77 draw calls!)
+    // 24 Suburban Neighborhood Houses & Hedges framing the hillside perimeter (4 InstancedMeshes!)
     const houseColors = [0xf2d0a9, 0xd4e4f7, 0xf7d6e0, 0xd8f3dc, 0xfff1c9];
     const roofColors = [0x6e473b, 0x4a5759, 0x8d4a3a, 0x3d5a80];
     const hedgeMat = this._mat(0x3a9d3f, 0.92);
@@ -502,56 +596,61 @@ export class CanopyWorld {
     const houseWinGeo = this._trackGeo(new THREE.BoxGeometry(2.4, 2.2, 0.25));
     const hedgeGeo = this._trackGeo(new THREE.DodecahedronGeometry(3.6, 0));
 
-    const houseBodyInst = new THREE.InstancedMesh(houseBodyGeo, houseBaseMat, 20);
-    const houseRoofInst = new THREE.InstancedMesh(houseRoofGeo, roofBaseMat, 20);
-    const houseWinInst = new THREE.InstancedMesh(houseWinGeo, windowGlowMat, 40);
-    const hedgeInst = new THREE.InstancedMesh(hedgeGeo, hedgeMat, 20);
+    const houseSpecs = [];
+    for (let i = 0; i < 6; i++) {
+      const hx = -135 + i * 54;
+      houseSpecs.push({ x: hx, z: minZ - 18, rot: 0 });
+      houseSpecs.push({ x: hx, z: maxZ + 18, rot: Math.PI });
+    }
+    for (let i = 0; i < 5; i++) {
+      const hz = -112 + i * 56;
+      houseSpecs.push({ x: minX - 18, z: hz, rot: Math.PI / 2 });
+      houseSpecs.push({ x: maxX + 18, z: hz, rot: -Math.PI / 2 });
+    }
 
-    const houseDist = H + 18;
+    const hCount = houseSpecs.length;
+    const houseBodyInst = new THREE.InstancedMesh(houseBodyGeo, houseBaseMat, hCount);
+    const houseRoofInst = new THREE.InstancedMesh(houseRoofGeo, roofBaseMat, hCount);
+    const houseWinInst = new THREE.InstancedMesh(houseWinGeo, windowGlowMat, hCount * 2);
+    const hedgeInst = new THREE.InstancedMesh(hedgeGeo, hedgeMat, hCount);
+
     let winIdx = 0;
-
-    for (let i = 0; i < 20; i++) {
-      const side = Math.floor(i / 5);
-      const t = ((i % 5) - 2) * 52;
-      let hx = 0;
-      let hz = 0;
-      let rot = 0;
-      if (side === 0) { hx = t; hz = -houseDist; rot = 0; }
-      else if (side === 1) { hx = t; hz = houseDist; rot = Math.PI; }
-      else if (side === 2) { hx = -houseDist; hz = t; rot = Math.PI / 2; }
-      else { hx = houseDist; hz = t; rot = -Math.PI / 2; }
-
-      const cosR = Math.cos(rot);
-      const sinR = Math.sin(rot);
+    for (let i = 0; i < hCount; i++) {
+      const hs = houseSpecs[i];
+      const gy = this.getTerrainHeight(hs.x, hs.z);
+      const cosR = Math.cos(hs.rot);
+      const sinR = Math.sin(hs.rot);
 
       this._dummy.scale.set(1, 1, 1);
-      this._dummy.position.set(hx, 4.5, hz);
-      this._dummy.rotation.set(0, rot, 0);
+      this._dummy.position.set(hs.x, gy + 4.5, hs.z);
+      this._dummy.rotation.set(0, hs.rot, 0);
       this._dummy.updateMatrix();
       houseBodyInst.setMatrixAt(i, this._dummy.matrix);
       this._colorScratch.setHex(houseColors[i % houseColors.length]);
       houseBodyInst.setColorAt(i, this._colorScratch);
 
-      this._dummy.position.set(hx, 11.75, hz);
-      this._dummy.rotation.set(0, rot + Math.PI / 4, 0);
+      this._dummy.position.set(hs.x, gy + 11.75, hs.z);
+      this._dummy.rotation.set(0, hs.rot + Math.PI / 4, 0);
       this._dummy.updateMatrix();
       houseRoofInst.setMatrixAt(i, this._dummy.matrix);
       this._colorScratch.setHex(roofColors[i % roofColors.length]);
       houseRoofInst.setColorAt(i, this._colorScratch);
 
-      this._dummy.rotation.set(0, rot, 0);
+      this._dummy.rotation.set(0, hs.rot, 0);
       for (const wx of [-4.2, 4.2]) {
         this._dummy.position.set(
-          hx + wx * cosR + 6.08 * sinR,
-          5.2,
-          hz - wx * sinR + 6.08 * cosR
+          hs.x + wx * cosR + 6.08 * sinR,
+          gy + 5.2,
+          hs.z - wx * sinR + 6.08 * cosR
         );
         this._dummy.updateMatrix();
         houseWinInst.setMatrixAt(winIdx++, this._dummy.matrix);
       }
 
-      this._dummy.position.set(hx * 0.92, 2.0, hz * 0.92);
-      this._dummy.rotation.set(0, rot, 0);
+      const hdgX = hs.x * 0.93;
+      const hdgZ = hs.z * 0.93;
+      this._dummy.position.set(hdgX, this.getTerrainHeight(hdgX, hdgZ) + 1.8, hdgZ);
+      this._dummy.rotation.set(0, hs.rot, 0);
       this._dummy.scale.set(1.5, 0.9, 1.5);
       this._dummy.updateMatrix();
       hedgeInst.setMatrixAt(i, this._dummy.matrix);
@@ -568,15 +667,16 @@ export class CanopyWorld {
     this._addToScene(houseWinInst);
     this._addToScene(hedgeInst);
 
-    // Distant Rolling Sunny Green Horizon Hills (1 single InstancedMesh draw call!)
-    const hillCount = 18;
+    // Distant Rolling Green Horizon Foothills (1 InstancedMesh)
+    const hillCount = 22;
     const hillInst = new THREE.InstancedMesh(this._unitCone8, this._mat(0x4ea854, 0.95), hillCount);
     for (let i = 0; i < hillCount; i++) {
       const a = (i / hillCount) * Math.PI * 2;
-      const dist = H + 56 + (i % 3) * 14;
-      const h = 22 + (i % 4) * 9;
-      const r = 34 + (i % 3) * 10;
-      this._dummy.position.set(Math.cos(a) * dist, h * 0.35, Math.sin(a) * dist);
+      const distX = 225 + (i % 3) * 18;
+      const distZ = 205 + (i % 3) * 18;
+      const h = 28 + (i % 4) * 11;
+      const r = 42 + (i % 3) * 12;
+      this._dummy.position.set(Math.cos(a) * distX, h * 0.32, Math.sin(a) * distZ);
       this._dummy.rotation.set(0, a * 1.3, 0);
       this._dummy.scale.set(r, h, r);
       this._dummy.updateMatrix();
@@ -585,19 +685,18 @@ export class CanopyWorld {
     hillInst.instanceMatrix.needsUpdate = true;
     this._addToScene(hillInst);
 
-    // Drifting Low-Poly Fluffy Clouds (80 puffs batched into 1 single InstancedMesh!)
-    const cloudCount = 20;
-    const puffsPerCloud = 4;
+    // Drifting Low-Poly Fluffy Clouds (96 puffs batched into 1 InstancedMesh!)
+    const cloudCount = 24;
     const cloudMat = this._mat(0xffffff, 1.0);
-    const puffGeo = this._trackGeo(new THREE.DodecahedronGeometry(3.4, 0));
-    this._cloudInst = new THREE.InstancedMesh(puffGeo, cloudMat, cloudCount * puffsPerCloud);
+    const puffGeo = this._trackGeo(new THREE.DodecahedronGeometry(3.8, 0));
+    this._cloudInst = new THREE.InstancedMesh(puffGeo, cloudMat, cloudCount * 4);
     this._cloudInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this._cloudInst.frustumCulled = false;
 
     for (let i = 0; i < cloudCount; i++) {
-      const cx = (Math.random() - 0.5) * 270;
-      const cy = 46 + Math.random() * 20;
-      const cz = (Math.random() - 0.5) * 270;
+      const cx = (Math.random() - 0.5) * 340;
+      const cy = 52 + Math.random() * 22;
+      const cz = (Math.random() - 0.5) * 300;
       this.clouds.push({
         x: cx,
         y: cy,
@@ -621,11 +720,11 @@ export class CanopyWorld {
       for (let j = 0; j < 4; j++) {
         const s = j === 1 ? 1.44 : 1.0;
         this._dummy.position.set(
-          c.x + (j - 1.5) * 2.8,
+          c.x + (j - 1.5) * 3.0,
           c.y + (j % 2) * 1.0,
           c.z + (j % 2) * 1.1
         );
-        this._dummy.scale.set(1.3 * s, 0.72 * s, 1.0 * s);
+        this._dummy.scale.set(1.35 * s, 0.72 * s, 1.0 * s);
         this._dummy.updateMatrix();
         this._cloudInst.setMatrixAt(idx++, this._dummy.matrix);
       }
@@ -633,6 +732,9 @@ export class CanopyWorld {
     this._cloudInst.instanceMatrix.needsUpdate = true;
   }
 
+  /* =========================================================================
+   * 2. CORE PARK LANDMARKS (Fountain, Picnic, Shed, Gazebo, Decks, Bouncers)
+   * ========================================================================= */
   _buildFountain() {
     const stoneMat = this._mat(0xc9c6be, 0.88);
     const waterMat = this._mat(0x4dd4ff, 0.25, 0.1, 0x00b4d8);
@@ -718,11 +820,12 @@ export class CanopyWorld {
       };
     }
 
+    const gy = Number.isFinite(cfg.baseY) ? cfg.baseY : this.getTerrainHeight(cfg.x, cfg.z);
     const rot = cfg.rot || 0;
     const woodMat = this._mat(0xc48245, 0.88);
     const legMat = this._mat(0x8c5628, 0.92);
     const g = new THREE.Group();
-    g.position.set(cfg.x, 0, cfg.z);
+    g.position.set(cfg.x, gy, cfg.z);
     g.rotation.y = rot;
 
     const top = new THREE.Mesh(this._tableGeos.top, woodMat);
@@ -754,8 +857,8 @@ export class CanopyWorld {
     }
 
     this._addToScene(g);
-    this.addBox(cfg.x, 0.62, cfg.z, 1.92, 0.63, 1.02, rot);
-    const tableObj = { x: cfg.x, y: 1.25, z: cfg.z, rot };
+    this.addBox(cfg.x, gy + 0.62, cfg.z, 1.92, 0.63, 1.02, rot);
+    const tableObj = { x: cfg.x, y: gy + 1.25, z: cfg.z, rot };
     this.picnicTables.push(tableObj);
     return tableObj;
   }
@@ -816,7 +919,6 @@ export class CanopyWorld {
     shedRoof.receiveShadow = true;
     shedGroup.add(shedRoof);
 
-    // Spinning brass weathervane atop the Garden Shed
     const brassMat = this._mat(0xffd166, 0.3, 0.7);
     const vanePost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.2, 6), brassMat);
     vanePost.position.y = 8.45;
@@ -906,7 +1008,7 @@ export class CanopyWorld {
   }
 
   _buildBackyardDecks() {
-    // Keep all 5 backyard decks at exact indices 0..4 for SplineNetwork clotheslines
+    // Preserve exact indices 0..4 for SplineNetwork clotheslines (planted flush on terrain!)
     const deckConfigs = [
       { x: -64, z: -56, w: 11, d: 8, h: 3.4 },
       { x: -68, z:  16, w: 10, d: 9, h: 3.6 },
@@ -922,8 +1024,9 @@ export class CanopyWorld {
     const tbarGeo = this._trackGeo(new THREE.BoxGeometry(2.2, 0.14, 0.14));
 
     for (const cfg of deckConfigs) {
+      const gy = this.getTerrainHeight(cfg.x, cfg.z);
       const g = new THREE.Group();
-      g.position.set(cfg.x, 0, cfg.z);
+      g.position.set(cfg.x, gy, cfg.z);
 
       const floor = new THREE.Mesh(this._unitBox1, deckWood);
       floor.scale.set(cfg.w, 0.45, cfg.d);
@@ -935,8 +1038,8 @@ export class CanopyWorld {
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
           const leg = new THREE.Mesh(this._unitBox1, postWood);
-          leg.scale.set(0.42, cfg.h, 0.42);
-          leg.position.set(sx * (cfg.w * 0.46), cfg.h * 0.5, sz * (cfg.d * 0.46));
+          leg.scale.set(0.42, cfg.h + 1.2, 0.42);
+          leg.position.set(sx * (cfg.w * 0.46), cfg.h * 0.5 - 0.6, sz * (cfg.d * 0.46));
           leg.castShadow = true;
           g.add(leg);
         }
@@ -952,19 +1055,87 @@ export class CanopyWorld {
       g.add(tbar);
 
       this._addToScene(g);
-      this.addBox(cfg.x, cfg.h * 0.5, cfg.z, cfg.w * 0.5, cfg.h * 0.5 + 0.22, cfg.d * 0.5, 0);
-      this.decks.push({ x: cfg.x, y: cfg.h + 4.25, z: cfg.z, deckTopY: cfg.h + 0.22 });
+      this.addBox(cfg.x, gy + cfg.h * 0.5, cfg.z, cfg.w * 0.5, cfg.h * 0.5 + 0.22, cfg.d * 0.5, 0);
+      this.decks.push({ x: cfg.x, y: gy + cfg.h + 4.25, z: cfg.z, deckTopY: gy + cfg.h + 0.22 });
     }
   }
 
   addBouncer(cfg) {
     const metalMat = this._mat(0xc8d2dc, 0.4, 0.6);
+    const gy = Number.isFinite(cfg.baseY) ? cfg.baseY : this.getTerrainHeight(cfg.x, cfg.z);
+
+    if (cfg.kind === 'car') {
+      const root = new THREE.Group();
+      root.position.set(cfg.x, gy, cfg.z);
+      root.rotation.y = cfg.yaw || 0;
+
+      const bounceGroup = new THREE.Group();
+      const bodyMat = this._mat(cfg.color ?? 0xe63946, 0.38, 0.25, 0xff5a00);
+      const glassMat = this._mat(0x7ee8fa, 0.15, 0.55, 0xff5a00);
+      const tireMat = this._mat(0x1f252e, 0.88, 0.08);
+      const isVan = Boolean(cfg.isVan);
+
+      const chassis = new THREE.Mesh(
+        new THREE.BoxGeometry(2.5, isVan ? 1.05 : 0.85, isVan ? 5.6 : 4.6),
+        bodyMat
+      );
+      chassis.position.y = 0.85;
+      chassis.castShadow = true;
+      chassis.receiveShadow = true;
+      bounceGroup.add(chassis);
+
+      const cabin = new THREE.Mesh(
+        new THREE.BoxGeometry(2.25, isVan ? 1.1 : 0.82, isVan ? 3.8 : 2.3),
+        glassMat
+      );
+      cabin.position.set(0, isVan ? 1.85 : 1.62, isVan ? -0.35 : -0.15);
+      cabin.castShadow = true;
+      bounceGroup.add(cabin);
+
+      const roof = new THREE.Mesh(
+        new THREE.BoxGeometry(2.3, 0.22, isVan ? 3.85 : 2.35),
+        bodyMat
+      );
+      roof.position.set(0, isVan ? 2.45 : 2.08, isVan ? -0.35 : -0.15);
+      roof.castShadow = true;
+      bounceGroup.add(roof);
+
+      const wheelGeo = this._trackGeo(new THREE.CylinderGeometry(0.45, 0.45, 0.34, 10));
+      for (const wx of [-1.25, 1.25]) {
+        for (const wz of [-1.45, 1.45]) {
+          const w = new THREE.Mesh(wheelGeo, tireMat);
+          w.rotation.z = Math.PI / 2;
+          w.position.set(wx, 0.45, wz);
+          bounceGroup.add(w);
+        }
+      }
+
+      root.add(bounceGroup);
+      this._addToScene(root);
+
+      const roofY = gy + (isVan ? 2.58 : 2.2);
+      const bouncer = {
+        name: cfg.name || (isVan ? 'CAMPER VAN BOUNCE' : 'CAR ROOF BOING'),
+        x: cfg.x,
+        z: cfg.z,
+        poleRadius: 1.5,
+        canopyY: roofY,
+        canopyRadius: isVan ? 2.75 : 2.35,
+        bounceVel: cfg.bounceVel ?? 25.0,
+        bounceGroup,
+        visionMats: [bodyMat, glassMat],
+        squish: 0,
+        squishVel: 0
+      };
+      this.bouncers.push(bouncer);
+      return bouncer;
+    }
 
     if (cfg.kind === 'floatie') {
       const root = new THREE.Group();
       root.position.set(cfg.x, 0, cfg.z);
 
-      const baseY = cfg.baseY ?? 0.92;
+      const baseY = cfg.baseY ?? (gy + 0.92);
       const bounceGroup = new THREE.Group();
       bounceGroup.position.y = baseY;
 
@@ -1003,7 +1174,7 @@ export class CanopyWorld {
     if (cfg.kind === 'umbrella') {
       const baseMat = this._mat(0x525d69, 0.7, 0.3);
       const root = new THREE.Group();
-      root.position.set(cfg.x, 0, cfg.z);
+      root.position.set(cfg.x, gy, cfg.z);
 
       const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.85, 0.25, 8), baseMat);
       stand.position.y = 0.125;
@@ -1039,7 +1210,7 @@ export class CanopyWorld {
         x: cfg.x,
         z: cfg.z,
         poleRadius: 0.22,
-        canopyY: cfg.canopyY + 0.45,
+        canopyY: gy + cfg.canopyY + 0.45,
         canopyRadius: cfg.canopyRadius,
         bounceVel: cfg.bounceVel,
         bounceGroup: canopyGroup,
@@ -1053,15 +1224,15 @@ export class CanopyWorld {
 
     // Default: Trampoline
     const root = new THREE.Group();
-    root.position.set(cfg.x, 0, cfg.z);
+    root.position.set(cfg.x, gy, cfg.z);
 
     if (!this._trampLegGeo) {
-      this._trampLegGeo = this._trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 1.1, 6));
+      this._trampLegGeo = this._trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 1.35, 6));
     }
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       const leg = new THREE.Mesh(this._trampLegGeo, metalMat);
-      leg.position.set(Math.cos(a) * (cfg.r * 0.86), 0.55, Math.sin(a) * (cfg.r * 0.86));
+      leg.position.set(Math.cos(a) * (cfg.r * 0.86), 0.5, Math.sin(a) * (cfg.r * 0.86));
       leg.castShadow = true;
       root.add(leg);
     }
@@ -1094,7 +1265,7 @@ export class CanopyWorld {
       x: cfg.x,
       z: cfg.z,
       poleRadius: 0,
-      canopyY: 1.32,
+      canopyY: gy + 1.32,
       canopyRadius: cfg.r + 0.15,
       bounceVel: cfg.bounceVel,
       bounceGroup,
@@ -1108,15 +1279,12 @@ export class CanopyWorld {
 
   _buildBouncers() {
     const bouncerConfigs = [
-      // Core park trampolines
       { kind: 'trampoline', x: -16, z:  16, r: 3.1, padColor: 0x00b4d8, bounceVel: 25.5 },
       { kind: 'trampoline', x:  22, z: -24, r: 3.1, padColor: 0xff6b35, bounceVel: 26.5 },
       { kind: 'trampoline', x: -50, z: -38, r: 3.1, padColor: 0x9b5de5, bounceVel: 26.0 },
       { kind: 'trampoline', x:  52, z:  42, r: 3.1, padColor: 0x00c2ba, bounceVel: 26.0 },
-      // Outer yard bonus bouncers (clear of mower loop r=57.6 & trees)
       { kind: 'trampoline', x: -68, z: -22, r: 3.1, padColor: 0xff4d8d, bounceVel: 26.5 },
       { kind: 'umbrella',   x:  68, z: -42, canopyY: 3.1, canopyRadius: 2.8, colorA: 0xffba42, colorB: 0x1982c4, bounceVel: 25.5 },
-      // Core patio umbrellas
       { kind: 'umbrella',   x:  14, z:  16, canopyY: 3.1, canopyRadius: 2.8, colorA: 0xff4f5e, colorB: 0xfff8e7, bounceVel: 24.5 },
       { kind: 'umbrella',   x: -14, z: -20, canopyY: 3.1, canopyRadius: 2.8, colorA: 0x00c2ba, colorB: 0xffe066, bounceVel: 25.0 }
     ];
@@ -1127,11 +1295,12 @@ export class CanopyWorld {
   }
 
   addRamp(cfg) {
-    const woodMat = this._mat(0xdba159, 0.85);
+    const gy = Number.isFinite(cfg.baseY) ? cfg.baseY : this.getTerrainHeight(cfg.x, cfg.z);
+    const woodMat = this._mat(cfg.color ?? 0xdba159, 0.85);
     const trimMat = this._mat(0xffba42, 0.78);
 
     const group = new THREE.Group();
-    group.position.set(cfg.x, 0, cfg.z);
+    group.position.set(cfg.x, gy, cfg.z);
     group.rotation.y = cfg.yaw;
 
     const shape = new THREE.Shape();
@@ -1160,6 +1329,7 @@ export class CanopyWorld {
     const ramp = {
       x: cfg.x,
       z: cfg.z,
+      baseY: gy,
       width: cfg.width,
       length: cfg.length,
       height: cfg.height,
@@ -1173,11 +1343,12 @@ export class CanopyWorld {
   }
 
   addFence(cfg) {
+    const gy = Number.isFinite(cfg.baseY) ? cfg.baseY : this.getTerrainHeight(cfg.x, cfg.z);
     const plankMat = this._mat(0xc98a4b, 0.88);
     const postMat = this._mat(0x8c592c, 0.92);
 
     const group = new THREE.Group();
-    group.position.set(cfg.x, 0, cfg.z);
+    group.position.set(cfg.x, gy, cfg.z);
     group.rotation.y = cfg.yaw;
 
     const mainBody = new THREE.Mesh(this._unitBox1, plankMat);
@@ -1217,6 +1388,7 @@ export class CanopyWorld {
       id: this.fences.length,
       x: cfg.x,
       z: cfg.z,
+      baseY: gy,
       halfX: cfg.thickness * 0.5,
       halfY: cfg.height * 0.5,
       height: cfg.height,
@@ -1237,7 +1409,6 @@ export class CanopyWorld {
   }
 
   _buildWallRunFencesAndRamps() {
-    // All fences & ramps cleanly clear the r=56..61.5 HOA Mower gravel loop!
     const fenceConfigs = [
       { x:   0, z: -24, length: 16, height: 3.6, thickness: 0.45, yaw: 0.06 },
       { x:  28, z:  -4, length: 16, height: 3.6, thickness: 0.45, yaw: Math.PI * 0.48 },
@@ -1275,9 +1446,10 @@ export class CanopyWorld {
       };
     }
 
+    const gy = this.getTerrainHeight(h.x, h.z);
     const ironMat = this._mat(0x2b323a, 0.55, 0.65);
     const g = new THREE.Group();
-    g.position.set(h.x, 0, h.z);
+    g.position.set(h.x, gy, h.z);
 
     const staff = new THREE.Mesh(this._hookGeos.staff, ironMat);
     staff.position.y = 2.3;
@@ -1289,7 +1461,7 @@ export class CanopyWorld {
     g.add(arc);
 
     this._addToScene(g);
-    const hook = { x: h.x + 1.1, y: 4.1, z: h.z };
+    const hook = { x: h.x + 1.1, y: gy + 4.1, z: h.z };
     this.feederHooks.push(hook);
     return hook;
   }
@@ -1299,7 +1471,6 @@ export class CanopyWorld {
   }
 
   _buildShepherdHooks() {
-    // Clear of the r=56..61.5 HOA Mower gravel loop!
     const hookSpots = [
       { x: -18, z: -8 },
       { x:  18, z:  8 },
@@ -1319,18 +1490,19 @@ export class CanopyWorld {
     const pineBark = this._mat(0x633b24, 0.95);
     const rootMat = this._mat(0x694228, 0.95);
 
+    const gy = Number.isFinite(cfg.baseY) ? cfg.baseY : this.getTerrainHeight(cfg.x, cfg.z);
     const type = cfg.type || 'oak';
     const radius = cfg.radius ?? 1.25;
-    const height = cfg.height ?? 19.0;
+    const trunkH = cfg.height ?? 19.0;
     const canopyRadius = cfg.canopyRadius ?? 6.0;
     const leafColor = cfg.leafColor ?? (type === 'pine' ? 0x247a4c : 0x4fd153);
 
     const group = new THREE.Group();
-    group.position.set(cfg.x, 0, cfg.z);
+    group.position.set(cfg.x, gy, cfg.z);
 
     const trunk = new THREE.Mesh(this._unitTrunkGeo, type === 'pine' ? pineBark : oakBark);
-    trunk.scale.set(radius, height, radius);
-    trunk.position.y = height * 0.5;
+    trunk.scale.set(radius, trunkH + 1.2, radius);
+    trunk.position.y = trunkH * 0.5 - 0.6;
     trunk.castShadow = true;
     trunk.receiveShadow = true;
     group.add(trunk);
@@ -1343,17 +1515,17 @@ export class CanopyWorld {
       const rotZ = -Math.cos(ang) * 0.65;
 
       if (!this._rootsBaked) {
-        this._queuedTreeRoots.push({ x: cfg.x + rx, y: 0.5, z: cfg.z + rz, rotX, rotZ });
+        this._queuedTreeRoots.push({ x: cfg.x + rx, y: gy + 0.45, z: cfg.z + rz, rotX, rotZ });
       } else {
         const root = new THREE.Mesh(this._rootGeo, rootMat);
-        root.position.set(rx, 0.5, rz);
+        root.position.set(rx, 0.45, rz);
         root.rotation.set(rotX, 0, rotZ);
         root.castShadow = true;
         group.add(root);
       }
     }
 
-    let canopyTopY;
+    let canopyLocalTopY;
     if (type === 'pine') {
       const pineMatA = this._mat(leafColor, 0.88);
       const pineMatB = this._mat(new THREE.Color(leafColor).offsetHSL(0.01, 0.04, 0.06), 0.88);
@@ -1363,31 +1535,43 @@ export class CanopyWorld {
         const coneH = 5.4 - tFrac * 1.2;
         const cone = new THREE.Mesh(this._unitCone8, tier % 2 === 0 ? pineMatA : pineMatB);
         cone.scale.set(coneR, coneH, coneR);
-        cone.position.y = height * 0.45 + tier * 3.6;
+        cone.position.y = trunkH * 0.45 + tier * 3.6;
         cone.castShadow = true;
         cone.receiveShadow = true;
         group.add(cone);
       }
-      canopyTopY = height + 1.2;
+      canopyLocalTopY = trunkH + 1.2;
     } else {
       const leafMatA = this._mat(leafColor, 0.86);
       const leafMatB = this._mat(new THREE.Color(leafColor).offsetHSL(0.02, 0.04, 0.08), 0.86);
 
       const lower = new THREE.Mesh(this._unitDodeca1, leafMatA);
-      lower.position.y = height - 0.5;
+      lower.position.y = trunkH - 0.5;
       lower.scale.set(canopyRadius * 1.12, canopyRadius * 0.52, canopyRadius * 1.12);
       lower.castShadow = true;
       lower.receiveShadow = true;
       group.add(lower);
 
       const upper = new THREE.Mesh(this._unitDodeca1, leafMatB);
-      upper.position.y = height + 2.0;
+      upper.position.y = trunkH + 2.0;
       upper.scale.set(canopyRadius * 0.78 * 1.02, canopyRadius * 0.78 * 0.55, canopyRadius * 0.78 * 1.02);
       upper.castShadow = true;
       upper.receiveShadow = true;
       group.add(upper);
 
-      canopyTopY = height + canopyRadius * 0.78 * 0.55 + 1.5;
+      canopyLocalTopY = trunkH + canopyRadius * 0.78 * 0.55 + 1.5;
+
+      // Optional Orchard Apples hanging under the oak crown!
+      if (cfg.hasApples) {
+        const appleMat = this._mat(0xe63946, 0.35, 0.05);
+        const appleGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.28, 0));
+        for (let a = 0; a < 6; a++) {
+          const ang = (a / 6) * Math.PI * 2 + cfg.x;
+          const apple = new THREE.Mesh(appleGeo, appleMat);
+          apple.position.set(Math.cos(ang) * (canopyRadius * 0.75), trunkH - 1.6, Math.sin(ang) * (canopyRadius * 0.75));
+          group.add(apple);
+        }
+      }
     }
 
     this._addToScene(group);
@@ -1395,9 +1579,11 @@ export class CanopyWorld {
       type,
       x: cfg.x,
       z: cfg.z,
+      baseY: gy,
       radius,
-      height,
-      canopyY: canopyTopY,
+      height: gy + trunkH,
+      topY: gy + trunkH,
+      canopyY: gy + canopyLocalTopY,
       canopyRadius: canopyRadius * 0.84
     };
     this.trees.push(treeObj);
@@ -1429,8 +1615,7 @@ export class CanopyWorld {
   }
 
   _buildGiantTrees() {
-    // Preserve exact indices 0..17 for SplineNetwork branches, DramaDirector Duchess perch (trees[2]), & ChaosProps acorns
-    // Tree #17 sits cleanly inside the r=56..61.5 HOA Mower gravel loop!
+    // Exact indices 0..17 preserved for SplineNetwork & DramaDirector (Duchess on trees[2])!
     const treeConfigs = [
       { type: 'oak',  x: -22, z: -36, radius: 1.25, height: 18.5, canopyRadius: 6.2, leafColor: 0x3eb84c },
       { type: 'oak',  x:  26, z: -38, radius: 1.30, height: 19.5, canopyRadius: 6.4, leafColor: 0x4fd153 },
@@ -1459,16 +1644,104 @@ export class CanopyWorld {
   }
 
   /* =========================================================================
-   * EXPANDED OUTER BACKYARD DISTRICTS (±94m to ±122m)
+   * 3. NORTH ELEVATED SUBURBAN CUL-DE-SAC STREET (y = +5.6m)
    * ========================================================================= */
-  _buildTreehouseDistrict() {
-    const tx = -104;
-    const tz = -100;
+  _buildNorthCulDeSacDistrict() {
+    const streetY = 5.6;
 
-    // Massive climbable centerpiece Treehouse Oak (trees[18..20])
-    this.addTree({ type: 'oak',  x: tx,   z: tz,   radius: 1.55, height: 23.5, canopyRadius: 7.4, leafColor: 0x46c44e });
-    this.addTree({ type: 'pine', x: -116, z: -64,  radius: 1.2,  height: 26.0, canopyRadius: 5.8, leafColor: 0x22784b });
-    this.addTree({ type: 'oak',  x: -64,  z: -114, radius: 1.3,  height: 21.5, canopyRadius: 6.4, leafColor: 0x55cc4a });
+    // Yellow dashed road center stripes along the elevated avenue
+    const stripeMat = this._mat(0xffd166, 0.72);
+    const stripeGeo = this._trackGeo(new THREE.BoxGeometry(4.5, 0.05, 0.32));
+    const stripeXs = [];
+    for (let x = -146; x <= 146; x += 11) {
+      if (Math.abs(x + 22) < 16) continue;
+      stripeXs.push(x);
+    }
+    const stripeInst = new THREE.InstancedMesh(stripeGeo, stripeMat, stripeXs.length);
+    for (let i = 0; i < stripeXs.length; i++) {
+      const sx = stripeXs[i];
+      const gy = this.getTerrainHeight(sx, -134);
+      this._dummy.position.set(sx, gy + 0.05, -134);
+      this._dummy.rotation.set(0, 0, 0);
+      this._dummy.scale.set(1, 1, 1);
+      this._dummy.updateMatrix();
+      stripeInst.setMatrixAt(i, this._dummy.matrix);
+    }
+    stripeInst.instanceMatrix.needsUpdate = true;
+    this._addToScene(stripeInst);
+
+    // Central Cul-de-Sac Planter Island (-22, 5.6, -134)
+    const island = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.8, 5.3, 0.65, 16),
+      this._mat(0xd6d2c4, 0.88)
+    );
+    island.position.set(-22, streetY + 0.32, -134);
+    island.receiveShadow = true;
+    this._addToScene(island);
+    this.addBox(-22, streetY + 0.32, -134, 4.6, 0.35, 4.6, 0);
+
+    // Parked Bouncy Suburban Cars & Retro Camper Van along the elevated street!
+    const vehicles = [
+      { x: -64, z: -131.5, yaw:  Math.PI * 0.5,  color: CAR_COLORS[0], isVan: false },
+      { x:  18, z: -136.5, yaw: -Math.PI * 0.5,  color: CAR_COLORS[1], isVan: true  },
+      { x:  62, z: -131.5, yaw:  Math.PI * 0.48, color: CAR_COLORS[2], isVan: false },
+      { x: -12, z: -125.0, yaw:  0.18,           color: CAR_COLORS[3], isVan: false }
+    ];
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles[i];
+      this.addBouncer({
+        kind: 'car',
+        x: v.x,
+        z: v.z,
+        yaw: v.yaw,
+        color: v.color,
+        isVan: v.isVan,
+        bounceVel: v.isVan ? 27.0 : 25.0
+      });
+    }
+
+    // Suburban Mailboxes lining the sidewalk
+    const postMat = this._mat(0x7c4e28, 0.9);
+    const boxMat = this._mat(0x283640, 0.5, 0.5);
+    const flagMat = this._mat(0xe63946, 0.55);
+    const mbPostGeo = this._trackGeo(new THREE.BoxGeometry(0.16, 1.35, 0.16));
+    const mbTopGeo = this._trackGeo(new THREE.BoxGeometry(0.45, 0.38, 0.72));
+    const mbFlagGeo = this._trackGeo(new THREE.BoxGeometry(0.06, 0.34, 0.14));
+
+    for (const mx of [-82, -46, 6, 46, 84]) {
+      const my = this.getTerrainHeight(mx, -125.5);
+      const mb = new THREE.Group();
+      mb.position.set(mx, my, -125.5);
+      const p = new THREE.Mesh(mbPostGeo, postMat);
+      p.position.y = 0.68;
+      p.castShadow = true;
+      const top = new THREE.Mesh(mbTopGeo, boxMat);
+      top.position.y = 1.48;
+      top.castShadow = true;
+      const flag = new THREE.Mesh(mbFlagGeo, flagMat);
+      flag.position.set(0.26, 1.56, 0.1);
+      mb.add(p, top, flag);
+      this._addToScene(mb);
+    }
+
+    // Launch ramp diving off the North Hillside Street right down into the Backyard Park!
+    this.addRamp({ x: -22, z: -116, width: 5.4, length: 8.2, height: 3.0, yaw: 0 });
+    this.addGoldenAcorn(new THREE.Vector3(-22, streetY + 4.8, -134));
+    this.addGoldenAcorn(new THREE.Vector3(18, streetY + 5.2, -136.5));
+  }
+
+  /* =========================================================================
+   * 4. NW TREEHOUSE CITADEL ON THE +7.8M WOODED BLUFF
+   * ========================================================================= */
+  _buildTreehouseCitadelDistrict() {
+    const tx = -126;
+    const tz = -108;
+    const hillY = this.getTerrainHeight(tx, tz);
+
+    // Towering Triad of Citadel Oaks (trees[18..20] — keeps SplineNetwork indices intact!)
+    this.addTree({ type: 'oak',  x: tx,   z: tz,   radius: 1.65, height: 24.5, canopyRadius: 7.8, leafColor: 0x46c44e });
+    this.addTree({ type: 'pine', x: -144, z: -76,  radius: 1.25, height: 26.5, canopyRadius: 6.0, leafColor: 0x22784b });
+    this.addTree({ type: 'oak',  x: -84,  z: -116, radius: 1.35, height: 22.0, canopyRadius: 6.6, leafColor: 0x55cc4a });
 
     const woodLight = this._mat(0xc98849, 0.86);
     const woodDark = this._mat(0x7c4b24, 0.92);
@@ -1476,49 +1749,55 @@ export class CanopyWorld {
     const lanternMat = new THREE.MeshStandardMaterial({
       color: 0xfff3b0,
       emissive: new THREE.Color(0xffba42),
-      emissiveIntensity: 1.1,
+      emissiveIntensity: 1.15,
       roughness: 0.25,
       flatShading: true
     });
 
     const fort = new THREE.Group();
-    fort.position.set(tx, 0, tz);
+    fort.position.set(tx, hillY, tz);
 
-    // Stilted wrap-around deck (y = 5.8, 12.4x12.4) — open underneath so players can scurry through!
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(12.4, 0.5, 12.4), woodLight);
-    deck.position.y = 5.8;
+    // Lower Wrap-Around Citadel Deck (+5.6m above bluff!)
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(14.0, 0.55, 14.0), woodLight);
+    deck.position.y = 5.6;
     deck.castShadow = true;
     deck.receiveShadow = true;
     fort.add(deck);
 
-    // Corner support stilts
-    const stiltGeo = this._trackGeo(new THREE.BoxGeometry(0.45, 5.8, 0.45));
-    for (const sx of [-5.6, 5.6]) {
-      for (const sz of [-5.6, 5.6]) {
+    // Support stilts anchoring deep into the hillside
+    const stiltGeo = this._trackGeo(new THREE.BoxGeometry(0.48, 7.6, 0.48));
+    for (const sx of [-6.4, 6.4]) {
+      for (const sz of [-6.4, 6.4]) {
         const stilt = new THREE.Mesh(stiltGeo, woodDark);
-        stilt.position.set(sx, 2.9, sz);
+        stilt.position.set(sx, 2.2, sz);
         stilt.castShadow = true;
         fort.add(stilt);
       }
     }
 
-    // Lookout cabin set cleanly in the NW corner (-3.8, -3.8) — 100% clear of the climbable trunk!
-    const cabinOff = -3.8;
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3.8, 4.4), woodDark);
+    // Two-Story Lookout Cabin in NW corner (-4.2, -4.2) — clear of climbable trunk!
+    const cabinOff = -4.2;
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(4.8, 4.2, 4.8), woodDark);
     cabin.position.set(cabinOff, 7.9, cabinOff);
     cabin.castShadow = true;
     cabin.receiveShadow = true;
     fort.add(cabin);
 
-    const cabinRoof = new THREE.Mesh(new THREE.ConeGeometry(4.1, 2.4, 4), roofBlue);
-    cabinRoof.position.set(cabinOff, 10.95, cabinOff);
+    const cabinRoof = new THREE.Mesh(new THREE.ConeGeometry(4.5, 2.6, 4), roofBlue);
+    cabinRoof.position.set(cabinOff, 11.3, cabinOff);
     cabinRoof.rotation.y = Math.PI / 4;
     cabinRoof.castShadow = true;
     fort.add(cabinRoof);
 
+    // Upper Crow's-Nest Observation Deck (+10.2m above bluff) on East side!
+    const nest = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.4, 4.6), woodLight);
+    nest.position.set(4.4, 10.2, 4.4);
+    nest.castShadow = true;
+    fort.add(nest);
+
     const lanternPivot = new THREE.Group();
     lanternPivot.position.set(-1.3, 9.2, -1.3);
-    const porchLantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), lanternMat);
+    const porchLantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), lanternMat);
     porchLantern.position.y = -0.6;
     lanternPivot.add(porchLantern);
     fort.add(lanternPivot);
@@ -1526,64 +1805,68 @@ export class CanopyWorld {
 
     this._addToScene(fort);
 
-    // Walkable deck & cabin roof colliders (clear of the Mega-Oak trunk!)
-    this.addBox(tx, 5.8, tz, 6.2, 0.28, 6.2, 0);
-    this.addBox(tx + cabinOff, 7.9, tz + cabinOff, 2.2, 1.9, 2.2, 0);
-    this.addBox(tx + cabinOff, 10.3, tz + cabinOff, 1.85, 0.65, 1.85, 0);
+    // Walkable Citadel Colliders
+    this.addBox(tx, hillY + 5.6, tz, 7.0, 0.3, 7.0, 0);
+    this.addBox(tx + cabinOff, hillY + 7.9, tz + cabinOff, 2.4, 2.1, 2.4, 0);
+    this.addBox(tx + cabinOff, hillY + 10.6, tz + cabinOff, 2.0, 0.65, 2.0, 0);
+    this.addBox(tx + 4.4, hillY + 10.2, tz + 4.4, 2.3, 0.25, 2.3, 0);
 
-    // Trampoline + Kicker Ramp launching onto the Treehouse & back toward the powerlines
-    this.addBouncer({ kind: 'trampoline', x: -94, z: -92, r: 3.1, padColor: 0xffba42, bounceVel: 27.5 });
-    this.addRamp({ x: -104, z: -84, width: 4.4, length: 7.2, height: 2.8, yaw: Math.PI });
+    // Trampoline + Downhill Mega-Kicker launching off the Treehouse Bluff toward the park!
+    this.addBouncer({ kind: 'trampoline', x: -112, z: -96, r: 3.2, padColor: 0xffba42, bounceVel: 28.5 });
+    this.addRamp({ x: -116, z: -88, width: 4.8, length: 7.8, height: 3.0, yaw: 0.65 });
 
-    this.gnomeSpots.push({ x: -112, z: -90 }, { x: -96, z: -112 });
-    this.addGoldenAcorn(new THREE.Vector3(tx + cabinOff, 12.8, tz + cabinOff));
-    this.addGoldenAcorn(new THREE.Vector3(tx + 3.6, 7.2, tz + 3.6));
+    this.gnomeSpots.push({ x: -134, z: -96 }, { x: -114, z: -116 });
+    this.addGoldenAcorn(new THREE.Vector3(tx + cabinOff, hillY + 13.4, tz + cabinOff));
+    this.addGoldenAcorn(new THREE.Vector3(tx + 4.4, hillY + 11.8, tz + 4.4));
   }
 
+  /* =========================================================================
+   * 5. NE TERRACED RESORT POOL OASIS (+3.2m PLATEAU)
+   * ========================================================================= */
   _buildPoolOasisDistrict() {
-    const px = 104;
-    const pz = -100;
+    const px = 118;
+    const pz = -106;
+    const py = this.getTerrainHeight(px, pz);
 
     // Trees[21..22]
-    this.addTree({ type: 'oak',  x: 66,  z: -114, radius: 1.25, height: 20.5, canopyRadius: 6.2, leafColor: 0x4fd153 });
-    this.addTree({ type: 'pine', x: 118, z: -64,  radius: 1.15, height: 24.5, canopyRadius: 5.6, leafColor: 0x1f7347 });
+    this.addTree({ type: 'oak',  x: 78,  z: -118, radius: 1.25, height: 21.0, canopyRadius: 6.4, leafColor: 0x4fd153 });
+    this.addTree({ type: 'pine', x: 146, z: -68,  radius: 1.2,  height: 25.0, canopyRadius: 5.8, leafColor: 0x1f7347 });
 
     const g = new THREE.Group();
-    g.position.set(px, 0, pz);
+    g.position.set(px, py, pz);
 
     const tileMat = this._mat(0xebe7df, 0.84);
     const poolRimMat = this._mat(0xd5eef7, 0.7);
     const waterMat = new THREE.MeshStandardMaterial({
       color: 0x29d4ff,
       emissive: new THREE.Color(0x00a8e8),
-      emissiveIntensity: 0.32,
+      emissiveIntensity: 0.34,
       roughness: 0.18,
       metalness: 0.1,
       flatShading: true
     });
     const boardMat = this._mat(0xffffff, 0.62);
+    const cabanaWood = this._mat(0xb87a42, 0.88);
     const railSteel = this._mat(0xc8d2dc, 0.35, 0.65);
 
-    // Stone Pool Patio Deck (topY = 0.36)
-    const patio = new THREE.Mesh(new THREE.BoxGeometry(24, 0.36, 20), tileMat);
-    patio.position.y = 0.18;
+    // Stone Pool Patio Terrace (with deep retaining skirt for hillside edge)
+    const patio = new THREE.Mesh(new THREE.BoxGeometry(28, 2.2, 22), tileMat);
+    patio.position.y = -0.74;
     patio.receiveShadow = true;
     g.add(patio);
 
-    // Raised Pool Coping & Glowing Turquoise Pool Water (topY = 0.75)
-    const coping = new THREE.Mesh(new THREE.BoxGeometry(16.8, 0.56, 12.8), poolRimMat);
+    const coping = new THREE.Mesh(new THREE.BoxGeometry(18.0, 0.56, 13.6), poolRimMat);
     coping.position.y = 0.42;
     coping.receiveShadow = true;
     g.add(coping);
 
-    const water = new THREE.Mesh(new THREE.BoxGeometry(15.2, 0.62, 11.2), waterMat);
+    const water = new THREE.Mesh(new THREE.BoxGeometry(16.2, 0.62, 11.8), waterMat);
     water.position.y = 0.44;
     g.add(water);
 
-    // Subtle expanding turquoise water ripples around the pool floatie
     for (let i = 0; i < 2; i++) {
       const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(2.8, 0.07, 5, 22),
+        new THREE.TorusGeometry(3.0, 0.07, 5, 22),
         new THREE.MeshBasicMaterial({ color: 0xe6fbff, transparent: true, opacity: 0.65 })
       );
       ring.rotation.x = Math.PI / 2;
@@ -1592,91 +1875,229 @@ export class CanopyWorld {
       this.poolRings.push({ mesh: ring, phase: i * Math.PI });
     }
 
-    // Elevated Diving Board Tower on East Edge!
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(3.2, 4.4, 3.6), tileMat);
-    tower.position.set(10.2, 2.2, 0);
+    // Elevated Diving Board Tower on East Edge
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(3.4, 4.8, 3.8), tileMat);
+    tower.position.set(11.2, 2.4, 0);
     tower.castShadow = true;
     tower.receiveShadow = true;
     g.add(tower);
 
-    const board = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.24, 1.35), boardMat);
-    board.position.set(7.6, 4.5, 0);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.24, 1.4), boardMat);
+    board.position.set(8.4, 4.9, 0);
     board.castShadow = true;
     g.add(board);
 
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.2, 6), railSteel);
-    post.position.set(10.6, 5.0, 1.3);
+    post.position.set(11.6, 5.4, 1.3);
     g.add(post);
+
+    // Poolside Pergola Cabana on North Edge
+    const pergolaRoof = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.38, 4.6), cabanaWood);
+    pergolaRoof.position.set(-2, 4.4, -8.4);
+    pergolaRoof.castShadow = true;
+    g.add(pergolaRoof);
+
+    const pPostGeo = this._trackGeo(new THREE.BoxGeometry(0.32, 4.2, 0.32));
+    for (const sx of [-6.8, 2.8]) {
+      for (const sz of [-10.2, -6.6]) {
+        const pp = new THREE.Mesh(pPostGeo, cabanaWood);
+        pp.position.set(sx, 2.2, sz);
+        pp.castShadow = true;
+        g.add(pp);
+      }
+    }
 
     this._addToScene(g);
 
-    // Walkable Patio Deck (0.36m) & Pool Coping/Water (0.75m) + Diving Tower Colliders
-    this.addBox(px, 0.18, pz, 12.0, 0.18, 10.0, 0);
-    this.addBox(px, 0.375, pz, 8.4, 0.375, 6.4, 0);
-    this.addBox(px + 10.2, 2.2, pz, 1.65, 2.2, 1.85, 0);
-    this.addBox(px + 7.6, 4.5, pz, 2.2, 0.14, 0.7, 0);
+    // Walkable Patio Deck, Pool Water, Diving Tower & Cabana Roof Colliders
+    this.addBox(px, py + 0.18, pz, 14.0, 0.18, 11.0, 0);
+    this.addBox(px, py + 0.375, pz, 9.0, 0.375, 6.8, 0);
+    this.addBox(px + 11.2, py + 2.4, pz, 1.75, 2.4, 1.95, 0);
+    this.addBox(px + 8.4, py + 4.9, pz, 2.4, 0.14, 0.72, 0);
+    this.addBox(px - 2, py + 4.4, pz - 8.4, 5.25, 0.22, 2.3, 0);
 
-    // Bouncy Pool Floatie right in the middle of the pool + poolside umbrella + ramp!
-    this.poolFloatie = this.addBouncer({ kind: 'floatie', x: px, z: pz, r: 3.1, baseY: 0.94, colorA: 0xff4d8d, colorB: 0xfff35c, bounceVel: 28.5 });
-    this.addBouncer({ kind: 'umbrella', x: px - 9.5, z: pz + 9.5, canopyY: 3.1, canopyRadius: 2.8, colorA: 0x38e8ff, colorB: 0xffffff, bounceVel: 26.0 });
-    this.addRamp({ x: px - 12.8, z: pz, width: 4.4, length: 6.8, height: 2.5, yaw: Math.PI * 0.5 });
+    // Bouncy Pool Floatie + Poolside Umbrella + Hillside Access Ramp!
+    this.poolFloatie = this.addBouncer({
+      kind: 'floatie',
+      x: px,
+      z: pz,
+      r: 3.2,
+      baseY: py + 0.94,
+      colorA: 0xff4d8d,
+      colorB: 0xfff35c,
+      bounceVel: 29.0
+    });
+    this.addBouncer({
+      kind: 'umbrella',
+      x: px - 11.0,
+      z: pz + 10.5,
+      canopyY: 3.1,
+      canopyRadius: 2.9,
+      colorA: 0x38e8ff,
+      colorB: 0xffffff,
+      bounceVel: 26.5
+    });
+    this.addRamp({ x: px - 16.5, z: pz, width: 4.8, length: 7.5, height: 2.8, yaw: Math.PI * 0.5 });
 
-    this.addPicnicTable({ x: px - 2, z: pz + 13.5, rot: 0.08 });
-    this.addGoldenAcorn(new THREE.Vector3(px + 7.6, 6.2, pz));
-    this.addGoldenAcorn(new THREE.Vector3(px, 11.5, pz));
+    this.addPicnicTable({ x: px - 2, z: pz + 14.5, rot: 0.08 });
+    this.addGoldenAcorn(new THREE.Vector3(px + 8.4, py + 6.6, pz));
+    this.addGoldenAcorn(new THREE.Vector3(px, py + 12.2, pz));
   }
 
+  /* =========================================================================
+   * 6. SE SUNKEN MEGA SKATE BOWL (-2.0m) & DIRT PUMP-TRACK BERMS (+2.6m)
+   * ========================================================================= */
   _buildSkateBowlDistrict() {
-    const sx = 104;
-    const sz = 100;
+    const sx = 122;
+    const sz = 106;
+    const floorY = this.getTerrainHeight(sx, sz);
 
     // Trees[23..24]
-    this.addTree({ type: 'oak',  x: 118, z: 62,  radius: 1.25, height: 21.0, canopyRadius: 6.2, leafColor: 0x3eb84c });
-    this.addTree({ type: 'pine', x: 64,  z: 114, radius: 1.2,  height: 25.0, canopyRadius: 5.7, leafColor: 0x1e6e44 });
+    this.addTree({ type: 'oak',  x: 152, z: 68,  radius: 1.25, height: 21.5, canopyRadius: 6.4, leafColor: 0x3eb84c });
+    this.addTree({ type: 'pine', x: 76,  z: 128, radius: 1.2,  height: 25.5, canopyRadius: 5.8, leafColor: 0x1e6e44 });
 
-    // Flush Concrete Stunt Pad (prevents paw clipping at y=0)
+    // Concrete Bowl Floor Pad sitting cleanly inside the carved -2.0m basin
     const pad = new THREE.Mesh(
-      new THREE.BoxGeometry(28, 0.04, 28),
-      this._mat(0x9aa6b2, 0.86)
+      new THREE.CylinderGeometry(16.5, 16.5, 0.16, 24),
+      this._mat(0x9aa6b2, 0.84)
     );
-    pad.position.set(sx, 0.02, sz);
+    pad.position.set(sx, floorY + 0.05, sz);
     pad.receiveShadow = true;
     this._addToScene(pad);
 
-    // Twin Facing Half-Pipe Kickers + Side Launchers
-    this.addRamp({ x: sx - 9.5, z: sz, width: 5.2, length: 7.4, height: 3.0, yaw: Math.PI * 0.5 });
-    this.addRamp({ x: sx + 9.5, z: sz, width: 5.2, length: 7.4, height: 3.0, yaw: -Math.PI * 0.5 });
+    // Painted Bowl Center Star Ring
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(4.5, 5.4, 24),
+      this._mat(0xffbe0b, 0.7)
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(sx, floorY + 0.15, sz);
+    this._addToScene(ring);
 
-    // Twin Wall-Run Boards flanking the Skate Bowl (auto-grindable via SplineNetwork!)
-    this.addFence({ x: sx, z: sz - 12.5, length: 18, height: 3.8, thickness: 0.45, yaw: Math.PI * 0.5 });
-    this.addFence({ x: sx, z: sz + 12.5, length: 18, height: 3.8, thickness: 0.45, yaw: Math.PI * 0.5 });
+    // 4 Radial Mega-Kickers inside the Sunken Bowl!
+    this.addRamp({ x: sx - 10.5, z: sz, width: 5.6, length: 7.8, height: 3.4, yaw: Math.PI * 0.5, baseY: floorY });
+    this.addRamp({ x: sx + 10.5, z: sz, width: 5.6, length: 7.8, height: 3.4, yaw: -Math.PI * 0.5, baseY: floorY });
+    this.addRamp({ x: sx, z: sz - 10.5, width: 5.2, length: 7.2, height: 3.0, yaw: 0, baseY: floorY });
+    this.addRamp({ x: sx, z: sz + 10.5, width: 5.2, length: 7.2, height: 3.0, yaw: Math.PI, baseY: floorY });
 
-    // Mega Trampoline dead-center of the Skate Bowl!
+    // Twin Wall-Run Boards perched on the Bowl Rim!
+    this.addFence({ x: sx, z: sz - 19.5, length: 18, height: 3.8, thickness: 0.45, yaw: Math.PI * 0.5 });
+    this.addFence({ x: sx, z: sz + 19.5, length: 18, height: 3.8, thickness: 0.45, yaw: Math.PI * 0.5 });
+
+    // Mega Trampoline dead-center of the Sunken Skate Bowl!
     this.addBouncer({
       kind: 'trampoline',
       name: 'MEGA TRAMPOLINE',
       x: sx,
       z: sz,
-      r: 3.5,
+      baseY: floorY,
+      r: 3.6,
       padColor: 0xff2e63,
-      bounceVel: 29.5
+      bounceVel: 31.5
     });
 
-    this.addGoldenAcorn(new THREE.Vector3(sx, 14.0, sz));
-    this.addGoldenAcorn(new THREE.Vector3(sx - 9.5, 4.6, sz));
-    this.addGoldenAcorn(new THREE.Vector3(sx + 9.5, 4.6, sz));
+    this.addGoldenAcorn(new THREE.Vector3(sx, floorY + 15.0, sz));
+    this.addGoldenAcorn(new THREE.Vector3(sx - 10.5, floorY + 5.2, sz));
+    this.addGoldenAcorn(new THREE.Vector3(sx + 10.5, floorY + 5.2, sz));
   }
 
-  _buildGreenhouseDistrict() {
-    const gx = -104;
-    const gz = 100;
+  /* =========================================================================
+   * 7. SW SUNKEN CREEK RAVINE (-4.0m), ARCHED BRIDGE & TERRACED GREENHOUSE
+   * ========================================================================= */
+  _buildCreekRavineAndGreenhouseDistrict() {
+    const cx = -114;
+    const cz = 108;
 
     // Trees[25..26]
-    this.addTree({ type: 'oak',  x: -116, z: 62,  radius: 1.3, height: 21.5, canopyRadius: 6.4, leafColor: 0x57cc47 });
-    this.addTree({ type: 'pine', x: -64,  z: 114, radius: 1.2, height: 24.5, canopyRadius: 5.6, leafColor: 0x247a4c });
+    this.addTree({ type: 'oak',  x: -148, z: 54,  radius: 1.3, height: 22.0, canopyRadius: 6.4, leafColor: 0x57cc47 });
+    this.addTree({ type: 'pine', x: -72,  z: 132, radius: 1.2, height: 25.0, canopyRadius: 5.8, leafColor: 0x247a4c });
 
+    // Sparkling Shallow Creek Stream flowing along the bottom of the Ravine (y = -3.65m)!
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x29d4ff,
+      emissive: new THREE.Color(0x00a8e8),
+      emissiveIntensity: 0.28,
+      roughness: 0.18,
+      metalness: 0.12,
+      flatShading: true
+    });
+    const creekAngle = -Math.atan2(0.24, 1);
+    const stream = new THREE.Mesh(new THREE.BoxGeometry(92, 0.25, 9.5), waterMat);
+    stream.position.set(cx, -3.72, cz);
+    stream.rotation.y = creekAngle;
+    this._addToScene(stream);
+
+    // Animated Creek Ripple Rings
+    for (let i = 0; i < 3; i++) {
+      const r = new THREE.Mesh(
+        new THREE.TorusGeometry(1.6, 0.06, 5, 16),
+        new THREE.MeshBasicMaterial({ color: 0xe6fbff, transparent: true, opacity: 0.65 })
+      );
+      r.rotation.x = Math.PI / 2;
+      r.position.set(cx + (i - 1) * 20, -3.56, cz + (i - 1) * 4.8);
+      this._addToScene(r);
+      this.creekRipples.push({ mesh: r, phase: i * 2.1 });
+    }
+
+    // Concrete Half-Pipe Drainage Culvert Portal on the West Ravine Bank!
+    const concreteMat = this._mat(0x8d99ae, 0.88);
+    const culvertArch = new THREE.Mesh(
+      new THREE.CylinderGeometry(5.2, 5.2, 16, 14, 1, true, 0, Math.PI),
+      concreteMat
+    );
+    culvertArch.rotation.set(0, creekAngle + Math.PI * 0.5, Math.PI * 0.5);
+    culvertArch.position.set(cx - 32, -3.6, cz - 7.6);
+    culvertArch.castShadow = true;
+    this._addToScene(culvertArch);
+
+    // Hand-Crafted Arched Timber Footbridge spanning right over the Creek Ravine!
+    const bridgeWood = this._mat(0xb87a42, 0.86);
+    const railWood = this._mat(0x7c4e28, 0.9);
+    const bx = -108;
+    const bz = 109.5;
+    const bridgeYaw = creekAngle;
+    const bridgeGroup = new THREE.Group();
+    bridgeGroup.position.set(bx, 0.25, bz);
+    bridgeGroup.rotation.y = bridgeYaw;
+
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.45, 22), bridgeWood);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    bridgeGroup.add(deck);
+
+    for (const sx of [-2.45, 2.45]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 22), railWood);
+      rail.position.set(sx, 1.35, 0);
+      bridgeGroup.add(rail);
+      for (let pz = -9; pz <= 9; pz += 4.5) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.5, 0.26), railWood);
+        post.position.set(sx, 0.72, pz);
+        bridgeGroup.add(post);
+      }
+    }
+    this._addToScene(bridgeGroup);
+    this.addBox(bx, 0.25, bz, 2.75, 0.28, 11.2, bridgeYaw);
+
+    // Bouncy Mossy Creek Lily-Pad / Inflatable Raft & Ravine Exit Ramps!
+    this.addBouncer({
+      kind: 'floatie',
+      name: 'CREEK RAFT BOING',
+      x: cx + 16,
+      z: cz + 3.8,
+      baseY: -3.45,
+      r: 3.1,
+      colorA: 0x48e5c2,
+      colorB: 0xfff35c,
+      bounceVel: 28.5
+    });
+    this.addRamp({ x: cx - 12, z: cz - 2.8, width: 4.8, length: 7.4, height: 3.0, yaw: Math.PI * 0.5 + creekAngle, baseY: -3.8 });
+
+    // Terraced Botanical Glass Greenhouse overlooking the Creek Ravine (-136, +2.5, 72)!
+    const gx = -136;
+    const gz = 72;
+    const gy = this.getTerrainHeight(gx, gz);
     const g = new THREE.Group();
-    g.position.set(gx, 0, gz);
+    g.position.set(gx, gy, gz);
 
     const frameMat = this._mat(0xf2f7f5, 0.72);
     const brickMat = this._mat(0xb85d43, 0.88);
@@ -1691,24 +2112,23 @@ export class CanopyWorld {
       flatShading: true
     });
 
-    const base = new THREE.Mesh(new THREE.BoxGeometry(12.4, 1.3, 8.8), brickMat);
-    base.position.y = 0.65;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(12.8, 2.6, 9.2), brickMat);
+    base.position.y = 0.0;
     base.castShadow = true;
     base.receiveShadow = true;
     g.add(base);
 
-    // Lush interior potted botanicals visible through the translucent glass walls
     const fernMat = this._mat(0x38b000, 0.85);
     const potSpots = [[-3.4, -1.8], [3.4, -1.8], [-3.4, 1.8], [3.4, 1.8]];
     for (let i = 0; i < potSpots.length; i++) {
-      const [px, pz] = potSpots[i];
+      const [fx, fz] = potSpots[i];
       const fern = new THREE.Mesh(this._unitDodeca1, fernMat);
-      fern.position.set(px, 2.2, pz);
+      fern.position.set(fx, 2.2, fz);
       fern.scale.set(1.15, 0.95, 1.15);
       g.add(fern);
 
       const bloom = new THREE.Mesh(this._unitDodeca1, this._mat(FLOWER_COLORS[i % FLOWER_COLORS.length], 0.6));
-      bloom.position.set(px, 3.1, pz);
+      bloom.position.set(fx, 3.1, fz);
       bloom.scale.setScalar(0.45);
       g.add(bloom);
     }
@@ -1723,7 +2143,6 @@ export class CanopyWorld {
     roof.scale.set(1.18, 1.0, 0.85);
     g.add(roof);
 
-    // Crisp white frame mullions
     const postGeo = this._trackGeo(new THREE.BoxGeometry(0.24, 5.2, 0.24));
     for (const sx of [-6.05, 0, 6.05]) {
       for (const sz of [-4.25, 4.25]) {
@@ -1734,18 +2153,16 @@ export class CanopyWorld {
     }
 
     this._addToScene(g);
-    this.addBox(gx, 2.6, gz, 6.2, 2.6, 4.4, 0);
-    this.addBox(gx, 5.9, gz, 4.4, 0.85, 3.1, 0);
+    this.addBox(gx, gy + 2.6, gz, 6.2, 2.6, 4.4, 0);
+    this.addBox(gx, gy + 5.9, gz, 4.4, 0.85, 3.1, 0);
 
-    // Ramp aimed onto the Greenhouse roof + spinning garden pinwheels!
-    this.addRamp({ x: gx + 12, z: gz, width: 4.4, length: 6.8, height: 2.6, yaw: -Math.PI * 0.5 });
-    this.addFence({ x: gx, z: gz - 12, length: 16, height: 3.6, thickness: 0.45, yaw: Math.PI * 0.5 });
+    this.addRamp({ x: gx + 12.5, z: gz, width: 4.4, length: 6.8, height: 2.6, yaw: -Math.PI * 0.5 });
 
     const pinSpots = [
-      { x: gx - 10, z: gz - 8 },
-      { x: gx + 10, z: gz - 8 },
-      { x: gx - 10, z: gz + 9 },
-      { x: gx + 10, z: gz + 9 }
+      { x: gx - 9.5, z: gz - 7.5 },
+      { x: gx + 9.5, z: gz - 7.5 },
+      { x: gx - 9.5, z: gz + 8.0 },
+      { x: gx + 9.5, z: gz + 8.0 }
     ];
     const stickGeo = this._trackGeo(new THREE.CylinderGeometry(0.05, 0.06, 2.4, 6));
     const bladeGeo = this._trackGeo(new THREE.BoxGeometry(0.95, 0.24, 0.04));
@@ -1753,8 +2170,9 @@ export class CanopyWorld {
 
     for (let i = 0; i < pinSpots.length; i++) {
       const sp = pinSpots[i];
+      const spy = this.getTerrainHeight(sp.x, sp.z);
       const pw = new THREE.Group();
-      pw.position.set(sp.x, 0, sp.z);
+      pw.position.set(sp.x, spy, sp.z);
       const stick = new THREE.Mesh(stickGeo, stickMat);
       stick.position.y = 1.2;
       pw.add(stick);
@@ -1771,28 +2189,60 @@ export class CanopyWorld {
       this.pinwheels.push({ rotor, speed: 3.2 + (i % 3) * 0.9 });
     }
 
-    this.addPicnicTable({ x: gx + 2, z: gz + 12, rot: -0.18 });
-    this.addShepherdHook({ x: gx - 12, z: gz });
-    this.addShepherdHook({ x: gx + 14, z: gz + 11 });
-    this.gnomeSpots.push({ x: gx - 8, z: gz + 7 }, { x: gx + 8, z: gz - 6 });
-    this.addGoldenAcorn(new THREE.Vector3(gx, 8.6, gz));
+    this.addPicnicTable({ x: gx + 2, z: gz - 11.5, rot: -0.18 });
+    this.addShepherdHook({ x: gx - 11, z: gz });
+    this.gnomeSpots.push({ x: gx - 8, z: gz + 6 }, { x: gx + 8, z: gz - 6 });
+    this.addGoldenAcorn(new THREE.Vector3(gx, gy + 8.8, gz));
+    this.addGoldenAcorn(new THREE.Vector3(bx, 2.6, bz));
   }
 
+  /* =========================================================================
+   * 8. FAR WEST APPLE ORCHARD & FAR EAST DOG-PARK HILLSIDE MEADOWS
+   * ========================================================================= */
+  _buildOrchardAndDogParkMeadows() {
+    // Far West Sunlit Apple Orchard Hill (-148, -10)
+    const orchardTrees = [
+      { x: -152, z: -32, radius: 1.05, height: 15.0, canopyRadius: 5.2, leafColor: 0x4fd153, hasApples: true },
+      { x: -138, z: -14, radius: 1.05, height: 14.5, canopyRadius: 5.0, leafColor: 0x57cc47, hasApples: true },
+      { x: -154, z:  12, radius: 1.10, height: 15.5, canopyRadius: 5.4, leafColor: 0x3eb84c, hasApples: true },
+      { x: -134, z:  28, radius: 1.00, height: 14.0, canopyRadius: 4.8, leafColor: 0x4fd153, hasApples: true }
+    ];
+    for (let i = 0; i < orchardTrees.length; i++) {
+      this.addTree(orchardTrees[i]);
+    }
+    this.addRamp({ x: -128, z: -6, width: 4.4, length: 7.2, height: 2.8, yaw: Math.PI * 0.5 });
+    this.addPicnicTable({ x: -146, z: -6, rot: 0.35 });
+    this.addGoldenAcorn(new THREE.Vector3(-144, this.getTerrainHeight(-144, -10) + 6.5, -10));
+
+    // Far East Dog-Park Agility Hill (+146, +4)
+    const dx = 146;
+    const dz = 4;
+    const dy = this.getTerrainHeight(dx, dz);
+
+    // Classic Yellow & Blue Dog-Agility A-Frame Twin Ramps!
+    this.addRamp({ x: dx - 4.2, z: dz, width: 4.0, length: 6.4, height: 2.8, yaw: Math.PI * 0.5, color: 0xffba42 });
+    this.addRamp({ x: dx + 4.2, z: dz, width: 4.0, length: 6.4, height: 2.8, yaw: -Math.PI * 0.5, color: 0x38e8ff });
+    this.addBouncer({ kind: 'trampoline', x: dx, z: dz - 16, r: 3.1, padColor: 0x48e5c2, bounceVel: 28.0 });
+    this.addTree({ type: 'oak', x: 154, z: 28, radius: 1.2, height: 18.5, canopyRadius: 5.8, leafColor: 0x47c957 });
+    this.addGoldenAcorn(new THREE.Vector3(dx, dy + 5.2, dz));
+  }
+
+  /* =========================================================================
+   * 9. PARK LANTERNS, TERRAIN-CONFORMING WILDFLOWERS, BUTTERFLIES & POLLEN
+   * ========================================================================= */
   _buildParkLandmarksAndLife() {
-    // 1. Warm Park Lantern Posts batched into 3 InstancedMeshes (3 draw calls total instead of 36!)
     const lanternSpots = [
-      { x:   8.8, z:   8.8 },
-      { x:  -8.8, z:   8.8 },
-      { x:   8.8, z:  -8.8 },
-      { x:  -8.8, z:  -8.8 },
-      { x:  -4.2, z:  30   },
-      { x:  -4.2, z: -44   },
-      { x:  38,   z:   4.2 },
-      { x: -36,   z:   4.2 },
-      { x: -90,   z: -90   },
-      { x:  90,   z: -90   },
-      { x:  90,   z:  90   },
-      { x: -90,   z:  90   }
+      { x:   8.8, z:   8.8 }, { x:  -8.8, z:   8.8 },
+      { x:   8.8, z:  -8.8 }, { x:  -8.8, z:  -8.8 },
+      { x:  -4.2, z:  30   }, { x:  -4.2, z: -44   },
+      { x:  38,   z:   4.2 }, { x: -36,   z:   4.2 },
+      // Elevated Cul-de-Sac Streetlamps!
+      { x: -104, z: -125.5 }, { x: -52, z: -125.5 },
+      { x:    8, z: -125.5 }, { x:  66, z: -125.5 },
+      { x:  124, z: -125.5 },
+      // Outer District Lanterns
+      { x: -102, z: -92 }, { x: 100, z: -92 },
+      { x:  100, z:  92 }, { x: -96, z:  96 }
     ];
 
     const ironMat = this._mat(0x283038, 0.5, 0.65);
@@ -1816,18 +2266,19 @@ export class CanopyWorld {
 
     for (let i = 0; i < lCount; i++) {
       const s = lanternSpots[i];
+      const gy = this.getTerrainHeight(s.x, s.z);
       this._dummy.rotation.set(0, 0, 0);
       this._dummy.scale.set(1, 1, 1);
 
-      this._dummy.position.set(s.x, 2.05, s.z);
+      this._dummy.position.set(s.x, gy + 2.05, s.z);
       this._dummy.updateMatrix();
       poleInst.setMatrixAt(i, this._dummy.matrix);
 
-      this._dummy.position.set(s.x, 4.25, s.z);
+      this._dummy.position.set(s.x, gy + 4.25, s.z);
       this._dummy.updateMatrix();
       headInst.setMatrixAt(i, this._dummy.matrix);
 
-      this._dummy.position.set(s.x, 4.55, s.z);
+      this._dummy.position.set(s.x, gy + 4.55, s.z);
       this._dummy.updateMatrix();
       capInst.setMatrixAt(i, this._dummy.matrix);
     }
@@ -1839,7 +2290,7 @@ export class CanopyWorld {
     this._addToScene(headInst);
     this._addToScene(capInst);
 
-    // 2. Instanced Wildflower Blooms scattered across grassy lawns (1 draw call)
+    // Instanced Wildflowers planted across all rolling lawns & hills (1 draw call!)
     const flowerCount = WORLD_CONFIG.wildflowerCount;
     const flowerGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.22, 0));
     const flowerMat = new THREE.MeshStandardMaterial({
@@ -1856,20 +2307,28 @@ export class CanopyWorld {
       return (seed - 1) / 2147483646;
     };
 
-    for (let attempt = 0; attempt < flowerCount * 4 && placed < flowerCount; attempt++) {
-      const fx = (rand() - 0.5) * (this.worldHalf * 1.88);
-      const fz = (rand() - 0.5) * (this.worldHalf * 1.88);
+    const { minX, maxX, minZ, maxZ } = this.bounds;
+    const spanX = (maxX - minX) * 0.94;
+    const spanZ = (maxZ - minZ) * 0.94;
+
+    for (let attempt = 0; attempt < flowerCount * 5 && placed < flowerCount; attempt++) {
+      const fx = (rand() - 0.5) * spanX;
+      const fz = (rand() - 0.5) * spanZ;
       const r = Math.hypot(fx, fz);
 
-      // Keep off central plaza, main cross paths, mower gravel ring, pool & skate pad
+      // Keep off central plaza, main paths, mower loop, cul-de-sac street, pool, skate bowl & creek water
       if (r < 14.8) continue;
-      if (Math.abs(fx) < 3.6 || Math.abs(fz) < 3.6) continue;
+      if (r < 64 && (Math.abs(fx) < 3.6 || Math.abs(fz) < 3.6)) continue;
       if (r > 54.5 && r < 63.0) continue;
-      if (fx > 88 && fz < -86) continue; // Pool patio
-      if (fx > 88 && fz > 84) continue;  // Skate bowl concrete
+      if (fz < -123) continue;
+      if (Math.hypot(fx - 118, fz + 106) < 18) continue;
+      if (Math.hypot(fx - 122, fz - 106) < 28) continue;
+
+      const gy = this.getTerrainHeight(fx, fz);
+      if (gy < -2.4) continue;
 
       const sc = 0.65 + rand() * 0.75;
-      this._dummy.position.set(fx, 0.14 * sc, fz);
+      this._dummy.position.set(fx, gy + 0.14 * sc, fz);
       this._dummy.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
       this._dummy.scale.set(sc * 1.15, sc * 0.62, sc * 1.15);
       this._dummy.updateMatrix();
@@ -1885,21 +2344,20 @@ export class CanopyWorld {
     if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
     this._addToScene(flowerInst);
 
-    // 3. Ambient Flocking Park Butterflies (two-wing procedural flutter)
+    // Ambient Flocking Park Butterflies
     const wingGeo = this._trackGeo(new THREE.BoxGeometry(0.22, 0.025, 0.16));
     const anchors = [
-      { x: 0, z: 0 },
-      { x: -42, z: -18 },
-      { x: 28, z: 26 },
-      { x: 48, z: -44 },
-      { x: -24, z: 26 },
-      { x: 22, z: -24 },
-      { x: -104, z: 100 },
-      { x: -104, z: -100 }
+      { x: 0, z: 0 }, { x: -42, z: -18 },
+      { x: 28, z: 26 }, { x: 48, z: -44 },
+      { x: -136, z: 72 }, { x: -126, z: -108 },
+      { x: -148, z: -10 }, { x: 146, z: 4 }
     ];
 
     for (let i = 0; i < WORLD_CONFIG.butterflyCount; i++) {
       const anchor = anchors[i % anchors.length];
+      const ax = anchor.x + (rand() - 0.5) * 16;
+      const az = anchor.z + (rand() - 0.5) * 16;
+      const gy = this.getTerrainHeight(ax, az);
       const bMat = this._mat(BUTTERFLY_COLORS[i % BUTTERFLY_COLORS.length], 0.5);
 
       const root = new THREE.Group();
@@ -1914,9 +2372,9 @@ export class CanopyWorld {
         root,
         wingL,
         wingR,
-        ax: anchor.x + (rand() - 0.5) * 14,
-        az: anchor.z + (rand() - 0.5) * 14,
-        baseY: 2.0 + rand() * 3.8,
+        ax,
+        az,
+        baseY: gy + 2.0 + rand() * 3.8,
         orbitR: 2.4 + rand() * 4.2,
         speed: 0.75 + rand() * 0.7,
         phase: rand() * Math.PI * 2,
@@ -1924,13 +2382,15 @@ export class CanopyWorld {
       });
     }
 
-    // 4. Soft-Sprite Drifting Golden Sunlight Canopy Motes
+    // Soft-Sprite Drifting Golden Sunlight Canopy Motes
     const pollenCount = WORLD_CONFIG.pollenCount;
     const pollenPos = new Float32Array(pollenCount * 3);
     for (let i = 0; i < pollenCount; i++) {
-      pollenPos[i * 3]     = (rand() - 0.5) * (this.worldHalf * 1.85);
-      pollenPos[i * 3 + 1] = 2.0 + rand() * 20.0;
-      pollenPos[i * 3 + 2] = (rand() - 0.5) * (this.worldHalf * 1.85);
+      const px = (rand() - 0.5) * spanX;
+      const pz = (rand() - 0.5) * spanZ;
+      pollenPos[i * 3]     = px;
+      pollenPos[i * 3 + 1] = this.getTerrainHeight(px, pz) + 2.0 + rand() * 20.0;
+      pollenPos[i * 3 + 2] = pz;
     }
     const pollenGeo = new THREE.BufferGeometry();
     pollenGeo.setAttribute('position', new THREE.BufferAttribute(pollenPos, 3));
@@ -1956,8 +2416,8 @@ export class CanopyWorld {
         new THREE.Vector3(b.x, b.canopyY + 4.5, b.z),
         new THREE.Vector3(b.x, b.canopyY + 8.5, b.z)
       ]),
-      new THREE.Vector3(-42, 10.7, -18), // Cleanly above Gazebo finial cap (9.9)
-      new THREE.Vector3(48, 9.7, -44),   // Cleanly above Garden Shed weathervane (9.05)
+      new THREE.Vector3(-42, 10.7, -18),
+      new THREE.Vector3(48, 9.7, -44),
       new THREE.Vector3(0, 3.8, 12),
       new THREE.Vector3(-30, 3.8, -18),
       new THREE.Vector3(48, 4.0, -33)
@@ -2002,7 +2462,6 @@ export class CanopyWorld {
       a.mesh.position.y = a.baseY;
     }
 
-    // Clear active transient FX cleanly on fresh runs
     this._activeParticleCount = 0;
     this.particleMesh.count = 0;
     for (let i = 0; i < this.shockwaves.length; i++) {
@@ -2093,7 +2552,7 @@ export class CanopyWorld {
 
     // 1. Drifting instanced clouds (1 draw call!)
     if (this.clouds.length > 0 && this._cloudInst) {
-      const cloudLimit = this.worldHalf + 24;
+      const cloudLimit = this.bounds.maxX + 32;
       for (let i = 0; i < this.clouds.length; i++) {
         const c = this.clouds[i];
         c.x += c.speed * ambDt;
@@ -2103,7 +2562,7 @@ export class CanopyWorld {
       this._syncCloudInstances();
     }
 
-    // 2. Fountain ripples, arching droplets & NE Pool Oasis ripples + gentle floatie bob
+    // 2. Fountain, Pool Oasis & Sunken Creek water ripples + gentle floatie bob
     for (let i = 0; i < this.fountainRings.length; i++) {
       const r = this.fountainRings[i];
       const p = ((this.time * 1.1 + r.phase) % 2) / 2;
@@ -2118,6 +2577,14 @@ export class CanopyWorld {
       const sc = 0.75 + p * 1.05;
       r.mesh.scale.set(sc, sc, 1);
       r.mesh.material.opacity = (1 - p) * 0.55;
+    }
+
+    for (let i = 0; i < this.creekRipples.length; i++) {
+      const r = this.creekRipples[i];
+      const p = ((this.time * 0.8 + r.phase) % 2) / 2;
+      const sc = 0.6 + p * 1.3;
+      r.mesh.scale.set(sc, sc, 1);
+      r.mesh.material.opacity = (1 - p) * 0.58;
     }
 
     if (this.poolFloatie) {
@@ -2170,14 +2637,14 @@ export class CanopyWorld {
     if (this.pollenPoints) {
       const attr = this.pollenPoints.geometry.attributes.position;
       const arr = attr.array;
-      const limit = this.worldHalf * 0.94;
+      const limX = this.bounds.maxX * 0.94;
       for (let i = 0; i < arr.length; i += 3) {
         arr[i] += Math.sin(this.time * 0.7 + i) * 0.45 * ambDt;
-        if (arr[i] > limit) arr[i] = -limit;
-        else if (arr[i] < -limit) arr[i] = limit;
+        if (arr[i] > limX) arr[i] = -limX;
+        else if (arr[i] < -limX) arr[i] = limX;
 
         arr[i + 1] += 0.28 * ambDt;
-        if (arr[i + 1] > 22.0) arr[i + 1] = 2.0;
+        if (arr[i + 1] > 28.0) arr[i + 1] = 2.0;
       }
       attr.needsUpdate = true;
     }
@@ -2324,6 +2791,7 @@ export class CanopyWorld {
     this.pinwheels.length = 0;
     this.butterflies.length = 0;
     this.poolRings.length = 0;
+    this.creekRipples.length = 0;
     this.particles.length = 0;
     this.shockwaves.length = 0;
 
