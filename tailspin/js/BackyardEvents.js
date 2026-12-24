@@ -1,7 +1,23 @@
 import * as THREE from 'three';
+import { createPatrolRoute } from './TerrainUtils.js';
 
 const CONFETTI_COLORS = [0xff4d6d, 0xffbe0b, 0x48e5c2, 0x38e8ff, 0xc77dff, 0xa8ff78, 0xff6b35];
 const NUTS_CHARS = ['N', 'U', 'T', 'S'];
+
+const MOWER_PATROL_WAYPOINTS = [
+  { x:   57.5, z:   24 },
+  { x:   57.5, z:  -24 },
+  { x:   62.0, z:  -64 },
+  { x:   54.0, z:  -96 },
+  { x:   12.0, z: -118 },
+  { x:  -48.0, z: -118 },
+  { x:  -92.0, z:  -92 },
+  { x: -108.0, z:  -34 },
+  { x: -102.0, z:   26 },
+  { x:  -62.0, z:   56 },
+  { x:   -8.0, z:   59 },
+  { x:   56.0, z:   56 }
+];
 
 export class BackyardEvents {
   constructor() {
@@ -41,6 +57,7 @@ export class BackyardEvents {
     this._v1 = new THREE.Vector3();
     this._v2 = new THREE.Vector3();
     this._v3 = new THREE.Vector3();
+    this._tanScratch = new THREE.Vector3();
   }
 
   _createFreshNutsGoal() {
@@ -51,6 +68,13 @@ export class BackyardEvents {
       done: false,
       progressText: 'Spell N-U-T-S across the canopy (0/4)'
     };
+  }
+
+  _getTerrainY(x, z) {
+    if (this.world && typeof this.world.getTerrainHeight === 'function') {
+      return this.world.getTerrainHeight(x, z);
+    }
+    return 0;
   }
 
   init(ctx) {
@@ -100,10 +124,10 @@ export class BackyardEvents {
   /* =========================================================================
    * PUBLIC EXTENSIBILITY CONTROLS
    * ========================================================================= */
-  setMowerSpeed(angularSpeed) {
-    const n = Number(angularSpeed);
+  setMowerSpeed(metersPerSecond) {
+    const n = Number(metersPerSecond);
     if (this.mower && Number.isFinite(n)) {
-      this.mower.angularSpeed = n;
+      this.mower.speed = n;
     }
   }
 
@@ -116,10 +140,10 @@ export class BackyardEvents {
 
   resetMower() {
     if (!this.mower) return;
-    this.mower.angle = 0;
-    this.mower.pos.set(this.mower.orbitRadius, 0, 0);
+    this.mower.progress = 0;
+    const pose = this.mower.route.sample(0, this.mower.pos, this._tanScratch);
     this.mower.root.position.copy(this.mower.pos);
-    this.mower.root.rotation.y = this.mower.angularSpeed >= 0 ? 0 : Math.PI;
+    this.mower.root.rotation.set(pose.pitch, pose.yaw, 0, 'YXZ');
     this.mower.hitCooldown = 0;
     this.mower.squish = 0;
     this.mower.squishVel = 0;
@@ -141,7 +165,7 @@ export class BackyardEvents {
   }
 
   /* =========================================================================
-   * 1. PATROLLING HOA ROBOTIC LAWNMOWER
+   * 1. SPLINE-PATROLLING HOA ROBOTIC LAWNMOWER 9000 (Terrain-Conforming!)
    * ========================================================================= */
   _buildHOAMower() {
     const root = new THREE.Group();
@@ -226,10 +250,17 @@ export class BackyardEvents {
     beaconBulb.position.set(0, 1.6, -0.45);
     shellGroup.add(beaconBulb);
 
-    const pos = new THREE.Vector3(57.6, 0, 0);
-    // Position cleanly on the gravel loop on frame 0 (prevents sitting inside the central fountain on title screen!)
+    const route = createPatrolRoute(MOWER_PATROL_WAYPOINTS, {
+      closed: true,
+      tension: 0.42,
+      getTerrainHeight: (x, z) => this._getTerrainY(x, z),
+      yOffset: 0
+    });
+
+    const pos = new THREE.Vector3();
+    const initPose = route.sample(0, pos, this._tanScratch);
     root.position.copy(pos);
-    root.rotation.y = 0;
+    root.rotation.set(initPose.pitch, initPose.yaw, 0, 'YXZ');
     this.scene.add(root);
 
     this.mower = {
@@ -238,10 +269,10 @@ export class BackyardEvents {
       bladeGroup,
       wheels,
       beaconMat,
+      route,
       pos,
-      angle: 0,
-      orbitRadius: 57.6, // Rides cleanly along the gravel loop!
-      angularSpeed: 0.21,
+      progress: 0,
+      speed: 13.5, // meters per second across the neighborhood spline!
       hitCooldown: 0,
       squish: 0,
       squishVel: 0,
@@ -260,7 +291,7 @@ export class BackyardEvents {
   }
 
   /* =========================================================================
-   * 2. BACKYARD LEAF-BLOWER UPDRAFTS (Core + Expanded Outer Districts!)
+   * 2. TERRAIN-PLANTED BACKYARD LEAF-BLOWER UPDRAFTS
    * ========================================================================= */
   addUpdraft(cfg) {
     if (!cfg || !Number.isFinite(Number(cfg.x)) || !Number.isFinite(Number(cfg.z))) return null;
@@ -278,12 +309,13 @@ export class BackyardEvents {
       };
     }
 
+    const gy = Number.isFinite(cfg.baseY) ? cfg.baseY : this._getTerrainY(cfg.x, cfg.z);
     const blowerYellow = this._mat(0xffba08, 0.55, 0.2);
     const nozzleDark = this._mat(0x2b323a, 0.65, 0.35);
     const leafColors = [0x4fd153, 0x8ac926, 0xffe066, 0x7ee8fa];
 
     const root = new THREE.Group();
-    root.position.set(cfg.x, 0, cfg.z);
+    root.position.set(cfg.x, gy, cfg.z);
 
     const housing = new THREE.Mesh(this._updraftGeos.housing, blowerYellow);
     housing.position.set(0, 0.62, 0);
@@ -327,6 +359,7 @@ export class BackyardEvents {
       root,
       x: cfg.x,
       z: cfg.z,
+      baseY: gy,
       radius: cfg.radius ?? 4.3,
       height: cfg.height ?? 22,
       rings,
@@ -339,17 +372,13 @@ export class BackyardEvents {
 
   _buildLeafBlowerUpdrafts() {
     const spots = [
-      { x:  38, z: -40, height: 22 }, // Garden Shed thermal
-      { x: -34, z:  -5, height: 22 }  // Gazebo thermal
+      { x:   38, z:  -40, height: 22 }, // Garden Shed thermal
+      { x:  -34, z:   -5, height: 22 }, // Gazebo thermal
+      { x:  -92, z: -104, height: 26 }, // NW Treehouse Citadel Bluff ascent thermal!
+      { x:   92, z:  100, height: 25 }, // SE Skate Bowl rim thermal!
+      { x: -100, z:  112, height: 28 }, // SW Sunken Creek Ravine canyon-escape thermal!
+      { x:  -42, z: -120, height: 24 }  // North Hillside Cul-de-Sac thermal!
     ];
-
-    // Add outer-district wind tunnels when using the expanded 256x256 Backyard map!
-    if (this.world && this.world.worldHalf >= 115) {
-      spots.push(
-        { x: -92, z: -104, height: 25 }, // NW Treehouse Fort thermal
-        { x:  92, z:  100, height: 25 }  // SE Skate Bowl thermal
-      );
-    }
 
     for (let i = 0; i < spots.length; i++) {
       this.addUpdraft(spots[i]);
@@ -409,17 +438,17 @@ export class BackyardEvents {
   }
 
   _buildAerialBoostRings() {
-    const rings = [
-      { x:   0, y: 12.8, z:   0, yaw: 0.0 },        // Above Central Fountain Geyser
-      { x:   6, y: 11.2, z: -32, yaw: Math.PI / 2 } // Over Shed-to-Gazebo Zipline
-    ];
+    const poolY = this._getTerrainY(118, -106);
+    const bowlY = this._getTerrainY(122, 106);
 
-    if (this.world && this.world.worldHalf >= 115) {
-      rings.push(
-        { x:  104, y: 13.5, z: -100, yaw: 0.6 }, // Above NE Pool Floatie
-        { x:  104, y: 15.5, z:  100, yaw: -0.6 } // Above SE Skate Bowl Mega Trampoline
-      );
-    }
+    const rings = [
+      { x:    0, y: 12.8,         z:    0, yaw: 0.0 },        // Above Central Fountain Geyser
+      { x:    6, y: 11.2,         z:  -32, yaw: Math.PI / 2 },// Over Shed-to-Gazebo Zipline
+      { x:  -22, y: 13.8,         z: -100, yaw: 0.0 },        // Launch off North Cul-de-Sac Street Ramp!
+      { x:  118, y: poolY + 13.5, z: -106, yaw: 0.6 },        // Above NE Pool Oasis Floatie
+      { x:  122, y: bowlY + 16.5, z:  106, yaw: -0.6 },       // Above SE Sunken Skate Bowl Mega Trampoline
+      { x:  -98, y:  9.5,         z:  112, yaw: 0.3 }         // Above SW Creek Ravine Raft Boing!
+    ];
 
     for (let i = 0; i < rings.length; i++) {
       this.addBoostRing(rings[i]);
@@ -541,26 +570,20 @@ export class BackyardEvents {
 
   _updateMower(dt, squirrel) {
     const m = this.mower;
-    if (!m) return;
+    if (!m || !m.route) return;
 
     m.hitCooldown = Math.max(0, m.hitCooldown - dt);
-    m.angle += m.angularSpeed * dt;
+    m.progress = (m.progress + (m.speed * dt) / Math.max(1, m.route.length)) % 1.0;
 
-    const cosA = Math.cos(m.angle);
-    const sinA = Math.sin(m.angle);
-    m.pos.set(cosA * m.orbitRadius, 0, sinA * m.orbitRadius);
-
-    // Exact analytical unit travel tangent along the circular gravel loop
-    const dirSign = m.angularSpeed >= 0 ? 1 : -1;
-    const fwdX = -sinA * dirSign;
-    const fwdZ = cosA * dirSign;
-    const heading = Math.atan2(fwdX, fwdZ);
+    const pose = m.route.sample(m.progress, m.pos, this._tanScratch);
+    const fwdX = this._tanScratch.x;
+    const fwdZ = this._tanScratch.z;
 
     m.root.position.copy(m.pos);
-    m.root.rotation.y = heading;
+    m.root.rotation.set(pose.pitch, pose.yaw, 0, 'YXZ');
 
     m.bladeGroup.rotation.y += 28.0 * dt;
-    const wheelSpin = 11.0 * (m.angularSpeed / 0.21) * dt;
+    const wheelSpin = (m.speed / 0.42) * dt;
     for (let i = 0; i < m.wheels.length; i++) m.wheels[i].rotation.x += wheelSpin;
     m.beaconMat.emissiveIntensity = Math.sin(this.time * 14.0) > 0 ? 2.2 : 0.25;
 
@@ -574,7 +597,7 @@ export class BackyardEvents {
     m.clipTimer -= dt;
     if (m.clipTimer <= 0) {
       m.clipTimer = 0.22;
-      this._v1.set(m.pos.x, 0.35, m.pos.z);
+      this._v1.set(m.pos.x, m.pos.y + 0.35, m.pos.z);
       this.world.spawnParticles(this._v1, 1, 0x4fd153, 2.8, 0.35, 0.6);
     }
 
@@ -587,7 +610,11 @@ export class BackyardEvents {
     if (Math.abs(dz) >= 2.35) return;
     if (dx * dx + dz * dz >= 2.35 * 2.35) return;
 
-    if (squirrel.state === 'RAGDOLL' && sqPos.y <= 2.45) {
+    // Terrain-relative vertical height over the Mower chassis!
+    const relY = sqPos.y - m.pos.y;
+    if (relY < -0.8 || relY > 2.6) return;
+
+    if (squirrel.state === 'RAGDOLL' && relY <= 2.45) {
       m.hitCooldown = 0.65;
       m.squishVel = -9.5;
 
@@ -597,7 +624,7 @@ export class BackyardEvents {
 
       squirrel.position.x = m.pos.x + this._v1.x * 2.45;
       squirrel.position.z = m.pos.z + this._v1.z * 2.45;
-      squirrel.position.y = Math.max(squirrel.position.y, 1.1);
+      squirrel.position.y = Math.max(squirrel.position.y, m.pos.y + 1.1);
       squirrel.velocity.set(this._v1.x * 16.5, Math.max(squirrel.velocity.y, 11.5), this._v1.z * 16.5);
       squirrel.ragdollAngVel.set(18, 14, -18);
 
@@ -618,11 +645,11 @@ export class BackyardEvents {
         this.world.spawnParticles(sqPos, 10, 0xffba42, 6.5, 0.45, 0.9);
         if (this.juice) this.juice.addScreenShake(0.32);
       }
-    } else if (sqPos.y >= 0.85 && sqPos.y <= 2.45 && squirrel.velocity.y <= 3.5) {
+    } else if (relY >= 0.85 && relY <= 2.45 && squirrel.velocity.y <= 3.5) {
       m.hitCooldown = 0.45;
       m.squishVel = -12.0;
 
-      squirrel.position.y = 1.65;
+      squirrel.position.y = m.pos.y + 1.65;
       squirrel.velocity.y = 22.8;
       squirrel.grounded = false;
       squirrel.canGlide = true;
@@ -648,7 +675,7 @@ export class BackyardEvents {
           awardBonus: false
         });
       }
-    } else if (sqPos.y < 0.85) {
+    } else if (relY < 0.85) {
       m.hitCooldown = 1.25;
       this._v1.set(fwdX, 0, fwdZ);
       this._v2.set(dx, 0, dz);
@@ -674,7 +701,7 @@ export class BackyardEvents {
         'hoa',
         'HOA MOWER 9000',
         'LAWN ENFORCER',
-        '"CITATION ISSUED! KEEP ALL RODENTS OFF THE TRIMMED GRAVEL LOOP!"',
+        '"CITATION ISSUED! KEEP ALL RODENTS OFF THE NEIGHBORHOOD LAWNS!"',
         '#d62828'
       );
       if (this.juice) {
@@ -711,7 +738,8 @@ export class BackyardEvents {
         lf.mesh.rotation.set(ang * 0.7, ang, ang * 0.5);
       }
 
-      if (sqPos.y >= u.height + 1.5 || squirrel.state === 'GRIND' || squirrel.state === 'CLIMB') continue;
+      const relY = sqPos.y - u.baseY;
+      if (relY < -1.0 || relY >= u.height + 1.5 || squirrel.state === 'GRIND' || squirrel.state === 'CLIMB') continue;
       const dx = sqPos.x - u.x;
       if (Math.abs(dx) >= u.radius) continue;
       const dz = sqPos.z - u.z;
@@ -767,7 +795,6 @@ export class BackyardEvents {
         ring.group.scale.setScalar(0.72);
         ring.innerMat.opacity = 0.18;
 
-        // Forward + upward air-stream boost along travel heading!
         const horiz = Math.hypot(squirrel.velocity.x, squirrel.velocity.z);
         const boostSpd = Math.max(22.0, horiz + 6.5);
         const dirX = horiz > 1.5 ? squirrel.velocity.x / horiz : Math.sin(squirrel.facingYaw);
