@@ -1,23 +1,36 @@
 import * as THREE from 'three';
+import { createTerrainMesh, computeTerrainNormal, smoothstep } from './TerrainUtils.js';
 
 const BOARDWALK_CONFIG = {
-  worldHalf: 126, // Massive 252x252 Virginia Beach Oceanfront & Boardwalk Pier!
-  maxParticles: 380,
+  bounds: { minX: -120, maxX: 200, minZ: -170, maxZ: 170 },
+  worldHalf: 170,
+  maxParticles: 400,
   shockwavePoolSize: 16,
-  shellCount: 240,
-  sprayCount: 110,
+  shellCount: 300,
+  sprayCount: 140,
   fountainDropletCount: 14
 };
 
-const TIKI_LIGHT_COLORS = [0xffbe0b, 0xff4d6d, 0x38e8ff, 0x48e5c2, 0xff6b35, 0xc77dff];
 const SHELL_COLORS = [0xfff5e4, 0xffcad4, 0xffbe0b, 0xff758f, 0xa8f5e8];
 const SURFBOARD_COLORS = [0xff4d6d, 0x38e8ff, 0xffbe0b, 0x48e5c2, 0xff6b35, 0x9b5de5];
 
 export class BoardwalkWorld {
   constructor(scene) {
     this.scene = scene;
+    this.bounds = { ...BOARDWALK_CONFIG.bounds };
     this.worldHalf = BOARDWALK_CONFIG.worldHalf;
     this.theme = 'boardwalk';
+
+    // Per-world spawn, plaza respawn & sweeping Oceanfront Splash Screen vista
+    this.spawnPos = { x: 0, y: 0.6, z: 22 };
+    this.spawnYaw = Math.PI;
+    this.plazaRespawnPos = { x: 0, y: 2.2, z: 12.2 };
+    this.plazaRespawnYaw = Math.PI;
+    this.splashOrbit = {
+      center: { x: 24, y: 10.5, z: -6 },
+      radius: 58,
+      height: 24
+    };
 
     this.trees = [];
     this.fences = [];
@@ -41,6 +54,8 @@ export class BoardwalkWorld {
     this.lighthouseBeacon = null;
     this.oceanWaves = [];
     this.orcaBouncer = null;
+    this.buoyBouncer = null;
+    this.hotelPoolFloatie = null;
     this.pirateFlag = null;
     this.clouds = [];
     this._cloudInst = null;
@@ -48,16 +63,19 @@ export class BoardwalkWorld {
     this.sprayPoints = null;
     this.heroLights = [];
 
-    // Named landmark anchors for BoardwalkSplines & BoardwalkEvents
+    // Named landmark anchors for BoardWalkSplines & BoardWalkEvents
     this.landmarks = {
       neptune: new THREE.Vector3(0, 0, 0),
       bandshell: new THREE.Vector3(-44, 0, -14),
       pierEntrance: new THREE.Vector3(30, 0, 0),
-      baitShack: new THREE.Vector3(108, 0, 0),
-      lighthouse: new THREE.Vector3(78, 0, -76),
-      volleyball: new THREE.Vector3(78, 0, 74),
-      pirateShip: new THREE.Vector3(-84, 0, 82),
-      tikiVillage: new THREE.Vector3(-86, 0, -78)
+      pierMid: new THREE.Vector3(112, 4.5, 0),
+      baitShack: new THREE.Vector3(176, 4.5, 0),
+      lighthouse: new THREE.Vector3(96, 9.5, -124),
+      parkingGarage: new THREE.Vector3(-94, 4.6, 48),
+      hotelNorth: new THREE.Vector3(-96, 4.6, -54),
+      volleyball: new THREE.Vector3(58, 0, 108),
+      pirateShip: new THREE.Vector3(-74, -1.2, 124),
+      tikiVillage: new THREE.Vector3(-92, 4.6, -118)
     };
 
     this.time = 0;
@@ -69,23 +87,19 @@ export class BoardwalkWorld {
     this._queuedPalmCoconuts = [];
     this._palmDetailsBaked = false;
 
-    // Lazily created shared geometry handles
     this._tableGeos = null;
     this._hookGeos = null;
     this._trampLegGeo = null;
 
-    // Shared scratch math objects (zero per-frame allocations)
     this._dummy = new THREE.Object3D();
     this._colorScratch = new THREE.Color();
     this._vecScratch = new THREE.Vector3();
 
-    // Shared unit geometries
     this._unitBox1 = this._trackGeo(new THREE.BoxGeometry(1, 1, 1));
     this._unitCyl10 = this._trackGeo(new THREE.CylinderGeometry(0.85, 1.12, 1, 10));
     this._unitFrondGeo = this._trackGeo(new THREE.BoxGeometry(0.92, 0.14, 4.4));
     this._coconutGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.28, 0));
 
-    // Procedural soft glowing sprite texture for sea-spray mist motes
     this._softDotTex = this._createRadialSpriteTexture(
       64,
       'rgba(255, 250, 232, 1)',
@@ -93,7 +107,6 @@ export class BoardwalkWorld {
       'rgba(140, 230, 255, 0)'
     );
 
-    // Golden Sea-Acorn collectible assets
     this._acornNutGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.36, 0));
     this._acornCapGeo = this._trackGeo(new THREE.ConeGeometry(0.4, 0.3, 7));
     this._acornStemGeo = this._trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.2, 5));
@@ -107,19 +120,19 @@ export class BoardwalkWorld {
     });
     this._acornCapMat = this._mat(0x2a9d8f, 0.55, 0.2);
 
-    // Pooled InstancedMesh particles & shockwaves
     this.maxParticles = BOARDWALK_CONFIG.maxParticles;
     this.particleGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.14, 0));
     this._initParticlePool();
     this._shockwaveGeo = this._trackGeo(new THREE.TorusGeometry(0.65, 0.095, 6, 22));
     this._initShockwavePool();
 
-    // Build Virginia Beach Sunset Boardwalk Pier!
-    this._buildBeachBoardwalkAndOcean();
+    // Build Asymmetric Virginia Beach Sunset Boardwalk Pier!
+    this._buildCoastlineTerrainAndOcean();
     this._buildKingNeptuneStatue();
     this._buildVirginiaBeachFishingPier();
-    this._buildCapeHenryLighthouse();
+    this._buildCapeHenryLighthouseCliff();
     this._buildNeptunesParkBandshellAndShacks();
+    this._buildWestOceanfrontResortStrip();
     this._buildOuterCoastalDistricts();
     this._buildBoardwalkTablesAndTikiHooks();
     this._buildCoastalBouncers();
@@ -131,6 +144,73 @@ export class BoardwalkWorld {
     this._buildCoastalLifeAndLanterns();
     this._buildFloorAndMidAcorns();
     this._buildSunsetPointLights();
+  }
+
+  /* =========================================================================
+   * ANALYTIC COASTAL HEIGHTMAP (West Resort Terrace -> Boardwalk -> Dunes -> Ocean -> Cliff!)
+   * ========================================================================= */
+  getTerrainHeight(x, z) {
+    let h = 0;
+
+    // 1. West Elevated Oceanfront Resort & Hotel Terrace (+4.6m west of x = -74!)
+    const westTerrace = smoothstep(-54, -74, x) * 4.6;
+    h = westTerrace;
+
+    // 2. East Golden Beach Dunes sloping gently down into the shallow Atlantic surf (-0.82m)
+    const beachSlope = smoothstep(32, 68, x) * -0.82;
+    h += beachSlope;
+
+    // Gentle natural sand dune ripples along the beach strip (x = 18..54)
+    if (x > 16 && x < 58 && Math.abs(z) > 12) {
+      const duneMask = smoothstep(16, 28, x) * (1 - smoothstep(46, 58, x));
+      h += Math.sin(z * 0.055 + x * 0.08) * 0.55 * duneMask;
+    }
+
+    // 3. NE Cape Henry Rocky Granite Headland Cliff rising +9.5m out of the Atlantic!
+    const cliffDist = Math.hypot((x - 96) * 0.85, (z + 124) * 0.9);
+    const cliffBlend = 1 - smoothstep(17, 42, cliffDist);
+    if (cliffBlend > 0.001) {
+      h = THREE.MathUtils.lerp(h, 9.5, cliffBlend);
+    }
+
+    // 4. SW Shipwreck Pirate Cove Tidal Lagoon (-1.4m carved lagoon around (-74, 124))
+    const coveDist = Math.hypot((x + 74) * 0.82, (z - 124) * 0.88);
+    const coveBlend = 1 - smoothstep(18, 38, coveDist);
+    if (coveBlend > 0.001) {
+      h = THREE.MathUtils.lerp(h, -1.4, coveBlend);
+    }
+
+    return h;
+  }
+
+  getTerrainNormal(x, z, outVec = null) {
+    return computeTerrainNormal((px, pz) => this.getTerrainHeight(px, pz), x, z, outVec, 0.5);
+  }
+
+  _getTerrainColor(x, y, z, outColor) {
+    // Cape Henry Rocky Granite Headland Cliff
+    if (x > 48 && z < -80 && y > 0.8) {
+      return outColor.setHex(y > 6.5 ? 0x8e969e : 0x6b747d);
+    }
+
+    // West Oceanfront Resort Concrete Boulevard & Sidewalk
+    if (x < -68 && z < 84) {
+      if (x < -74 && x > -84) return outColor.setHex(0x525c6b); // Resort avenue asphalt
+      return outColor.setHex(0xe3d7c3); // Sunlit terrace stone
+    }
+
+    // SW Shipwreck Cove Lagoon & Wet Sand
+    if (y < -0.65 && x < 20) return outColor.setHex(0x1f8fa8);
+
+    // East Atlantic Wet Shoreline & Ocean Seabed
+    if (x > 58) return outColor.setHex(0x127899);
+    if (x > 46) return outColor.setHex(0xd4ad6e);
+
+    // Warm Golden Virginia Beach Sand
+    const sandMix = 0.5 + 0.5 * Math.sin(x * 0.06) * Math.cos(z * 0.05);
+    outColor.setHex(0xf2d194);
+    if (sandMix > 0.65) outColor.offsetHSL(0.0, 0.02, 0.025);
+    return outColor;
   }
 
   /* =========================================================================
@@ -187,7 +267,7 @@ export class BoardwalkWorld {
   }
 
   getSurfaceHeightAt(x, z, maxY = Infinity) {
-    let bestY = 0;
+    let bestY = this.getTerrainHeight(x, z);
 
     const boxes = this.boxes;
     for (let i = 0; i < boxes.length; i++) {
@@ -210,7 +290,8 @@ export class BoardwalkWorld {
     const ramps = this.ramps;
     for (let i = 0; i < ramps.length; i++) {
       const r = ramps[i];
-      if (r.height <= bestY) continue;
+      const rBaseY = r.baseY || 0;
+      if (rBaseY + r.height <= bestY) continue;
       const halfW = r.width * 0.5;
       const halfL = r.length * 0.5;
       const maxSpan = halfW + halfL;
@@ -222,7 +303,7 @@ export class BoardwalkWorld {
       const lx = dx * r.cos - dz * r.sin;
       const lz = dx * r.sin + dz * r.cos;
       if (Math.abs(lx) <= halfW && Math.abs(lz) <= halfL) {
-        const surfY = ((lz + halfL) / r.length) * r.height;
+        const surfY = rBaseY + ((lz + halfL) / r.length) * r.height;
         if (surfY <= maxY && surfY > bestY) bestY = surfY;
       }
     }
@@ -377,145 +458,127 @@ export class BoardwalkWorld {
   }
 
   /* =========================================================================
-   * 1. GOLDEN SANDY BEACH, TIMBER BOARDWALK, ATLANTIC OCEAN & SUNSET HORIZON
+   * 1. SCULPTED COASTLINE TERRAIN, 330M TIMBER BOARDWALK & ATLANTIC OCEAN
    * ========================================================================= */
-  _buildBeachBoardwalkAndOcean() {
-    const H = this.worldHalf;
+  _buildCoastlineTerrainAndOcean() {
+    const { minX, maxX, minZ, maxZ } = this.bounds;
 
-    // Warm Golden Virginia Beach Sand Base
-    const sandGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(360, 360),
-      this._mat(0xf2d194, 0.94)
-    );
-    sandGround.rotation.x = -Math.PI / 2;
-    sandGround.receiveShadow = true;
-    this._addToScene(sandGround);
+    // Vertex-colored sculpted coastal heightmap (Terrace -> Boardwalk -> Dunes -> Ocean -> Cliff!)
+    const terrainMesh = createTerrainMesh({
+      bounds: this.bounds,
+      skirt: 60,
+      segmentsX: 120,
+      segmentsZ: 128,
+      getHeight: (x, z) => this.getTerrainHeight(x, z),
+      getColor: (x, y, z, out) => this._getTerrainColor(x, y, z, out),
+      uvTileMeters: 16,
+      roughness: 0.94,
+      flatShading: true
+    });
+    this._addToScene(terrainMesh);
 
-    // Sparkling Atlantic Ocean Surf on the East Coast (x > 46 -> extends out to horizon!)
+    // Gleaming Atlantic Ocean Surface stretching far out to the Eastern Horizon!
     const oceanMat = new THREE.MeshStandardMaterial({
       color: 0x1698bf,
       emissive: new THREE.Color(0x094e6e),
-      emissiveIntensity: 0.28,
-      roughness: 0.22,
-      metalness: 0.14,
+      emissiveIntensity: 0.3,
+      roughness: 0.2,
+      metalness: 0.16,
       flatShading: true
     });
-    const oceanPlane = new THREE.Mesh(new THREE.PlaneGeometry(180, 360), oceanMat);
+    const oceanPlane = new THREE.Mesh(new THREE.PlaneGeometry(320, 520), oceanMat);
     oceanPlane.rotation.x = -Math.PI / 2;
-    oceanPlane.position.set(136, 0.04, 0);
+    oceanPlane.position.set(214, -0.72, 0);
     oceanPlane.receiveShadow = true;
     this._addToScene(oceanPlane);
 
-    // Animated White Sea-Foam Wave Crest Ribbons rolling onto the beach!
-    const foamGeo = this._trackGeo(new THREE.BoxGeometry(2.6, 0.06, 250));
-    for (let i = 0; i < 4; i++) {
+    // Animated White Sea-Foam Wave Crest Ribbons rolling onto Virginia Beach!
+    const foamGeo = this._trackGeo(new THREE.BoxGeometry(2.8, 0.06, 336));
+    for (let i = 0; i < 5; i++) {
       const foamMat = new THREE.MeshBasicMaterial({
         color: 0xe6fbff,
         transparent: true,
         opacity: 0.65
       });
       const foam = new THREE.Mesh(foamGeo, foamMat);
-      foam.position.set(52 + i * 16, 0.075, 0);
+      foam.position.set(58 + i * 22, -0.66, 0);
       this._addToScene(foam);
-      this.oceanWaves.push({ mesh: foam, mat: foamMat, baseX: 48 + i * 18, phase: i * 1.55 });
+      this.oceanWaves.push({ mesh: foam, mat: foamMat, baseX: 54 + i * 24, phase: i * 1.25 });
     }
 
-    // Iconic Virginia Beach Timber Boardwalk Promenade & Bike Path!
+    // Iconic 330m Virginia Beach Timber Boardwalk Promenade & Painted Teal Bike Path!
     const boardMat = this._mat(0xc98d52, 0.88);
     const bikeLaneMat = this._mat(0x46798f, 0.86);
     const plazaStone = this._mat(0xdccbb2, 0.88);
 
-    // Central Neptune's Park Plaza (around the Giant King Neptune Statue!)
     const centralPlaza = new THREE.Mesh(new THREE.CylinderGeometry(16.5, 17.2, 0.08, 28), plazaStone);
     centralPlaza.position.y = 0.03;
     centralPlaza.receiveShadow = true;
     this._addToScene(centralPlaza);
 
-    // Main North-South Oceanfront Boardwalk + Painted Teal Bike Lane
-    const mainWalk = new THREE.Mesh(new THREE.BoxGeometry(16, 0.06, H * 2 - 12), boardMat);
-    mainWalk.position.set(0, 0.025, 0);
+    const walkLen = (maxZ - minZ) - 16;
+    const mainWalk = new THREE.Mesh(new THREE.BoxGeometry(16, 0.08, walkLen), boardMat);
+    mainWalk.position.set(0, 0.03, 0);
     mainWalk.receiveShadow = true;
     this._addToScene(mainWalk);
 
-    const bikeLane = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.07, H * 2 - 12), bikeLaneMat);
-    bikeLane.position.set(-10.2, 0.028, 0);
+    const bikeLane = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.09, walkLen), bikeLaneMat);
+    bikeLane.position.set(-10.2, 0.035, 0);
     bikeLane.receiveShadow = true;
     this._addToScene(bikeLane);
 
-    // East-West Beach Promenade connecting Bandshell -> Neptune -> Fishing Pier
-    const crossWalk = new THREE.Mesh(new THREE.BoxGeometry(130, 0.06, 8.5), boardMat);
-    crossWalk.position.set(-8, 0.025, 0);
+    // East-West Beach Promenade linking Bandshell -> King Neptune -> Fishing Pier Entrance
+    const crossWalk = new THREE.Mesh(new THREE.BoxGeometry(84, 0.08, 9.0), boardMat);
+    crossWalk.position.set(-10, 0.03, 0);
     crossWalk.receiveShadow = true;
     this._addToScene(crossWalk);
 
-    // Circular Boardwalk Patrol Loop (r = 58..64.5, Lifeguard Buggy cruises at r = 61.2!)
-    const patrolRing = new THREE.Mesh(new THREE.RingGeometry(58, 64.5, 56), boardMat);
-    patrolRing.rotation.x = -Math.PI / 2;
-    patrolRing.position.y = 0.055;
-    patrolRing.receiveShadow = true;
-    this._addToScene(patrolRing);
-
-    // Boardwalk Perimeter Timber Railing & Rope Posts at ±worldHalf
+    // Terrain-Conforming Timber Perimeter Posts along West, North & South edges (East stays open to the Ocean!)
     const postMat = this._mat(0x8c592c, 0.9);
-    const railMat = this._mat(0xd9a870, 0.86);
-    const ropeMat = this._mat(0xe6d2a2, 0.92);
+    const postGeo = this._trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 2.0, 7));
+    const postSpots = [];
+    const step = 8.0;
 
-    const buildPerimeter = (isZ, sign) => {
-      const len = H * 2;
-      const topRail = new THREE.Mesh(
-        new THREE.BoxGeometry(isZ ? len : 0.26, 0.22, isZ ? 0.26 : len),
-        railMat
-      );
-      topRail.position.set(isZ ? 0 : sign * H, 1.55, isZ ? sign * H : 0);
-      this._addToScene(topRail);
+    for (let x = minX; x <= 74; x += step) {
+      postSpots.push({ x, z: minZ }, { x, z: maxZ });
+    }
+    for (let z = minZ + step; z <= maxZ - step; z += step) {
+      postSpots.push({ x: minX, z });
+    }
 
-      const midRope = new THREE.Mesh(
-        new THREE.BoxGeometry(isZ ? len : 0.12, 0.12, isZ ? 0.12 : len),
-        ropeMat
-      );
-      midRope.position.set(isZ ? 0 : sign * H, 0.85, isZ ? sign * H : 0);
-      this._addToScene(midRope);
+    const postInst = new THREE.InstancedMesh(postGeo, postMat, postSpots.length);
+    postInst.castShadow = true;
+    for (let i = 0; i < postSpots.length; i++) {
+      const p = postSpots[i];
+      const gy = this.getTerrainHeight(p.x, p.z);
+      this._dummy.position.set(p.x, gy + 0.95, p.z);
+      this._dummy.rotation.set(0, 0, 0);
+      this._dummy.scale.set(1, 1, 1);
+      this._dummy.updateMatrix();
+      postInst.setMatrixAt(i, this._dummy.matrix);
+    }
+    postInst.instanceMatrix.needsUpdate = true;
+    this._addToScene(postInst);
 
-      const step = 6.0;
-      const count = Math.floor(len / step) + 1;
-      const postGeo = this._trackGeo(new THREE.CylinderGeometry(0.16, 0.2, 1.85, 7));
-      const inst = new THREE.InstancedMesh(postGeo, postMat, count);
-      inst.castShadow = true;
-      for (let i = 0; i < count; i++) {
-        const off = -H + i * step;
-        this._dummy.position.set(isZ ? off : sign * H, 0.92, isZ ? sign * H : off);
-        this._dummy.rotation.set(0, 0, 0);
-        this._dummy.scale.set(1, 1, 1);
-        this._dummy.updateMatrix();
-        inst.setMatrixAt(i, this._dummy.matrix);
-      }
-      inst.instanceMatrix.needsUpdate = true;
-      this._addToScene(inst);
-    };
-
-    buildPerimeter(true, -1);
-    buildPerimeter(true, 1);
-    buildPerimeter(false, -1);
-    buildPerimeter(false, 1);
-
-    // Distant Oceanfront Resort Skyline framing the West Backdrop (batched into 2 InstancedMeshes!)
+    // Distant Oceanfront Resort Skyline framing the far West backdrop (2 InstancedMeshes!)
     const resortColors = [0xffcad4, 0xffe5b4, 0xd4f0f7, 0xfff1d6, 0xe8d7f5];
     const resortMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, flatShading: true });
-    const resortWinMat = this._glowMat(0xffe082, 0.9);
-    const towerGeo = this._trackGeo(new THREE.BoxGeometry(16, 1, 14));
-    const winBandGeo = this._trackGeo(new THREE.BoxGeometry(0.25, 1, 11.5));
+    const resortWinMat = this._glowMat(0xffe082, 0.95);
+    const towerGeo = this._trackGeo(new THREE.BoxGeometry(18, 1, 16));
+    const winBandGeo = this._trackGeo(new THREE.BoxGeometry(0.28, 1, 13.0));
 
-    const resortCount = 10;
+    const resortCount = 12;
     const towerInst = new THREE.InstancedMesh(towerGeo, resortMat, resortCount);
     const winInst = new THREE.InstancedMesh(winBandGeo, resortWinMat, resortCount * 3);
     let wIdx = 0;
 
     for (let i = 0; i < resortCount; i++) {
-      const rz = -112 + i * 25;
-      const rx = -(H + 20 + (i % 2) * 8);
-      const rh = 24 + (i % 4) * 10;
+      const rz = -152 + i * 28;
+      const rx = minX - 24 - (i % 2) * 10;
+      const gy = this.getTerrainHeight(rx, rz);
+      const rh = 28 + (i % 4) * 12;
 
-      this._dummy.position.set(rx, rh * 0.5, rz);
+      this._dummy.position.set(rx, gy + rh * 0.5, rz);
       this._dummy.rotation.set(0, 0, 0);
       this._dummy.scale.set(1, rh, 1);
       this._dummy.updateMatrix();
@@ -524,8 +587,8 @@ export class BoardwalkWorld {
       towerInst.setColorAt(i, this._colorScratch);
 
       for (let f = 0; f < 3; f++) {
-        this._dummy.position.set(rx + 8.1, 6 + f * (rh * 0.26), rz);
-        this._dummy.scale.set(1, 2.2, 1);
+        this._dummy.position.set(rx + 9.15, gy + 7 + f * (rh * 0.25), rz);
+        this._dummy.scale.set(1, 2.4, 1);
         this._dummy.updateMatrix();
         winInst.setMatrixAt(wIdx++, this._dummy.matrix);
       }
@@ -536,18 +599,18 @@ export class BoardwalkWorld {
     this._addToScene(towerInst);
     this._addToScene(winInst);
 
-    // Warm Sunset Coastal Clouds (64 puffs batched into 1 InstancedMesh!)
-    const cloudCount = 16;
+    // Warm Sunset Coastal Clouds (80 puffs batched into 1 InstancedMesh!)
+    const cloudCount = 20;
     const cloudMat = this._mat(0xffdfd3, 1.0);
-    const puffGeo = this._trackGeo(new THREE.DodecahedronGeometry(3.8, 0));
+    const puffGeo = this._trackGeo(new THREE.DodecahedronGeometry(4.2, 0));
     this._cloudInst = new THREE.InstancedMesh(puffGeo, cloudMat, cloudCount * 4);
     this._cloudInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this._cloudInst.frustumCulled = false;
 
     for (let i = 0; i < cloudCount; i++) {
-      const cx = (Math.random() - 0.5) * 260;
-      const cy = 48 + Math.random() * 18;
-      const cz = (Math.random() - 0.5) * 260;
+      const cx = (Math.random() - 0.5) * 340 + 40;
+      const cy = 54 + Math.random() * 20;
+      const cz = (Math.random() - 0.5) * 340;
       this.clouds.push({
         x: cx,
         y: cy,
@@ -569,7 +632,7 @@ export class BoardwalkWorld {
       const c = this.clouds[i];
       for (let j = 0; j < 4; j++) {
         const s = j === 1 ? 1.4 : 1.0;
-        this._dummy.position.set(c.x + (j - 1.5) * 3.0, c.y + (j % 2) * 0.9, c.z + (j % 2) * 1.1);
+        this._dummy.position.set(c.x + (j - 1.5) * 3.2, c.y + (j % 2) * 0.9, c.z + (j % 2) * 1.1);
         this._dummy.scale.set(1.4 * s, 0.65 * s, 1.0 * s);
         this._dummy.updateMatrix();
         this._cloudInst.setMatrixAt(idx++, this._dummy.matrix);
@@ -585,13 +648,12 @@ export class BoardwalkWorld {
     const group = new THREE.Group();
 
     const marbleMat = this._mat(0xe6dfd5, 0.84);
-    const bronzeDark = this._mat(0x4b5c4f, 0.45, 0.58);     // Classic weathered verdigris bronze
-    const bronzeWarm = this._mat(0x6e7d63, 0.42, 0.55);     // Sunlit patina highlight
-    const verdigris = this._mat(0x3a9b8e, 0.52, 0.42);      // Iconic sea-green copper patina
+    const bronzeDark = this._mat(0x4b5c4f, 0.45, 0.58);
+    const bronzeWarm = this._mat(0x6e7d63, 0.42, 0.55);
+    const verdigris = this._mat(0x3a9b8e, 0.52, 0.42);
     const goldTrident = this._glowMat(0xffd700, 0.95);
     const waterMat = this._mat(0x29d4ff, 0.2, 0.12, 0x00b4d8, 0.25);
 
-    // Tiered Ocean Mosaic Fountain Pedestal (y = 0..1.4)
     const outerBasin = new THREE.Mesh(new THREE.CylinderGeometry(7.8, 8.4, 0.9, 20), marbleMat);
     outerBasin.position.y = 0.45;
     outerBasin.castShadow = true;
@@ -608,14 +670,12 @@ export class BoardwalkWorld {
     innerPlinth.receiveShadow = true;
     group.add(innerPlinth);
 
-    // Sculpted Bronze Sea-Rock & Rising Ocean Waves Base (y = 1.4..8.5)
     const seaRock = new THREE.Mesh(new THREE.DodecahedronGeometry(3.4, 1), bronzeDark);
     seaRock.scale.set(1.05, 1.4, 1.05);
     seaRock.position.y = 4.6;
     seaRock.castShadow = true;
     group.add(seaRock);
 
-    // 4 Sculpted Bronze Sea Turtles & Dolphins circling Neptune's rock base (just like 31st St!)
     const turtleGeo = this._trackGeo(new THREE.SphereGeometry(0.95, 10, 8));
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
@@ -627,7 +687,6 @@ export class BoardwalkWorld {
       group.add(critter);
     }
 
-    // King Neptune's Heroic Bronze Torso, Flowing Cape, Broad Shoulders & Flowing Beard (y = 8..22)
     const torso = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 1.75, 7.6, 12), bronzeWarm);
     torso.position.y = 11.4;
     torso.castShadow = true;
@@ -645,21 +704,18 @@ export class BoardwalkWorld {
     cape.castShadow = true;
     group.add(cape);
 
-    // Left Arm resting heroically on sea-turtle crest
     const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.68, 4.4, 6, 10), bronzeWarm);
     armL.position.set(-2.9, 12.2, 0.6);
     armL.rotation.set(0.3, 0, 0.42);
     armL.castShadow = true;
     group.add(armL);
 
-    // Right Arm raised high gripping the Colossal Golden Trident!
     const armR = new THREE.Mesh(new THREE.CapsuleGeometry(0.68, 4.8, 6, 10), bronzeWarm);
     armR.position.set(3.2, 16.0, 0.5);
     armR.rotation.set(-0.2, 0, -0.45);
     armR.castShadow = true;
     group.add(armR);
 
-    // Sculpted Head, Sweeping Flowing Verdigris Beard & Crown!
     const head = new THREE.Mesh(new THREE.DodecahedronGeometry(1.75, 1), bronzeWarm);
     head.position.set(0, 17.6, 0.2);
     head.castShadow = true;
@@ -684,7 +740,6 @@ export class BoardwalkWorld {
       group.add(sp);
     }
 
-    // Colossal Golden Trident rising cleanly to y = 27.5m!
     const tridentGroup = new THREE.Group();
     tridentGroup.position.set(4.5, 14.5, 0.6);
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 17.5, 10), goldTrident);
@@ -706,7 +761,6 @@ export class BoardwalkWorld {
       tridentGroup.add(sideProng);
     }
 
-    // Orbiting energy halo around the Trident head
     const halo = new THREE.Mesh(new THREE.TorusGeometry(1.9, 0.1, 8, 24), this._glowMat(0x38e8ff, 1.5));
     halo.position.y = 10.8;
     tridentGroup.add(halo);
@@ -714,7 +768,6 @@ export class BoardwalkWorld {
 
     group.add(tridentGroup);
 
-    // Fountain splash rings & arching sea-spray droplets around the base!
     for (let i = 0; i < 2; i++) {
       const ring = new THREE.Mesh(
         new THREE.TorusGeometry(2.6 + i * 1.6, 0.09, 5, 22),
@@ -742,7 +795,6 @@ export class BoardwalkWorld {
 
     this._addToScene(group);
 
-    // Walkable Fountain Pedestal & Climbable King Neptune Statue!
     this.addBox(0, 0.7, 0, 6.9, 0.7, 6.9, 0);
     this.trees.push({
       type: 'neptune',
@@ -751,49 +803,58 @@ export class BoardwalkWorld {
       baseY: 1.4,
       radius: 2.25,
       height: 21.5,
+      topY: 21.5,
       canopyY: 22.8,
       canopyRadius: 4.5
     });
   }
 
   /* =========================================================================
-   * 3. VIRGINIA BEACH FISHING PIER (Elevated 4.2m Deck Over Atlantic Surf!)
+   * 3. 165M VIRGINIA BEACH FISHING PIER & TWO-STORY OCEAN PAVILION!
    * ========================================================================= */
   _buildVirginiaBeachFishingPier() {
     const pierWood = this._mat(0xa87442, 0.9);
     const pilingMat = this._mat(0x5e3e24, 0.94);
     const roofTeal = this._mat(0x1f8a9c, 0.75);
     const wallCream = this._mat(0xfff1d6, 0.84);
-    const neonPink = this._glowMat(0xff4d8d, 1.3);
+    const neonPink = this._glowMat(0xff4d8d, 1.35);
+    const neonCyan = this._glowMat(0x38e8ff, 1.35);
     const winWarm = this._glowMat(0xffe082, 1.35);
 
     const g = new THREE.Group();
 
-    // Elevated Pier Deck (x: 30..114, y = 4.2m — Lifeguard Buggy drives right underneath at r = 61.2!)
-    const pierDeck = new THREE.Mesh(new THREE.BoxGeometry(84, 0.5, 11.5), pierWood);
-    pierDeck.position.set(72, 3.95, 0);
+    // Sweeping 160m Elevated Fishing Pier Deck (x: 28..188, y = 4.5m!)
+    const pierDeck = new THREE.Mesh(new THREE.BoxGeometry(160, 0.52, 12.0), pierWood);
+    pierDeck.position.set(108, 4.24, 0);
     pierDeck.castShadow = true;
     pierDeck.receiveShadow = true;
     g.add(pierDeck);
 
-    // Pier Widened Ocean Overlook Deck at the East Tip (x: 102..118)
-    const tipDeck = new THREE.Mesh(new THREE.BoxGeometry(16, 0.55, 19), pierWood);
-    tipDeck.position.set(110, 3.95, 0);
+    // Mid-Pier Widened Fishing Overlook Deck (x = 112, z = 0)
+    const midDeck = new THREE.Mesh(new THREE.BoxGeometry(18, 0.54, 20), pierWood);
+    midDeck.position.set(112, 4.24, 0);
+    midDeck.castShadow = true;
+    midDeck.receiveShadow = true;
+    g.add(midDeck);
+
+    // Grand Ocean-Tip Pavilion Platform (x = 176, z = 0)
+    const tipDeck = new THREE.Mesh(new THREE.BoxGeometry(24, 0.56, 24), pierWood);
+    tipDeck.position.set(176, 4.24, 0);
     tipDeck.castShadow = true;
     tipDeck.receiveShadow = true;
     g.add(tipDeck);
 
-    // Batched Timber Pilings supporting the Pier (leaving x = 56..66 wide open for the Buggy loop!)
+    // Batched Timber Pilings marching out into the Atlantic Ocean!
     const pilingPositions = [];
-    for (let px = 34; px <= 114; px += 10) {
-      if (px >= 56 && px <= 66) continue; // Clear Buggy Patrol underpass!
-      pilingPositions.push({ x: px, z: -4.8 }, { x: px, z: 4.8 });
+    for (let px = 34; px <= 186; px += 12) {
+      if (px >= 54 && px <= 68) continue; // Wide underpass for the beach Lifeguard Buggy!
+      pilingPositions.push({ x: px, z: -5.2 }, { x: px, z: 5.2 });
     }
-    const pilingGeo = this._trackGeo(new THREE.CylinderGeometry(0.32, 0.38, 4.0, 8));
+    const pilingGeo = this._trackGeo(new THREE.CylinderGeometry(0.34, 0.42, 5.4, 8));
     const pilingInst = new THREE.InstancedMesh(pilingGeo, pilingMat, pilingPositions.length);
     pilingInst.castShadow = true;
     for (let i = 0; i < pilingPositions.length; i++) {
-      this._dummy.position.set(pilingPositions[i].x, 2.0, pilingPositions[i].z);
+      this._dummy.position.set(pilingPositions[i].x, 1.6, pilingPositions[i].z);
       this._dummy.rotation.set(0, 0, 0);
       this._dummy.scale.set(1, 1, 1);
       this._dummy.updateMatrix();
@@ -802,76 +863,103 @@ export class BoardwalkWorld {
     pilingInst.instanceMatrix.needsUpdate = true;
     g.add(pilingInst);
 
-    // Pier Bait & Tackle Shack at the Ocean Tip (x = 110, y = 4.2, z = 0)
+    // Two-Story Pier Bait, Arcade & Ocean Overlook Pavilion (x = 176, y = 4.5, z = 0)
     const shack = new THREE.Group();
-    shack.position.set(110, 4.2, 0);
+    shack.position.set(176, 4.5, 0);
 
-    const sBody = new THREE.Mesh(new THREE.BoxGeometry(8.2, 4.4, 9.6), wallCream);
-    sBody.position.y = 2.2;
+    const sBody = new THREE.Mesh(new THREE.BoxGeometry(11.0, 5.4, 12.6), wallCream);
+    sBody.position.y = 2.7;
     sBody.castShadow = true;
     sBody.receiveShadow = true;
     shack.add(sBody);
 
-    const sRoof = new THREE.Mesh(new THREE.ConeGeometry(7.2, 2.6, 4), roofTeal);
-    sRoof.position.y = 5.7;
+    const upperDeck = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.45, 13.8), pierWood);
+    upperDeck.position.y = 5.55;
+    shack.add(upperDeck);
+
+    const cupola = new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.2, 7.2), wallCream);
+    cupola.position.y = 7.3;
+    cupola.castShadow = true;
+    shack.add(cupola);
+
+    const sRoof = new THREE.Mesh(new THREE.ConeGeometry(6.4, 2.8, 4), roofTeal);
+    sRoof.position.y = 10.3;
     sRoof.rotation.y = Math.PI / 4;
     sRoof.castShadow = true;
     shack.add(sRoof);
 
-    const sSign = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.9, 6.2), neonPink);
-    sSign.position.set(-4.2, 3.8, 0);
+    const sSign = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.05, 8.2), neonPink);
+    sSign.position.set(-5.65, 4.5, 0);
     shack.add(sSign);
 
-    const sWin = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.5, 4.2), winWarm);
-    sWin.position.set(-4.15, 2.1, 0);
+    const upperNeon = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.65, 5.4), neonCyan);
+    upperNeon.position.set(-3.55, 8.2, 0);
+    shack.add(upperNeon);
+
+    const sWin = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.8, 5.2), winWarm);
+    sWin.position.set(-5.6, 2.2, 0);
     shack.add(sWin);
 
     g.add(shack);
     this._addToScene(g);
 
-    // Walkable Pier Deck (y = 4.2) & Bait Shack Colliders (botY = 3.7 so buggy fits cleanly underneath!)
-    this.addBox(72, 3.95, 0, 42.0, 0.25, 5.75, 0);
-    this.addBox(110, 3.95, 0, 8.0, 0.28, 9.5, 0);
-    this.addBox(110, 6.4, 0, 4.2, 2.2, 4.9, 0);
-    this.addBox(110, 9.2, 0, 3.2, 0.65, 3.6, 0);
+    // Walkable 160m Pier Deck, Mid Overlook, Tip Platform & Pavilion Colliders
+    this.addBox(108, 4.24, 0, 80.0, 0.28, 6.0, 0);
+    this.addBox(112, 4.24, 0, 9.0, 0.28, 10.0, 0);
+    this.addBox(176, 4.24, 0, 12.0, 0.28, 12.0, 0);
+    this.addBox(176, 7.2, 0, 5.6, 2.75, 6.4, 0);
+    this.addBox(176, 11.8, 0, 3.6, 1.75, 3.8, 0);
 
     // Wide Timber Ramp leading smoothly from Boardwalk up onto the Fishing Pier!
-    this.addRamp({ x: 25.5, z: 0, width: 7.4, length: 9.2, height: 4.2, yaw: Math.PI * 0.5 });
+    this.addRamp({ x: 23.5, z: 0, width: 8.0, length: 9.6, height: 4.5, yaw: Math.PI * 0.5 });
 
-    // Giant Bouncy Inflatable Orca bobbing in the Atlantic right beside the Fishing Pier!
+    // Pier Kicker Ramp launching straight off the Mid-Pier over the Giant Orca!
+    this.addRamp({ x: 112, z: 7.5, baseY: 4.5, width: 4.4, length: 6.4, height: 2.2, yaw: 0 });
+
+    // Giant Bouncy Inflatable Orca & Deep-Ocean Surf Buoy bobbing beside the Fishing Pier!
     this.orcaBouncer = this.addBouncer({
       kind: 'orca',
       name: 'INFLATABLE ORCA BOING',
-      x: 84,
-      z: 18,
-      r: 3.4,
-      baseY: 1.0,
-      bounceVel: 29.0
+      x: 116,
+      z: 24,
+      r: 3.6,
+      baseY: 0.35,
+      bounceVel: 31.0
+    });
+
+    this.buoyBouncer = this.addBouncer({
+      kind: 'trampoline',
+      name: 'OCEAN BUOY BOING',
+      x: 146,
+      z: -24,
+      baseY: -0.45,
+      r: 3.3,
+      padColor: 0xffbe0b,
+      bounceVel: 30.5
     });
   }
 
   /* =========================================================================
-   * 4. CAPE HENRY STRIPED LIGHTHOUSE (NE Coastline with Spinning Beacon!)
+   * 4. CAPE HENRY STRIPED LIGHTHOUSE ATOP THE +9.5M ROCKY GRANITE CLIFF!
    * ========================================================================= */
-  _buildCapeHenryLighthouse() {
-    const lx = 78;
-    const lz = -76;
+  _buildCapeHenryLighthouseCliff() {
+    const lx = 96;
+    const lz = -124;
+    const cliffY = this.getTerrainHeight(lx, lz);
     const root = new THREE.Group();
-    root.position.set(lx, 0, lz);
+    root.position.set(lx, cliffY, lz);
 
     const blackMat = this._mat(0x1f2630, 0.72);
     const whiteMat = this._mat(0xfaf8f2, 0.78);
     const redCap = this._mat(0xd62828, 0.65);
-    const glassGlow = this._glowMat(0xfff3b0, 1.8);
+    const glassGlow = this._glowMat(0xfff3b0, 1.85);
     const rockMat = this._mat(0x7c7b74, 0.92);
 
-    // Rocky Coastal Headland Base
-    const rocks = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 8.2, 1.4, 10), rockMat);
-    rocks.position.y = 0.7;
+    const rocks = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 8.8, 2.2, 10), rockMat);
+    rocks.position.y = 0.5;
     rocks.receiveShadow = true;
     root.add(rocks);
 
-    // Classic Black & White Striped Octagonal Lighthouse Tower (y = 1.4..19.4)
     const segGeo = this._trackGeo(new THREE.CylinderGeometry(2.6, 2.95, 3.0, 8));
     for (let i = 0; i < 6; i++) {
       const seg = new THREE.Mesh(segGeo, i % 2 === 0 ? whiteMat : blackMat);
@@ -883,14 +971,12 @@ export class BoardwalkWorld {
       root.add(seg);
     }
 
-    // Observation Balcony Deck (y = 19.4, plenty of space for Surfer Pete & player landings!)
-    const gallery = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.1, 0.65, 12), blackMat);
+    const gallery = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.2, 0.65, 12), blackMat);
     gallery.position.y = 19.4;
     gallery.castShadow = true;
     gallery.receiveShadow = true;
     root.add(gallery);
 
-    // Lantern Room & Red Dome
     const lantern = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.85, 2.8, 10), glassGlow);
     lantern.position.y = 21.1;
     root.add(lantern);
@@ -900,7 +986,6 @@ export class BoardwalkWorld {
     dome.castShadow = true;
     root.add(dome);
 
-    // Spinning Translucent Golden Lighthouse Beacon Beams!
     const beaconPivot = new THREE.Group();
     beaconPivot.position.y = 21.1;
     const beamMat = new THREE.MeshBasicMaterial({
@@ -911,11 +996,11 @@ export class BoardwalkWorld {
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
-    const beamGeo = this._trackGeo(new THREE.ConeGeometry(3.8, 36, 12, 1, true));
+    const beamGeo = this._trackGeo(new THREE.ConeGeometry(4.2, 46, 12, 1, true));
     for (const dir of [-1, 1]) {
       const beam = new THREE.Mesh(beamGeo, beamMat);
       beam.rotation.z = dir * (Math.PI / 2);
-      beam.position.x = dir * 18.5;
+      beam.position.x = dir * 23.5;
       beam.userData.isInkOutline = true;
       beaconPivot.add(beam);
     }
@@ -924,26 +1009,28 @@ export class BoardwalkWorld {
 
     this._addToScene(root);
 
-    // Walkable Base & Observation Balcony + Climbable Lighthouse Shaft!
-    this.addBox(lx, 0.7, lz, 6.2, 0.7, 6.2, 0);
-    this.addBox(lx, 19.4, lz, 4.1, 0.35, 4.1, 0);
+    this.addBox(lx, cliffY + 0.7, lz, 6.4, 0.85, 6.4, 0);
+    this.addBox(lx, cliffY + 19.4, lz, 4.2, 0.35, 4.2, 0);
     this.trees.push({
       type: 'lighthouse',
       x: lx,
       z: lz,
-      baseY: 1.4,
+      baseY: cliffY + 1.4,
       radius: 2.7,
-      height: 19.0,
-      canopyY: 19.75,
-      canopyRadius: 4.3
+      height: cliffY + 19.0,
+      topY: cliffY + 19.0,
+      canopyY: cliffY + 19.75,
+      canopyRadius: 4.4
     });
+
+    // Cliffside launch ramp firing South off the Cape Henry Headland toward the Fishing Pier!
+    this.addRamp({ x: lx - 10, z: lz + 18, width: 5.0, length: 7.8, height: 2.8, yaw: 0.15 });
   }
 
   /* =========================================================================
-   * 5. NEPTUNE'S PARK BANDSHELL & BOARDWALK SURF SHACK VILLAGE (decks[0..4])
+   * 5. NEPTUNE'S PARK BANDSHELL & BOARDWALK SURF SHACK VILLAGE (decks[0..5])
    * ========================================================================= */
   _buildNeptunesParkBandshellAndShacks() {
-    // 1. Neptune's Park Bandshell Amphitheater Stage (-44, 0, -14)
     const bx = -44;
     const bz = -14;
     const band = new THREE.Group();
@@ -961,7 +1048,6 @@ export class BoardwalkWorld {
     stage.receiveShadow = true;
     band.add(stage);
 
-    // Curved Bandshell Acoustic Canopy
     const arch = new THREE.Mesh(
       new THREE.CylinderGeometry(6.4, 6.8, 7.6, 14, 1, false, 0, Math.PI),
       shellWhite
@@ -978,7 +1064,6 @@ export class BoardwalkWorld {
     archTrim.position.set(0, 1.2, 3.0);
     band.add(archTrim);
 
-    // Twin Stage Speaker Stacks
     const spkGeo = this._trackGeo(new THREE.BoxGeometry(1.6, 2.8, 1.5));
     for (const sx of [-5.2, 5.2]) {
       const spk = new THREE.Mesh(spkGeo, speakerDark);
@@ -991,12 +1076,11 @@ export class BoardwalkWorld {
     this.addBox(bx, 0.6, bz, 6.5, 0.6, 4.6, Math.PI * 0.42);
     this.addBox(bx, 6.8, bz, 5.0, 0.85, 3.8, Math.PI * 0.42);
 
-    // 2. Pastel Oceanfront Surf Shacks & Boardwalk Arcade (exact deck indices 0..4 for Splines!)
     const shacks = [
-      { x: -32, z: -38, w: 10.0, h: 4.8, d: 7.6, wall: 0xffd6e0, roof: 0x38e8ff, yaw:  0.18 }, // decks[0] North Surf Shop
-      { x: -34, z:  32, w: 10.2, h: 5.0, d: 7.8, wall: 0xfff1c9, roof: 0xff6b35, yaw: -0.22 }, // decks[1] Tiki Juice Bar
-      { x:  28, z:  38, w: 10.6, h: 5.2, d: 8.0, wall: 0xd8f3dc, roof: 0xff4d8d, yaw: -0.32 }, // decks[2] Boardwalk Arcade
-      { x:  26, z: -38, w:  9.8, h: 4.8, d: 7.4, wall: 0xd4e4f7, roof: 0xffbe0b, yaw:  0.28 }  // decks[3] Boardwalk Fries Stand
+      { x: -32, z: -42, w: 10.0, h: 4.8, d: 7.6, wall: 0xffd6e0, roof: 0x38e8ff, yaw:  0.18 }, // decks[0]
+      { x: -34, z:  34, w: 10.2, h: 5.0, d: 7.8, wall: 0xfff1c9, roof: 0xff6b35, yaw: -0.22 }, // decks[1]
+      { x:  24, z:  42, w: 10.6, h: 5.2, d: 8.0, wall: 0xd8f3dc, roof: 0xff4d8d, yaw: -0.32 }, // decks[2]
+      { x:  24, z: -42, w:  9.8, h: 4.8, d: 7.4, wall: 0xd4e4f7, roof: 0xffbe0b, yaw:  0.28 }  // decks[3]
     ];
 
     const winGlow = this._glowMat(0xffe082, 1.3);
@@ -1006,8 +1090,9 @@ export class BoardwalkWorld {
 
     for (let i = 0; i < shacks.length; i++) {
       const s = shacks[i];
+      const gy = this.getTerrainHeight(s.x, s.z);
       const g = new THREE.Group();
-      g.position.set(s.x, 0, s.z);
+      g.position.set(s.x, gy, s.z);
       g.rotation.y = s.yaw;
 
       const body = new THREE.Mesh(new THREE.BoxGeometry(s.w, s.h, s.d), this._mat(s.wall, 0.84));
@@ -1029,7 +1114,6 @@ export class BoardwalkWorld {
       win.position.set(0, s.h * 0.52, s.d * 0.5 + 0.06);
       g.add(win);
 
-      // Decorative leaned surfboard beside each surf shack!
       const sb = new THREE.Mesh(boardGeo, this._mat(SURFBOARD_COLORS[i % SURFBOARD_COLORS.length], 0.4));
       sb.scale.set(1.0, 1.0, 0.28);
       sb.position.set(s.w * 0.5 + 0.45, 1.2, s.d * 0.22);
@@ -1037,30 +1121,128 @@ export class BoardwalkWorld {
       g.add(sb);
 
       this._addToScene(g);
-      this.addBox(s.x, s.h * 0.5 + 0.3, s.z, s.w * 0.5 + 0.3, s.h * 0.5 + 0.35, s.d * 0.5 + 0.3, s.yaw);
-      this.decks.push({ x: s.x, y: s.h + 2.2, z: s.z, deckTopY: s.h + 0.65 });
+      this.addBox(s.x, gy + s.h * 0.5 + 0.3, s.z, s.w * 0.5 + 0.3, s.h * 0.5 + 0.35, s.d * 0.5 + 0.3, s.yaw);
+      this.decks.push({ x: s.x, y: gy + s.h + 2.2, z: s.z, deckTopY: gy + s.h + 0.65 });
     }
 
-    // Push Bandshell & Pier Bait Shack as decks[4] & decks[5] for festoon connections!
+    // Push Bandshell & Ocean-Tip Pier Pavilion as decks[4] & decks[5]!
     this.decks.push({ x: bx, y: 8.6, z: bz, deckTopY: 7.65 });
-    this.decks.push({ x: 110, y: 10.4, z: 0, deckTopY: 9.85 });
+    this.decks.push({ x: 176, y: 12.6, z: 0, deckTopY: 13.55 });
   }
 
   /* =========================================================================
-   * 6. OUTER COASTAL DISTRICTS (PIRATE SHIP, BEACH VOLLEYBALL & TIKI VILLAGE)
+   * 6. WEST ELEVATED OCEANFRONT RESORT STRIP (+4.6m): PARKING GARAGE & HOTELS!
+   * ========================================================================= */
+  _buildWestOceanfrontResortStrip() {
+    const ty = 4.6;
+    const concreteMat = this._mat(0xd8d3c8, 0.85);
+    const deckGrey = this._mat(0x7c8694, 0.88);
+    const coralHotel = this._mat(0xffcad4, 0.8);
+    const tealTrim = this._glowMat(0x38e8ff, 1.3);
+    const goldTrim = this._glowMat(0xffbe0b, 1.3);
+    const waterMat = this._mat(0x29d4ff, 0.18, 0.12, 0x00b4d8, 0.35);
+
+    // 1. 3-Story Coastal Parking Garage (-94, +4.6, 48) with Rooftop Launch Deck!
+    const gx = -94;
+    const gz = 48;
+    const garage = new THREE.Group();
+    garage.position.set(gx, ty, gz);
+
+    for (let fl = 0; fl < 3; fl++) {
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(18, 0.6, 26), fl === 2 ? deckGrey : concreteMat);
+      slab.position.y = fl * 3.6 + 0.3;
+      slab.castShadow = true;
+      slab.receiveShadow = true;
+      garage.add(slab);
+
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(18.2, 0.9, 26.2), concreteMat);
+      wall.position.y = fl * 3.6 + 0.95;
+      garage.add(wall);
+    }
+
+    const colGeo = this._trackGeo(new THREE.BoxGeometry(0.8, 7.6, 0.8));
+    for (const cx of [-8.2, 0, 8.2]) {
+      for (const cz of [-12, 0, 12]) {
+        const col = new THREE.Mesh(colGeo, concreteMat);
+        col.position.set(cx, 3.8, cz);
+        garage.add(col);
+      }
+    }
+
+    const garageSign = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.4, 12), tealTrim);
+    garageSign.position.set(9.2, 8.6, 0);
+    garage.add(garageSign);
+
+    this._addToScene(garage);
+    // Solid parking garage collider up to the walkable 3rd-floor roof (y = ty + 7.8 = 12.4m!)
+    this.addBox(gx, ty + 3.9, gz, 9.1, 3.9, 13.1, 0);
+
+    // Drive-up Concrete Ramp climbing onto the Parking Garage Roof + Rooftop Launch Kicker!
+    this.addRamp({ x: gx + 15.0, z: gz + 8, baseY: ty, width: 5.4, length: 14.0, height: 7.8, yaw: -Math.PI * 0.5 });
+    this.addRamp({ x: gx + 4.5, z: gz - 5, baseY: ty + 7.8, width: 5.0, length: 7.4, height: 2.6, yaw: Math.PI * 0.5 });
+    this.addGoldenAcorn(new THREE.Vector3(gx, ty + 11.2, gz));
+
+    // 2. Oceanfront Boutique Resort Hotel with Rooftop Pool! (-96, +4.6, -54)
+    const hx = -96;
+    const hz = -54;
+    const hotel = new THREE.Group();
+    hotel.position.set(hx, ty, hz);
+
+    const hBody = new THREE.Mesh(new THREE.BoxGeometry(18, 9.6, 26), coralHotel);
+    hBody.position.y = 4.8;
+    hBody.castShadow = true;
+    hBody.receiveShadow = true;
+    hotel.add(hBody);
+
+    const hNeon = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.8, 22), goldTrim);
+    hNeon.position.set(9.15, 9.2, 0);
+    hotel.add(hNeon);
+
+    // Sparkling Rooftop Infinity Pool at y = ty + 9.6 = 14.2m!
+    const roofPool = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.55, 16.5), waterMat);
+    roofPool.position.set(1.5, 9.85, 0);
+    hotel.add(roofPool);
+
+    this._addToScene(hotel);
+    this.addBox(hx, ty + 4.9, hz, 9.1, 4.9, 13.1, 0);
+
+    // Giant Bouncy Rooftop Pool Floatie launching off the Hotel Roof!
+    this.hotelPoolFloatie = this.addBouncer({
+      kind: 'orca',
+      name: 'ROOFTOP POOL BOING',
+      x: hx + 1.5,
+      z: hz,
+      baseY: ty + 10.3,
+      r: 3.0,
+      bounceVel: 28.0
+    });
+    this.addGoldenAcorn(new THREE.Vector3(hx + 1.5, ty + 16.5, hz));
+
+    // Twin wide Boulevard Stair-Ramps dropping from the West Terrace down onto the Boardwalk!
+    this.addRamp({ x: -64, z:  16, baseY: 0, width: 6.2, length: 12.0, height: 4.6, yaw: -Math.PI * 0.5 });
+    this.addRamp({ x: -64, z: -48, baseY: 0, width: 6.2, length: 12.0, height: 4.6, yaw: -Math.PI * 0.5 });
+  }
+
+  /* =========================================================================
+   * 7. OUTER COASTAL DISTRICTS (PIRATE COVE, BEACH VOLLEYBALL & TIKI VILLAGE)
    * ========================================================================= */
   _buildOuterCoastalDistricts() {
-    // 1. SW Pirate Ship Play-Pier (-84, 0, 82)
-    const px = -84;
-    const pz = 82;
+    // 1. SW Shipwreck Pirate Cove Lagoon (-74, -1.4, 124)
+    const px = -74;
+    const pz = 124;
     const ship = new THREE.Group();
-    ship.position.set(px, 0, pz);
+    ship.position.set(px, -1.2, pz);
     ship.rotation.y = 0.55;
 
     const hullWood = this._mat(0x6e3f23, 0.9);
     const deckWood = this._mat(0xb87a42, 0.86);
     const sailCream = this._mat(0xfff5e4, 0.85);
     const goldMat = this._glowMat(0xffd700, 0.7);
+    const coveWaterMat = this._mat(0x21b8d4, 0.2, 0.12, 0x0096c7, 0.25);
+
+    const lagoonWater = new THREE.Mesh(new THREE.CylinderGeometry(24, 24, 0.25, 24), coveWaterMat);
+    lagoonWater.position.set(px, -1.15, pz);
+    this._addToScene(lagoonWater);
 
     const hull = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.6, 16.5), hullWood);
     hull.position.y = 1.8;
@@ -1105,45 +1287,47 @@ export class BoardwalkWorld {
     this.pirateFlag = flagPivot;
 
     this._addToScene(ship);
-    this.addBox(px, 1.8, pz, 3.7, 1.8, 8.4, 0.55);
-    this.addBox(px, 4.4, pz, 3.4, 1.0, 3.0, 0.55);
-    this.addRamp({ x: px + 11, z: pz - 6, width: 4.4, length: 7.2, height: 3.2, yaw: -1.0 });
-    this.addGoldenAcorn(new THREE.Vector3(px, 16.6, pz));
+    this.addBox(px, 0.6, pz, 3.7, 1.8, 8.4, 0.55);
+    this.addBox(px, 3.2, pz, 3.4, 1.0, 3.0, 0.55);
+    this.addRamp({ x: px + 14, z: pz - 8, width: 4.6, length: 7.4, height: 3.4, yaw: -1.0 });
+    this.addGoldenAcorn(new THREE.Vector3(px, 15.4, pz));
 
-    // 2. SE Beach Volleyball & Mega Trampoline Arena (78, 0, 74)
-    const vx = 78;
-    const vz = 74;
+    // 2. SE Beach Volleyball & Mega Trampoline Sand Arena (58, 0, 108)
+    const vx = 58;
+    const vz = 108;
+    const vy = this.getTerrainHeight(vx, vz);
     const court = new THREE.Mesh(
-      new THREE.BoxGeometry(24, 0.05, 16),
+      new THREE.BoxGeometry(26, 0.14, 18),
       this._mat(0xffe4aa, 0.94)
     );
-    court.position.set(vx, 0.03, vz);
+    court.position.set(vx, vy + 0.05, vz);
     court.receiveShadow = true;
     this._addToScene(court);
 
-    // Wall-runnable Beach Volleyball Net Fence right down the center!
-    this.addFence({ x: vx, z: vz, length: 14.5, height: 3.6, thickness: 0.4, yaw: 0 });
+    this.addFence({ x: vx, z: vz, baseY: vy, length: 16.0, height: 3.6, thickness: 0.4, yaw: 0 });
     this.addBouncer({
       kind: 'trampoline',
       name: 'MEGA TRAMPOLINE',
-      x: vx - 8.5,
+      x: vx - 9.0,
       z: vz,
-      r: 3.3,
+      baseY: vy,
+      r: 3.4,
       padColor: 0xff4d6d,
-      bounceVel: 29.0
+      bounceVel: 30.0
     });
-    this.addRamp({ x: vx + 8.5, z: vz, width: 4.6, length: 7.0, height: 2.8, yaw: -Math.PI * 0.5 });
-    this.addGoldenAcorn(new THREE.Vector3(vx, 5.4, vz));
+    this.addRamp({ x: vx + 9.0, z: vz, baseY: vy, width: 4.8, length: 7.2, height: 2.9, yaw: -Math.PI * 0.5 });
+    this.addGoldenAcorn(new THREE.Vector3(vx, vy + 5.6, vz));
 
-    // 3. NW Sunset Tiki Lounge & Surf Pavilion (-86, 0, -78)
-    const tx = -86;
-    const tz = -78;
+    // 3. NW Sunset Tiki Lounge & Surf Pavilion on the West Resort Terrace (-92, +4.6, -118)
+    const tx = -92;
+    const tz = -118;
+    const ty = this.getTerrainHeight(tx, tz);
     const tiki = new THREE.Group();
-    tiki.position.set(tx, 0, tz);
+    tiki.position.set(tx, ty, tz);
 
     const thatchMat = this._mat(0xd9a852, 0.92);
     const bambooMat = this._mat(0x9c6e38, 0.88);
-    const tikiDeck = new THREE.Mesh(new THREE.CylinderGeometry(7.6, 8.2, 1.0, 10), bambooMat);
+    const tikiDeck = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 8.8, 1.0, 10), bambooMat);
     tikiDeck.position.y = 0.5;
     tikiDeck.receiveShadow = true;
     tiki.add(tikiDeck);
@@ -1152,25 +1336,25 @@ export class BoardwalkWorld {
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       const p = new THREE.Mesh(tPostGeo, bambooMat);
-      p.position.set(Math.cos(a) * 6.4, 3.5, Math.sin(a) * 6.4);
+      p.position.set(Math.cos(a) * 6.8, 3.5, Math.sin(a) * 6.8);
       p.castShadow = true;
       tiki.add(p);
     }
 
-    const tikiRoof = new THREE.Mesh(new THREE.ConeGeometry(8.8, 3.8, 10), thatchMat);
+    const tikiRoof = new THREE.Mesh(new THREE.ConeGeometry(9.4, 3.8, 10), thatchMat);
     tikiRoof.position.y = 7.8;
     tikiRoof.castShadow = true;
     tiki.add(tikiRoof);
 
     this._addToScene(tiki);
-    this.addBox(tx, 0.5, tz, 7.2, 0.5, 7.2, 0);
-    this.addBox(tx, 6.8, tz, 5.6, 0.85, 5.6, 0);
-    this.addRamp({ x: tx + 11.5, z: tz + 5, width: 4.4, length: 6.8, height: 2.7, yaw: -1.1 });
-    this.addGoldenAcorn(new THREE.Vector3(tx, 10.6, tz));
+    this.addBox(tx, ty + 0.5, tz, 7.6, 0.5, 7.6, 0);
+    this.addBox(tx, ty + 6.8, tz, 6.0, 0.85, 6.0, 0);
+    this.addRamp({ x: tx + 13.5, z: tz + 5, width: 4.6, length: 7.2, height: 2.8, yaw: -1.1 });
+    this.addGoldenAcorn(new THREE.Vector3(tx, ty + 10.8, tz));
   }
 
   /* =========================================================================
-   * 7. BOARDWALK SNACK TABLES, HANGING TIKI HOOKS & SANDCASTLE SPOTS
+   * 8. BOARDWALK SNACK TABLES, HANGING TIKI HOOKS & SANDCASTLE SPOTS
    * ========================================================================= */
   addBoardwalkTable(cfg) {
     if (!this._tableGeos) {
@@ -1181,11 +1365,12 @@ export class BoardwalkWorld {
       };
     }
 
+    const gy = Number.isFinite(cfg.baseY) ? cfg.baseY : this.getTerrainHeight(cfg.x, cfg.z);
     const rot = cfg.rot || 0;
     const woodMat = this._mat(0xd49a5e, 0.86);
     const accentMat = this._mat(0x2a9d8f, 0.78);
     const g = new THREE.Group();
-    g.position.set(cfg.x, 0, cfg.z);
+    g.position.set(cfg.x, gy, cfg.z);
     g.rotation.y = rot;
 
     const top = new THREE.Mesh(this._tableGeos.top, accentMat);
@@ -1210,8 +1395,8 @@ export class BoardwalkWorld {
     }
 
     this._addToScene(g);
-    this.addBox(cfg.x, 0.62, cfg.z, 1.92, 0.64, 1.0, rot);
-    const tbl = { x: cfg.x, y: 1.26, z: cfg.z, rot };
+    this.addBox(cfg.x, gy + 0.62, cfg.z, 1.92, 0.64, 1.0, rot);
+    const tbl = { x: cfg.x, y: gy + 1.26, z: cfg.z, rot };
     this.picnicTables.push(tbl);
     return tbl;
   }
@@ -1223,9 +1408,10 @@ export class BoardwalkWorld {
         arc: this._trackGeo(new THREE.TorusGeometry(0.55, 0.06, 6, 12, Math.PI))
       };
     }
+    const gy = this.getTerrainHeight(h.x, h.z);
     const bambooMat = this._mat(0x8c592c, 0.85);
     const g = new THREE.Group();
-    g.position.set(h.x, 0, h.z);
+    g.position.set(h.x, gy, h.z);
     const staff = new THREE.Mesh(this._hookGeos.staff, bambooMat);
     staff.position.y = 2.3;
     staff.castShadow = true;
@@ -1234,19 +1420,19 @@ export class BoardwalkWorld {
     g.add(staff, arc);
     this._addToScene(g);
 
-    const hook = { x: h.x + 1.1, y: 4.1, z: h.z };
+    const hook = { x: h.x + 1.1, y: gy + 4.1, z: h.z };
     this.feederHooks.push(hook);
     return hook;
   }
 
   _buildBoardwalkTablesAndTikiHooks() {
     const tables = [
-      { x: -18, z:  22, rot:  0.15 },
-      { x: -26, z:  16, rot: -0.2  },
-      { x:  16, z:  22, rot:  0.25 },
-      { x:  20, z: -22, rot: -0.18 },
-      { x: -20, z: -26, rot:  0.22 },
-      { x: -78, z: -66, rot:  0.12 }
+      { x: -18, z:   22, rot:  0.15 },
+      { x: -26, z:   16, rot: -0.2  },
+      { x:  16, z:   22, rot:  0.25 },
+      { x:  20, z:  -22, rot: -0.18 },
+      { x: -20, z:  -26, rot:  0.22 },
+      { x: -80, z: -102, rot:  0.12 }
     ];
     for (let i = 0; i < tables.length; i++) this.addBoardwalkTable(tables[i]);
 
@@ -1256,33 +1442,33 @@ export class BoardwalkWorld {
       { x: -32, z: -22 },
       { x:  28, z: -24 },
       { x:  32, z:  24 },
-      { x: -28, z:  42 }
+      { x: -28, z:  46 }
     ];
     for (let i = 0; i < hooks.length; i++) this.addShepherdHook(hooks[i]);
 
-    // Knockable Sandcastle & Tiki Totem Spots (all clear of r = 58..64.5 Buggy Loop!)
     this.gnomeSpots.push(
       { x:  36, z: -16 }, { x:  38, z:  16 },
-      { x:  42, z: -28 }, { x:  42, z:  28 },
+      { x:  42, z: -32 }, { x:  42, z:  32 },
       { x: -14, z:  14 }, { x:  14, z: -14 },
       { x: -28, z:   8 }, { x: -34, z: -28 },
-      { x:  12, z:  42 }, { x: -12, z: -42 },
-      { x:  72, z:  58 }, { x:  86, z:  58 },
-      { x: -72, z:  72 }, { x: -74, z: -76 }
+      { x:  12, z:  46 }, { x: -12, z: -46 },
+      { x:  44, z:  84 }, { x:  52, z: -74 },
+      { x: -46, z:  96 }, { x: -46, z: -96 }
     );
   }
 
   /* =========================================================================
-   * 8. COASTAL BOUNCERS (BEACH UMBRELLAS, TRAMPOLINES, INFLATABLE ORCA)
+   * 9. COASTAL BOUNCERS (BEACH UMBRELLAS, TRAMPOLINES, INFLATABLE ORCA)
    * ========================================================================= */
   addBouncer(cfg) {
     const metalMat = this._mat(0xdce6f0, 0.38, 0.6);
+    const gy = Number.isFinite(cfg.baseY) ? cfg.baseY : this.getTerrainHeight(cfg.x, cfg.z);
 
     if (cfg.kind === 'orca') {
       const root = new THREE.Group();
       root.position.set(cfg.x, 0, cfg.z);
 
-      const baseY = cfg.baseY ?? 1.0;
+      const baseY = cfg.baseY ?? (gy + 0.8);
       const bounceGroup = new THREE.Group();
       bounceGroup.position.y = baseY;
 
@@ -1334,7 +1520,7 @@ export class BoardwalkWorld {
 
     if (cfg.kind === 'umbrella') {
       const root = new THREE.Group();
-      root.position.set(cfg.x, 0, cfg.z);
+      root.position.set(cfg.x, gy, cfg.z);
 
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, cfg.canopyY, 8), metalMat);
       pole.position.y = cfg.canopyY * 0.5;
@@ -1365,7 +1551,7 @@ export class BoardwalkWorld {
         x: cfg.x,
         z: cfg.z,
         poleRadius: 0.22,
-        canopyY: cfg.canopyY + 0.45,
+        canopyY: gy + cfg.canopyY + 0.45,
         canopyRadius: cfg.canopyRadius,
         bounceVel: cfg.bounceVel,
         bounceGroup: canopyGroup,
@@ -1377,9 +1563,8 @@ export class BoardwalkWorld {
       return bouncer;
     }
 
-    // Default: Boardwalk Trampoline
     const root = new THREE.Group();
-    root.position.set(cfg.x, 0, cfg.z);
+    root.position.set(cfg.x, gy, cfg.z);
 
     if (!this._trampLegGeo) {
       this._trampLegGeo = this._trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 1.1, 6));
@@ -1414,7 +1599,7 @@ export class BoardwalkWorld {
       x: cfg.x,
       z: cfg.z,
       poleRadius: 0,
-      canopyY: 1.32,
+      canopyY: gy + 1.32,
       canopyRadius: cfg.r + 0.15,
       bounceVel: cfg.bounceVel,
       bounceGroup,
@@ -1427,29 +1612,30 @@ export class BoardwalkWorld {
   }
 
   _buildCoastalBouncers() {
-    // All strictly clear of the r = 58..64.5 Lifeguard Buggy Loop!
     const configs = [
-      { kind: 'umbrella',   x:  16, z:  16, canopyY: 3.1, canopyRadius: 2.9, colorA: 0xff4d6d, colorB: 0xfff8e7, bounceVel: 25.5 },
-      { kind: 'umbrella',   x: -16, z: -18, canopyY: 3.1, canopyRadius: 2.9, colorA: 0x38e8ff, colorB: 0xffbe0b, bounceVel: 25.5 },
-      { kind: 'trampoline', x: -18, z:  34, r: 3.1, padColor: 0x48e5c2, bounceVel: 26.5 },
-      { kind: 'trampoline', x:  22, z: -26, r: 3.1, padColor: 0xff6b35, bounceVel: 27.0 },
-      { kind: 'umbrella',   x:  44, z: -18, canopyY: 3.1, canopyRadius: 2.9, colorA: 0xffbe0b, colorB: 0x1982c4, bounceVel: 26.5 },
-      { kind: 'umbrella',   x:  44, z:  22, canopyY: 3.1, canopyRadius: 2.9, colorA: 0xc77dff, colorB: 0xffffff, bounceVel: 26.5 },
-      { kind: 'trampoline', x:  72, z: -60, r: 3.2, padColor: 0x38e8ff, bounceVel: 28.5 }, // Launches toward Cape Henry Lighthouse!
-      { kind: 'trampoline', x: -72, z:  68, r: 3.2, padColor: 0xffbe0b, bounceVel: 28.0 }  // Launches onto Pirate Ship!
+      { kind: 'umbrella',   x:  16, z:   16, canopyY: 3.1, canopyRadius: 2.9, colorA: 0xff4d6d, colorB: 0xfff8e7, bounceVel: 25.5 },
+      { kind: 'umbrella',   x: -16, z:  -18, canopyY: 3.1, canopyRadius: 2.9, colorA: 0x38e8ff, colorB: 0xffbe0b, bounceVel: 25.5 },
+      { kind: 'trampoline', x: -18, z:   36, r: 3.1, padColor: 0x48e5c2, bounceVel: 26.5 },
+      { kind: 'trampoline', x:  22, z:  -26, r: 3.1, padColor: 0xff6b35, bounceVel: 27.0 },
+      { kind: 'umbrella',   x:  44, z:  -20, canopyY: 3.1, canopyRadius: 2.9, colorA: 0xffbe0b, colorB: 0x1982c4, bounceVel: 26.5 },
+      { kind: 'umbrella',   x:  44, z:   24, canopyY: 3.1, canopyRadius: 2.9, colorA: 0xc77dff, colorB: 0xffffff, bounceVel: 26.5 },
+      { kind: 'trampoline', x:  66, z:  -92, r: 3.2, padColor: 0x38e8ff, bounceVel: 31.0 }, // Launches onto Cape Henry Lighthouse Cliff!
+      { kind: 'trampoline', x: -46, z:  106, r: 3.2, padColor: 0xffbe0b, bounceVel: 28.5 }, // Launches onto Pirate Ship!
+      { kind: 'umbrella',   x: -44, z:  -78, canopyY: 3.1, canopyRadius: 2.9, colorA: 0xff4d8d, colorB: 0x38e8ff, bounceVel: 27.5 }
     ];
     for (let i = 0; i < configs.length; i++) this.addBouncer(configs[i]);
   }
 
   /* =========================================================================
-   * 9. SURFBOARD WALL-RUN BILLBOARDS & WOODEN WAVE-KICKER RAMPS
+   * 10. SURFBOARD WALL-RUN BILLBOARDS & WOODEN WAVE-KICKER RAMPS
    * ========================================================================= */
   addRamp(cfg) {
+    const gy = Number.isFinite(cfg.baseY) ? cfg.baseY : this.getTerrainHeight(cfg.x, cfg.z);
     const woodMat = this._mat(0xdba159, 0.85);
     const lipMat = this._glowMat(0x38e8ff, 0.85);
 
     const group = new THREE.Group();
-    group.position.set(cfg.x, 0, cfg.z);
+    group.position.set(cfg.x, gy, cfg.z);
     group.rotation.y = cfg.yaw;
 
     const shape = new THREE.Shape();
@@ -1478,6 +1664,7 @@ export class BoardwalkWorld {
     const ramp = {
       x: cfg.x,
       z: cfg.z,
+      baseY: gy,
       width: cfg.width,
       length: cfg.length,
       height: cfg.height,
@@ -1491,11 +1678,12 @@ export class BoardwalkWorld {
   }
 
   addFence(cfg) {
+    const gy = Number.isFinite(cfg.baseY) ? cfg.baseY : this.getTerrainHeight(cfg.x, cfg.z);
     const plankMat = this._mat(0x2a7f9c, 0.78);
     const postMat = this._mat(0x8c592c, 0.9);
 
     const group = new THREE.Group();
-    group.position.set(cfg.x, 0, cfg.z);
+    group.position.set(cfg.x, gy, cfg.z);
     group.rotation.y = cfg.yaw;
 
     const mainBody = new THREE.Mesh(this._unitBox1, plankMat);
@@ -1533,6 +1721,7 @@ export class BoardwalkWorld {
       id: this.fences.length,
       x: cfg.x,
       z: cfg.z,
+      baseY: gy,
       halfX: cfg.thickness * 0.5,
       halfY: cfg.height * 0.5,
       height: cfg.height,
@@ -1553,47 +1742,49 @@ export class BoardwalkWorld {
       { x:   0, z: -26, length: 16, height: 3.6, thickness: 0.45, yaw: 0.05 },
       { x:  26, z:  16, length: 15, height: 3.6, thickness: 0.45, yaw: Math.PI * 0.48 },
       { x: -24, z:   4, length: 16, height: 3.6, thickness: 0.45, yaw: -Math.PI * 0.45 },
-      { x:   6, z:  40, length: 15, height: 3.6, thickness: 0.45, yaw: -0.22 },
-      { x: -46, z:  22, length: 15, height: 3.6, thickness: 0.45, yaw: 0.35 }
+      { x:   6, z:  46, length: 15, height: 3.6, thickness: 0.45, yaw: -0.22 },
+      { x: -46, z:  22, length: 15, height: 3.6, thickness: 0.45, yaw: 0.35 },
+      { x:   0, z: -92, length: 18, height: 3.6, thickness: 0.45, yaw: 0.02 },
+      { x:   0, z:  96, length: 18, height: 3.6, thickness: 0.45, yaw: -0.04 }
     ];
     for (let i = 0; i < fences.length; i++) this.addFence(fences[i]);
 
     const ramps = [
       { x:   0, z:  18, width: 4.6, length: 6.8, height: 2.5, yaw: Math.PI },
       { x: -30, z: -14, width: 4.4, length: 6.8, height: 2.6, yaw: -Math.PI * 0.5 },
-      { x:  14, z: -38, width: 4.2, length: 6.8, height: 2.6, yaw: 0.35 },
-      { x: -16, z: -42, width: 4.2, length: 6.5, height: 2.5, yaw: -0.4 },
-      { x:  14, z:  42, width: 4.2, length: 6.8, height: 2.6, yaw: 0.4 }
+      { x:  14, z: -40, width: 4.2, length: 6.8, height: 2.6, yaw: 0.35 },
+      { x: -16, z: -44, width: 4.2, length: 6.5, height: 2.5, yaw: -0.4 },
+      { x:  14, z:  46, width: 4.2, length: 6.8, height: 2.6, yaw: 0.4 }
     ];
     for (let i = 0; i < ramps.length; i++) this.addRamp(ramps[i]);
   }
 
   /* =========================================================================
-   * 10. CLIMBABLE COASTAL PALM TREES (Instanced Coconuts + Tropical Fronds!)
+   * 11. CLIMBABLE COASTAL PALM TREES (Terrain-Planted + Instanced Coconuts!)
    * ========================================================================= */
   addPalmTree(cfg) {
     const barkMat = this._mat(0x8a613c, 0.92);
     const frondMatA = this._mat(0x3eb84c, 0.84);
     const frondMatB = this._mat(0x52c74c, 0.84);
+    const gy = Number.isFinite(cfg.baseY) ? cfg.baseY : this.getTerrainHeight(cfg.x, cfg.z);
     const radius = cfg.radius ?? 0.95;
-    const height = cfg.height ?? 18.0;
+    const trunkH = cfg.height ?? 18.0;
     const canopyRadius = cfg.canopyRadius ?? 5.6;
 
     const group = new THREE.Group();
-    group.position.set(cfg.x, 0, cfg.z);
+    group.position.set(cfg.x, gy, cfg.z);
 
     const trunk = new THREE.Mesh(this._unitCyl10, barkMat);
-    trunk.scale.set(radius, height, radius);
-    trunk.position.y = height * 0.5;
+    trunk.scale.set(radius, trunkH + 1.2, radius);
+    trunk.position.y = trunkH * 0.5 - 0.6;
     trunk.castShadow = true;
     trunk.receiveShadow = true;
     group.add(trunk);
 
-    // 7 arching tropical palm fronds forming a wide climbable/landable umbrella crown
     for (let f = 0; f < 7; f++) {
       const ang = (f / 7) * Math.PI * 2;
       const frondPivot = new THREE.Group();
-      frondPivot.position.set(0, height + 0.15, 0);
+      frondPivot.position.set(0, trunkH + 0.15, 0);
       frondPivot.rotation.y = ang;
 
       const frond = new THREE.Mesh(this._unitFrondGeo, f % 2 === 0 ? frondMatA : frondMatB);
@@ -1604,13 +1795,12 @@ export class BoardwalkWorld {
       group.add(frondPivot);
     }
 
-    // Queue 3 coconuts tucked beneath the fronds (batched into 1 InstancedMesh!)
     if (!this._palmDetailsBaked) {
       for (let c = 0; c < 3; c++) {
         const ca = (c / 3) * Math.PI * 2 + cfg.x;
         this._queuedPalmCoconuts.push({
           x: cfg.x + Math.cos(ca) * 0.72,
-          y: height - 0.35,
+          y: gy + trunkH - 0.35,
           z: cfg.z + Math.sin(ca) * 0.72
         });
       }
@@ -1621,9 +1811,11 @@ export class BoardwalkWorld {
       type: 'palm',
       x: cfg.x,
       z: cfg.z,
+      baseY: gy,
       radius,
-      height,
-      canopyY: height + 0.85,
+      height: gy + trunkH,
+      topY: gy + trunkH,
+      canopyY: gy + trunkH + 0.85,
       canopyRadius: canopyRadius * 0.86
     };
     this.trees.push(treeObj);
@@ -1652,8 +1844,7 @@ export class BoardwalkWorld {
   }
 
   _buildCoastalPalmGrove() {
-    // trees[0] = Neptune Statue, trees[1] = Cape Henry Lighthouse, trees[2..19] = Coastal Palms!
-    // Every trunk is cleanly clear of the r = 58..64.5 Lifeguard Buggy Loop!
+    // trees[0]=Neptune, trees[1]=Cape Henry Lighthouse, trees[2..23]=Coastal Palms along the 330m Promenade!
     const palms = [
       // Inner 6 Boardwalk Palms (indices 2..7)
       { x: -20, z: -34, height: 17.5 },
@@ -1663,34 +1854,41 @@ export class BoardwalkWorld {
       { x: -24, z:  44, height: 18.0 },
       { x: -46, z:   8, height: 17.5 },
 
-      // Outer Beach & Boulevard Palms (indices 8..19)
-      { x: -74, z: -64, height: 21.0 },
-      { x: -24, z: -78, height: 20.5 },
-      { x:  28, z: -78, height: 21.5 },
-      { x:  54, z: -74, height: 20.0 },
-      { x:  64, z: -36, height: 19.5 },
-      { x:  66, z:  34, height: 20.0 },
-      { x:  52, z:  76, height: 21.0 },
-      { x:  12, z:  82, height: 20.5 },
-      { x: -42, z:  80, height: 21.0 },
-      { x: -78, z:  46, height: 20.5 },
-      { x: -82, z:  -6, height: 21.5 },
-      { x: -78, z: -42, height: 20.0 }
+      // Extended Oceanfront Boulevard & Resort Terrace Palms (indices 8..23)
+      { x: -70, z:  -92, height: 21.0 },
+      { x: -20, z: -102, height: 20.5 },
+      { x:  22, z: -108, height: 21.5 },
+      { x:  54, z: -116, height: 20.5 },
+      { x:  46, z:  -58, height: 19.5 },
+      { x:  46, z:   58, height: 20.0 },
+      { x:  32, z:  124, height: 21.0 },
+      { x: -16, z:  128, height: 20.5 },
+      { x: -46, z:   88, height: 21.0 },
+      { x: -72, z:   20, height: 20.5 },
+      { x: -72, z:  -24, height: 21.5 },
+      { x: -72, z:  -64, height: 20.0 },
+      { x: -22, z: -146, height: 20.5 },
+      { x:  24, z: -148, height: 20.5 },
+      { x: -20, z:  152, height: 20.5 },
+      { x:  28, z:  150, height: 20.5 }
     ];
 
     for (let i = 0; i < palms.length; i++) this.addPalmTree(palms[i]);
   }
 
   /* =========================================================================
-   * 11. BOARDWALK LAMP POSTS, SEASHELLS, SOARING SEAGULLS & SEA-SPRAY MOTES
+   * 12. BOARDWALK LAMP POSTS, SEASHELLS, SOARING SEAGULLS & SEA-SPRAY MOTES
    * ========================================================================= */
   _buildCoastalLifeAndLanterns() {
-    // 14 Vintage Boardwalk Globe Lamps batched into 3 InstancedMeshes!
     const lampSpots = [
-      { x: -12, z: -18 }, { x:  12, z: -18 }, { x: -12, z:  18 }, { x:  12, z:  18 },
-      { x: -12, z: -48 }, { x:  12, z: -48 }, { x: -12, z:  48 }, { x:  12, z:  48 },
-      { x:  42, z:  -6.2 }, { x: 42, z: 6.2 }, { x: 86, z: -6.2 }, { x: 86, z: 6.2 },
-      { x: -74, z: -72 }, { x: -72, z: 74 }
+      { x: -12, z:  -18 }, { x:  12, z:  -18 }, { x: -12, z:  18 }, { x:  12, z:  18 },
+      { x: -12, z:  -58 }, { x:  12, z:  -58 }, { x: -12, z:  58 }, { x:  12, z:  58 },
+      { x: -12, z: -108 }, { x:  12, z: -108 }, { x: -12, z: 108 }, { x:  12, z: 108 },
+      // 165m Fishing Pier Globe Lamps!
+      { x:  46, z: -6.2 }, { x:  46, z: 6.2 }, { x:  88, z: -6.2 }, { x:  88, z: 6.2 },
+      { x: 134, z: -6.2 }, { x: 134, z: 6.2 }, { x: 162, z: -6.2 }, { x: 162, z: 6.2 },
+      // West Resort Terrace Streetlamps
+      { x: -76, z:  -84 }, { x: -76, z: -22 }, { x: -76, z:  22 }, { x: -76, z:  76 }
     ];
     const ironMat = this._mat(0x283640, 0.5, 0.65);
     const globeMat = this._glowMat(0xffe194, 1.45);
@@ -1703,7 +1901,7 @@ export class BoardwalkWorld {
 
     for (let i = 0; i < lCount; i++) {
       const s = lampSpots[i];
-      const baseY = (s.x > 30 && Math.abs(s.z) < 8) ? 4.2 : 0;
+      const baseY = (s.x > 30 && Math.abs(s.z) < 8) ? 4.5 : this.getTerrainHeight(s.x, s.z);
       this._dummy.rotation.set(0, 0, 0);
       this._dummy.scale.set(1, 1, 1);
 
@@ -1720,7 +1918,7 @@ export class BoardwalkWorld {
     this._addToScene(postInst);
     this._addToScene(globeInst);
 
-    // Scattered Beach Seashells & Starfish on the sand (1 InstancedMesh!)
+    // Scattered Beach Seashells & Starfish along the golden Virginia Beach sand (1 InstancedMesh!)
     const shellCount = BOARDWALK_CONFIG.shellCount;
     const shellGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.22, 0));
     const shellMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, flatShading: true });
@@ -1733,16 +1931,16 @@ export class BoardwalkWorld {
       return (seed - 1) / 2147483646;
     };
 
-    for (let attempt = 0; attempt < shellCount * 4 && placed < shellCount; attempt++) {
-      const sx = (rand() - 0.5) * (this.worldHalf * 1.85);
-      const sz = (rand() - 0.5) * (this.worldHalf * 1.85);
-      if (sx > 45) continue; // Keep off deep ocean
-      if (Math.abs(sx) < 12) continue; // Keep off main timber boardwalk
-      const r = Math.hypot(sx, sz);
-      if (r < 18 || (r > 56 && r < 66)) continue;
+    for (let attempt = 0; attempt < shellCount * 5 && placed < shellCount; attempt++) {
+      const sx = -52 + rand() * 106; // Beach & coastal dunes strip
+      const sz = -160 + rand() * 320;
+      if (Math.abs(sx) < 12) continue;
+      if (Math.hypot(sx, sz) < 18) continue;
+      const gy = this.getTerrainHeight(sx, sz);
+      if (gy < -0.55 || gy > 2.0) continue;
 
       const sc = 0.65 + rand() * 0.7;
-      this._dummy.position.set(sx, 0.1 * sc, sz);
+      this._dummy.position.set(sx, gy + 0.1 * sc, sz);
       this._dummy.rotation.set(rand() * 0.4, rand() * Math.PI * 2, rand() * 0.4);
       this._dummy.scale.set(sc * 1.2, sc * 0.45, sc * 1.1);
       this._dummy.updateMatrix();
@@ -1756,13 +1954,13 @@ export class BoardwalkWorld {
     if (shellInst.instanceColor) shellInst.instanceColor.needsUpdate = true;
     this._addToScene(shellInst);
 
-    // 14 Soaring Coastal Seagulls gliding over Neptune's Statue, the Pier & Lighthouse!
+    // 18 Soaring Coastal Seagulls gliding over Neptune, the 165m Pier, Hotel Strip & Lighthouse!
     const gullBodyGeo = this._trackGeo(new THREE.BoxGeometry(0.28, 0.18, 0.75));
     const gullWingGeo = this._trackGeo(new THREE.BoxGeometry(0.9, 0.05, 0.3));
     const gullWhite = this._mat(0xfafafa, 0.6);
     const gullTip = this._mat(0x3a4654, 0.65);
 
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 18; i++) {
       const root = new THREE.Group();
       const body = new THREE.Mesh(gullBodyGeo, gullWhite);
       const wingL = new THREE.Mesh(gullWingGeo, i % 2 === 0 ? gullWhite : gullTip);
@@ -1772,16 +1970,17 @@ export class BoardwalkWorld {
       root.add(body, wingL, wingR);
       this._addToScene(root);
 
+      const zone = i % 4;
       this.seagulls.push({
         root,
         wingL,
         wingR,
-        cx: i < 6 ? 0 : (i < 10 ? 78 : -50),
-        cz: i < 6 ? 0 : (i < 10 ? 0 : 12),
-        orbitR: 16 + (i % 4) * 9,
-        baseY: 16 + (i % 5) * 4.2,
+        cx: zone === 0 ? 0 : (zone === 1 ? 128 : (zone === 2 ? 96 : -74)),
+        cz: zone === 0 ? 0 : (zone === 1 ? 0 : (zone === 2 ? -124 : 36)),
+        orbitR: 18 + (i % 4) * 10,
+        baseY: (zone === 2 ? 28 : 18) + (i % 5) * 4.0,
         speed: (i % 2 === 0 ? 1 : -1) * (0.28 + (i % 3) * 0.08),
-        phase: (i / 14) * Math.PI * 2,
+        phase: (i / 18) * Math.PI * 2,
         flapSpeed: 6.5 + (i % 4) * 1.4
       });
     }
@@ -1790,9 +1989,9 @@ export class BoardwalkWorld {
     const sprayCount = BOARDWALK_CONFIG.sprayCount;
     const sprayPos = new Float32Array(sprayCount * 3);
     for (let i = 0; i < sprayCount; i++) {
-      sprayPos[i * 3]     = (rand() - 0.5) * (this.worldHalf * 1.85);
-      sprayPos[i * 3 + 1] = 1.5 + rand() * 20.0;
-      sprayPos[i * 3 + 2] = (rand() - 0.5) * (this.worldHalf * 1.85);
+      sprayPos[i * 3]     = this.bounds.minX + rand() * (this.bounds.maxX - this.bounds.minX);
+      sprayPos[i * 3 + 1] = 1.5 + rand() * 24.0;
+      sprayPos[i * 3 + 2] = this.bounds.minZ + rand() * (this.bounds.maxZ - this.bounds.minZ);
     }
     const sprayGeo = new THREE.BufferGeometry();
     sprayGeo.setAttribute('position', new THREE.BufferAttribute(sprayPos, 3));
@@ -1811,13 +2010,15 @@ export class BoardwalkWorld {
   }
 
   _buildFloorAndMidAcorns() {
+    const cliffY = this.getTerrainHeight(96, -124);
     const spots = [
-      new THREE.Vector3(4.5, 28.4, 0.6),   // Sparkling right atop Neptune's Golden Trident!
-      new THREE.Vector3(0, 23.8, 0),       // Above King Neptune's Crown!
-      new THREE.Vector3(78, 25.4, -76),    // Above Cape Henry Lighthouse dome!
-      new THREE.Vector3(110, 11.4, 0),     // Above Pier Bait Shack roof!
-      new THREE.Vector3(56, 6.2, 0),       // Mid-span on Virginia Beach Fishing Pier!
-      new THREE.Vector3(-44, 9.2, -14),    // Above Neptune's Park Bandshell!
+      new THREE.Vector3(4.5, 28.4, 0.6),          // Atop King Neptune's Golden Trident!
+      new THREE.Vector3(0, 23.8, 0),              // Above King Neptune's Crown!
+      new THREE.Vector3(96, cliffY + 25.4, -124), // Above Cape Henry Lighthouse dome!
+      new THREE.Vector3(176, 17.5, 0),            // Above Two-Story Pier Pavilion!
+      new THREE.Vector3(112, 6.8, 0),             // Mid-Pier Overlook!
+      new THREE.Vector3(64, 6.4, 0),              // Fishing Pier run!
+      new THREE.Vector3(-44, 9.2, -14),           // Above Bandshell!
       ...this.bouncers.map((b) => new THREE.Vector3(b.x, b.canopyY + 5.2, b.z)),
       new THREE.Vector3(0, 4.0, 14)
     ];
@@ -1826,11 +2027,12 @@ export class BoardwalkWorld {
   }
 
   _buildSunsetPointLights() {
+    const cliffY = this.getTerrainHeight(96, -124);
     const specs = [
-      { color: 0xffb703, intensity: 26, distance: 42, decay: 1.4, x:   0, y: 14.0, z:   0, pulse: true },
-      { color: 0x38e8ff, intensity: 22, distance: 38, decay: 1.4, x: -44, y:  6.0, z: -14, pulse: false },
-      { color: 0xff4d8d, intensity: 22, distance: 36, decay: 1.4, x: 106, y:  8.5, z:   0, pulse: false },
-      { color: 0xfff3b0, intensity: 28, distance: 46, decay: 1.4, x:  78, y: 21.5, z: -76, pulse: true }
+      { color: 0xffb703, intensity: 26, distance: 46, decay: 1.4, x:    0, y: 14.0,          z:    0, pulse: true  },
+      { color: 0x38e8ff, intensity: 24, distance: 44, decay: 1.4, x:  -94, y: 14.0,          z:   48, pulse: false },
+      { color: 0xff4d8d, intensity: 26, distance: 46, decay: 1.4, x:  172, y: 10.5,          z:    0, pulse: false },
+      { color: 0xfff3b0, intensity: 30, distance: 56, decay: 1.4, x:   96, y: cliffY + 21.5, z: -124, pulse: true  }
     ];
     for (let i = 0; i < specs.length; i++) {
       const s = specs[i];
@@ -1962,7 +2164,6 @@ export class BoardwalkWorld {
     this.time += dt;
     const ambDt = dt * this.ambientSpeedScale;
 
-    // 1. King Neptune Trident Halo, Fountain Ripples & Droplets
     if (this.neptuneTridentCrown) {
       this.neptuneTridentCrown.rotation.y += 1.8 * dt;
       this.neptuneTridentCrown.rotation.x = Math.sin(this.time * 2.2) * 0.35;
@@ -1983,21 +2184,24 @@ export class BoardwalkWorld {
       d.mesh.scale.setScalar(Math.max(0.01, Math.sin(t * Math.PI) * 1.1));
     }
 
-    // 2. Rolling Atlantic Ocean Surf Waves & Inflatable Orca Bob
     for (let i = 0; i < this.oceanWaves.length; i++) {
       const w = this.oceanWaves[i];
       const cycle = ((this.time * 0.42 * this.waveIntensity + w.phase) % (Math.PI * 2)) / (Math.PI * 2);
-      w.mesh.position.x = w.baseX + (1 - cycle) * 14.0;
+      w.mesh.position.x = w.baseX + (1 - cycle) * 18.0;
       w.mat.opacity = Math.sin(cycle * Math.PI) * 0.7;
     }
     if (this.orcaBouncer) {
-      const bob = Math.sin(this.time * 2.1) * 0.14;
+      const bob = Math.sin(this.time * 2.1) * 0.16;
       this.orcaBouncer.bounceGroup.position.y = this.orcaBouncer.baseY + bob;
       this.orcaBouncer.bounceGroup.rotation.z = Math.sin(this.time * 1.4) * 0.06;
-      this.orcaBouncer.canopyY = this.orcaBouncer.baseY + 3.4 * 0.56 + bob;
+      this.orcaBouncer.canopyY = this.orcaBouncer.baseY + 3.6 * 0.56 + bob;
+    }
+    if (this.hotelPoolFloatie) {
+      const bob = Math.sin(this.time * 2.4 + 1.0) * 0.1;
+      this.hotelPoolFloatie.bounceGroup.position.y = this.hotelPoolFloatie.baseY + bob;
+      this.hotelPoolFloatie.canopyY = this.hotelPoolFloatie.baseY + 3.0 * 0.56 + bob;
     }
 
-    // 3. Cape Henry Spinning Lighthouse Beacon & Pirate Flag Flutter
     if (this.lighthouseBeacon) {
       this.lighthouseBeacon.rotation.y += 0.85 * ambDt;
     }
@@ -2009,14 +2213,14 @@ export class BoardwalkWorld {
       if (hl.pulse) hl.light.intensity = hl.baseInt * (0.86 + 0.22 * Math.sin(this.time * 3.2 + i));
     }
 
-    // 4. Drifting Sunset Clouds & Soaring Seagulls
     if (this.clouds.length > 0 && this._cloudInst) {
-      const cloudLimit = this.worldHalf + 24;
+      const cloudLimit = this.bounds.maxX + 40;
+      const cloudMin = this.bounds.minX - 40;
       for (let i = 0; i < this.clouds.length; i++) {
         const c = this.clouds[i];
         c.x += c.speed * ambDt;
         c.y = c.baseY + Math.sin(this.time * 0.45 + c.phase) * 0.55;
-        if (c.x > cloudLimit) c.x = -cloudLimit;
+        if (c.x > cloudLimit) c.x = cloudMin;
       }
       this._syncCloudInstances();
     }
@@ -2037,22 +2241,21 @@ export class BoardwalkWorld {
       g.wingR.rotation.z = -flap;
     }
 
-    // 5. Drifting Ocean Sea-Spray Mist Motes
     if (this.sprayPoints) {
       const attr = this.sprayPoints.geometry.attributes.position;
       const arr = attr.array;
-      const limit = this.worldHalf * 0.94;
+      const minX = this.bounds.minX;
+      const maxX = this.bounds.maxX;
       for (let i = 0; i < arr.length; i += 3) {
-        arr[i] -= 1.4 * ambDt; // Sea breeze drifting inland from Atlantic
-        if (arr[i] < -limit) arr[i] = limit;
+        arr[i] -= 1.4 * ambDt;
+        if (arr[i] < minX) arr[i] = maxX;
         arr[i + 1] += Math.sin(this.time * 0.8 + i) * 0.35 * ambDt;
-        if (arr[i + 1] > 21.0) arr[i + 1] = 1.5;
-        else if (arr[i + 1] < 1.0) arr[i + 1] = 20.0;
+        if (arr[i + 1] > 26.0) arr[i + 1] = 1.5;
+        else if (arr[i + 1] < 1.0) arr[i + 1] = 24.0;
       }
       attr.needsUpdate = true;
     }
 
-    // 6. Spinning Golden Sea-Acorns
     for (let i = 0; i < this.acorns.length; i++) {
       const a = this.acorns[i];
       if (a.collected) continue;
@@ -2060,7 +2263,6 @@ export class BoardwalkWorld {
       a.mesh.position.y = a.baseY + Math.sin(this.time * 3.0 + a.phase) * 0.24;
     }
 
-    // 7. Bouncer squish springs
     for (let i = 0; i < this.bouncers.length; i++) {
       const b = this.bouncers[i];
       const acc = -140 * b.squish - 9.5 * b.squishVel;
@@ -2071,7 +2273,6 @@ export class BoardwalkWorld {
       b.bounceGroup.scale.set(sxz, sy, sxz);
     }
 
-    // 8. Pooled InstancedMesh particles (swap-remove, zero allocations)
     const prevActive = this._activeParticleCount;
     for (let i = this._activeParticleCount - 1; i >= 0; i--) {
       const p = this.particles[i];
@@ -2111,7 +2312,6 @@ export class BoardwalkWorld {
       if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
     }
 
-    // 9. Pooled shockwave rings
     for (let i = 0; i < this.shockwaves.length; i++) {
       const s = this.shockwaves[i];
       if (!s.active) continue;
@@ -2127,7 +2327,6 @@ export class BoardwalkWorld {
       s.mat.opacity = (1 - t) * 0.92;
     }
 
-    // 10. Custom registered expansion updaters
     for (let i = 0; i < this._customUpdaters.length; i++) {
       this._customUpdaters[i](dt, this);
     }
@@ -2206,6 +2405,8 @@ export class BoardwalkWorld {
     this.neptuneTridentCrown = null;
     this.lighthouseBeacon = null;
     this.orcaBouncer = null;
+    this.buoyBouncer = null;
+    this.hotelPoolFloatie = null;
     this.pirateFlag = null;
     this.sprayPoints = null;
   }
