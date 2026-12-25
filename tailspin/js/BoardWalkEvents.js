@@ -1,9 +1,27 @@
 import * as THREE from 'three';
+import { createPatrolRoute, getWorldBounds } from './TerrainUtils.js';
 
 const CONFETTI_COLORS = [0xffbe0b, 0xff4d6d, 0x38e8ff, 0x48e5c2, 0xff6b35, 0xc77dff];
 const TOURIST_SHIRT_COLORS = [0xff4d6d, 0x38e8ff, 0xffbe0b, 0x48e5c2, 0xff6b35, 0xc77dff, 0x52c74c];
 const SURF_CHARS = ['S', 'U', 'R', 'F'];
 const MAX_DOMINO_HITS_PER_FRAME = 6;
+
+// Authentic Virginia Beach Patrol: tears south down the shoreline under the Fishing Pier,
+// loops around the South Boardwalk, then cruises north right up the Teal Bike Lane!
+const BUGGY_PATROL_WAYPOINTS = [
+  { x:  58, z:   -6 },
+  { x:  56, z:   46 },
+  { x:  38, z:   92 },
+  { x:   8, z:  132 },
+  { x: -28, z:  112 },
+  { x: -28, z:   66 },
+  { x: -10, z:   24 },
+  { x: -10, z:  -36 },
+  { x: -10, z:  -98 },
+  { x:  16, z: -134 },
+  { x:  44, z: -104 },
+  { x:  58, z:  -56 }
+];
 
 const TOURIST_QUOTES = [
   '"MY $16 BOARDWALK FRIES!!"',
@@ -155,13 +173,14 @@ export class BoardwalkEvents {
     this._letterHaloMat = null;
     this._lastQuoteIdx = new Map();
 
-    // Zero-GC reusable caches & scratch vectors
     this._compassCache = [];
     this._buggyCompassEntry = null;
     this._heatCache = { maxHeat: 0, chaseActive: false, rivalName: 'SQUAWK' };
+    this._boundsScratch = { minX: -118, maxX: 198, minZ: -168, maxZ: 168 };
     this._v1 = new THREE.Vector3();
     this._v2 = new THREE.Vector3();
     this._v3 = new THREE.Vector3();
+    this._tanScratch = new THREE.Vector3();
   }
 
   _resetGoals() {
@@ -217,11 +236,18 @@ export class BoardwalkEvents {
     return mat;
   }
 
+  _getTerrainY(x, z) {
+    if (this.world && typeof this.world.getTerrainHeight === 'function') {
+      return this.world.getTerrainHeight(x, z);
+    }
+    return 0;
+  }
+
   _getSurfaceY(x, z, maxY = Infinity) {
     if (this.world && typeof this.world.getSurfaceHeightAt === 'function') {
       return this.world.getSurfaceHeightAt(x, z, maxY);
     }
-    return 0;
+    return this._getTerrainY(x, z);
   }
 
   _rebuildCompassCache() {
@@ -251,9 +277,9 @@ export class BoardwalkEvents {
     return this._rivalById.get(id) || null;
   }
 
-  setBuggySpeed(angularSpeed) {
-    const n = Number(angularSpeed);
-    if (this.buggy && Number.isFinite(n)) this.buggy.angularSpeed = n;
+  setBuggySpeed(metersPerSecond) {
+    const n = Number(metersPerSecond);
+    if (this.buggy && Number.isFinite(n)) this.buggy.speed = n;
   }
 
   setBuggyEnabled(flag) {
@@ -281,7 +307,6 @@ export class BoardwalkEvents {
       this.hud.setNutsLetters(this.letterState);
     }
 
-    // Register coastal tricks & fraud target dynamically with TrickEngine!
     if (this.tricks) {
       if (typeof this.tricks.registerFraudTarget === 'function') {
         this.tricks.registerFraudTarget('buggy', {
@@ -292,6 +317,8 @@ export class BoardwalkEvents {
       }
       if (typeof this.tricks.registerBouncerTrick === 'function') {
         this.tricks.registerBouncerTrick('INFLATABLE ORCA BOING');
+        this.tricks.registerBouncerTrick('OCEAN BUOY BOING');
+        this.tricks.registerBouncerTrick('ROOFTOP POOL BOING');
       }
       if (typeof this.tricks.registerParryTrick === 'function') {
         this.tricks.registerParryTrick('COCONUT PARRY');
@@ -502,7 +529,6 @@ export class BoardwalkEvents {
     shell.castShadow = true;
     g.add(shell);
 
-    // Cool Boardwalk Sunglasses!
     const bar = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.32, 0.16), frameMat);
     bar.position.set(0, 1.28, 0.92);
     const lensL = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.24, 0.18), shadesMat);
@@ -511,7 +537,6 @@ export class BoardwalkEvents {
     lensR.position.set(0.36, 1.28, 0.95);
     g.add(bar, lensL, lensR);
 
-    // Giant Snapping Claws!
     const clawGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.48, 0));
     const claws = [];
     for (const s of [-1, 1]) {
@@ -613,6 +638,10 @@ export class BoardwalkEvents {
   }
 
   _buildCoastalRivals() {
+    const lh = (this.world && this.world.landmarks && this.world.landmarks.lighthouse) || { x: 96, z: -124 };
+    const lhCliffY = this._getTerrainY(lh.x, lh.z);
+    const pinchyY = this._getTerrainY(36, 14);
+
     const specs = [
       {
         id: 'squawk',
@@ -656,7 +685,7 @@ export class BoardwalkEvents {
         accentHex: 0xe63946,
         compassIcon: '🦀',
         markerHeight: 2.8,
-        home: new THREE.Vector3(36, 0, 14),
+        home: new THREE.Vector3(36, pinchyY, 14),
         turfRadius: 15,
         mesh: this._buildCrabMesh(),
         canFlyChase: false,
@@ -689,15 +718,15 @@ export class BoardwalkEvents {
         accentHex: 0x38e8ff,
         compassIcon: '🏄',
         markerHeight: 3.4,
-        // Perched visibly on the open Cape Henry Lighthouse observation balcony!
-        home: new THREE.Vector3(78, 19.75, -72.8),
+        // Perched high atop the Cape Henry Cliff Lighthouse observation balcony!
+        home: new THREE.Vector3(lh.x, lhCliffY + 19.75, lh.z + 3.2),
         turfRadius: 16,
         mesh: this._buildPelicanMesh(),
         canFlyChase: true,
         canThrow: true,
         quotes: {
           turf: [
-            '"WHOA DUDE, CHILL... THIS LIGHTHOUSE DECK IS FOR GOOD VIBES ONLY."',
+            '"WHOA DUDE, CHILL... THIS LIGHTHOUSE CLIFF IS FOR GOOD VIBES ONLY."',
             '"EASY BRO, YOU\'RE BLOCKING MY SUNSET SWELL CHECK."'
           ],
           scream: [
@@ -721,7 +750,7 @@ export class BoardwalkEvents {
   }
 
   /* =========================================================================
-   * 3. PATROLLING BEACH PATROL LIFEGUARD BUGGY (Cruises r = 61.2 Loop!)
+   * 3. SPLINE-PATROLLING BEACH PATROL LIFEGUARD BUGGY (SHORELINE + BIKE LANE!)
    * ========================================================================= */
   _buildLifeguardBuggy() {
     const root = new THREE.Group();
@@ -754,7 +783,6 @@ export class BoardwalkEvents {
     bumper.position.set(0, 0.62, 1.88);
     shell.add(bumper);
 
-    // Rescue Surfboard strapped to the Lifeguard Buggy Roll-Cage!
     const board = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 2.4, 5, 8), redCross);
     board.rotation.x = Math.PI / 2;
     board.scale.set(1.0, 1.0, 0.28);
@@ -771,6 +799,7 @@ export class BoardwalkEvents {
       }
     }
 
+    // Keep strobe as the LAST child of `shell` so GameEngine._applyBorderlandsPass re-links its toon material!
     const strobe = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.36, 8), strobeMat);
     strobe.position.set(0, 2.55, 0.45);
     shell.add(strobe);
@@ -788,9 +817,17 @@ export class BoardwalkEvents {
       }
     }
 
-    const pos = new THREE.Vector3(61.2, 0, 0);
+    const route = createPatrolRoute(BUGGY_PATROL_WAYPOINTS, {
+      closed: true,
+      tension: 0.42,
+      getTerrainHeight: (x, z) => this._getTerrainY(x, z),
+      yOffset: 0
+    });
+
+    const pos = new THREE.Vector3();
+    const initPose = route.sample(0, pos, this._tanScratch);
     root.position.copy(pos);
-    root.rotation.y = 0;
+    root.rotation.set(initPose.pitch, initPose.yaw, 0, 'YXZ');
     this._addToScene(root);
 
     this.buggy = {
@@ -798,10 +835,10 @@ export class BoardwalkEvents {
       shell,
       wheels,
       strobeMat,
+      route,
       pos,
-      angle: 0,
-      orbitRadius: 61.2, // Drives cleanly along the Boardwalk Patrol Ring & right UNDER the Fishing Pier!
-      angularSpeed: 0.2,
+      progress: 0,
+      speed: 14.5, // meters per second cruising the shoreline & boardwalk bike lane!
       hitCooldown: 0,
       squish: 0,
       squishVel: 0,
@@ -836,10 +873,10 @@ export class BoardwalkEvents {
     const cupGeo = this._trackGeo(new THREE.CylinderGeometry(0.11, 0.08, 0.24, 6));
 
     const paths = [
-      { cx: 0, cz: 0, r: 18.0 },
-      { cx: -24, cz: 22, r: 11.5 },
-      { cx: 22, cz: -20, r: 12.0 },
-      { cx: 0, cz: 32, r: 11.0 }
+      { cx:   0, cz:   0, r: 18.0 },
+      { cx: -24, cz:  22, r: 11.5 },
+      { cx:  22, cz: -20, r: 12.0 },
+      { cx:   0, cz:  36, r: 11.0 }
     ];
 
     for (let i = 0; i < 14; i++) {
@@ -864,7 +901,8 @@ export class BoardwalkEvents {
       const rad = p.r + (i % 3) * 1.8;
       const gx = p.cx + Math.cos(angle) * rad;
       const gz = p.cz + Math.sin(angle) * rad;
-      g.position.set(gx, 0, gz);
+      const gy = this._getTerrainY(gx, gz);
+      g.position.set(gx, gy, gz);
       this._addToScene(g);
 
       this.tourists.push({
@@ -878,7 +916,7 @@ export class BoardwalkEvents {
         speed: (i % 2 === 0 ? 1 : -1) * (0.14 + (i % 4) * 0.03),
         panicTimer: 0,
         hopPhase: Math.random() * Math.PI * 2,
-        pos: new THREE.Vector3(gx, 0, gz)
+        pos: new THREE.Vector3(gx, gy, gz)
       });
     }
   }
@@ -965,7 +1003,6 @@ export class BoardwalkEvents {
       }
     }
 
-    // Knockable Sandcastles along the Virginia Beach sand!
     const sandMat = this._mat(0xe6bf7a, 0.92);
     const flagMat = this._mat(0xff4d6d, 0.65);
     const baseGeo = this._trackGeo(new THREE.BoxGeometry(0.9, 0.56, 0.9));
@@ -988,11 +1025,10 @@ export class BoardwalkEvents {
         g.add(tur, cap);
       }
 
-      const surfY = this._getSurfaceY(spot.x, spot.z, 2.0);
+      const surfY = this._getSurfaceY(spot.x, spot.z, 25.0);
       this._registerProp(g, new THREE.Vector3(spot.x, surfY + 0.02, spot.z), 0.56, 'SANDCASTLE SMASH', 180, 'sandcastle', false, 0, 0.28);
     }
 
-    // Hanging Glowing Tiki Lanterns
     const lanternGeo = this._trackGeo(new THREE.OctahedronGeometry(0.38, 0));
     const lanternMat = this._glowMat(0xff9f43, 1.15);
     for (let i = 0; i < this.world.feederHooks.length; i++) {
@@ -1002,7 +1038,6 @@ export class BoardwalkEvents {
       this._registerProp(lan, new THREE.Vector3(h.x, h.y, h.z), 0.52, 'TIKI LANTERN SMASH', 220, 'lantern', true, 0, 0.38);
     }
 
-    // Loose Beach Coolers & Mini-Buoys
     const coolerGeo = this._trackGeo(new THREE.BoxGeometry(0.75, 0.55, 0.5));
     const coolerColors = [0x38e8ff, 0xff4d6d, 0x48e5c2, 0xffbe0b];
     for (let i = 0; i < 16; i++) {
@@ -1010,7 +1045,7 @@ export class BoardwalkEvents {
       const r = i < 8 ? 11.5 : 30.0;
       const cx = Math.cos(a) * r;
       const cz = Math.sin(a) * r;
-      const surfY = this._getSurfaceY(cx, cz, 2.0);
+      const surfY = this._getSurfaceY(cx, cz, 25.0);
       const box = new THREE.Mesh(coolerGeo, this._mat(coolerColors[i % coolerColors.length], 0.45));
       box.castShadow = true;
       this._registerProp(box, new THREE.Vector3(cx, surfY + 0.28, cz), 0.38, 'COOLER PUNT', 110, 'cooler', false, a, 0.28);
@@ -1018,7 +1053,7 @@ export class BoardwalkEvents {
   }
 
   /* =========================================================================
-   * 6. OCEAN BLOWHOLE UPDRAFTS & FLOATING SUNSET SURF BOOST RINGS
+   * 6. TERRAIN-PLANTED OCEAN BLOWHOLE UPDRAFTS & SUNSET SURF BOOST RINGS
    * ========================================================================= */
   addUpdraft(cfg) {
     if (!this._updraftGeos) {
@@ -1034,11 +1069,12 @@ export class BoardwalkEvents {
       };
     }
 
+    const gy = Number.isFinite(cfg.baseY) ? cfg.baseY : this._getTerrainY(cfg.x, cfg.z);
     const rockMat = this._mat(0x6e7882, 0.9);
     const foamMat = this._glowMat(0x7ee8fa, 0.9);
 
     const root = new THREE.Group();
-    root.position.set(cfg.x, 0, cfg.z);
+    root.position.set(cfg.x, gy, cfg.z);
 
     const rock = new THREE.Mesh(this._updraftGeos.rock, rockMat);
     rock.scale.set(1.4, 0.6, 1.4);
@@ -1080,6 +1116,7 @@ export class BoardwalkEvents {
       root,
       x: cfg.x,
       z: cfg.z,
+      baseY: gy,
       radius: cfg.radius ?? 4.5,
       height: cfg.height ?? 25,
       rings,
@@ -1092,10 +1129,12 @@ export class BoardwalkEvents {
 
   _buildOceanBlowholeUpdrafts() {
     const spots = [
-      { x:  36, z: -10, height: 25 }, // Fishing Pier & Neptune thermal
-      { x: -30, z:  14, height: 24 }, // Bandshell & Tiki Bar thermal
-      { x:  68, z: -66, height: 26 }, // Cape Henry Lighthouse ascent thermal!
-      { x: -74, z:  70, height: 25 }  // Pirate Ship mast thermal!
+      { x:  36, z:  -10, height: 25 }, // Pier Entrance & Neptune thermal
+      { x: -30, z:   14, height: 24 }, // Bandshell & Tiki Bar thermal
+      { x:  74, z: -106, height: 28 }, // Cape Henry Cliff ascent blowhole!
+      { x: -64, z:  114, height: 27 }, // Pirate Cove Lagoon mast blowhole!
+      { x: 136, z:   14, height: 28 }, // Deep-Ocean Mid-Pier geyser!
+      { x: -70, z:  -54, height: 24 }  // West Hotel Rooftop Pool ascent thermal!
     ];
     for (let i = 0; i < spots.length; i++) this.addUpdraft(spots[i]);
   }
@@ -1135,11 +1174,13 @@ export class BoardwalkEvents {
 
   _buildSunsetSurfRings() {
     const configs = [
-      { x:   0, y: 14.5, z: 14, yaw: 0.0 },
-      { x:  68, y: 10.5, z:  0, yaw: Math.PI / 2 },
-      { x:  84, y: 15.5, z: 18, yaw: -0.4 },
-      { x:  78, y: 17.5, z: 74, yaw: 0.5 },
-      { x: -84, y: 19.5, z: 82, yaw: -0.6 }
+      { x:   0, y: 14.5, z:  14, yaw: 0.0 },        // South Neptune approach
+      { x:  84, y: 10.5, z:   0, yaw: Math.PI / 2 },// 165m Fishing Pier mid-span
+      { x: 116, y: 15.5, z:  24, yaw: -0.4 },       // Above Giant Inflatable Orca
+      { x: 176, y: 20.5, z:   0, yaw: Math.PI / 2 },// Above Two-Story Pier Pavilion!
+      { x:  58, y: 17.5, z: 108, yaw: 0.5 },        // Above SE Beach Volleyball Arena
+      { x: -74, y: 19.5, z: 124, yaw: -0.6 },       // Above SW Pirate Ship Mast
+      { x: -76, y: 16.5, z:  42, yaw: Math.PI / 2 } // Launch off Parking Garage Roof!
     ];
     for (let i = 0; i < configs.length; i++) this.addBoostRing(configs[i]);
   }
@@ -1208,12 +1249,12 @@ export class BoardwalkEvents {
     const zip = this.splines.ziplineSplines && this.splines.ziplineSplines[0];
     const posR = zip
       ? zip.curve.getPointAt(0.5).clone().add(new THREE.Vector3(0, 1.3, 0))
-      : new THREE.Vector3(96, 15.0, -28);
+      : new THREE.Vector3(142, 20.0, -54);
 
     const loop = this.splines.perimeterLoopSpline;
     const posF = loop
       ? loop.curve.getPointAt(0.14).clone().add(new THREE.Vector3(0, 1.35, 0))
-      : new THREE.Vector3(88, 24.0, -68);
+      : new THREE.Vector3(176, 22.8, -26);
 
     for (const [char, pos] of [['S', posS], ['U', posU], ['R', posR], ['F', posF]]) {
       const mesh = this._createBlockLetterMesh(char);
@@ -1313,7 +1354,7 @@ export class BoardwalkEvents {
     tourist.panicTimer = 3.2;
     tourist.fries.visible = false;
 
-    this._v1.set(tourist.pos.x, 1.4, tourist.pos.z);
+    this._v1.set(tourist.pos.x, tourist.pos.y + 1.4, tourist.pos.z);
     this.world.spawnParticles(this._v1, 8, 0xffbe0b, 5.2, 0.45, 0.75);
     this.tricks.addChaosBonus('SCARED A BEACHGOER', 160);
     this.sound.playChaosPop();
@@ -1574,7 +1615,8 @@ export class BoardwalkEvents {
 
     const lavaGoal = this._goalById.get('sandlava');
     if (lavaGoal && !lavaGoal.done) {
-      const onSand = squirrel.grounded && sqPos.y < 0.35;
+      const terrainY = this._getTerrainY(sqPos.x, sqPos.z);
+      const onSand = squirrel.grounded && Math.abs(sqPos.y - terrainY) < 0.35;
       if (onSand) {
         if (this.lavaTimer !== 0 || this.lavaGrinds !== 0) {
           this.lavaTimer = 0;
@@ -1600,7 +1642,7 @@ export class BoardwalkEvents {
 
   _updateRivals(dt, squirrel) {
     const sqPos = squirrel.position;
-    const bound = this.world.worldHalf - 1.5;
+    const bounds = getWorldBounds(this.world, 1.5, this._boundsScratch);
     let anyChasing = false;
 
     for (let i = 0; i < this.rivals.length; i++) {
@@ -1635,14 +1677,15 @@ export class BoardwalkEvents {
         r.mesh.rotation.y += 14.0 * dt;
       } else if (r.chasing) {
         const chaseSpeed = r.canFlyChase ? 13.5 : 10.6;
-        const targetY = r.canFlyChase ? Math.max(sqPos.y + 2.2, 4.8) : 0;
         const dx = sqPos.x - r.pos.x;
         const dz = sqPos.z - r.pos.z;
         const horizDist = Math.hypot(dx, dz);
         if (horizDist > 5.8) {
-          r.pos.x = THREE.MathUtils.clamp(r.pos.x + (dx / horizDist) * chaseSpeed * dt, -bound, bound);
-          r.pos.z = THREE.MathUtils.clamp(r.pos.z + (dz / horizDist) * chaseSpeed * dt, -bound, bound);
+          r.pos.x = THREE.MathUtils.clamp(r.pos.x + (dx / horizDist) * chaseSpeed * dt, bounds.minX, bounds.maxX);
+          r.pos.z = THREE.MathUtils.clamp(r.pos.z + (dz / horizDist) * chaseSpeed * dt, bounds.minZ, bounds.maxZ);
         }
+        const groundY = this._getTerrainY(r.pos.x, r.pos.z);
+        const targetY = r.canFlyChase ? Math.max(sqPos.y + 2.2, groundY + 4.8) : groundY;
         r.pos.y += (targetY - r.pos.y) * Math.min(1, dt * 8.0);
         r.mesh.rotation.y = Math.atan2(dx, dz);
 
@@ -1658,7 +1701,6 @@ export class BoardwalkEvents {
         r.mesh.rotation.y = Math.atan2(sqPos.x - r.pos.x, sqPos.z - r.pos.z);
       }
 
-      // Expressive wing flaps & snapping crab claws!
       const ud = r.mesh.userData;
       if (ud && ud.wingL && ud.wingR) {
         const flap = Math.sin(this.time * (r.chasing ? 15.0 : 4.2) + i) * (r.chasing ? 0.72 : 0.14);
@@ -1701,7 +1743,6 @@ export class BoardwalkEvents {
 
     this.tricks.setDramaMultiplier(anyChasing ? 2 : 1);
 
-    // Update thrown & parried coconuts
     const rivalHitRadSq = 1.9 * 1.9;
     const sqHitRadSq = 1.25 * 1.25;
 
@@ -1712,6 +1753,8 @@ export class BoardwalkEvents {
       p.mesh.position.addScaledVector(p.vel, dt);
       p.mesh.rotation.x += 8 * dt;
       p.mesh.rotation.z += 6 * dt;
+
+      const projFloor = this._getTerrainY(p.mesh.position.x, p.mesh.position.z) + 0.15;
 
       if (p.deflected) {
         let hitRival = false;
@@ -1732,7 +1775,7 @@ export class BoardwalkEvents {
             break;
           }
         }
-        if (hitRival || p.life <= 0 || p.mesh.position.y < 0.15) {
+        if (hitRival || p.life <= 0 || p.mesh.position.y < projFloor) {
           this.scene.remove(p.mesh);
           this.projectiles.splice(i, 1);
         }
@@ -1751,7 +1794,7 @@ export class BoardwalkEvents {
         continue;
       }
 
-      if (p.life <= 0 || p.mesh.position.y < 0.15) {
+      if (p.life <= 0 || p.mesh.position.y < projFloor) {
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
       }
@@ -1760,24 +1803,19 @@ export class BoardwalkEvents {
 
   _updateBuggy(dt, squirrel) {
     const b = this.buggy;
-    if (!b) return;
+    if (!b || !b.route) return;
 
     b.hitCooldown = Math.max(0, b.hitCooldown - dt);
-    b.angle += b.angularSpeed * dt;
+    b.progress = (b.progress + (b.speed * dt) / Math.max(1, b.route.length)) % 1.0;
 
-    const cosA = Math.cos(b.angle);
-    const sinA = Math.sin(b.angle);
-    b.pos.set(cosA * b.orbitRadius, 0, sinA * b.orbitRadius);
-
-    const dirSign = b.angularSpeed >= 0 ? 1 : -1;
-    const fwdX = -sinA * dirSign;
-    const fwdZ = cosA * dirSign;
-    const heading = Math.atan2(fwdX, fwdZ);
+    const pose = b.route.sample(b.progress, b.pos, this._tanScratch);
+    const fwdX = this._tanScratch.x;
+    const fwdZ = this._tanScratch.z;
 
     b.root.position.copy(b.pos);
-    b.root.rotation.y = heading;
+    b.root.rotation.set(pose.pitch, pose.yaw, 0, 'YXZ');
 
-    const wheelSpin = 10.5 * (b.angularSpeed / 0.2) * dt;
+    const wheelSpin = (b.speed / 0.56) * dt;
     for (let i = 0; i < b.wheels.length; i++) b.wheels[i].rotation.x += wheelSpin;
     b.strobeMat.emissiveIntensity = Math.sin(this.time * 14.0) > 0 ? 2.4 : 0.25;
 
@@ -1790,7 +1828,7 @@ export class BoardwalkEvents {
     b.sandTimer -= dt;
     if (b.sandTimer <= 0) {
       b.sandTimer = 0.2;
-      this._v1.set(b.pos.x - fwdX * 1.4, 0.3, b.pos.z - fwdZ * 1.4);
+      this._v1.set(b.pos.x - fwdX * 1.4, b.pos.y + 0.3, b.pos.z - fwdZ * 1.4);
       this.world.spawnParticles(this._v1, 1, 0xf2d194, 3.0, 0.35, 0.65);
     }
 
@@ -1803,7 +1841,10 @@ export class BoardwalkEvents {
     if (Math.abs(dz) >= 2.7) return;
     if (dx * dx + dz * dz >= 2.7 * 2.7) return;
 
-    if (squirrel.state === 'RAGDOLL' && sqPos.y <= 3.0) {
+    const relY = sqPos.y - b.pos.y;
+    if (relY < -0.8 || relY > 3.2) return;
+
+    if (squirrel.state === 'RAGDOLL' && relY <= 3.0) {
       b.hitCooldown = 0.65;
       b.squishVel = -9.5;
       this._v1.set(dx, 0, dz);
@@ -1812,17 +1853,17 @@ export class BoardwalkEvents {
       squirrel.velocity.set(this._v1.x * 17.5, Math.max(squirrel.velocity.y, 12.5), this._v1.z * 17.5);
       const fraud = this.tricks.onRagdollImpact('buggy');
       if (fraud) {
-        this._v2.set(b.pos.x, 1.8, b.pos.z);
+        this._v2.set(b.pos.x, b.pos.y + 1.8, b.pos.z);
         this.world.spawnParticles(this._v2, 22, 0xfff35c, 9.5, 0.7, 1.3);
         this.world.spawnShockwave(b.pos);
         this.hud.showDramaToast('buggy', 'BEACH PATROL ATV', 'VA BEACH LIFEGUARD', '"WHOA— MY BODYCAM SAW YOU DIVE ONTO MY SURF RACK!!"', '#ffbe0b');
       } else {
         this.sound.playBonk(1.3);
       }
-    } else if (sqPos.y >= 1.35 && sqPos.y <= 3.1 && squirrel.velocity.y <= 3.5) {
+    } else if (relY >= 1.35 && relY <= 3.1 && squirrel.velocity.y <= 3.5) {
       b.hitCooldown = 0.45;
       b.squishVel = -11.5;
-      squirrel.position.y = 2.65;
+      squirrel.position.y = b.pos.y + 2.65;
       squirrel.velocity.y = 24.0;
       squirrel.grounded = false;
       squirrel.canGlide = true;
@@ -1830,7 +1871,7 @@ export class BoardwalkEvents {
 
       this.sound.playBounce(1.1);
       this.tricks.addTrick('MOWER VAULT', 500, true, true);
-      this._v2.set(b.pos.x, 2.3, b.pos.z);
+      this._v2.set(b.pos.x, b.pos.y + 2.3, b.pos.z);
       this.world.spawnParticles(this._v2, 16, 0xffe066, 8.0, 0.55, 1.15);
       if (this.juice) {
         this.juice.triggerHitStop(0.04);
@@ -1847,7 +1888,7 @@ export class BoardwalkEvents {
           awardBonus: false
         });
       }
-    } else if (sqPos.y < 1.35) {
+    } else if (relY < 1.35) {
       b.hitCooldown = 1.25;
       this._v1.set(fwdX, 0, fwdZ);
       this._v2.set(dx, 0, dz);
@@ -1882,9 +1923,10 @@ export class BoardwalkEvents {
 
       const nx = t.cx + Math.cos(t.angle) * t.r;
       const nz = t.cz + Math.sin(t.angle) * t.r;
+      const ny = this._getTerrainY(nx, nz);
       const vx = nx - t.pos.x;
       const vz = nz - t.pos.z;
-      t.pos.set(nx, 0, nz);
+      t.pos.set(nx, ny, nz);
 
       if (t.panicTimer > 0) {
         t.panicTimer -= dt;
@@ -1892,13 +1934,13 @@ export class BoardwalkEvents {
       }
 
       const hop = t.panicTimer > 0 ? Math.abs(Math.sin(t.hopPhase)) * 0.65 : Math.abs(Math.sin(t.hopPhase)) * 0.08;
-      t.mesh.position.set(nx, hop, nz);
+      t.mesh.position.set(nx, ny + hop, nz);
       t.mesh.rotation.y = Math.atan2(vx, vz);
 
       const dx = sqPos.x - nx;
       if (Math.abs(dx) < 2.5) {
         const dz = sqPos.z - nz;
-        if (dx * dx + dz * dz < 6.25 && sqPos.y < 3.5 && sqSpeed > 6.5) {
+        if (dx * dx + dz * dz < 6.25 && Math.abs(sqPos.y - ny) < 3.5 && sqSpeed > 6.5) {
           this._startleTourist(t);
         }
       }
@@ -1920,7 +1962,7 @@ export class BoardwalkEvents {
     const sqCenterX = sqPos.x;
     const sqCenterY = sqPos.y + (useKaijuHit ? 0.7 : 0.35);
     const sqCenterZ = sqPos.z;
-    const bound = this.world.worldHalf - 0.8;
+    const bounds = getWorldBounds(this.world, 0.8, this._boundsScratch);
 
     const props = this.props;
     const count = props.length;
@@ -1993,10 +2035,10 @@ export class BoardwalkEvents {
         p.vel.z *= groundDrag;
         p.angVel.multiplyScalar(angDecay);
       }
-      if (p.pos.x > bound) { p.pos.x = bound; p.vel.x *= -0.6; }
-      else if (p.pos.x < -bound) { p.pos.x = -bound; p.vel.x *= -0.6; }
-      if (p.pos.z > bound) { p.pos.z = bound; p.vel.z *= -0.6; }
-      else if (p.pos.z < -bound) { p.pos.z = -bound; p.vel.z *= -0.6; }
+      if (p.pos.x > bounds.maxX) { p.pos.x = bounds.maxX; p.vel.x *= -0.6; }
+      else if (p.pos.x < bounds.minX) { p.pos.x = bounds.minX; p.vel.x *= -0.6; }
+      if (p.pos.z > bounds.maxZ) { p.pos.z = bounds.maxZ; p.vel.z *= -0.6; }
+      else if (p.pos.z < bounds.minZ) { p.pos.z = bounds.minZ; p.vel.z *= -0.6; }
 
       p.mesh.position.copy(p.pos);
 
@@ -2070,7 +2112,8 @@ export class BoardwalkEvents {
         dr.mesh.rotation.set(ang * 0.7, ang, ang * 0.5);
       }
 
-      if (sqPos.y >= u.height + 1.5 || squirrel.state === 'GRIND' || squirrel.state === 'CLIMB') continue;
+      const relY = sqPos.y - u.baseY;
+      if (relY < -1.0 || relY >= u.height + 1.5 || squirrel.state === 'GRIND' || squirrel.state === 'CLIMB') continue;
       const dx = sqPos.x - u.x;
       if (Math.abs(dx) >= u.radius) continue;
       const dz = sqPos.z - u.z;
@@ -2274,11 +2317,11 @@ export class BoardwalkEvents {
       this.boostRings[i].innerMat.opacity = 0.8;
     }
 
-    if (this.buggy) {
-      this.buggy.angle = 0;
-      this.buggy.pos.set(this.buggy.orbitRadius, 0, 0);
+    if (this.buggy && this.buggy.route) {
+      this.buggy.progress = 0;
+      const pose = this.buggy.route.sample(0, this.buggy.pos, this._tanScratch);
       this.buggy.root.position.copy(this.buggy.pos);
-      this.buggy.root.rotation.y = 0;
+      this.buggy.root.rotation.set(pose.pitch, pose.yaw, 0, 'YXZ');
       this.buggy.hitCooldown = 0;
       this.buggy.squish = 0;
       this.buggy.squishVel = 0;
