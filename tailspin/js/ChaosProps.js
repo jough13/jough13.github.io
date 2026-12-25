@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getWorldBounds } from './TerrainUtils.js';
 
 const DEFAULT_CATEGORY_STYLES = {
   picnic:    { particleColor: 0x7ee8fa, comicText: null,        comicColor: '#7ee8fa' },
@@ -37,6 +38,7 @@ export class ChaosProps {
     }
 
     this._stats = { total: 0, awake: 0, smashedCount: 0 };
+    this._boundsScratch = { minX: -120, maxX: 120, minZ: -120, maxZ: 120 };
     this._matCache = new Map();
     this._sharedGeos = [];
     this._unsubs = [];
@@ -92,11 +94,23 @@ export class ChaosProps {
     return mat;
   }
 
+  _getTerrainY(x, z) {
+    if (this.world && typeof this.world.getTerrainHeight === 'function') {
+      return this.world.getTerrainHeight(x, z);
+    }
+    return 0;
+  }
+
   _getSurfaceY(x, z, maxY = Infinity) {
     if (this.world && typeof this.world.getSurfaceHeightAt === 'function') {
       return this.world.getSurfaceHeightAt(x, z, maxY);
     }
-    return 0;
+    return this._getTerrainY(x, z);
+  }
+
+  _getGroundOrPatioY(x, z) {
+    // Allow snapping onto low patios, decks, and pool water without popping onto overhead roofs
+    return this._getSurfaceY(x, z, this._getTerrainY(x, z) + 2.5);
   }
 
   _emitPropSmashed(prop, label, points) {
@@ -355,7 +369,7 @@ export class ChaosProps {
       hat.castShadow = true;
       g.add(hat);
 
-      const surfY = this._getSurfaceY(spot.x, spot.z, 2.0);
+      const surfY = this._getGroundOrPatioY(spot.x, spot.z);
       this._registerProp(g, new THREE.Vector3(spot.x, surfY + 0.02, spot.z), 0.48, 'GNOME PUNT', 180, 'gnome', false, {
         restOffset: 0.24
       });
@@ -417,7 +431,7 @@ export class ChaosProps {
 
         const ax = tree.x + Math.cos(ang) * dist;
         const az = tree.z + Math.sin(ang) * dist;
-        const surfY = this._getSurfaceY(ax, az, 2.0);
+        const surfY = this._getGroundOrPatioY(ax, az);
         this._registerProp(
           g,
           new THREE.Vector3(ax, surfY + 0.22, az),
@@ -442,9 +456,9 @@ export class ChaosProps {
 
     if (this.world && this.world.worldHalf >= 115) {
       spots.push(
-        { x:  96, z:  -92.5 }, // NE Pool Oasis patio deck
-        { x: 109, z: -108.0 },
-        { x:  96, z:   95.0 }  // SE Skate Bowl pad
+        { x: 107.0, z:  -98.0 }, // NE Pool Oasis SW stone patio corner
+        { x: 128.0, z: -114.0 }, // NE Pool Oasis NE stone patio corner
+        { x: 115.0, z:   99.0 }  // SE Sunken Skate Bowl concrete floor
       );
     }
 
@@ -466,7 +480,7 @@ export class ChaosProps {
       bandB.rotation.y = Math.PI / 2;
       g.add(bandA, bandB);
 
-      const surfY = this._getSurfaceY(s.x, s.z, 2.0);
+      const surfY = this._getGroundOrPatioY(s.x, s.z);
       this._registerProp(g, new THREE.Vector3(s.x, surfY + 0.56, s.z), 0.58, 'BEACH BALL SPIKE', 160, 'beachball', false, {
         restOffset: 0.56,
         restitution: 0.86,
@@ -487,9 +501,10 @@ export class ChaosProps {
 
     if (this.world && this.world.worldHalf >= 115) {
       spots.push(
-        { x:  -96, z:  94 },
-        { x: -112, z: 106 },
-        { x:  -96, z: 106 }
+        { x: -128.5, z: 66.5 }, // SW Botanical Greenhouse corners
+        { x: -143.5, z: 66.5 },
+        { x: -128.5, z: 77.5 },
+        { x: -143.5, z: 77.5 }
       );
     }
 
@@ -525,7 +540,7 @@ export class ChaosProps {
       bloom.position.set(0.08, 0.94, 0.06);
       g.add(bloom);
 
-      const surfY = this._getSurfaceY(s.x, s.z, 2.0);
+      const surfY = this._getGroundOrPatioY(s.x, s.z);
       this._registerProp(g, new THREE.Vector3(s.x, surfY + 0.02, s.z), 0.42, 'FLOWER POT SMASH', 140, 'flowerpot', false, {
         restOffset: 0.24,
         restitution: 0.44,
@@ -544,10 +559,10 @@ export class ChaosProps {
 
     if (this.world && this.world.worldHalf >= 115) {
       spots.push(
-        { x:  93.5, z: -108.5, rot:  0.5 }, // NE Pool Oasis patio corner flamingos!
-        { x: 114.0, z:  -92.0, rot: -1.4 },
-        { x: -94.0, z:  -88.0, rot:  1.1 }, // NW Treehouse lawn
-        { x: -92.0, z:   92.0, rot: -0.7 }  // SW Greenhouse lawn
+        { x:  106.0, z: -114.5, rot:  0.5 }, // NE Pool Oasis patio NW corner
+        { x:  129.0, z:  -97.0, rot: -1.4 }, // NE Pool Oasis patio SE corner
+        { x: -116.0, z: -100.0, rot:  1.1 }, // NW Treehouse Citadel bluff lawn
+        { x: -127.0, z:   80.5, rot: -0.7 }  // SW Greenhouse terrace lawn
       );
     }
 
@@ -592,7 +607,7 @@ export class ChaosProps {
       beak.position.set(0, 1.31, 0.39);
       g.add(beak);
 
-      const surfY = this._getSurfaceY(s.x, s.z, 2.0);
+      const surfY = this._getGroundOrPatioY(s.x, s.z);
       this._registerProp(g, new THREE.Vector3(s.x, surfY + 0.02, s.z), 0.44, 'FLAMINGO PUNT', 190, 'flamingo', false, {
         homeRotY: s.rot,
         restOffset: 0.24,
@@ -610,9 +625,9 @@ export class ChaosProps {
 
     if (this.world && this.world.worldHalf >= 115) {
       spots.push(
-        { x:  99.0, z: -103.5, rot:  0.8, floats: true },  // Floating on turquoise pool water!
-        { x: 108.5, z:  -96.5, rot: -1.6, floats: true },  // Floating near diving board
-        { x: 102.0, z: -107.8, rot:  2.5, floats: false }  // Sitting cleanly on pool patio
+        { x: 113.0, z: -109.5, rot:  0.8, floats: true },  // Floating on turquoise NE pool water
+        { x: 123.0, z: -102.5, rot: -1.6, floats: true },  // Floating near diving board
+        { x: 112.0, z:  -97.5, rot:  2.5, floats: false }  // Sitting cleanly on stone pool patio
       );
     }
 
@@ -656,7 +671,7 @@ export class ChaosProps {
         g.add(eye);
       }
 
-      const surfY = this._getSurfaceY(s.x, s.z, 2.0);
+      const surfY = this._getGroundOrPatioY(s.x, s.z);
       const yOffset = s.floats ? 0.16 : 0.22;
       this._registerProp(g, new THREE.Vector3(s.x, surfY + yOffset, s.z), 0.34, 'RUBBER DUCKY PUNT', 175, 'ducky', false, {
         homeRotY: s.rot,
@@ -788,7 +803,7 @@ export class ChaosProps {
     const sqCenterX = sqPos.x;
     const sqCenterY = sqPos.y + (useKaijuHit ? 0.7 : 0.35);
     const sqCenterZ = sqPos.z;
-    const bound = this.world.worldHalf - 0.8;
+    const bounds = getWorldBounds(this.world, 0.8, this._boundsScratch);
 
     const props = this.props;
     const count = props.length;
@@ -915,10 +930,10 @@ export class ChaosProps {
         p.angVel.multiplyScalar(angDecay);
       }
 
-      if (p.pos.x > bound) { p.pos.x = bound; p.vel.x *= -0.65; }
-      else if (p.pos.x < -bound) { p.pos.x = -bound; p.vel.x *= -0.65; }
-      if (p.pos.z > bound) { p.pos.z = bound; p.vel.z *= -0.65; }
-      else if (p.pos.z < -bound) { p.pos.z = -bound; p.vel.z *= -0.65; }
+      if (p.pos.x > bounds.maxX) { p.pos.x = bounds.maxX; p.vel.x *= -0.65; }
+      else if (p.pos.x < bounds.minX) { p.pos.x = bounds.minX; p.vel.x *= -0.65; }
+      if (p.pos.z > bounds.maxZ) { p.pos.z = bounds.maxZ; p.vel.z *= -0.65; }
+      else if (p.pos.z < bounds.minZ) { p.pos.z = bounds.minZ; p.vel.z *= -0.65; }
 
       p.mesh.position.copy(p.pos);
 
