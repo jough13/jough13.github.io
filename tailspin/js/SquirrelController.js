@@ -232,13 +232,20 @@ export class SquirrelController {
   }
 
   /* =========================================================================
-   * TERRAIN & ASYMMETRIC WORLD BOUNDS HELPERS (100% Flat-World Back-Compat)
+   * TERRAIN, SURFACE, BOUNDS & ZERO-GC EVENT HELPERS
    * ========================================================================= */
   _getTerrainY(x, z) {
     if (this.world && typeof this.world.getTerrainHeight === 'function') {
       return this.world.getTerrainHeight(x, z);
     }
     return 0;
+  }
+
+  _getSurfaceBelowY(x, z, maxY) {
+    if (this.world && typeof this.world.getSurfaceHeightAt === 'function') {
+      return this.world.getSurfaceHeightAt(x, z, maxY);
+    }
+    return this._getTerrainY(x, z);
   }
 
   _getTerrainNormal(x, z, outVec) {
@@ -271,6 +278,12 @@ export class SquirrelController {
       this._boundsScratch.maxZ = H;
     }
     return this._boundsScratch;
+  }
+
+  _emit(event, payloadFactory) {
+    if (!this.bus) return;
+    if (typeof this.bus.hasListeners === 'function' && !this.bus.hasListeners(event)) return;
+    this.bus.emit(event, typeof payloadFactory === 'function' ? payloadFactory() : payloadFactory);
   }
 
   /* =========================================================================
@@ -712,9 +725,7 @@ export class SquirrelController {
         }
         this.canGlide = true;
         this._triggerSquash(3.5);
-        if (this.bus) {
-          this.bus.emit('player:airTrick', { type: trickDef.type, position: this.position.clone() });
-        }
+        this._emit('player:airTrick', () => ({ type: trickDef.type, position: this.position.clone() }));
       }
     }
 
@@ -750,11 +761,11 @@ export class SquirrelController {
     if (button === 0 && this.tricks.triggerAirTrick('FRONTFLIP')) {
       this.canGlide = true;
       this._triggerSquash(3.0);
-      if (this.bus) this.bus.emit('player:airTrick', { type: 'FRONTFLIP', position: this.position.clone() });
+      this._emit('player:airTrick', () => ({ type: 'FRONTFLIP', position: this.position.clone() }));
     } else if (button === 2 && this.tricks.triggerAirTrick('BARRELROLL')) {
       this.canGlide = true;
       this._triggerSquash(3.0);
-      if (this.bus) this.bus.emit('player:airTrick', { type: 'BARRELROLL', position: this.position.clone() });
+      this._emit('player:airTrick', () => ({ type: 'BARRELROLL', position: this.position.clone() }));
     }
   }
 
@@ -813,13 +824,11 @@ export class SquirrelController {
 
     // GIANT KAIJU SQUIRREL doubles chaos prop blast radius (25.0 vs 12.5)
     const blastRadius = this.mutators.giantKaiju ? 25.0 : 12.5;
-    if (this.bus) {
-      this.bus.emit('player:scream', {
-        position: this.position.clone(),
-        radius: blastRadius,
-        isKaiju: this.mutators.giantKaiju
-      });
-    }
+    this._emit('player:scream', () => ({
+      position: this.position.clone(),
+      radius: blastRadius,
+      isKaiju: this.mutators.giantKaiju
+    }));
 
     if (this.tricks.active) this.tricks.addTrick('CHAOS CHATTER', 150, false, false);
     if (this.grounded && this.state !== 'RAGDOLL' && this.state !== 'MANUAL') {
@@ -864,12 +873,10 @@ export class SquirrelController {
       this.sound.playBonk(0.8);
     }
 
-    if (this.bus) {
-      this.bus.emit('player:ragdoll', {
-        intentional: isIntentional,
-        position: this.position.clone()
-      });
-    }
+    this._emit('player:ragdoll', () => ({
+      intentional: isIntentional,
+      position: this.position.clone()
+    }));
   }
 
   launchTurboRagdoll(dirVec, horizontalSpeed = 26.0, upSpeed = 17.5, bailReason = 'SWATTED BY MITTENS!') {
@@ -978,7 +985,7 @@ export class SquirrelController {
       this.tricks.addTrick('WALL-TO-RAIL', 300, true, true);
     }
 
-    if (this.bus) this.bus.emit('grind:start', { spline: hit.spline, point: hit.point });
+    this._emit('grind:start', () => ({ spline: hit.spline, point: hit.point.clone() }));
     this.sound.playGrindSnap();
 
     const snapColor = hit.spline.type === 'powerline'
@@ -1119,14 +1126,12 @@ export class SquirrelController {
       this.sound.playAcornPickup();
       this.tricks.addTrick('GOLDEN ACORN', 200 * picked, false, false);
       this.hud.setAcornCount(this.world.collectedAcorns, this.world.acorns.length);
-      if (this.bus) {
-        this.bus.emit('acorn:collected', {
-          count: picked,
-          collected: this.world.collectedAcorns,
-          total: this.world.acorns.length,
-          position: this.position.clone()
-        });
-      }
+      this._emit('acorn:collected', () => ({
+        count: picked,
+        collected: this.world.collectedAcorns,
+        total: this.world.acorns.length,
+        position: this.position.clone()
+      }));
     }
   }
 
@@ -1151,8 +1156,8 @@ export class SquirrelController {
     const dtParam = (this.splineDir * effectiveGrindSpeed * dt) / Math.max(0.5, spline.length);
     this.splineT += dtParam;
 
-    if (spline === this.splines.perimeterLoopSpline && this.bus) {
-      this.bus.emit('grind:loopProgress', { spline, deltaT: dtParam });
+    if (spline === this.splines.perimeterLoopSpline) {
+      this._emit('grind:loopProgress', () => ({ spline, deltaT: dtParam }));
     }
 
     if (spline.closed) {
@@ -1337,9 +1342,16 @@ export class SquirrelController {
       return;
     }
 
-    const wantsGlide = !this.grounded && this.jumpHeld && this.velocity.y < 1.2 && heightAboveTerrain > 0.7;
+    // Measure height above the actual surface beneath us (pier, roof, bridge, ramp, or terrain)
+    // so gliding/diving doesn't trigger prematurely 1cm above elevated piers or rooftops!
+    let heightAboveSurface = heightAboveTerrain;
+    if (!this.grounded && this.jumpHeld && this.velocity.y < 1.2) {
+      heightAboveSurface = this.position.y - this._getSurfaceBelowY(this.position.x, this.position.z, this.position.y + 0.15);
+    }
+
+    const wantsGlide = !this.grounded && this.jumpHeld && this.velocity.y < 1.2 && heightAboveSurface > 0.7;
     const isGliding = wantsGlide && this.canGlide;
-    const isDiving = isGliding && this.keys.forward && heightAboveTerrain > 2.0;
+    const isDiving = isGliding && this.keys.forward && heightAboveSurface > 2.0;
 
     if (this.grounded) {
       this.coyoteTimer = this.tuning.coyoteTime;
@@ -1519,9 +1531,11 @@ export class SquirrelController {
     const impactVy = this.velocity.y;
     this.position.addScaledVector(this.velocity, dt);
 
-    const terrainYAfter = this._getTerrainY(this.position.x, this.position.z);
-    if (!this.grounded && this.velocity.y <= 4.5 && (this.position.y - terrainYAfter) > 2.0) {
-      if (this._trySnapToSpline(2.0, false)) return;
+    if (!this.grounded && this.velocity.y <= 4.5) {
+      const surfaceYAfter = this._getSurfaceBelowY(this.position.x, this.position.z, this.position.y + 0.15);
+      if ((this.position.y - surfaceYAfter) > 0.65) {
+        if (this._trySnapToSpline(2.0, false)) return;
+      }
     }
 
     let deltaYaw = this.facingYaw - prevYaw;
@@ -1572,12 +1586,10 @@ export class SquirrelController {
           this.world.spawnParticles(this.position, 4, landDust, 2.5, 0.25, 0.65);
         }
 
-        if (this.bus) {
-          this.bus.emit('player:landed', {
-            position: this.position.clone(),
-            impactVy
-          });
-        }
+        this._emit('player:landed', () => ({
+          position: this.position.clone(),
+          impactVy
+        }));
       }
     }
 
@@ -1702,7 +1714,8 @@ export class SquirrelController {
     const dz = this.position.z - fence.z;
     const localZ = dx * fence.sin + dz * fence.cos;
 
-    const clampedX = this.wallSide * (fence.halfX + 0.34);
+    const wallOffset = 0.34 * (this.mutators.giantKaiju ? 1.55 : 1.0);
+    const clampedX = this.wallSide * (fence.halfX + wallOffset);
     this.position.x = fence.x + clampedX * fence.cos + localZ * fence.sin;
     this.position.z = fence.z - clampedX * fence.sin + localZ * fence.cos;
 
