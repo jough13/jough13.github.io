@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getWorldBounds } from './TerrainUtils.js';
 
 const INITIAL_DRAMA_GOALS = [
   { id: 'picnic',    title: 'Ruin the Picnic',    bonus: 1500, progressText: 'Knock 8 picnic items in 1 combo (0/8)' },
@@ -63,6 +64,7 @@ export class DramaDirector {
     // Zero-GC reusable caches & scratch vectors
     this._compassCache = [];
     this._heatCache = { maxHeat: 0, chaseActive: false, rivalName: 'RIVAL' };
+    this._boundsScratch = { minX: -120, maxX: 120, minZ: -120, maxZ: 120 };
     this._v1 = new THREE.Vector3();
     this._v2 = new THREE.Vector3();
     this._v3 = new THREE.Vector3();
@@ -90,6 +92,13 @@ export class DramaDirector {
   _trackMat(mat) {
     this._sharedMats.push(mat);
     return mat;
+  }
+
+  _getTerrainY(x, z) {
+    if (this.world && typeof this.world.getTerrainHeight === 'function') {
+      return this.world.getTerrainHeight(x, z);
+    }
+    return 0;
   }
 
   init(ctx) {
@@ -958,7 +967,7 @@ export class DramaDirector {
     this.mittensSwatCooldown = Math.max(0, this.mittensSwatCooldown - dt);
 
     const sqPos = squirrel.position;
-    const bound = this.world.worldHalf - 1.5;
+    const bounds = getWorldBounds(this.world, 1.5, this._boundsScratch);
 
     if (this.barnabyAcorn && !this.barnabyAcornStolen) {
       this.barnabyAcorn.rotation.y += 2.6 * dt;
@@ -981,7 +990,8 @@ export class DramaDirector {
 
     const lavaGoal = this._goalById.get('lava');
     if (lavaGoal && !lavaGoal.done) {
-      const onGrass = squirrel.grounded && sqPos.y < 0.35;
+      const terrainY = this._getTerrainY(sqPos.x, sqPos.z);
+      const onGrass = squirrel.grounded && Math.abs(sqPos.y - terrainY) < 0.35;
       if (onGrass) {
         if (this.lavaTimer !== 0 || this.lavaGrinds !== 0) {
           this.lavaTimer = 0;
@@ -1038,25 +1048,27 @@ export class DramaDirector {
       } else if (typeof r.customUpdate === 'function') {
         r.customUpdate(r, dt, squirrel, ctx);
       } else if (r.id === 'mittens') {
-        this._updateMittens(r, dt, squirrel, dist);
+        this._updateMittens(r, dt, squirrel, dist, bounds);
       } else if (r.chasing) {
         const chaseSpeed = r.canFlyChase ? 13.5 : 10.5;
-        let targetY;
-        if (r.canFlyChase) {
-          targetY = Math.max(sqPos.y + 2.2, 4.5);
-        } else {
-          // Stay at gazebo deck height (1.0) on the gazebo, drop to lawn (0) outside it
-          const distFromGazebo = Math.hypot(r.pos.x - r.home.x, r.pos.z - r.home.z);
-          targetY = distFromGazebo <= 6.8 ? r.home.y : 0;
-        }
-
         const dx = sqPos.x - r.pos.x;
         const dz = sqPos.z - r.pos.z;
         const horizDist = Math.hypot(dx, dz);
         if (horizDist > 5.5) {
-          r.pos.x = THREE.MathUtils.clamp(r.pos.x + (dx / horizDist) * chaseSpeed * dt, -bound, bound);
-          r.pos.z = THREE.MathUtils.clamp(r.pos.z + (dz / horizDist) * chaseSpeed * dt, -bound, bound);
+          r.pos.x = THREE.MathUtils.clamp(r.pos.x + (dx / horizDist) * chaseSpeed * dt, bounds.minX, bounds.maxX);
+          r.pos.z = THREE.MathUtils.clamp(r.pos.z + (dz / horizDist) * chaseSpeed * dt, bounds.minZ, bounds.maxZ);
         }
+
+        const groundY = this._getTerrainY(r.pos.x, r.pos.z);
+        let targetY;
+        if (r.canFlyChase) {
+          targetY = Math.max(sqPos.y + 2.2, groundY + 4.5);
+        } else {
+          // Stay at gazebo deck height (1.0) on the gazebo, conform to sculpted terrain outside it
+          const distFromGazebo = Math.hypot(r.pos.x - r.home.x, r.pos.z - r.home.z);
+          targetY = distFromGazebo <= 6.8 ? r.home.y : groundY;
+        }
+
         r.pos.y += (targetY - r.pos.y) * Math.min(1, dt * 8.0);
         r.mesh.rotation.y = Math.atan2(dx, dz);
 
@@ -1072,7 +1084,7 @@ export class DramaDirector {
         const orbitX = r.home.x + Math.cos(this.time * 1.4) * 2.8;
         const orbitZ = r.home.z + Math.sin(this.time * 1.4) * 2.8;
         const distHome = Math.hypot(r.pos.x - r.home.x, r.pos.z - r.home.z);
-        const orbitY = distHome <= 6.8 ? r.home.y : 0;
+        const orbitY = distHome <= 6.8 ? r.home.y : this._getTerrainY(r.pos.x, r.pos.z);
 
         this._v1.set(orbitX, orbitY, orbitZ);
         const prevX = r.pos.x;
@@ -1139,6 +1151,8 @@ export class DramaDirector {
       p.mesh.rotation.x += 9 * dt;
       p.mesh.rotation.z += 7 * dt;
 
+      const projFloor = this._getTerrainY(p.mesh.position.x, p.mesh.position.z) + 0.12;
+
       if (p.deflected) {
         // Deflected acorn can bonk its thrower (or any nearby rival) for bonus drama points!
         let hitRival = false;
@@ -1159,7 +1173,7 @@ export class DramaDirector {
             break;
           }
         }
-        if (hitRival || p.life <= 0 || p.mesh.position.y < 0.1) {
+        if (hitRival || p.life <= 0 || p.mesh.position.y < projFloor) {
           this.scene.remove(p.mesh);
           this.projectiles.splice(i, 1);
         }
@@ -1178,7 +1192,7 @@ export class DramaDirector {
         continue;
       }
 
-      if (p.life <= 0 || p.mesh.position.y < 0.1) {
+      if (p.life <= 0 || p.mesh.position.y < projFloor) {
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
       }
@@ -1220,12 +1234,12 @@ export class DramaDirector {
     }
   }
 
-  _updateMittens(mittens, dt, squirrel, dist) {
+  _updateMittens(mittens, dt, squirrel, dist, bounds) {
     const ud = mittens.mesh.userData;
     const sqPos = squirrel.position;
-    const bound = this.world.worldHalf - 1.5;
 
-    const stalking = mittens.chasing || (dist < 14.0 && sqPos.y < 3.5);
+    const sqGroundRelY = sqPos.y - this._getTerrainY(sqPos.x, sqPos.z);
+    const stalking = mittens.chasing || (dist < 14.0 && sqGroundRelY < 3.5);
     ud.tailPivot.rotation.z = Math.sin(this.time * (stalking ? 9.5 : 5.2)) * (stalking ? 0.52 : 0.38);
 
     if (ud.swatAnim > 0) {
@@ -1252,14 +1266,18 @@ export class DramaDirector {
     } else if (goalDist > 0.2) {
       this._v2.multiplyScalar(1 / goalDist);
       const spd = mittens.chasing ? 11.4 : (stalking ? 8.2 : 4.2);
-      mittens.pos.x = THREE.MathUtils.clamp(mittens.pos.x + this._v2.x * spd * dt, -bound, bound);
-      mittens.pos.z = THREE.MathUtils.clamp(mittens.pos.z + this._v2.z * spd * dt, -bound, bound);
+      mittens.pos.x = THREE.MathUtils.clamp(mittens.pos.x + this._v2.x * spd * dt, bounds.minX, bounds.maxX);
+      mittens.pos.z = THREE.MathUtils.clamp(mittens.pos.z + this._v2.z * spd * dt, bounds.minZ, bounds.maxZ);
       mittens.mesh.rotation.y = Math.atan2(this._v2.x, this._v2.z);
       ud.stridePhase = (ud.stridePhase || 0) + dt * (mittens.chasing ? 15.0 : 8.5);
     }
 
+    const mittensGroundY = this._getTerrainY(mittens.pos.x, mittens.pos.z);
+    mittens.pos.y += (mittensGroundY - mittens.pos.y) * Math.min(1, dt * 10.0);
+
     const horizDist = Math.hypot(sqPos.x - mittens.pos.x, sqPos.z - mittens.pos.z);
-    if (horizDist < 2.25 && sqPos.y < 2.4 && this.mittensSwatCooldown <= 0) {
+    const relY = sqPos.y - mittens.pos.y;
+    if (horizDist < 2.25 && relY >= -0.8 && relY < 2.4 && this.mittensSwatCooldown <= 0) {
       this.mittensSwatCooldown = 1.6;
       ud.swatAnim = 1.0;
 
