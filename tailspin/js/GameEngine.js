@@ -580,6 +580,9 @@ export class GameEngine {
 
     // Multi-Touch Mobile Controls
     this.mobile = new MobileControls(this);
+    if (this.mobile.layer && this._ui.photoHideEls.indexOf(this.mobile.layer) === -1) {
+      this._ui.photoHideEls.push(this.mobile.layer);
+    }
     if (this.mobile.enabled && this.hud && this.hud.checklistPanel && !this.hud.checklistPanel.classList.contains('collapsed')) {
       this.hud.toggleChecklist();
     }
@@ -1874,6 +1877,7 @@ export class GameEngine {
       e.stopPropagation();
       this.mobile.setEnabled(!this.mobile.enabled);
       this._syncMenuUI();
+      this._syncScreensUI();
     });
     this._on(ui.settingsHudBtn, 'click', (e) => {
       e.stopPropagation();
@@ -2017,9 +2021,18 @@ export class GameEngine {
       if (e.code === 'KeyU' && !e.repeat) { this._toggleWardrobe(); return; }
       if (e.code === 'Escape') {
         if (this.wardrobe.isOpen()) {
-          this.wardrobe.close(false);
-          this._syncMenuUI();
-          this._syncScreensUI();
+          if (this.uiScreen === 'PLAYING' && !this.runFinished) {
+            if (this.mobile.enabled) {
+              this.wardrobe.close(true);
+            } else {
+              this.wardrobe.close(false);
+              this.openPauseMenu();
+            }
+          } else {
+            this.wardrobe.close(false);
+            this._syncMenuUI();
+            this._syncScreensUI();
+          }
           return;
         }
         if (this.photoMode) {
