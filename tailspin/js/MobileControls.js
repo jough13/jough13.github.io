@@ -8,6 +8,7 @@ const MOBILE_CONFIG = {
   pinchZoomSensitivity: 0.014,
   doubleTapWindowMs: 280,
   doubleTapMaxMovePx: 14,
+  syntheticMouseGuardMs: 600,
   hapticsEnabled: true
 };
 
@@ -48,10 +49,6 @@ const ACTION_ROWS = [
   }
 ];
 
-function isSyntheticTouchMouse(e) {
-  return Boolean(e && e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents);
-}
-
 export class MobileControls {
   constructor(engine) {
     this.engine = engine;
@@ -63,9 +60,13 @@ export class MobileControls {
       Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
 
     this.enabled = this.isTouchDevice;
+    this._explicitOverride = false;
     this.hapticsEnabled = MOBILE_CONFIG.hapticsEnabled;
     this.lookSensitivity = 1.0;
     this.mirrored = false;
+
+    // Cross-browser touch timestamp to suppress synthetic mouse events on iOS Safari & Firefox
+    this._lastTouchTime = -Infinity;
 
     // Runtime-tunable thumbstick thresholds
     this.deadzone = MOBILE_CONFIG.deadzone;
@@ -75,7 +76,7 @@ export class MobileControls {
     this.joyTouchId = null;
     this.joyMouseActive = false;
     this.joyOrigin = { x: 0, y: 0 };
-    this.joyMaxRadius = 52;
+    this.joyMaxRadius = 48;
     this._joySprinting = false;
 
     // Open-screen camera look, two-finger pinch zoom & double-tap quick-center
@@ -91,6 +92,7 @@ export class MobileControls {
     // Active action button state tracking (prevents stuck keys & multi-touch misfires)
     this._activeActions = new Set();
     this._actionTouchIds = new Map(); // touchId -> { btn, act }
+    this._mouseAction = null;         // { btn, act } for desktop mouse-preview release safety
     this._actionButtons = new Map();  // act -> HTMLElement
     this._buttonMeta = new Map();     // act -> config entry
     this._customActions = new Map();  // act -> { onDown, onUp, haptic }
@@ -101,13 +103,24 @@ export class MobileControls {
     this._lastSpecialVisible = null;
     this._lastState = null;
     this._lastDashReady = null;
+    this._lastControlsHidden = null;
     this._specialVisible = false;
+    this._airborneVisible = false;
 
     this._cleanupFns = [];
 
     this._buildTouchUI();
     this._bindTouchEvents();
-    this.setEnabled(this.enabled);
+    this._applyEnabled(this.enabled);
+  }
+
+  _noteTouchActivity() {
+    this._lastTouchTime = performance.now();
+  }
+
+  _isSyntheticMouse(e) {
+    if (e && e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return true;
+    return (performance.now() - this._lastTouchTime) < MOBILE_CONFIG.syntheticMouseGuardMs;
   }
 
   _vibrate(ms) {
@@ -190,10 +203,17 @@ export class MobileControls {
     this._dashBtn = this._actionButtons.get('dash') || null;
   }
 
-  /* =========================================================================
-   * PUBLIC CONFIGURATION & EXTENSIBILITY API
-   * ========================================================================= */
-  setEnabled(flag) {
+  _syncControlsVisibility(hidden) {
+    const isHidden = Boolean(hidden);
+    if (isHidden !== this._lastControlsHidden) {
+      this._lastControlsHidden = isHidden;
+      if (this.layer) {
+        this.layer.classList.toggle('controls-hidden', isHidden);
+      }
+    }
+  }
+
+  _applyEnabled(flag) {
     this.enabled = Boolean(flag);
     document.body.classList.toggle('mobile-mode', this.enabled);
     if (this.enabled && document.pointerLockElement) {
@@ -201,7 +221,17 @@ export class MobileControls {
     }
     if (!this.enabled) {
       this._releaseAllInputs();
+    } else {
+      this._syncControlsVisibility(this._isGameplayBlocked());
     }
+  }
+
+  /* =========================================================================
+   * PUBLIC CONFIGURATION & EXTENSIBILITY API
+   * ========================================================================= */
+  setEnabled(flag) {
+    this._explicitOverride = true;
+    this._applyEnabled(flag);
   }
 
   setSensitivity(mult) {
@@ -280,12 +310,13 @@ export class MobileControls {
   }
 
   _beginJoystick(clientX, clientY) {
-    const rect = this.joyBase.getBoundingClientRect();
-    const baseCx = rect.left + rect.width * 0.5;
-    const baseCy = rect.top + rect.height * 0.5;
+    // Measure un-transformed joyZone & base width so repeated touches never accumulate drift
+    const zoneRect = this.joyZone.getBoundingClientRect();
+    const baseCx = zoneRect.left + zoneRect.width * 0.5;
+    const baseCy = zoneRect.top + zoneRect.height * 0.5;
 
-    // Dynamically match responsive CSS ring size (116px / 98px / 94px)
-    this.joyMaxRadius = Math.max(36, rect.width * 0.41);
+    const ringWidth = this.joyBase.offsetWidth || zoneRect.width || 116;
+    this.joyMaxRadius = Math.max(36, ringWidth * 0.41);
 
     // Subtle floating-stick recenter toward landing thumb, clamped inside joy-zone
     const maxShift = MOBILE_CONFIG.maxOriginShiftPx;
@@ -364,6 +395,7 @@ export class MobileControls {
     this.lookTouchId = null;
     this.pinchTouchId = null;
     this._lastPinchDist = 0;
+    this._mouseAction = null;
 
     if (this._activeActions.size > 0) {
       for (const act of this._activeActions) {
@@ -396,9 +428,31 @@ export class MobileControls {
     this._vibrate(10);
   }
 
+  _isHiddenRowAction(act) {
+    if ((act === 'special1' || act === 'special2') && !this._specialVisible) return true;
+    if ((act === 'flip' || act === 'roll' || act === 'whip') && !this._airborneVisible) return true;
+    return false;
+  }
+
   _bindTouchEvents() {
+    // 0. Auto-enable mobile controls on first real touch for hybrid devices / late DevTools emulation
+    this._on(window, 'touchstart', () => {
+      this._noteTouchActivity();
+      if (!this.enabled && !this._explicitOverride) {
+        this.isTouchDevice = true;
+        this._applyEnabled(true);
+        if (this.engine && typeof this.engine._syncMenuUI === 'function') {
+          this.engine._syncMenuUI();
+        }
+        if (this.engine && typeof this.engine._syncScreensUI === 'function') {
+          this.engine._syncScreensUI();
+        }
+      }
+    }, { passive: true });
+
     // 1. Virtual Thumbstick Touch & Desktop Mouse Preview
     this._on(this.joyZone, 'touchstart', (e) => {
+      this._noteTouchActivity();
       if (!this.enabled || this._isGameplayBlocked()) return;
       e.preventDefault();
       this.engine.sound.unlock();
@@ -411,7 +465,7 @@ export class MobileControls {
     }, { passive: false });
 
     this._on(this.joyZone, 'mousedown', (e) => {
-      if (!this.enabled || this._isGameplayBlocked() || e.button !== 0 || isSyntheticTouchMouse(e)) return;
+      if (!this.enabled || this._isGameplayBlocked() || e.button !== 0 || this._isSyntheticMouse(e)) return;
       e.preventDefault();
       e.stopPropagation();
       this.engine.sound.unlock();
@@ -426,10 +480,16 @@ export class MobileControls {
 
     this._on(window, 'mouseup', () => {
       if (this.joyMouseActive) this._releaseJoystick();
+      if (this._mouseAction) {
+        const held = this._mouseAction;
+        this._mouseAction = null;
+        this._releaseActionButton(held.btn, held.act);
+      }
     });
 
     // 2. Global Multi-Touch Move / End / Cancel
     this._on(window, 'touchmove', (e) => {
+      this._noteTouchActivity();
       if (!this.enabled) return;
       const touches = e.changedTouches;
       let pinchUpdated = false;
@@ -472,6 +532,7 @@ export class MobileControls {
     }, { passive: false });
 
     const endTouch = (e) => {
+      this._noteTouchActivity();
       const touches = e.changedTouches;
       for (let i = 0; i < touches.length; i++) {
         const id = touches[i].identifier;
@@ -538,6 +599,7 @@ export class MobileControls {
     const canvas = this.engine.renderer && this.engine.renderer.domElement;
     if (canvas) {
       this._on(canvas, 'touchstart', (e) => {
+        this._noteTouchActivity();
         if (!this.enabled || this._isLookBlocked()) return;
         e.preventDefault();
         this.engine.sound.unlock();
@@ -566,8 +628,8 @@ export class MobileControls {
     // 4. Ergonomic Action Buttons (Multi-Touch ID tracked + Mouse preview fallback)
     for (const [act, btn] of this._actionButtons) {
       this._on(btn, 'touchstart', (e) => {
-        if (!this.enabled || this._isGameplayBlocked()) return;
-        if ((act === 'special1' || act === 'special2') && !this._specialVisible) return;
+        this._noteTouchActivity();
+        if (!this.enabled || this._isGameplayBlocked() || this._isHiddenRowAction(act)) return;
         e.preventDefault();
         e.stopPropagation();
         this.engine.sound.unlock();
@@ -579,23 +641,27 @@ export class MobileControls {
       }, { passive: false });
 
       this._on(btn, 'mousedown', (e) => {
-        if (!this.enabled || this._isGameplayBlocked() || e.button !== 0 || isSyntheticTouchMouse(e)) return;
-        if ((act === 'special1' || act === 'special2') && !this._specialVisible) return;
+        if (!this.enabled || this._isGameplayBlocked() || e.button !== 0 || this._isSyntheticMouse(e) || this._isHiddenRowAction(act)) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         this.engine.sound.unlock();
+        this._mouseAction = { btn, act };
         this._pressActionButton(btn, act);
       });
 
       this._on(btn, 'mouseup', (e) => {
-        if (isSyntheticTouchMouse(e)) return;
+        if (this._isSyntheticMouse(e)) return;
         e.preventDefault();
         e.stopPropagation();
+        if (this._mouseAction && this._mouseAction.act === act) this._mouseAction = null;
         this._releaseActionButton(btn, act);
       });
 
       this._on(btn, 'mouseleave', () => {
-        if (btn.classList.contains('pressed')) {
+        if (this._mouseAction && this._mouseAction.act === act) {
+          this._mouseAction = null;
           this._releaseActionButton(btn, act);
         }
       });
@@ -711,9 +777,13 @@ export class MobileControls {
   update(state, trickState) {
     if (!this.enabled) return;
 
-    if (this._isGameplayBlocked()) {
-      if (this.joyTouchId !== null || this._activeActions.size > 0) {
+    const blocked = this._isGameplayBlocked();
+    this._syncControlsVisibility(blocked);
+
+    if (blocked) {
+      if (this.joyTouchId !== null || this.joyMouseActive || this._activeActions.size > 0) {
         this._releaseJoystick();
+        this._mouseAction = null;
         if (this._activeActions.size > 0) {
           for (const act of this._activeActions) {
             const btn = this._actionButtons.get(act);
@@ -741,6 +811,7 @@ export class MobileControls {
     const isAir = state === 'AIRBORNE' || state === 'GLIDE';
     if (isAir !== this._lastAirborne) {
       this._lastAirborne = isAir;
+      this._airborneVisible = isAir;
       if (this.trickRow) this.trickRow.classList.toggle('airborne', isAir);
     }
 
