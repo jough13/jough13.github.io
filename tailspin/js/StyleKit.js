@@ -31,6 +31,18 @@ const TOON_PRESETS = {
   ])
 };
 
+const ROLE_TO_TEXTURE_KEY = {
+  terrain:      'terrainInk',
+  terrainWorld: 'terrainWorldInk',
+  wood:         'woodInk',
+  bark:         'barkInk',
+  cobble:       'cobbleInk',
+  foliage:      'foliageInk',
+  snow:         'snowInk',
+  metal:        'metalInk',
+  inkPaper:     'inkPaper'
+};
+
 const DEFAULT_OUTLINE_HEX = 0x11131a;
 const NOOP_RAYCAST = () => {};
 
@@ -50,14 +62,15 @@ export class StyleKit {
     this._lastConvertedCount = 0;
 
     this.textures = {
-      inkPaper:   this._createInkHatchTexture('#ffffff', '#cfd8e3', 0.16, 18, 2, 2),
-      terrainInk: this._createTerrainStippleTexture(),
-      woodInk:    this._createWoodInkTexture(),
-      barkInk:    this._createBarkInkTexture(),
-      cobbleInk:  this._createCobbleInkTexture(),
-      foliageInk: this._createFoliageInkTexture(),
-      snowInk:    this._createSnowInkTexture(),
-      metalInk:   this._createMetalInkTexture()
+      inkPaper:        this._createInkHatchTexture('#ffffff', '#cfd8e3', 0.16, 18, 2, 2),
+      terrainInk:      this._createTerrainStippleTexture(38, 38),
+      terrainWorldInk: this._createTerrainStippleTexture(1, 1),
+      woodInk:         this._createWoodInkTexture(),
+      barkInk:         this._createBarkInkTexture(),
+      cobbleInk:       this._createCobbleInkTexture(),
+      foliageInk:      this._createFoliageInkTexture(),
+      snowInk:         this._createSnowInkTexture(),
+      metalInk:        this._createMetalInkTexture()
     };
 
     // Cached shared dark ink materials for hero inverted-hull outlines (keyed by color hex)
@@ -162,9 +175,9 @@ export class StyleKit {
   }
 
   /**
-   * High-tiling comic grass/snow stipple for giant 340m terrain planes (never stretches!).
+   * Neutral comic grass/sand/snow stipple for terrain planes (never tints vertex colors!).
    */
-  _createTerrainStippleTexture() {
+  _createTerrainStippleTexture(repX = 38, repY = 38) {
     const size = 256;
     const c = document.createElement('canvas');
     c.width = size;
@@ -184,8 +197,8 @@ export class StyleKit {
       ctx.fill();
     }
 
-    ctx.strokeStyle = 'rgba(22, 30, 44, 0.14)';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = 'rgba(22, 30, 44, 0.13)';
+    ctx.lineWidth = 1.7;
     ctx.lineCap = 'round';
     for (let i = 0; i < 42; i++) {
       const x = ((i * 89) % (size - 24)) + 12;
@@ -198,7 +211,7 @@ export class StyleKit {
       ctx.stroke();
     }
 
-    return this._wrapRepeat(c, 38, 38);
+    return this._wrapRepeat(c, repX, repY);
   }
 
   /**
@@ -498,10 +511,17 @@ export class StyleKit {
   }
 
   /**
-   * Orientation-independent mesh scale classification (handles both XY PlaneGeometry & XZ BoxGeometry!).
+   * Orientation-independent mesh scale & role classification.
+   * Handles explicit `userData.styleRole`, sculpted world-UV heightmap terrains,
+   * flat ground planes, and long narrow strips without stretching ink textures.
    */
   _classifyMeshScale(mesh) {
     if (!mesh || !mesh.geometry) return 'std';
+    if (mesh.userData && mesh.userData.skipInkMap) return 'none';
+    if (mesh.userData && typeof mesh.userData.styleRole === 'string') {
+      return mesh.userData.styleRole;
+    }
+
     if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
     const bb = mesh.geometry.boundingBox;
     if (!bb) return 'std';
@@ -520,7 +540,13 @@ export class StyleKit {
     const mid = b;
     const large = c;
 
-    // Giant flat ground planes / large circular rings (e.g. 340x340 PlaneGeometry) -> 38x38 terrainInk
+    // Sculpted vertex-colored world-UV heightmap terrains (CanopyWorld, ChristmasWorld, BoardwalkWorld)
+    const primaryMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    if (large >= 120 && mid >= 120 && thin < 35 && primaryMat && primaryMat.vertexColors) {
+      return 'terrainWorld';
+    }
+
+    // Giant flat 0..1-UV ground / ocean planes -> 38x38 terrainInk
     if (large >= 95 && thin < 1.0 && large / Math.max(0.01, mid) < 2.0) {
       return 'terrain';
     }
@@ -537,6 +563,9 @@ export class StyleKit {
     if ((mat.emissiveIntensity || 0) > 0.35) {
       return null;
     }
+    if (mat.userData && mat.userData.skipInkMap) {
+      return null;
+    }
 
     const hsl = this._hslScratch;
     mat.color.getHSL(hsl);
@@ -546,15 +575,24 @@ export class StyleKit {
       if (customTex !== undefined) return customTex;
     }
 
-    if (scaleClass === 'terrain') {
-      return this.textures.terrainInk;
-    }
-    if (scaleClass === 'strip') {
+    if (scaleClass === 'strip' || scaleClass === 'none') {
       return null;
+    }
+
+    if (scaleClass !== 'std') {
+      const explicitKey = ROLE_TO_TEXTURE_KEY[scaleClass] || scaleClass;
+      if (this.textures[explicitKey]) {
+        return this.textures[explicitKey];
+      }
     }
 
     if ((mat.metalness || 0) > 0.45) {
       return (mat.metalness || 0) > 0.72 ? null : this.textures.metalInk;
+    }
+
+    // Vertex-colored meshes use neutral white base color — never mistake them for white snow!
+    if (mat.vertexColors) {
+      return this.textures.inkPaper;
     }
 
     if (hsl.l > 0.87 && hsl.s < 0.38) {
@@ -599,7 +637,7 @@ export class StyleKit {
       vertexColors: oldMat.vertexColors
     });
 
-    if (!isGlowing && oldMat !== particleMat) {
+    if (!isGlowing && oldMat !== particleMat && !oldMat.vertexColors) {
       const hsl = this._hslScratch;
       toon.color.getHSL(hsl);
       if (hsl.s > 0.12 && hsl.l < 0.9) {
@@ -612,11 +650,13 @@ export class StyleKit {
 
   /**
    * Upgrade a single dynamically spawned Object3D / Mesh to Borderlands cel-shaded style.
+   * Returns the Map of replaced StandardMaterial -> MeshToonMaterial for optional handle relinking.
    */
   upgradeObject(rootObj) {
-    if (!rootObj) return;
+    const primaryRemap = new Map();
+    if (!rootObj) return primaryRemap;
+
     const variantRemap = new Map();
-    const originals = new Set();
 
     rootObj.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
@@ -639,7 +679,9 @@ export class StyleKit {
           variantRemap.set(m, variants);
         }
         variants.set(vKey, toon);
-        originals.add(m);
+        if (!primaryRemap.has(m) || vKey === 'std') {
+          primaryRemap.set(m, toon);
+        }
         return toon;
       };
 
@@ -647,7 +689,8 @@ export class StyleKit {
       else obj.material = swap(obj.material);
     });
 
-    for (const oldMat of originals) oldMat.dispose();
+    for (const oldMat of primaryRemap.keys()) oldMat.dispose();
+    return primaryRemap;
   }
 
   /**
@@ -701,6 +744,8 @@ export class StyleKit {
       }
     });
 
+    const remapFn = (oldMat) => primaryRemap.get(oldMat) || oldMat;
+
     const remapMapCache = (cache) => {
       if (!cache || typeof cache.entries !== 'function') return;
       for (const [k, oldMat] of cache.entries()) {
@@ -724,6 +769,9 @@ export class StyleKit {
         }
       }
       remapMapCache(splines._matCache);
+      if (typeof splines.onMaterialsUpgraded === 'function') {
+        splines.onMaterialsUpgraded(remapFn, primaryRemap);
+      }
     }
 
     if (world) {
@@ -736,7 +784,7 @@ export class StyleKit {
         for (let i = 0; i < world.bouncers.length; i++) {
           const b = world.bouncers[i];
           if (b.visionMats) {
-            b.visionMats = b.visionMats.map((m) => primaryRemap.get(m) || m);
+            b.visionMats = b.visionMats.map(remapFn);
           }
         }
       }
@@ -748,6 +796,9 @@ export class StyleKit {
       remapSingle(world, '_acornGoldMat');
       remapSingle(world, '_acornCapMat');
       remapMapCache(world._matCache);
+      if (typeof world.onMaterialsUpgraded === 'function') {
+        world.onMaterialsUpgraded(remapFn, primaryRemap);
+      }
     }
 
     if (expansions) {
@@ -764,7 +815,9 @@ export class StyleKit {
         remapMapCache(mod._matCache);
         remapSingle(mod, '_letterGoldMat');
         remapSingle(mod, '_snowLetterMat');
+        remapSingle(mod, '_surfLetterMat');
         if (mod.mower) remapSingle(mod.mower, 'beaconMat');
+        if (mod.buggy) remapSingle(mod.buggy, 'strobeMat');
 
         if (Array.isArray(mod.boostRings)) {
           for (let j = 0; j < mod.boostRings.length; j++) {
@@ -780,6 +833,10 @@ export class StyleKit {
             mod._projMat = this._createToonFromStandard(oldProj, false, 'std', null);
             oldProj.dispose();
           }
+        }
+
+        if (typeof mod.onMaterialsUpgraded === 'function') {
+          mod.onMaterialsUpgraded(remapFn, primaryRemap);
         }
       }
     }
@@ -802,8 +859,13 @@ export class StyleKit {
     const targets = [];
 
     rootGroup.traverse((child) => {
-      if (!child.isMesh || !child.geometry) return;
+      if (!child.isMesh || child.isInstancedMesh || !child.geometry) return;
       if (child.userData && (child.userData.isInkOutline || child.userData.hasInkOutline)) return;
+
+      // Skip translucent lenses/glass so inverted-hull black ink doesn't obscure see-through visors
+      const primaryMat = Array.isArray(child.material) ? child.material[0] : child.material;
+      if (primaryMat && primaryMat.transparent && (primaryMat.opacity ?? 1) < 0.85) return;
+
       // Skip tiny eye gleams / whiskers / thin decals
       if (child.geometry.boundingSphere === null) child.geometry.computeBoundingSphere();
       if (child.geometry.boundingSphere && child.geometry.boundingSphere.radius < 0.045) return;
