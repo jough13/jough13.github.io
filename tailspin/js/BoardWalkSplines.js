@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 const DEFAULT_SPLINE_CONFIG = {
-  visionRange: 32.0,
+  visionRange: 34.0,
   visionSpeedThreshold: 10.0,
   visionSpeedSpan: 7.5,
   visionSmoothRate: 8.0,
@@ -40,12 +40,10 @@ export class BoardwalkSplines {
     this._anyGlowActive = false;
     this._detailsBaked = false;
 
-    // Deferred instanced placement queues (batched into minimal draw calls!)
     this._coasterTiePlacements = [];
     this._bulbPlacements = [];
     this._frondTuftPlacements = [];
 
-    // Pre-allocated scratch math objects (zero allocations in 60 FPS loop)
     this._vA = new THREE.Vector3();
     this._vB = new THREE.Vector3();
     this._lookTarget = new THREE.Vector3();
@@ -54,18 +52,33 @@ export class BoardwalkSplines {
 
     this._initSharedAssets();
 
-    // Build Virginia Beach Boardwalk's multi-layered grind network!
+    // Build Virginia Beach Boardwalk's asymmetric oceanfront grind network!
     this._buildAtlanticCycloneCoaster();
     this._buildCoastalZiplines();
     this._buildBoardwalkTikiFestoons();
     this._buildPalmCanopyBridges();
-    this._buildSurfBillboardRails();
+    this._buildSurfBillboardAndPierRails();
 
     this._buildInstancedDetails();
     this._populateSplineFlowAcorns();
 
-    // Pose animated 3-car Shark Coaster Train cleanly on frame 0!
     this._syncCoasterCars(0);
+  }
+
+  /* =========================================================================
+   * TERRAIN & TREE HEIGHT HELPERS
+   * ========================================================================= */
+  _getTerrainY(x, z) {
+    if (this.world && typeof this.world.getTerrainHeight === 'function') {
+      return this.world.getTerrainHeight(x, z);
+    }
+    return 0;
+  }
+
+  _treeY(tree, frac) {
+    const baseY = tree.baseY || 0;
+    const topY = tree.topY !== undefined ? tree.topY : tree.height;
+    return baseY + (topY - baseY) * frac;
   }
 
   /* =========================================================================
@@ -294,24 +307,28 @@ export class BoardwalkSplines {
   }
 
   /* =========================================================================
-   * 1. "ATLANTIC CYCLONE" BOARDWALK COASTER LOOP + 3-CAR SHARK TRAIN!
+   * 1. OCEAN-CORKSCREWING "ATLANTIC CYCLONE" SHARK COASTER LOOP!
    * ========================================================================= */
   _buildAtlanticCycloneCoaster() {
+    const cliffY = this._getTerrainY(96, -124);
+
     const trackPoints = [
-      new THREE.Vector3( 52,  9.2,  -6), // Sweeping over Fishing Pier entrance!
-      new THREE.Vector3( 76, 15.8, -34), // Oceanfront climb toward Lighthouse
-      new THREE.Vector3( 88, 22.8, -68), // High bank around Cape Henry Lighthouse!
-      new THREE.Vector3( 44, 18.0, -84), // North Coastline Airtime Hill
-      new THREE.Vector3(  0, 14.5, -82), // North Boardwalk Dip
-      new THREE.Vector3(-44, 19.2, -78), // Overlooking NW Tiki Lounge
-      new THREE.Vector3(-82, 20.5, -52), // West Resort Ridge Peak
-      new THREE.Vector3(-86, 13.8, -14), // West Valley Drop behind Bandshell
-      new THREE.Vector3(-84, 16.5,  28), // Sweeping toward Pirate Lagoon
-      new THREE.Vector3(-76, 19.8,  70), // High Bank past Pirate Ship Mast!
-      new THREE.Vector3(-28, 14.2,  84), // South Boardwalk Speed Run
-      new THREE.Vector3( 26, 17.8,  84), // South Beach Camelback
-      new THREE.Vector3( 74, 21.0,  68), // Soaring above Volleyball Arena!
-      new THREE.Vector3( 94, 12.8,  22)  // Ocean Surf Bank back over the Fishing Pier!
+      new THREE.Vector3(  64, 11.5,   -8), // Sweeping over Fishing Pier entrance
+      new THREE.Vector3( 116, 17.5,  -22), // Mid-Pier Atlantic Airtime Hill
+      new THREE.Vector3( 176, 21.5,  -26), // High Bank past the 165m Pier Pavilion!
+      new THREE.Vector3( 186, 14.5,   24), // Deep-Ocean Surf Bank around the Pier Tip!
+      new THREE.Vector3( 124, 18.8,   46), // Soaring back over the Giant Inflatable Orca!
+      new THREE.Vector3(  66, 20.5,  108), // High Helix above SE Beach Volleyball Arena
+      new THREE.Vector3(   0, 15.2,  136), // South Boardwalk Speed Run
+      new THREE.Vector3( -74, 20.0,  126), // Swooping right past SW Pirate Ship Crow's Nest!
+      new THREE.Vector3( -92, 19.5,   52), // Over the 3-Story Coastal Parking Garage Roof!
+      new THREE.Vector3( -84, 17.5,   -8), // West Oceanfront Resort Strip Dip
+      new THREE.Vector3( -94, 22.8,  -56), // High Bank over Boutique Hotel Rooftop Pool!
+      new THREE.Vector3( -92, 19.8, -118), // Sweeping past NW Sunset Tiki Lounge
+      new THREE.Vector3(  -6, 17.5, -138), // North Boardwalk Camelback
+      new THREE.Vector3(  54, 24.5, -136), // Steep Climb up Cape Henry Granite Headland!
+      new THREE.Vector3(  96, cliffY + 24.0, -124), // Dramatic Bank around Cape Henry Lighthouse!
+      new THREE.Vector3( 104, 18.5,  -62)  // Coastal Dive back toward the Fishing Pier!
     ];
 
     this.perimeterLoopSpline = this._addSpline(
@@ -320,22 +337,21 @@ export class BoardwalkSplines {
       trackPoints,
       0.24,
       0xffbe0b,
-      260,
+      320,
       true,
       0xffbe0b
     );
 
-    // Secondary glowing sunset-coral spine rail beneath the wooden coaster track
     const spinePts = trackPoints.map((p) => new THREE.Vector3(p.x, p.y - 0.55, p.z));
     const spineCurve = new THREE.CatmullRomCurve3(spinePts, true, 'catmullrom', 0.42);
     const spineMesh = new THREE.Mesh(
-      new THREE.TubeGeometry(spineCurve, 200, 0.14, 8, true),
+      new THREE.TubeGeometry(spineCurve, 240, 0.14, 8, true),
       this._glowMat(0xff4d6d, 0.55)
     );
     this._addToScene(spineMesh);
 
-    // Queue 140 wooden track cross-ties (batched into 1 InstancedMesh!)
-    const tieCount = 140;
+    // Queue 190 wooden track cross-ties (batched into 1 InstancedMesh!)
+    const tieCount = 190;
     for (let i = 0; i < tieCount; i++) {
       const t = i / tieCount;
       const pt = this.perimeterLoopSpline.curve.getPointAt(t);
@@ -346,23 +362,23 @@ export class BoardwalkSplines {
       });
     }
 
-    // Batched Timber Coaster Support Columns & Glowing Coral Collars (2 InstancedMeshes!)
+    // Terrain & Ocean-Floor Conforming Timber Coaster Support Columns (2 InstancedMeshes!)
     const supportMat = this._cachedMat(0x9c683b, 0.88, 0.04);
     const collarMat = this._glowMat(0x38e8ff, 0.85);
     const validSupports = [];
 
-    for (let i = 0; i < 26; i++) {
-      const t = i / 26;
+    for (let i = 0; i < 36; i++) {
+      const t = i / 36;
       const pt = this.perimeterLoopSpline.curve.getPointAt(t);
 
-      // Keep the r = 58..64.5 Lifeguard Buggy Loop & Fishing Pier deck clear!
-      const radialDist = Math.hypot(pt.x, pt.z);
-      if (radialDist > 56.5 && radialDist < 66.0) continue;
-      if (pt.x > 26 && pt.x < 118 && Math.abs(pt.z) < 8.5) continue;
+      // Keep the 165m Fishing Pier deck, Parking Garage roof & Hotel roof clear of support pillars!
+      if (pt.x > 24 && pt.x < 192 && Math.abs(pt.z) < 12.5) continue;
+      if (pt.x < -80 && pt.x > -108 && (Math.abs(pt.z - 48) < 15 || Math.abs(pt.z + 54) < 15)) continue;
 
-      const h = Math.max(2.0, pt.y - 0.45);
-      validSupports.push({ x: pt.x, z: pt.z, h });
-      this.poles.push({ x: pt.x, z: pt.z, radius: 0.44, height: h });
+      const gy = this._getTerrainY(pt.x, pt.z);
+      const h = Math.max(2.0, pt.y - gy - 0.45);
+      validSupports.push({ x: pt.x, z: pt.z, baseY: gy, h });
+      this.poles.push({ x: pt.x, z: pt.z, baseY: gy, radius: 0.44, height: h, topY: gy + h });
     }
 
     if (validSupports.length > 0) {
@@ -375,12 +391,12 @@ export class BoardwalkSplines {
         const s = validSupports[i];
         this._dummy.rotation.set(0, 0, 0);
 
-        this._dummy.position.set(s.x, s.h * 0.5, s.z);
-        this._dummy.scale.set(1, s.h, 1);
+        this._dummy.position.set(s.x, s.baseY + s.h * 0.5 - 0.5, s.z);
+        this._dummy.scale.set(1, s.h + 1.0, 1);
         this._dummy.updateMatrix();
         colInst.setMatrixAt(i, this._dummy.matrix);
 
-        this._dummy.position.set(s.x, s.h - 0.25, s.z);
+        this._dummy.position.set(s.x, s.baseY + s.h - 0.25, s.z);
         this._dummy.scale.set(1, 1, 1);
         this._dummy.updateMatrix();
         collarInst.setMatrixAt(i, this._dummy.matrix);
@@ -426,18 +442,18 @@ export class BoardwalkSplines {
         lamp.position.set(0, 0.72, 1.85);
         car.add(lamp);
 
-        const headLight = new THREE.PointLight(0x7ee8fa, 18, 24, 1.4);
+        const headLight = new THREE.PointLight(0x7ee8fa, 18, 26, 1.4);
         headLight.position.set(0, 0.9, 2.2);
         car.add(headLight);
       }
 
       this._addToScene(car);
-      this.coasterCars.push({ mesh: car, offsetT: -c * 0.0065 });
+      this.coasterCars.push({ mesh: car, offsetT: -c * 0.005 });
     }
   }
 
   /* =========================================================================
-   * 2. COASTAL SKYLINE ZIPLINES (LIGHTHOUSE → PIER, NEPTUNE → BANDSHELL, PIRATE → TIKI)
+   * 2. COASTAL SKYLINE ZIPLINES (CLIFF → PIER, RESORT SKYBRIDGE, NEPTUNE!)
    * ========================================================================= */
   _hangPennantsAlongSpline(spline, count) {
     for (let k = 1; k < count; k++) {
@@ -470,16 +486,18 @@ export class BoardwalkSplines {
   }
 
   _buildCoastalZiplines() {
+    const cliffY = this._getTerrainY(96, -124);
+
     const routes = [
       {
         name: 'LIGHTHOUSE-TO-PIER ZIPLINE',
         pts: [
-          new THREE.Vector3( 78, 19.6, -72),
-          new THREE.Vector3( 92, 15.2, -38),
-          new THREE.Vector3(102, 12.2, -16),
-          new THREE.Vector3(110, 10.6,  -2)
+          new THREE.Vector3( 96, cliffY + 19.6, -124),
+          new THREE.Vector3(128, 21.5,           -76),
+          new THREE.Vector3(156, 17.5,           -34),
+          new THREE.Vector3(176, 15.2,            -4)
         ],
-        pennants: 16
+        pennants: 20
       },
       {
         name: 'NEPTUNE TRIDENT ZIPLINE',
@@ -492,20 +510,30 @@ export class BoardwalkSplines {
         pennants: 12
       },
       {
-        name: 'PIRATE-TO-TIKI ZIPLINE',
+        name: 'RESORT SKYBRIDGE ZIPLINE',
         pts: [
-          new THREE.Vector3(-84, 15.8,  82),
-          new THREE.Vector3(-85, 13.0,  28),
-          new THREE.Vector3(-85, 11.8, -28),
-          new THREE.Vector3(-86, 10.4, -78)
+          new THREE.Vector3(-92, 15.6, -54),
+          new THREE.Vector3(-93, 13.8,   0),
+          new THREE.Vector3(-94, 13.4,  48),
+          new THREE.Vector3(-84, 13.8,  88),
+          new THREE.Vector3(-74, 15.4, 124)
         ],
-        pennants: 18
+        pennants: 22
+      },
+      {
+        name: 'HOTEL-TO-NEPTUNE SKYBRIDGE',
+        pts: [
+          new THREE.Vector3(-86, 15.0, -54),
+          new THREE.Vector3(-44, 13.8, -28),
+          new THREE.Vector3(  0, 14.6,   0)
+        ],
+        pennants: 14
       }
     ];
 
     for (let i = 0; i < routes.length; i++) {
       const r = routes[i];
-      const sp = this._addSpline(r.name, 'powerline', r.pts, 0.1, 0x2b3644, 68, false, 0x38e8ff);
+      const sp = this._addSpline(r.name, 'powerline', r.pts, 0.1, 0x2b3644, 72, false, 0x38e8ff);
       this.ziplineSplines.push(sp);
       this._hangPennantsAlongSpline(sp, r.pennants);
     }
@@ -570,8 +598,7 @@ export class BoardwalkSplines {
       [4, 1, 'BANDSHELL TIKI LINE'],
       [1, 2, 'BOARDWALK ARCADE LIGHTS'],
       [2, 3, 'OCEANFRONT CAFÉ LIGHTS'],
-      [3, 0, 'NORTH BOARDWALK LIGHTS'],
-      [3, 5, 'FISHING PIER LIGHT LINE']
+      [3, 0, 'NORTH BOARDWALK LIGHTS']
     ];
 
     for (let i = 0; i < pairs.length; i++) {
@@ -588,27 +615,58 @@ export class BoardwalkSplines {
       this._queueFestoonBulbs(sp, 14, i * 2);
       this._hangBeachDecorAlongSpline(sp, 8, i);
     }
+
+    // Long festive Pier Light Garland running from Neptune Promenade out to Mid-Pier Overlook!
+    const pierFestoon = this._addSpline(
+      'FISHING PIER LIGHT LINE',
+      'clothesline',
+      [
+        new THREE.Vector3(24, 7.6, -42),
+        new THREE.Vector3(64, 9.2, -16),
+        new THREE.Vector3(112, 8.6, 0),
+        new THREE.Vector3(176, 12.6, 0)
+      ],
+      0.095,
+      0x3b4450,
+      78,
+      false,
+      0xffbe0b
+    );
+    this.festoonSplines.push(pierFestoon);
+    this._queueFestoonBulbs(pierFestoon, 24, 3);
+    this._hangBeachDecorAlongSpline(pierFestoon, 12, 2);
   }
 
   /* =========================================================================
-   * 4. PALM CANOPY ROPE & FROND BRIDGES
+   * 4. PALM CANOPY ROPE & FROND BRIDGES (Terrain-Aware!)
    * ========================================================================= */
   _buildPalmCanopyBridges() {
     const t = this.world.trees;
     if (t.length < 10) return;
 
-    // trees[0]=Neptune, trees[1]=Lighthouse, trees[2..7]=Inner 6 Palms, trees[8..19]=Outer 12 Palms
     const links = [
       [2, 3, 0.82, -1.6], [3, 4, 0.82, -1.6], [4, 5, 0.82, -1.6],
       [5, 6, 0.82, -1.6], [6, 7, 0.82, -1.6], [7, 2, 0.82, -1.6],
       [2, 0, 0.84, -1.8], [4, 0, 0.84, -1.8], [6, 0, 0.84, -1.8],
       [8, 9, 0.78, -1.8], [9, 10, 0.78, -1.8], [10, 11, 0.78, -1.8],
-      [11, 1, 0.80, -1.5], [1, 12, 0.80, -1.5], [12, 13, 0.78, -1.8],
+      [11, 1, 0.80, -1.5], [12, 11, 0.78, -1.8], [12, 13, 0.78, -1.8],
       [13, 14, 0.78, -1.8], [14, 15, 0.78, -1.8], [15, 16, 0.78, -1.8],
       [16, 17, 0.78, -1.8], [17, 18, 0.78, -1.8], [18, 19, 0.78, -1.8],
       [19, 8, 0.78, -1.8],
       [2, 9, 0.80, -1.7], [5, 15, 0.80, -1.7], [7, 18, 0.80, -1.7]
     ];
+
+    // Connect extended North & South Boardwalk Boulevard palms (20..23)
+    if (t.length >= 24) {
+      links.push(
+        [9, 20, 0.80, -1.6],
+        [20, 21, 0.80, -1.6],
+        [21, 10, 0.80, -1.6],
+        [15, 22, 0.80, -1.6],
+        [22, 23, 0.80, -1.6],
+        [23, 14, 0.80, -1.6]
+      );
+    }
 
     for (let i = 0; i < links.length; i++) {
       const [iA, iB, hFrac, droop] = links[i];
@@ -616,8 +674,8 @@ export class BoardwalkSplines {
       const b = t[iB];
       if (!a || !b) continue;
 
-      const p0 = new THREE.Vector3(a.x, a.height * hFrac, a.z);
-      const p3 = new THREE.Vector3(b.x, b.height * hFrac, b.z);
+      const p0 = new THREE.Vector3(a.x, this._treeY(a, hFrac), a.z);
+      const p3 = new THREE.Vector3(b.x, this._treeY(b, hFrac), b.z);
       this._vA.copy(p3).sub(p0);
       this._vB.set(-this._vA.z, 0, this._vA.x).normalize();
 
@@ -631,12 +689,12 @@ export class BoardwalkSplines {
   }
 
   /* =========================================================================
-   * 5. SURFBOARD BILLBOARD & VOLLEYBALL NET TOP RAILS
+   * 5. SURFBOARD BILLBOARDS, VOLLEYBALL NET & 160M TWIN FISHING PIER RAILS!
    * ========================================================================= */
-  _buildSurfBillboardRails() {
+  _buildSurfBillboardAndPierRails() {
     for (let i = 0; i < this.world.fences.length; i++) {
       const f = this.world.fences[i];
-      const topY = f.height + 0.18;
+      const topY = (f.baseY || 0) + f.height + 0.18;
       const start = new THREE.Vector3(
         f.x - f.tangentPosZ.x * (f.halfZ - 0.15),
         topY,
@@ -649,6 +707,25 @@ export class BoardwalkSplines {
         f.z + f.tangentPosZ.z * (f.halfZ - 0.15)
       );
       this._addSpline('SURF RAIL GRIND', 'rail', [start, mid, end], 0.13, 0x38e8ff, 24, false, 0x38e8ff);
+    }
+
+    // Twin 160m Oceanfront Fishing Pier Handrails (grind straight out over the crashing Atlantic!)
+    for (const sideZ of [-5.85, 5.85]) {
+      this._addSpline(
+        'FISHING PIER RAIL',
+        'rail',
+        [
+          new THREE.Vector3( 30, 5.65, sideZ),
+          new THREE.Vector3( 82, 5.65, sideZ),
+          new THREE.Vector3(134, 5.65, sideZ),
+          new THREE.Vector3(186, 5.65, sideZ)
+        ],
+        0.15,
+        0xd9a870,
+        88,
+        false,
+        0x38e8ff
+      );
     }
   }
 
@@ -725,9 +802,15 @@ export class BoardwalkSplines {
     for (let i = 0; i < this.splines.length; i++) {
       const s = this.splines[i];
       if (s === this.perimeterLoopSpline) {
-        for (let k = 0; k < 18; k++) {
-          const pt = s.curve.getPointAt(k / 18).clone();
+        for (let k = 0; k < 24; k++) {
+          const pt = s.curve.getPointAt(k / 24).clone();
           pt.y += 1.1;
+          this.world.addGoldenAcorn(pt);
+        }
+      } else if (s.name === 'FISHING PIER RAIL') {
+        for (const t of [0.18, 0.42, 0.66, 0.88]) {
+          const pt = s.curve.getPointAt(t).clone();
+          pt.y += 0.95;
           this.world.addGoldenAcorn(pt);
         }
       } else if (this.ziplineSplines.includes(s)) {
@@ -754,9 +837,6 @@ export class BoardwalkSplines {
     }
   }
 
-  /* =========================================================================
-   * NEAREST SPLINE SNAP QUERY (Sub-segment precision + closed-loop seam wrap)
-   * ========================================================================= */
   _refineSampleHit(spline, sampleIdx, px, py, pz) {
     const samples = spline.samples;
     const count = samples.length;
@@ -872,7 +952,7 @@ export class BoardwalkSplines {
     if (dt > 0 && this.coasterSpeedScale > 0) {
       curve.getTangentAt(this.coasterProgress, this._vB);
       const slopeBoost = THREE.MathUtils.clamp(1.0 - this._vB.y * 1.15, 0.68, 1.52);
-      this.coasterProgress = (this.coasterProgress + dt * 0.044 * slopeBoost * this.coasterSpeedScale) % 1.0;
+      this.coasterProgress = (this.coasterProgress + dt * 0.034 * slopeBoost * this.coasterSpeedScale) % 1.0;
     }
 
     for (let i = 0; i < this.coasterCars.length; i++) {
@@ -896,7 +976,6 @@ export class BoardwalkSplines {
     const whooshRad = this.config.decorWhooshRadius;
     const whooshRadSq = this.config.decorWhooshRadiusSq;
 
-    // 1. Coastal sea-breeze + slipstream sway on festoon decor & pennants
     for (let i = 0; i < this.hangingDecor.length; i++) {
       const item = this.hangingDecor[i];
       if (item.whooshCooldown > 0) item.whooshCooldown -= dt;
@@ -926,7 +1005,6 @@ export class BoardwalkSplines {
       item.pivot.rotation.z = breeze + item.swingAngle;
     }
 
-    // 2. Mirror's Edge Runner's Vision Proximity Glow
     const highSpeedFactor = THREE.MathUtils.clamp(
       (speed - this.config.visionSpeedThreshold) / this.config.visionSpeedSpan,
       0,
