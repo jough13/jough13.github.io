@@ -48,10 +48,13 @@ export class ChristmasSplines {
     this._garlandBulbPlacements = [];
     this._coasterTiePlacements = [];
 
-    // Pre-allocated scratch math objects (zero allocations in 60 FPS loop)
+    // Pre-allocated scratch math & hit objects (zero allocations in 60 FPS loop)
     this._vA = new THREE.Vector3();
     this._vB = new THREE.Vector3();
     this._vC = new THREE.Vector3();
+    this._hitPoint = new THREE.Vector3();
+    this._hitTangent = new THREE.Vector3();
+    this._hitScratch = { spline: null, t: 0, point: this._hitPoint, tangent: this._hitTangent, dist: 0 };
     this._lookTarget = new THREE.Vector3();
     this._dummy = new THREE.Object3D();
     this._colorScratch = new THREE.Color();
@@ -109,6 +112,16 @@ export class ChristmasSplines {
 
   getSplinesByType(type) {
     return this.splines.filter((s) => s.type === type);
+  }
+
+  getStats() {
+    return {
+      splines: this.splines.length,
+      poles: this.poles.length,
+      hangingDecor: this.hangingDecor.length,
+      skyrideGondolas: this.skyrideGondolas.length,
+      coasterCars: this.coasterCars.length
+    };
   }
 
   setVisionConfig(opts = {}) {
@@ -1110,8 +1123,8 @@ export class ChristmasSplines {
       (py - center.pos.y) * (py - center.pos.y) +
       (pz - center.pos.z) * (pz - center.pos.z);
 
-    this._vA.copy(center.pos);
-    this._vB.copy(center.tan);
+    this._hitPoint.copy(center.pos);
+    this._hitTangent.copy(center.tan);
 
     for (let dir = -1; dir <= 1; dir += 2) {
       let nIdx = sampleIdx + dir;
@@ -1150,18 +1163,16 @@ export class ChristmasSplines {
           if (bestT >= 1.0) bestT -= 1.0;
           else if (bestT < 0.0) bestT += 1.0;
         }
-        this._vA.set(cx, cy, cz);
-        this._vB.copy(center.tan).lerp(nb.tan, u).normalize();
+        this._hitPoint.set(cx, cy, cz);
+        this._hitTangent.copy(center.tan).lerp(nb.tan, u).normalize();
       }
     }
 
-    return {
-      spline,
-      t: bestT,
-      point: this._vA.clone(),
-      tangent: this._vB.clone(),
-      dist: Math.sqrt(bestDistSq)
-    };
+    const hit = this._hitScratch;
+    hit.spline = spline;
+    hit.t = bestT;
+    hit.dist = Math.sqrt(bestDistSq);
+    return hit;
   }
 
   findNearestPoint(pos, maxDist = 2.0, excludeId = -1) {
@@ -1299,6 +1310,7 @@ export class ChristmasSplines {
 
     const range = this.config.visionRange;
     const rangeSq = range * range;
+    const invRange = 1 / range;
     const smooth = Math.min(1, dt * this.config.visionSmoothRate);
     let anyResidualGlow = false;
 
@@ -1319,13 +1331,15 @@ export class ChristmasSplines {
         for (let j = 0; j < samples.length; j += 5) {
           const sp = samples[j].pos;
           const dx = sqX - sp.x;
-          const dy = sqY - sp.y;
+          if (dx > range || dx < -range) continue;
           const dz = sqZ - sp.z;
+          if (dz > range || dz < -range) continue;
+          const dy = sqY - sp.y;
           const dSq = dx * dx + dy * dy + dz * dz;
           if (dSq < minDistSq) minDistSq = dSq;
         }
         if (minDistSq < rangeSq) {
-          const proximity = THREE.MathUtils.clamp(1 - Math.sqrt(minDistSq) / range, 0, 1);
+          const proximity = THREE.MathUtils.clamp(1 - Math.sqrt(minDistSq) * invRange, 0, 1);
           targetGlow = visionStrength * proximity * 1.15;
         }
       }
@@ -1345,9 +1359,11 @@ export class ChristmasSplines {
         const dx = sqX - f.x;
         const dz = sqZ - f.z;
         if (Math.abs(dx) < maxD && Math.abs(dz) < maxD) {
-          const d = Math.hypot(dx, dz);
-          const proximity = THREE.MathUtils.clamp(1 - (d - f.halfZ) / range, 0, 1);
-          targetGlow = visionStrength * proximity * 1.05;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < maxD * maxD) {
+            const proximity = THREE.MathUtils.clamp(1 - (Math.sqrt(dSq) - f.halfZ) * invRange, 0, 1);
+            targetGlow = visionStrength * proximity * 1.05;
+          }
         }
       }
       const nextGlow = f.visionMat.emissiveIntensity + (targetGlow - f.visionMat.emissiveIntensity) * smooth;
@@ -1363,9 +1379,11 @@ export class ChristmasSplines {
         const dx = sqX - b.x;
         const dz = sqZ - b.z;
         if (Math.abs(dx) < range && Math.abs(dz) < range) {
-          const d = Math.hypot(dx, dz);
-          const proximity = THREE.MathUtils.clamp(1 - d / range, 0, 1);
-          targetGlow = visionStrength * proximity * 0.95;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < rangeSq) {
+            const proximity = THREE.MathUtils.clamp(1 - Math.sqrt(dSq) * invRange, 0, 1);
+            targetGlow = visionStrength * proximity * 0.95;
+          }
         }
       }
       const mats = b.visionMats;
