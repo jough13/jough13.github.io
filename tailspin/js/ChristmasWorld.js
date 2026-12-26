@@ -79,6 +79,7 @@ export class ChristmasWorld {
     this.twinkleMeta = [];
     this.clouds = [];
     this._cloudInst = null;
+    this._cloudSyncAccum = 0;
     this.heroLights = [];
     this.auroraRibbons = [];
 
@@ -464,6 +465,7 @@ export class ChristmasWorld {
     this.particles = [];
     this._activeParticleCount = 0;
     this._particleOverflowIdx = 0;
+    this._particleColorDirty = false;
 
     this._dummy.scale.set(0, 0, 0);
     this._dummy.updateMatrix();
@@ -546,6 +548,7 @@ export class ChristmasWorld {
       roughness: 0.92,
       flatShading: true
     });
+    terrainMesh.userData.styleRole = 'terrainWorld';
     this._addToScene(terrainMesh);
 
     const cobbleMat = this._mat(0x6d7c8f, 0.9);
@@ -1935,7 +1938,6 @@ export class ChristmasWorld {
     const sy = this.getTerrainHeight(sx, sz);
 
     const timberMat = this._mat(0x6e3f23, 0.88);
-    const snowMat = this._mat(0xf2f8ff, 0.88);
     const cyanGlow = this._glowMat(0x38e8ff, 1.45);
     const goldGlow = this._glowMat(0xffd700, 1.5);
 
@@ -2508,6 +2510,7 @@ export class ChristmasWorld {
       a.mesh.position.y = a.baseY;
     }
     this._activeParticleCount = 0;
+    this._particleColorDirty = false;
     this.particleMesh.count = 0;
     for (let i = 0; i < this.shockwaves.length; i++) {
       this.shockwaves[i].active = false;
@@ -2518,15 +2521,25 @@ export class ChristmasWorld {
   collectAcorns(pos, radius = 1.65) {
     let picked = 0;
     const rSq = radius * radius;
+    const px = pos.x;
+    const py = pos.y;
+    const pz = pos.z;
+
     for (let i = 0; i < this.acorns.length; i++) {
       const a = this.acorns[i];
       if (a.collected) continue;
-      if (a.mesh.position.distanceToSquared(pos) <= rSq) {
+      const ap = a.mesh.position;
+      const dx = ap.x - px;
+      if (dx > radius || dx < -radius) continue;
+      const dz = ap.z - pz;
+      if (dz > radius || dz < -radius) continue;
+      const dy = ap.y - py;
+      if (dx * dx + dy * dy + dz * dz <= rSq) {
         a.collected = true;
         a.mesh.visible = false;
         this.collectedAcorns += 1;
         picked += 1;
-        this.spawnParticles(a.mesh.position, 10, 0xffe066, 6.0, 0.45, 0.9);
+        this.spawnParticles(ap, 10, 0xffe066, 6.0, 0.45, 0.9);
       }
     }
     return picked;
@@ -2534,6 +2547,7 @@ export class ChristmasWorld {
 
   spawnParticles(pos, count, color, speed = 4.5, life = 0.45, scale = 1.0) {
     const colorHex = color instanceof THREE.Color ? color.getHex() : (Number(color) || 0xffffff);
+    this._colorScratch.setHex(colorHex);
 
     for (let i = 0; i < count; i++) {
       let slotIdx;
@@ -2561,7 +2575,11 @@ export class ChristmasWorld {
       p.maxLife = life;
       p.baseScale = scale * (0.65 + Math.random() * 0.7);
       p.colorHex = colorHex;
+
+      this.particleMesh.setColorAt(slotIdx, this._colorScratch);
     }
+
+    if (count > 0) this._particleColorDirty = true;
   }
 
   _allocShockwave(pos, colorHex, delay, maxAge, speed, baseScale) {
@@ -2731,14 +2749,19 @@ export class ChristmasWorld {
     }
 
     if (this.clouds.length > 0 && this._cloudInst) {
-      const cloudLimit = this.worldHalf + 24;
-      for (let i = 0; i < this.clouds.length; i++) {
-        const c = this.clouds[i];
-        c.x += c.speed * dt;
-        c.y = c.baseY + Math.sin(this.time * 0.4 + c.phase) * 0.5;
-        if (c.x > cloudLimit) c.x = -cloudLimit;
+      this._cloudSyncAccum += dt;
+      if (this._cloudSyncAccum >= 0.033) {
+        const cDt = this._cloudSyncAccum;
+        this._cloudSyncAccum = 0;
+        const cloudLimit = this.worldHalf + 24;
+        for (let i = 0; i < this.clouds.length; i++) {
+          const c = this.clouds[i];
+          c.x += c.speed * cDt;
+          c.y = c.baseY + Math.sin(this.time * 0.4 + c.phase) * 0.5;
+          if (c.x > cloudLimit) c.x = -cloudLimit;
+        }
+        this._syncCloudInstances();
       }
-      this._syncCloudInstances();
     }
 
     this._twinkleAccum += dt;
@@ -2808,6 +2831,9 @@ export class ChristmasWorld {
           const tmp = this.particles[i];
           this.particles[i] = this.particles[lastIdx];
           this.particles[lastIdx] = tmp;
+          this._colorScratch.setHex(this.particles[i].colorHex);
+          this.particleMesh.setColorAt(i, this._colorScratch);
+          this._particleColorDirty = true;
         }
         this._activeParticleCount -= 1;
         continue;
@@ -2826,15 +2852,15 @@ export class ChristmasWorld {
       this._dummy.scale.set(s, s, s);
       this._dummy.updateMatrix();
       this.particleMesh.setMatrixAt(i, this._dummy.matrix);
-
-      this._colorScratch.setHex(p.colorHex);
-      this.particleMesh.setColorAt(i, this._colorScratch);
     }
 
     this.particleMesh.count = this._activeParticleCount;
     if (this._activeParticleCount > 0 || prevActive > 0) {
       this.particleMesh.instanceMatrix.needsUpdate = true;
-      if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+    }
+    if (this._particleColorDirty && this.particleMesh.instanceColor) {
+      this.particleMesh.instanceColor.needsUpdate = true;
+      this._particleColorDirty = false;
     }
 
     for (let i = 0; i < this.shockwaves.length; i++) {
