@@ -61,7 +61,8 @@ export function createTerrainMesh({
   uvTileMeters = 16,
   roughness = 0.94,
   flatShading = true,
-  receiveShadow = true
+  receiveShadow = true,
+  styleRole = 'terrainWorld'
 } = {}) {
   const minX = bounds.minX - skirt;
   const maxX = bounds.maxX + skirt;
@@ -118,12 +119,13 @@ export function createTerrainMesh({
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = receiveShadow;
+  if (styleRole) mesh.userData.styleRole = styleRole;
   return mesh;
 }
 
 /**
  * Create a smooth non-circular spline patrol path for vehicles/NPCs (Mower, Train, Lifeguard Buggy).
- * Supports automatic ground-conforming elevation via optional `getTerrainHeight`.
+ * Supports automatic ground-conforming elevation & slope pitch via optional `getTerrainHeight`.
  */
 export function createPatrolRoute(controlPoints, {
   closed = true,
@@ -142,6 +144,7 @@ export function createPatrolRoute(controlPoints, {
   const curve = new THREE.CatmullRomCurve3(pts, closed, 'catmullrom', tension);
   const length = curve.getLength();
   const tanScratch = new THREE.Vector3();
+  const poseScratch = { yaw: 0, pitch: 0 };
 
   return {
     curve,
@@ -149,6 +152,7 @@ export function createPatrolRoute(controlPoints, {
     closed,
     /**
      * Sample world position, unit forward tangent, yaw heading & slope pitch at normalized `t` (0..1).
+     * Reuses an internal pose object for zero-GC per-frame sampling.
      */
     sample(t, outPos, outTan = null) {
       const u = closed ? (((t % 1) + 1) % 1) : THREE.MathUtils.clamp(t, 0, 1);
@@ -156,12 +160,29 @@ export function createPatrolRoute(controlPoints, {
       if (typeof getTerrainHeight === 'function') {
         outPos.y = getTerrainHeight(outPos.x, outPos.z) + yOffset;
       }
+
       const tan = outTan || tanScratch;
       curve.getTangentAt(u, tan).normalize();
-      const yaw = Math.atan2(tan.x, tan.z);
-      const horiz = Math.max(0.001, Math.hypot(tan.x, tan.z));
-      const pitch = -Math.atan2(tan.y, horiz);
-      return { yaw, pitch };
+      poseScratch.yaw = Math.atan2(tan.x, tan.z);
+
+      if (typeof getTerrainHeight === 'function') {
+        const horiz = Math.hypot(tan.x, tan.z);
+        if (horiz > 0.001) {
+          const hx = tan.x / horiz;
+          const hz = tan.z / horiz;
+          const step = 0.85;
+          const hAhead = getTerrainHeight(outPos.x + hx * step, outPos.z + hz * step);
+          const hBehind = getTerrainHeight(outPos.x - hx * step, outPos.z - hz * step);
+          poseScratch.pitch = -Math.atan2(hAhead - hBehind, step * 2);
+        } else {
+          poseScratch.pitch = 0;
+        }
+      } else {
+        const horiz = Math.max(0.001, Math.hypot(tan.x, tan.z));
+        poseScratch.pitch = -Math.atan2(tan.y, horiz);
+      }
+
+      return poseScratch;
     }
   };
 }
