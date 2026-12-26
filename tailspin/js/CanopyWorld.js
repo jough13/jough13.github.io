@@ -7,12 +7,14 @@ const WORLD_CONFIG = {
   maxParticles: 380,
   shockwavePoolSize: 16,
   wildflowerCount: 440,
+  grassTuftCount: 380,
   butterflyCount: 28,
   pollenCount: 120,
   fountainDropletCount: 14
 };
 
 const FLOWER_COLORS = [0xfff35c, 0xff6b9d, 0x7ee8fa, 0xffffff, 0xc77dff, 0xff924c];
+const GRASS_TUFT_COLORS = [0x3fb840, 0x4fd14c, 0x62db54, 0x329c3b, 0x7be05c];
 const BUTTERFLY_COLORS = [0xffe066, 0x7ee8fa, 0xff758f, 0xc77dff, 0xffba42];
 const PINWHEEL_COLORS = [0xff4d6d, 0x38e8ff, 0xffe066, 0x48e5c2, 0xc77dff];
 const CAR_COLORS = [0xe63946, 0x1982c4, 0xffbe0b, 0x2a9d8f, 0x9b5de5];
@@ -365,6 +367,87 @@ export class CanopyWorld {
   _trackGeo(geo) {
     this._sharedGeos.push(geo);
     return geo;
+  }
+
+  /**
+   * Build a chunky 4-blade faceted Borderlands grass tuft with root-to-tip vertex ink darkening.
+   * Each blade is folded along a crisp center spine so opposing halves catch distinct cel-shading bands!
+   */
+  _createGrassTuftGeo() {
+    const blades = [
+      { ang: 0.05, h: 0.68, w: 0.145, lean: 0.23 },
+      { ang: 1.58, h: 0.54, w: 0.130, lean: 0.27 },
+      { ang: 3.16, h: 0.62, w: 0.140, lean: 0.24 },
+      { ang: 4.72, h: 0.46, w: 0.125, lean: 0.22 }
+    ];
+
+    const positions = [];
+    const colors = [];
+
+    const pushVert = (x, y, z, cr, cg, cb) => {
+      positions.push(x, y, z);
+      colors.push(cr, cg, cb);
+    };
+
+    for (let i = 0; i < blades.length; i++) {
+      const b = blades[i];
+      const cos = Math.cos(b.ang);
+      const sin = Math.sin(b.ang);
+      const rot = (lx, ly, lz) => [lx * cos + lz * sin, ly, -lx * sin + lz * cos];
+
+      const w = b.w;
+      const h = b.h;
+      const lean = b.lean;
+
+      const rL = rot(-w, 0, 0);
+      const rC = rot(0, 0, 0.042);
+      const rR = rot(w, 0, 0);
+      const mL = rot(-w * 0.62, h * 0.52, lean * 0.38);
+      const mC = rot(0, h * 0.54, lean * 0.38 + 0.036);
+      const mR = rot(w * 0.62, h * 0.52, lean * 0.38);
+      const tip = rot(0, h, lean);
+
+      // Dark inked root -> mid meadow -> sunlit cel tip
+      const rootD = [0.36, 0.42, 0.36];
+      const rootM = [0.44, 0.50, 0.44];
+      const midC  = [0.80, 0.86, 0.78];
+      const midS  = [0.88, 0.93, 0.84];
+      const tipC  = [1.0,  1.0,  0.90];
+
+      // Left lower quad (2 tris)
+      pushVert(rL[0], rL[1], rL[2], ...rootD);
+      pushVert(rC[0], rC[1], rC[2], ...rootM);
+      pushVert(mC[0], mC[1], mC[2], ...midS);
+
+      pushVert(rL[0], rL[1], rL[2], ...rootD);
+      pushVert(mC[0], mC[1], mC[2], ...midS);
+      pushVert(mL[0], mL[1], mL[2], ...midC);
+
+      // Right lower quad (2 tris)
+      pushVert(rC[0], rC[1], rC[2], ...rootM);
+      pushVert(rR[0], rR[1], rR[2], ...rootD);
+      pushVert(mR[0], mR[1], mR[2], ...midC);
+
+      pushVert(rC[0], rC[1], rC[2], ...rootM);
+      pushVert(mR[0], mR[1], mR[2], ...midC);
+      pushVert(mC[0], mC[1], mC[2], ...midS);
+
+      // Left & right upper tip tris
+      pushVert(mL[0], mL[1], mL[2], ...midC);
+      pushVert(mC[0], mC[1], mC[2], ...midS);
+      pushVert(tip[0], tip[1], tip[2], ...tipC);
+
+      pushVert(mC[0], mC[1], mC[2], ...midS);
+      pushVert(mR[0], mR[1], mR[2], ...midC);
+      pushVert(tip[0], tip[1], tip[2], ...tipC);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    return this._trackGeo(geo);
   }
 
   _createRadialSpriteTexture(size, c0, c1, c2) {
@@ -2231,8 +2314,23 @@ export class CanopyWorld {
   }
 
   /* =========================================================================
-   * 9. PARK LANTERNS, TERRAIN-CONFORMING WILDFLOWERS, BUTTERFLIES & POLLEN
+   * 9. PARK LANTERNS, WILDFLOWERS, BORDERLANDS GRASS TUFTS, BUTTERFLIES & POLLEN
    * ========================================================================= */
+  _isOpenGrassSpot(x, z, gy) {
+    const r = Math.hypot(x, z);
+    if (r < 14.4) return false;
+    if (r < 64 && (Math.abs(x) < 3.6 || Math.abs(z) < 3.6)) return false;
+    if (r > 54.8 && r < 62.6) return false;
+    if (z < -123.2) return false;
+    if (Math.hypot(x - 118, z + 106) < 18.0) return false;
+    if (Math.hypot(x - 122, z - 106) < 22.0) return false;
+    if (Math.hypot(x + 42, z + 18) < 7.8) return false;
+    if (Math.abs(x - 48) < 6.0 && Math.abs(z + 44) < 5.0) return false;
+    if (Math.abs(x + 136) < 7.6 && Math.abs(z - 72) < 5.8) return false;
+    if (gy < -2.3) return false;
+    return true;
+  }
+
   _buildParkLandmarksAndLife() {
     const lanternSpots = [
       { x:   8.8, z:   8.8 }, { x:  -8.8, z:   8.8 },
@@ -2317,18 +2415,9 @@ export class CanopyWorld {
     for (let attempt = 0; attempt < flowerCount * 5 && placed < flowerCount; attempt++) {
       const fx = (rand() - 0.5) * spanX;
       const fz = (rand() - 0.5) * spanZ;
-      const r = Math.hypot(fx, fz);
-
-      // Keep off central plaza, main paths, mower loop, cul-de-sac street, pool, skate bowl & creek water
-      if (r < 14.8) continue;
-      if (r < 64 && (Math.abs(fx) < 3.6 || Math.abs(fz) < 3.6)) continue;
-      if (r > 54.5 && r < 63.0) continue;
-      if (fz < -123) continue;
-      if (Math.hypot(fx - 118, fz + 106) < 18) continue;
-      if (Math.hypot(fx - 122, fz - 106) < 28) continue;
-
       const gy = this.getTerrainHeight(fx, fz);
-      if (gy < -2.4) continue;
+      if (!this._isOpenGrassSpot(fx, fz, gy)) continue;
+      if (Math.hypot(fx - 122, fz - 106) < 28) continue;
 
       const sc = 0.65 + rand() * 0.75;
       this._dummy.position.set(fx, gy + 0.14 * sc, fz);
@@ -2346,6 +2435,73 @@ export class CanopyWorld {
     flowerInst.instanceMatrix.needsUpdate = true;
     if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
     this._addToScene(flowerInst);
+
+    // Occasional Stylized Borderlands Grass Tufts (1 single draw call, cel-shaded + root-inked!)
+    const tuftCount = WORLD_CONFIG.grassTuftCount;
+    const tuftGeo = this._createGrassTuftGeo();
+    const tuftMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.88,
+      metalness: 0.02,
+      flatShading: true,
+      side: THREE.DoubleSide
+    });
+    const tuftInst = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
+    tuftInst.receiveShadow = true;
+
+    const placeTuft = (idx, gx, gz, gy, sc, colHex) => {
+      const n = this.getTerrainNormal(gx, gz, this._vecScratch);
+      this._dummy.position.set(gx, gy - 0.04, gz);
+      this._dummy.rotation.set(
+        THREE.MathUtils.clamp(n.z * 0.65, -0.4, 0.4),
+        rand() * Math.PI * 2,
+        THREE.MathUtils.clamp(-n.x * 0.65, -0.4, 0.4)
+      );
+      this._dummy.scale.set(sc * (0.9 + rand() * 0.28), sc * (0.85 + rand() * 0.42), sc * (0.9 + rand() * 0.28));
+      this._dummy.updateMatrix();
+      tuftInst.setMatrixAt(idx, this._dummy.matrix);
+      this._colorScratch.setHex(colHex);
+      tuftInst.setColorAt(idx, this._colorScratch);
+    };
+
+    let tuftsPlaced = 0;
+    for (let attempt = 0; attempt < tuftCount * 5 && tuftsPlaced < tuftCount; attempt++) {
+      const gx = (rand() - 0.5) * spanX;
+      const gz = (rand() - 0.5) * spanZ;
+      const gy = this.getTerrainHeight(gx, gz);
+      if (!this._isOpenGrassSpot(gx, gz, gy)) continue;
+
+      const baseScale = 0.85 + rand() * 0.72;
+      const colHex = GRASS_TUFT_COLORS[tuftsPlaced % GRASS_TUFT_COLORS.length];
+      placeTuft(tuftsPlaced++, gx, gz, gy, baseScale, colHex);
+
+      // ~38% chance to nest 1-2 smaller companion tufts nearby for organic clumping!
+      if (tuftsPlaced < tuftCount && rand() < 0.38) {
+        const mates = rand() < 0.4 ? 2 : 1;
+        for (let m = 0; m < mates && tuftsPlaced < tuftCount; m++) {
+          const ang = rand() * Math.PI * 2;
+          const dist = 0.45 + rand() * 0.85;
+          const mx = gx + Math.cos(ang) * dist;
+          const mz = gz + Math.sin(ang) * dist;
+          const mgy = this.getTerrainHeight(mx, mz);
+          if (!this._isOpenGrassSpot(mx, mz, mgy)) continue;
+          placeTuft(
+            tuftsPlaced++,
+            mx,
+            mz,
+            mgy,
+            baseScale * (0.62 + rand() * 0.32),
+            GRASS_TUFT_COLORS[(tuftsPlaced + m) % GRASS_TUFT_COLORS.length]
+          );
+        }
+      }
+    }
+
+    tuftInst.count = tuftsPlaced;
+    tuftInst.instanceMatrix.needsUpdate = true;
+    if (tuftInst.instanceColor) tuftInst.instanceColor.needsUpdate = true;
+    this._addToScene(tuftInst);
 
     // Ambient Flocking Park Butterflies
     const wingGeo = this._trackGeo(new THREE.BoxGeometry(0.22, 0.025, 0.16));
