@@ -250,6 +250,20 @@ export class BoardwalkEvents {
     return this._getTerrainY(x, z);
   }
 
+  _emitPropSmashed(prop, label, points) {
+    if (!this.bus) return;
+    if (typeof this.bus.hasListeners === 'function' && !this.bus.hasListeners('prop:smashed')) {
+      return;
+    }
+    this.bus.emit('prop:smashed', {
+      id: prop.id,
+      category: prop.category,
+      label,
+      points,
+      position: prop.pos.clone()
+    });
+  }
+
   _rebuildCompassCache() {
     this._compassCache.length = 0;
     for (let i = 0; i < this.rivals.length; i++) {
@@ -270,11 +284,39 @@ export class BoardwalkEvents {
     }
   }
 
+  onMaterialsUpgraded(remapFn) {
+    if (this.buggy && this.buggy.strobeMat) {
+      this.buggy.strobeMat = remapFn(this.buggy.strobeMat);
+    }
+    if (this._surfLetterMat) {
+      this._surfLetterMat = remapFn(this._surfLetterMat);
+    }
+    if (this._projMat) {
+      this._projMat = remapFn(this._projMat);
+    }
+  }
+
   /* =========================================================================
-   * PUBLIC EXTENSIBILITY API
+   * PUBLIC EXTENSIBILITY API (Full Parity with ChristmasTownEvents)
    * ========================================================================= */
   getRival(id) {
     return this._rivalById.get(id) || null;
+  }
+
+  triggerChase(id) {
+    const r = this._rivalById.get(id);
+    if (r) this._addPettiness(r, 1.0);
+  }
+
+  calmAllRivals() {
+    for (let i = 0; i < this.rivals.length; i++) {
+      const r = this.rivals[i];
+      r.pettiness = 0;
+      r.chasing = false;
+      r.chaseTimer = 0;
+      r.stunTimer = 0;
+    }
+    if (this.tricks) this.tricks.setDramaMultiplier(1);
   }
 
   setBuggySpeed(metersPerSecond) {
@@ -286,6 +328,81 @@ export class BoardwalkEvents {
     this.buggyEnabled = Boolean(flag);
     if (this.buggy && this.buggy.root) this.buggy.root.visible = this.buggyEnabled;
     this._rebuildCompassCache();
+  }
+
+  registerGoal(goalSpec) {
+    if (!goalSpec || !goalSpec.id) return null;
+    const entry = {
+      id: String(goalSpec.id),
+      title: String(goalSpec.title || goalSpec.id),
+      bonus: Math.max(0, Number(goalSpec.bonus) || 1000),
+      progressText: String(goalSpec.progressText || ''),
+      done: false
+    };
+    this._customGoals.push({ ...entry });
+    this.goals.push(entry);
+    this._goalById.set(entry.id, entry);
+    if (this.bus) this.bus.emit('goals:dirty', {});
+    return entry;
+  }
+
+  registerRival(spec) {
+    if (!spec || !spec.id || !spec.mesh || !spec.home) return null;
+    if (this._rivalById.has(spec.id)) {
+      this.unregisterRival(spec.id);
+    }
+
+    const home = spec.home.clone();
+    const pos = home.clone();
+    spec.mesh.position.copy(pos);
+    this._addToScene(spec.mesh);
+
+    const markerHeight = spec.markerHeight ?? 3.2;
+    const marker = this._buildFloatingMarker(spec.accentHex ?? 0xffbe0b, markerHeight);
+    marker.root.position.set(pos.x, pos.y + markerHeight, pos.z);
+    this._addToScene(marker.root);
+
+    const rival = {
+      ...spec,
+      home,
+      pos,
+      marker,
+      pettiness: 0,
+      chasing: false,
+      chaseTimer: 0,
+      turfGreeted: false,
+      dialogCooldown: 0,
+      throwCooldown: 1.0,
+      stunTimer: 0
+    };
+    this.rivals.push(rival);
+    this._rivalById.set(rival.id, rival);
+    this._rebuildCompassCache();
+    return rival;
+  }
+
+  unregisterRival(id) {
+    const rival = this._rivalById.get(id);
+    if (!rival) return false;
+
+    if (this.scene) {
+      if (rival.mesh) {
+        this.scene.remove(rival.mesh);
+        const mIdx = this._rootObjects.indexOf(rival.mesh);
+        if (mIdx !== -1) this._rootObjects.splice(mIdx, 1);
+      }
+      if (rival.marker && rival.marker.root) {
+        this.scene.remove(rival.marker.root);
+        const mkIdx = this._rootObjects.indexOf(rival.marker.root);
+        if (mkIdx !== -1) this._rootObjects.splice(mkIdx, 1);
+      }
+    }
+
+    this._rivalById.delete(id);
+    const rIdx = this.rivals.indexOf(rival);
+    if (rIdx !== -1) this.rivals.splice(rIdx, 1);
+    this._rebuildCompassCache();
+    return true;
   }
 
   init(ctx) {
@@ -319,6 +436,15 @@ export class BoardwalkEvents {
         this.tricks.registerBouncerTrick('INFLATABLE ORCA BOING');
         this.tricks.registerBouncerTrick('OCEAN BUOY BOING');
         this.tricks.registerBouncerTrick('ROOFTOP POOL BOING');
+      }
+      if (typeof this.tricks.registerVaultTrick === 'function') {
+        this.tricks.registerVaultTrick('BUGGY VAULT');
+      }
+      if (typeof this.tricks.registerUpdraftTrick === 'function') {
+        this.tricks.registerUpdraftTrick('BLOWHOLE BOOST');
+      }
+      if (typeof this.tricks.registerRingBoostTrick === 'function') {
+        this.tricks.registerRingBoostTrick('SURF RING BOOST');
       }
       if (typeof this.tricks.registerParryTrick === 'function') {
         this.tricks.registerParryTrick('COCONUT PARRY');
@@ -607,36 +733,6 @@ export class BoardwalkEvents {
     return g;
   }
 
-  _registerRival(spec) {
-    const home = spec.home.clone();
-    const pos = home.clone();
-    spec.mesh.position.copy(pos);
-    this._addToScene(spec.mesh);
-
-    const markerHeight = spec.markerHeight ?? 3.2;
-    const marker = this._buildFloatingMarker(spec.accentHex ?? 0xffbe0b, markerHeight);
-    marker.root.position.set(pos.x, pos.y + markerHeight, pos.z);
-    this._addToScene(marker.root);
-
-    const rival = {
-      ...spec,
-      home,
-      pos,
-      marker,
-      pettiness: 0,
-      chasing: false,
-      chaseTimer: 0,
-      turfGreeted: false,
-      dialogCooldown: 0,
-      throwCooldown: 1.0,
-      stunTimer: 0
-    };
-    this.rivals.push(rival);
-    this._rivalById.set(rival.id, rival);
-    this._rebuildCompassCache();
-    return rival;
-  }
-
   _buildCoastalRivals() {
     const lh = (this.world && this.world.landmarks && this.world.landmarks.lighthouse) || { x: 96, z: -124 };
     const lhCliffY = this._getTerrainY(lh.x, lh.z);
@@ -746,7 +842,7 @@ export class BoardwalkEvents {
       }
     ];
 
-    for (let i = 0; i < specs.length; i++) this._registerRival(specs[i]);
+    for (let i = 0; i < specs.length; i++) this.registerRival(specs[i]);
   }
 
   /* =========================================================================
@@ -799,7 +895,6 @@ export class BoardwalkEvents {
       }
     }
 
-    // Keep strobe as the LAST child of `shell` so GameEngine._applyBorderlandsPass re-links its toon material!
     const strobe = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.36, 8), strobeMat);
     strobe.position.set(0, 2.55, 0.45);
     shell.add(strobe);
@@ -872,11 +967,12 @@ export class BoardwalkEvents {
     const brimGeo = this._trackGeo(new THREE.CylinderGeometry(0.48, 0.48, 0.06, 9));
     const cupGeo = this._trackGeo(new THREE.CylinderGeometry(0.11, 0.08, 0.24, 6));
 
+    // Clean, obstacle-free circuits across Neptune Plaza, North/South Boardwalk & Open Beach
     const paths = [
-      { cx:   0, cz:   0, r: 18.0 },
-      { cx: -24, cz:  22, r: 11.5 },
-      { cx:  22, cz: -20, r: 12.0 },
-      { cx:   0, cz:  36, r: 11.0 }
+      { cx:  0, cz:   0, r: 11.2 }, // King Neptune Plaza ring
+      { cx:  0, cz: -64, r:  6.0 }, // North Boardwalk Promenade
+      { cx:  0, cz:  66, r:  6.0 }, // South Boardwalk Promenade
+      { cx: 34, cz: -22, r:  5.5 }  // Open North Beach Sand
     ];
 
     for (let i = 0; i < 14; i++) {
@@ -898,7 +994,7 @@ export class BoardwalkEvents {
       g.add(legs, shirt, head, hat, fries);
 
       const angle = (i / 14) * Math.PI * 2;
-      const rad = p.r + (i % 3) * 1.8;
+      const rad = p.r + (i % 3) * 1.05;
       const gx = p.cx + Math.cos(angle) * rad;
       const gz = p.cz + Math.sin(angle) * rad;
       const gy = this._getTerrainY(gx, gz);
@@ -913,7 +1009,7 @@ export class BoardwalkEvents {
         cz: p.cz,
         r: rad,
         angle,
-        speed: (i % 2 === 0 ? 1 : -1) * (0.14 + (i % 4) * 0.03),
+        speed: (i % 2 === 0 ? 1 : -1) * (0.15 + (i % 4) * 0.03),
         panicTimer: 0,
         hopPhase: Math.random() * Math.PI * 2,
         pos: new THREE.Vector3(gx, gy, gz)
@@ -924,7 +1020,11 @@ export class BoardwalkEvents {
   /* =========================================================================
    * 5. COASTAL CHAOS PROPS (FRY CUPS, SMOOTHIES, SANDCASTLES, TIKI LANTERNS, COOLERS)
    * ========================================================================= */
-  _registerProp(mesh, pos, radius, label, points, category, hanging = false, homeRotY = 0, restOffset = null) {
+  registerProp(mesh, pos, opts = {}) {
+    const homeRotY = Number(opts.homeRotY) || 0;
+    const radius = opts.radius ?? 0.35;
+    const category = opts.category || 'misc';
+
     mesh.position.copy(pos);
     if (homeRotY) mesh.rotation.y = homeRotY;
     this._addToScene(mesh);
@@ -938,19 +1038,31 @@ export class BoardwalkEvents {
       vel: new THREE.Vector3(),
       angVel: new THREE.Vector3(),
       radius,
-      restOffset: restOffset !== null ? restOffset : radius,
-      label,
-      points,
+      restOffset: opts.restOffset ?? radius,
+      label: opts.label || 'BOARDWALK SMASH',
+      points: opts.points ?? 120,
       category,
-      hanging: Boolean(hanging),
-      homeHanging: Boolean(hanging),
+      hanging: Boolean(opts.hanging),
+      homeHanging: Boolean(opts.hanging),
       swayPhase: Math.random() * Math.PI * 2,
-      particleColor: PROP_PARTICLE_COLORS[category] || 0xffbe0b,
+      particleColor: opts.particleColor ?? (PROP_PARTICLE_COLORS[category] || 0xffbe0b),
       awake: false,
       hitCooldown: 0
     };
     this.props.push(prop);
     return prop;
+  }
+
+  _registerProp(mesh, pos, radius, label, points, category, hanging = false, homeRotY = 0, restOffset = null) {
+    return this.registerProp(mesh, pos, {
+      radius,
+      restOffset: restOffset !== null ? restOffset : radius,
+      label,
+      points,
+      category,
+      hanging,
+      homeRotY
+    });
   }
 
   _buildCoastalChaosProps() {
@@ -1025,7 +1137,7 @@ export class BoardwalkEvents {
         g.add(tur, cap);
       }
 
-      const surfY = this._getSurfaceY(spot.x, spot.z, 25.0);
+      const surfY = this._getSurfaceY(spot.x, spot.z, this._getTerrainY(spot.x, spot.z) + 2.5);
       this._registerProp(g, new THREE.Vector3(spot.x, surfY + 0.02, spot.z), 0.56, 'SANDCASTLE SMASH', 180, 'sandcastle', false, 0, 0.28);
     }
 
@@ -1045,7 +1157,7 @@ export class BoardwalkEvents {
       const r = i < 8 ? 11.5 : 30.0;
       const cx = Math.cos(a) * r;
       const cz = Math.sin(a) * r;
-      const surfY = this._getSurfaceY(cx, cz, 25.0);
+      const surfY = this._getSurfaceY(cx, cz, this._getTerrainY(cx, cz) + 5.5);
       const box = new THREE.Mesh(coolerGeo, this._mat(coolerColors[i % coolerColors.length], 0.45));
       box.castShadow = true;
       this._registerProp(box, new THREE.Vector3(cx, surfY + 0.28, cz), 0.38, 'COOLER PUNT', 110, 'cooler', false, a, 0.28);
@@ -1401,7 +1513,10 @@ export class BoardwalkEvents {
         p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 22);
         blasted += 1;
 
-        if (awardBonus && p.category === 'fries') this._onFriesPropHit(p.id);
+        if (awardBonus) {
+          if (p.category === 'fries') this._onFriesPropHit(p.id);
+          this._emitPropSmashed(p, p.label, p.points);
+        }
       }
     }
 
@@ -1465,6 +1580,7 @@ export class BoardwalkEvents {
         this.juice.addScreenShake(0.24);
         this.juice.spawnComicText('COCONUT PARRY!!', '#38e8ff');
       }
+      if (this.bus) this.bus.emit('drama:deflect', { count: deflected });
     }
 
     const rSq = radius * radius;
@@ -1495,6 +1611,7 @@ export class BoardwalkEvents {
         p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
         blasted += 1;
         if (p.category === 'fries') this._onFriesPropHit(p.id);
+        this._emitPropSmashed(p, p.label, p.points);
       }
     }
     if (blasted > 0) {
@@ -1870,7 +1987,7 @@ export class BoardwalkEvents {
       squirrel.airDashAvailable = true;
 
       this.sound.playBounce(1.1);
-      this.tricks.addTrick('MOWER VAULT', 500, true, true);
+      this.tricks.addTrick('BUGGY VAULT', 500, true, true);
       this._v2.set(b.pos.x, b.pos.y + 2.3, b.pos.z);
       this.world.spawnParticles(this._v2, 16, 0xffe066, 8.0, 0.55, 1.15);
       if (this.juice) {
@@ -2006,6 +2123,7 @@ export class BoardwalkEvents {
               this.sound.playChaosPop();
               this.world.spawnParticles(p.pos, 6, p.particleColor, 4.8, 0.35, 0.72);
               if (p.category === 'fries') this._onFriesPropHit(p.id);
+              this._emitPropSmashed(p, label, p.points);
 
               if (this.juice && (sqSpeed > 13.5 || p.category === 'sandcastle' || p.category === 'lantern')) {
                 this.juice.triggerHitStop(0.04);
@@ -2073,6 +2191,7 @@ export class BoardwalkEvents {
               this.sound.playChaosPop();
             }
             this.world.spawnParticles(q.pos, 4, q.particleColor, 4.0, 0.32, 0.65);
+            this._emitPropSmashed(q, q.label, q.points);
             if (dominoHitsThisFrame >= MAX_DOMINO_HITS_PER_FRAME) break;
           }
         }
@@ -2131,7 +2250,7 @@ export class BoardwalkEvents {
         if (u.boostCooldown <= 0) {
           u.boostCooldown = 2.4;
           this.sound.playJump(1.5);
-          this.tricks.addTrick('THERMAL BOOST', 300, true, true);
+          this.tricks.addTrick('BLOWHOLE BOOST', 300, true, true);
           this.world.spawnParticles(sqPos, 12, 0x7ee8fa, 6.0, 0.48, 0.95);
           if (this.juice) {
             this.juice.addScreenShake(0.16);
@@ -2183,7 +2302,7 @@ export class BoardwalkEvents {
         if (typeof this.sound.playSwoop === 'function') this.sound.playSwoop();
         else this.sound.playJump(1.48);
 
-        this.tricks.addTrick('SKY RING BOOST', 350, true, true);
+        this.tricks.addTrick('SURF RING BOOST', 350, true, true);
         this.world.spawnParticles(gp, 16, 0xffbe0b, 8.2, 0.55, 1.05);
         if (this.juice) {
           this.juice.addScreenShake(0.2);
@@ -2373,8 +2492,8 @@ export class BoardwalkEvents {
     }
 
     if (this._projMat && !(this._projMat.userData && this._projMat.userData.sharedStyleAsset)) mats.add(this._projMat);
-    if (this._surfLetterMat) mats.add(this._surfLetterMat);
-    if (this._letterHaloMat) mats.add(this._letterHaloMat);
+    if (this._surfLetterMat && !(this._surfLetterMat.userData && this._surfLetterMat.userData.sharedStyleAsset)) mats.add(this._surfLetterMat);
+    if (this._letterHaloMat && !(this._letterHaloMat.userData && this._letterHaloMat.userData.sharedStyleAsset)) mats.add(this._letterHaloMat);
 
     for (const g of geos) g.dispose();
     for (const m of mats) m.dispose();
