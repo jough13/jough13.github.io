@@ -7,11 +7,13 @@ const BOARDWALK_CONFIG = {
   maxParticles: 400,
   shockwavePoolSize: 16,
   shellCount: 300,
+  duneGrassCount: 140,
   sprayCount: 140,
   fountainDropletCount: 14
 };
 
 const SHELL_COLORS = [0xfff5e4, 0xffcad4, 0xffbe0b, 0xff758f, 0xa8f5e8];
+const DUNE_GRASS_COLORS = [0x7f9c63, 0x8ea668, 0xa8ad6f, 0x6f915d, 0xb8b278];
 const SURFBOARD_COLORS = [0xff4d6d, 0x38e8ff, 0xffbe0b, 0x48e5c2, 0xff6b35, 0x9b5de5];
 
 export class BoardwalkWorld {
@@ -315,6 +317,84 @@ export class BoardwalkWorld {
   _trackGeo(geo) {
     this._sharedGeos.push(geo);
     return geo;
+  }
+
+  /**
+   * Build a slender, wind-swept 4-blade coastal sea-oats tuft with subtle root-to-tip shading.
+   */
+  _createDuneGrassGeo() {
+    const blades = [
+      { ang: 0.12, h: 0.82, w: 0.095, lean: 0.34 },
+      { ang: 1.68, h: 0.66, w: 0.088, lean: 0.30 },
+      { ang: 3.12, h: 0.74, w: 0.092, lean: 0.32 },
+      { ang: 4.66, h: 0.58, w: 0.082, lean: 0.28 }
+    ];
+
+    const positions = [];
+    const colors = [];
+
+    const pushVert = (x, y, z, cr, cg, cb) => {
+      positions.push(x, y, z);
+      colors.push(cr, cg, cb);
+    };
+
+    for (let i = 0; i < blades.length; i++) {
+      const b = blades[i];
+      const cos = Math.cos(b.ang);
+      const sin = Math.sin(b.ang);
+      // Slight gentle ocean-breeze lean inland (-X)
+      const rot = (lx, ly, lz) => [lx * cos + lz * sin - ly * 0.14, ly, -lx * sin + lz * cos];
+
+      const w = b.w;
+      const h = b.h;
+      const lean = b.lean;
+
+      const rL = rot(-w, 0, 0);
+      const rC = rot(0, 0, 0.032);
+      const rR = rot(w, 0, 0);
+      const mL = rot(-w * 0.58, h * 0.54, lean * 0.36);
+      const mC = rot(0, h * 0.56, lean * 0.36 + 0.028);
+      const mR = rot(w * 0.58, h * 0.54, lean * 0.36);
+      const tip = rot(0, h, lean);
+
+      // Subtle shadowed sandy-olive roots -> sun-bleached sea-oat tips
+      const rootD = [0.46, 0.48, 0.38];
+      const rootM = [0.54, 0.56, 0.45];
+      const midC  = [0.84, 0.86, 0.76];
+      const midS  = [0.92, 0.93, 0.82];
+      const tipC  = [1.0,  0.98, 0.88];
+
+      pushVert(rL[0], rL[1], rL[2], ...rootD);
+      pushVert(rC[0], rC[1], rC[2], ...rootM);
+      pushVert(mC[0], mC[1], mC[2], ...midS);
+
+      pushVert(rL[0], rL[1], rL[2], ...rootD);
+      pushVert(mC[0], mC[1], mC[2], ...midS);
+      pushVert(mL[0], mL[1], mL[2], ...midC);
+
+      pushVert(rC[0], rC[1], rC[2], ...rootM);
+      pushVert(rR[0], rR[1], rR[2], ...rootD);
+      pushVert(mR[0], mR[1], mR[2], ...midC);
+
+      pushVert(rC[0], rC[1], rC[2], ...rootM);
+      pushVert(mR[0], mR[1], mR[2], ...midC);
+      pushVert(mC[0], mC[1], mC[2], ...midS);
+
+      pushVert(mL[0], mL[1], mL[2], ...midC);
+      pushVert(mC[0], mC[1], mC[2], ...midS);
+      pushVert(tip[0], tip[1], tip[2], ...tipC);
+
+      pushVert(mC[0], mC[1], mC[2], ...midS);
+      pushVert(mR[0], mR[1], mR[2], ...midC);
+      pushVert(tip[0], tip[1], tip[2], ...tipC);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    return this._trackGeo(geo);
   }
 
   _createRadialSpriteTexture(size, c0, c1, c2) {
@@ -1881,8 +1961,23 @@ export class BoardwalkWorld {
   }
 
   /* =========================================================================
-   * 12. BOARDWALK LAMP POSTS, SEASHELLS, SOARING SEAGULLS & SEA-SPRAY MOTES
+   * 12. BOARDWALK LAMP POSTS, SEASHELLS, DUNE GRASS, SEAGULLS & SEA-SPRAY MOTES
    * ========================================================================= */
+  _isOpenDuneSpot(x, z, gy) {
+    if (gy < -0.35 || gy > 3.2) return false;
+    if (Math.abs(x) < 15.5) return false;
+    if (Math.hypot(x, z) < 19.0) return false;
+    if (x > 12 && Math.abs(z) < 11.5) return false; // Pier & entrance
+    if (Math.hypot(x - 24, z - 42) < 9.5 || Math.hypot(x - 24, z + 42) < 9.5) return false;
+    if (Math.hypot(x + 32, z + 42) < 9.5 || Math.hypot(x + 34, z - 34) < 9.5) return false;
+    if (Math.hypot(x + 44, z + 14) < 11.0) return false; // Bandshell
+    if (Math.abs(x - 58) < 16.0 && Math.abs(z - 108) < 12.0) return false; // Volleyball court
+    if (Math.hypot(x - 44, z + 20) < 4.5 || Math.hypot(x - 44, z - 24) < 4.5) return false;
+    if (Math.hypot(x - 22, z + 26) < 4.8) return false;
+    if (Math.hypot(x + 74, z - 124) < 25.0) return false; // Pirate Cove lagoon
+    return true;
+  }
+
   _buildCoastalLifeAndLanterns() {
     const lampSpots = [
       { x: -12, z:  -18 }, { x:  12, z:  -18 }, { x: -12, z:  18 }, { x:  12, z:  18 },
@@ -1957,6 +2052,72 @@ export class BoardwalkWorld {
     shellInst.instanceMatrix.needsUpdate = true;
     if (shellInst.instanceColor) shellInst.instanceColor.needsUpdate = true;
     this._addToScene(shellInst);
+
+    // Subtle, Understated Borderlands Coastal Dune Sea-Oats Tufts (1 single draw call!)
+    const duneCount = BOARDWALK_CONFIG.duneGrassCount;
+    const duneGeo = this._createDuneGrassGeo();
+    const duneMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.9,
+      metalness: 0.02,
+      flatShading: true,
+      side: THREE.DoubleSide
+    });
+    const duneInst = new THREE.InstancedMesh(duneGeo, duneMat, duneCount);
+    duneInst.receiveShadow = true;
+
+    const placeDuneTuft = (idx, dx, dz, gy, sc, colHex) => {
+      const n = this.getTerrainNormal(dx, dz, this._vecScratch);
+      this._dummy.position.set(dx, gy - 0.04, dz);
+      this._dummy.rotation.set(
+        THREE.MathUtils.clamp(n.z * 0.55, -0.35, 0.35),
+        rand() * Math.PI * 2,
+        THREE.MathUtils.clamp(-n.x * 0.55, -0.35, 0.35)
+      );
+      this._dummy.scale.set(sc * (0.85 + rand() * 0.25), sc * (0.82 + rand() * 0.36), sc * (0.85 + rand() * 0.25));
+      this._dummy.updateMatrix();
+      duneInst.setMatrixAt(idx, this._dummy.matrix);
+      this._colorScratch.setHex(colHex);
+      duneInst.setColorAt(idx, this._colorScratch);
+    };
+
+    let dunesPlaced = 0;
+    for (let attempt = 0; attempt < duneCount * 8 && dunesPlaced < duneCount; attempt++) {
+      // Favor the dry eastern beach dune ridge (x: 17..46), with a sparse sprinkling on sandy west fringes
+      const onEastDunes = rand() < 0.78;
+      const dx = onEastDunes ? (17 + rand() * 29) : (-48 + rand() * 31);
+      const dz = -156 + rand() * 312;
+      const gy = this.getTerrainHeight(dx, dz);
+      if (!this._isOpenDuneSpot(dx, dz, gy)) continue;
+
+      const baseScale = 0.78 + rand() * 0.54;
+      const colHex = DUNE_GRASS_COLORS[dunesPlaced % DUNE_GRASS_COLORS.length];
+      placeDuneTuft(dunesPlaced++, dx, dz, gy, baseScale, colHex);
+
+      // ~32% chance for a smaller companion sea-oat tuft tucked nearby
+      if (dunesPlaced < duneCount && rand() < 0.32) {
+        const ang = rand() * Math.PI * 2;
+        const dist = 0.45 + rand() * 0.75;
+        const mx = dx + Math.cos(ang) * dist;
+        const mz = dz + Math.sin(ang) * dist;
+        const mgy = this.getTerrainHeight(mx, mz);
+        if (this._isOpenDuneSpot(mx, mz, mgy)) {
+          placeDuneTuft(
+            dunesPlaced++,
+            mx,
+            mz,
+            mgy,
+            baseScale * (0.62 + rand() * 0.28),
+            DUNE_GRASS_COLORS[(dunesPlaced + 1) % DUNE_GRASS_COLORS.length]
+          );
+        }
+      }
+    }
+    duneInst.count = dunesPlaced;
+    duneInst.instanceMatrix.needsUpdate = true;
+    if (duneInst.instanceColor) duneInst.instanceColor.needsUpdate = true;
+    this._addToScene(duneInst);
 
     // 18 Soaring Coastal Seagulls gliding over Neptune, the 165m Pier, Hotel Strip & Lighthouse!
     const gullBodyGeo = this._trackGeo(new THREE.BoxGeometry(0.28, 0.18, 0.75));
