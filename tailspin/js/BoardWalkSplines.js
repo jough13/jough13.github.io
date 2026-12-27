@@ -427,6 +427,7 @@ export class BoardwalkSplines {
     const lampMat = this._glowMat(0x7ee8fa, 1.9);
     const bodyGeo = this._trackGeo(new THREE.BoxGeometry(1.38, 0.78, 2.25));
     const finGeo = this._trackGeo(new THREE.ConeGeometry(0.28, 0.78, 4));
+    const carSpacingT = 2.55 / Math.max(10, this.perimeterLoopSpline.length);
 
     for (let c = 0; c < 3; c++) {
       const car = new THREE.Group();
@@ -460,7 +461,7 @@ export class BoardwalkSplines {
       }
 
       this._addToScene(car);
-      this.coasterCars.push({ mesh: car, offsetT: -c * 0.005 });
+      this.coasterCars.push({ mesh: car, offsetT: -c * carSpacingT });
     }
   }
 
@@ -514,10 +515,10 @@ export class BoardwalkSplines {
       {
         name: 'NEPTUNE TRIDENT ZIPLINE',
         pts: [
-          new THREE.Vector3(  4, 18.2,   0),
-          new THREE.Vector3(-12, 14.2,  -5),
-          new THREE.Vector3(-28, 11.4, -10),
-          new THREE.Vector3(-44,  9.2, -14)
+          new THREE.Vector3(  3.8, 18.4,  0.4),
+          new THREE.Vector3(-12.0, 14.2, -5.0),
+          new THREE.Vector3(-28.0, 11.4,-10.0),
+          new THREE.Vector3(-44.0,  9.2,-14.0)
         ],
         pennants: 12
       },
@@ -535,9 +536,9 @@ export class BoardwalkSplines {
       {
         name: 'HOTEL-TO-NEPTUNE SKYBRIDGE',
         pts: [
-          new THREE.Vector3(-86, 15.0, -54),
-          new THREE.Vector3(-44, 13.8, -28),
-          new THREE.Vector3(  0, 14.6,   0)
+          new THREE.Vector3(-86.0, 15.0, -54),
+          new THREE.Vector3(-44.0, 13.8, -28),
+          new THREE.Vector3( -2.8, 15.0,   0)
         ],
         pennants: 14
       }
@@ -628,15 +629,15 @@ export class BoardwalkSplines {
       this._hangBeachDecorAlongSpline(sp, 8, i);
     }
 
-    // Long festive Pier Light Garland running from Neptune Promenade out to Mid-Pier Overlook!
+    // Long festive Pier Light Garland running from Neptune Promenade out to the Pavilion upper balcony!
     const pierFestoon = this._addSpline(
       'FISHING PIER LIGHT LINE',
       'clothesline',
       [
-        new THREE.Vector3(24, 7.6, -42),
-        new THREE.Vector3(64, 9.2, -16),
-        new THREE.Vector3(112, 8.6, 0),
-        new THREE.Vector3(176, 12.6, 0)
+        new THREE.Vector3( 24.0,  7.6, -42),
+        new THREE.Vector3( 64.0,  9.2, -16),
+        new THREE.Vector3(112.0,  8.6,   0),
+        new THREE.Vector3(170.2, 10.6,   0)
       ],
       0.095,
       0x3b4450,
@@ -962,7 +963,8 @@ export class BoardwalkSplines {
     if (dt > 0 && this.coasterSpeedScale > 0) {
       curve.getTangentAt(this.coasterProgress, this._vB);
       const slopeBoost = THREE.MathUtils.clamp(1.0 - this._vB.y * 1.15, 0.68, 1.52);
-      this.coasterProgress = (this.coasterProgress + dt * 0.034 * slopeBoost * this.coasterSpeedScale) % 1.0;
+      const baseLoopsPerSec = 32.0 / Math.max(10, this.perimeterLoopSpline.length);
+      this.coasterProgress = (this.coasterProgress + dt * baseLoopsPerSec * slopeBoost * this.coasterSpeedScale) % 1.0;
     }
 
     for (let i = 0; i < this.coasterCars.length; i++) {
@@ -1152,5 +1154,12 @@ export class BoardwalkSplines {
     this.ziplineSplines.length = 0;
     this.festoonSplines.length = 0;
     this.perimeterLoopSpline = null;
+
+    this._geoSupportUnit = null;
+    this._geoCollar = null;
+    this._geoPennant = null;
+    this._geoRingBuoy = null;
+    this._geoMiniBoard = null;
+    this._geoLantern = null;
   }
 }
