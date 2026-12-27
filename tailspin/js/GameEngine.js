@@ -409,11 +409,17 @@ export class GameEngine {
     // 'SPLASH' | 'MAIN_MENU' | 'PLAYING' | 'PAUSED' | 'RUN_COMPLETE'
     this.uiScreen = 'SPLASH';
     this.mainMenuPanel = 'play';
+    this._sessionPreserved = false;
+    this._savedSquirrelYaw = null;
     this._turntableYaw = Math.PI - 0.35;
     this._turntableDragging = false;
     this._turntableTouchId = null;
     this._turntableLastX = 0;
     this._dropInTimer = 0;
+
+    // Cosmetic source-of-truth tracking (prevents Wardrobe mutators from stripping character signature hats)
+    this._lastWardrobeHat = 'default';
+    this._activeCharacterHat = 'default';
 
     this.isFirstPerson = false;
     this.pointerLocked = false;
@@ -535,7 +541,18 @@ export class GameEngine {
 
     this.wardrobe = new WardrobeSystem(
       (equipped, mutators) => {
-        this.bus.emit('wardrobe:changed', { equipped, mutators });
+        const hatChanged = equipped !== this._lastWardrobeHat;
+        this._lastWardrobeHat = equipped;
+
+        // Preserve an unlocked character's signature hat when only toggling mutators
+        const resolvedHat = hatChanged
+          ? equipped
+          : (equipped !== 'default' ? equipped : this._activeCharacterHat);
+        if (hatChanged) {
+          this._activeCharacterHat = equipped;
+        }
+
+        this.bus.emit('wardrobe:changed', { equipped: resolvedHat, mutators });
         this._syncCharacterUnlocks();
       },
       () => {
@@ -547,31 +564,30 @@ export class GameEngine {
       }
     );
 
+    this._lastWardrobeHat = this.wardrobe.getEquipped();
+
     // THPS-Style Playable Squirrel Select Roster
     this.characters = new CharacterSelect({
       onSelect: (char, { applyHat = true } = {}) => {
-        this.characters.applyCharacterToRig(char, {
-          squirrel: this.squirrel,
-          juice: this.juice,
-          applyHat
-        });
+        this._applyCharacterLoadout(char, { isPreview: false, applySignatureHat: applyHat });
         this.squirrel._triggerSquash(4.6);
         this.sound.unlock();
         this.sound.playGrindSnap();
         this._syncMenuUI();
       },
       onPreview: (char) => {
-        this.characters.applyCharacterToRig(char, {
-          squirrel: this.squirrel,
-          juice: this.juice,
-          applyHat: true
-        });
+        this._applyCharacterLoadout(char, { isPreview: true, applySignatureHat: true });
         this.squirrel._triggerSquash(3.0);
         this.sound.unlock();
         this.sound.playJump(0.9);
       },
       onDropIn: () => {
-        this._dropIn(this.scoreAttackMode);
+        if (this._sessionPreserved && this._hasStartedOnce && !this.runFinished) {
+          this._restorePreservedSquirrelPose();
+          this._enterPlaySession();
+        } else {
+          this._dropIn(this.scoreAttackMode);
+        }
       },
       onOpenWardrobe: () => {
         this._toggleWardrobe();
@@ -589,17 +605,20 @@ export class GameEngine {
 
     // Apply initial saved wardrobe, mutators, and selected squirrel character
     this._syncCharacterUnlocks();
+    const initChar = this.characters.getSelected();
+    const savedWardrobeHat = this.wardrobe.getEquipped();
+    this._activeCharacterHat = savedWardrobeHat !== 'default'
+      ? savedWardrobeHat
+      : (initChar ? initChar.signatureHat : 'default');
+
     this.bus.emit('wardrobe:changed', {
-      equipped: this.wardrobe.getEquipped(),
+      equipped: this._activeCharacterHat,
       mutators: this.wardrobe.getMutators()
     });
-    const initChar = this.characters.getSelected();
     if (initChar) {
-      const keepWardrobeHat = this.wardrobe.getEquipped() !== 'default';
-      this.characters.applyCharacterToRig(initChar, {
-        squirrel: this.squirrel,
-        juice: this.juice,
-        applyHat: !keepWardrobeHat
+      this._applyCharacterLoadout(initChar, {
+        isPreview: false,
+        applySignatureHat: savedWardrobeHat === 'default'
       });
     }
 
@@ -662,20 +681,57 @@ export class GameEngine {
     return this._boundsScratch;
   }
 
-  _positionCameraBehindSquirrel(dist = 7.2, height = 3.6, pitch = 0.24) {
+  _positionCameraBehindSquirrel(dist = 7.2, height = 3.6, pitch = 0.24, snapPosition = true) {
     const sq = this.squirrel;
     if (!sq) return;
     this.camYaw = sq.facingYaw + Math.PI;
     this.camPitch = pitch;
     this.camRoll = 0;
 
-    const p = sq.position;
-    this.camCurrentPos.set(
-      p.x + Math.sin(this.camYaw) * dist,
-      p.y + height,
-      p.z + Math.cos(this.camYaw) * dist
-    );
-    this.camLookTarget.set(p.x, p.y + 1.2, p.z);
+    if (snapPosition) {
+      const p = sq.position;
+      this.camCurrentPos.set(
+        p.x + Math.sin(this.camYaw) * dist,
+        p.y + height,
+        p.z + Math.cos(this.camYaw) * dist
+      );
+      this.camLookTarget.set(p.x, p.y + 1.2, p.z);
+    }
+  }
+
+  _applyCharacterLoadout(char, { isPreview = false, applySignatureHat = true } = {}) {
+    if (!char || !this.characters || !this.squirrel) return;
+
+    this.characters.applyCharacterToRig(char, {
+      squirrel: this.squirrel,
+      juice: this.juice,
+      applyHat: false
+    });
+
+    if (isPreview) {
+      this.squirrel.applyCosmetic(char.signatureHat || 'default');
+      return;
+    }
+
+    let resolvedHat = this._activeCharacterHat || this.wardrobe.getEquipped();
+    if (applySignatureHat) {
+      resolvedHat = char.signatureHat || 'default';
+      this._activeCharacterHat = resolvedHat;
+      // Keep Wardrobe in sync whenever the character's signature hat is unlocked there
+      if (this.wardrobe && typeof this.wardrobe.equipCosmetic === 'function') {
+        const synced = this.wardrobe.equipCosmetic(resolvedHat);
+        if (synced) this._lastWardrobeHat = resolvedHat;
+      }
+    }
+    this.squirrel.applyCosmetic(resolvedHat);
+  }
+
+  _restorePreservedSquirrelPose() {
+    if (this._savedSquirrelYaw !== null && this.squirrel) {
+      this.squirrel.facingYaw = this._savedSquirrelYaw;
+      this.squirrel.visualYaw = this._savedSquirrelYaw;
+      this._savedSquirrelYaw = null;
+    }
   }
 
   _cacheUiRefs() {
@@ -965,7 +1021,7 @@ export class GameEngine {
     if (this.uiScreen !== 'SPLASH') return;
     this.sound.unlock();
     this.sound.playAcornPickup();
-    this.openMainMenu('play');
+    this.openMainMenu('play', { preserveSession: false });
   }
 
   _setMainMenuPanel(panelName) {
@@ -973,10 +1029,14 @@ export class GameEngine {
     const valid = ['play', 'characters', 'settings', 'controls'].includes(panelName) ? panelName : 'play';
     this.mainMenuPanel = valid;
 
-    if (prevPanel === 'characters' && valid !== 'characters' && this.characters) {
-      this.characters.revertPreview();
+    if (prevPanel === 'characters' && valid !== 'characters') {
+      if (this.characters) this.characters.revertPreview();
+      if (this._sessionPreserved) this._restorePreservedSquirrelPose();
     }
     if (valid === 'characters') {
+      if (this._sessionPreserved && this._savedSquirrelYaw === null) {
+        this._savedSquirrelYaw = this.squirrel.facingYaw;
+      }
       this._turntableYaw = this.squirrel.facingYaw - 0.35;
       this._syncCharacterUnlocks();
       if (this.characters) this.characters.render();
@@ -998,13 +1058,14 @@ export class GameEngine {
     this._syncMenuUI();
   }
 
-  openMainMenu(panel = 'play') {
+  openMainMenu(panel = 'play', { preserveSession = false } = {}) {
     this._exitPhotoModeIfActive();
     this.wardrobe.close(false);
     this.runFinished = false;
     this.hud.hideRunComplete();
     this.gameActive = false;
     this.uiScreen = 'MAIN_MENU';
+    this._sessionPreserved = Boolean(preserveSession && this._hasStartedOnce);
     this._releaseActiveInputs();
 
     if (document.pointerLockElement) {
@@ -1017,9 +1078,12 @@ export class GameEngine {
       this.juice.setFirstPersonVisible(false);
     }
 
-    // Bring squirrel cleanly onto the sunny plaza spotlight for showcase/turntable
-    this.squirrel.resetPosition();
-    this.squirrel.syncVisuals(0);
+    // Only reset to the plaza showcase when genuinely returning to the Main Menu (not pausing to open Settings!)
+    if (!this._sessionPreserved) {
+      this._savedSquirrelYaw = null;
+      this.squirrel.resetPosition();
+      this.squirrel.syncVisuals(0);
+    }
 
     this._setMainMenuPanel(panel);
     this.bus.emit('menu:opened', { tab: panel });
@@ -1028,7 +1092,7 @@ export class GameEngine {
   openPauseMenu(initialTab = null) {
     if (this.runFinished) return;
     if (initialTab && ['play', 'characters', 'settings', 'controls'].includes(initialTab)) {
-      this.openMainMenu(initialTab);
+      this.openMainMenu(initialTab, { preserveSession: true });
       return;
     }
 
@@ -1049,8 +1113,10 @@ export class GameEngine {
 
   _dropIn(isScoreAttack = this.scoreAttackMode) {
     if (this.characters) this.characters.revertPreview();
+    this._sessionPreserved = false;
+    this._savedSquirrelYaw = null;
     this._dropInTimer = 0.72;
-    this._startMode(isScoreAttack, true);
+    this._startMode(isScoreAttack, true, true);
 
     // Celebratory THPS Drop-In hop & comic callout!
     this.squirrel.velocity.y = Math.max(this.squirrel.velocity.y, 7.6);
@@ -1113,23 +1179,6 @@ export class GameEngine {
       expansions: this.expansions
     });
 
-    // Re-link BoardwalkEvents dynamic toon materials (Lifeguard Buggy strobe & S-U-R-F letters)
-    if (this.boardwalkEvents) {
-      const be = this.boardwalkEvents;
-      if (be.buggy && be.buggy.shell && be.buggy.shell.children.length > 0) {
-        const strobeMesh = be.buggy.shell.children[be.buggy.shell.children.length - 1];
-        if (strobeMesh && strobeMesh.isMesh && strobeMesh.material) {
-          be.buggy.strobeMat = strobeMesh.material;
-        }
-      }
-      if (be.letters && be.letters.length > 0) {
-        const barMesh = be.letters[0].mesh && be.letters[0].mesh.children[0];
-        if (barMesh && barMesh.isMesh && barMesh.material) {
-          be._surfLetterMat = barMesh.material;
-        }
-      }
-    }
-
     // Chunky hand-inked Borderlands silhouettes on the Hero Squirrel & any expansion rivals!
     this.styleKit.addHeroInkOutlines(this.squirrel.rig.torsoGroup, 1.08);
     this.expansions.forEach((mod) => {
@@ -1168,6 +1217,8 @@ export class GameEngine {
     const spec = this._parks.get(targetPark);
     this._exitPhotoModeIfActive();
     this._releaseActiveInputs();
+    this._sessionPreserved = false;
+    this._savedSquirrelYaw = null;
 
     if (this.runFinished) {
       this.runFinished = false;
@@ -1227,7 +1278,7 @@ export class GameEngine {
 
     this.squirrel.resetPosition();
     this.squirrel.syncVisuals(0);
-    this._positionCameraBehindSquirrel(8.0, 4.4, 0.24);
+    this._positionCameraBehindSquirrel(8.0, 4.4, 0.24, true);
 
     this.hud.setAcornCount(0, this.world.acorns.length);
     this.hud.setHighScore(this.getActiveHighScore());
@@ -1415,9 +1466,13 @@ export class GameEngine {
     syncParkCard(ui.mmParkBoardwalk, 'boardwalk');
 
     if (ui.dropInBtn) {
-      ui.dropInBtn.textContent = this.scoreAttackMode
-        ? `⏱ START 2:00 RUN — ${parkTitle}`
-        : `▶ DROP IN — ${parkTitle}`;
+      if (this._sessionPreserved) {
+        ui.dropInBtn.textContent = `▶ RESUME — ${parkTitle}`;
+      } else {
+        ui.dropInBtn.textContent = this.scoreAttackMode
+          ? `⏱ START 2:00 RUN — ${parkTitle}`
+          : `▶ DROP IN — ${parkTitle}`;
+      }
     }
 
     if (ui.pauseBadge) ui.pauseBadge.textContent = `PAUSED • ${parkTitle}`;
@@ -1566,6 +1621,7 @@ export class GameEngine {
   }
 
   _toggleWardrobe() {
+    if (this.runFinished || this.uiScreen === 'SPLASH') return;
     this.sound.unlock();
     this._exitPhotoModeIfActive();
     const completedGoals = this.expansions.getCompletedGoalCount();
@@ -1599,27 +1655,29 @@ export class GameEngine {
       this.squirrel.visualYaw = this.world.plazaRespawnYaw;
     }
 
-    this._positionCameraBehindSquirrel(6.8, 3.3, 0.24);
+    this._positionCameraBehindSquirrel(6.8, 3.3, 0.24, true);
     this.world.spawnParticles(this.squirrel.position, 14, 0x7ee8fa, 5.8, 0.45, 0.95);
     this.sound.playJump(1.38);
     this.juice.spawnComicText('RELOCATED!', '#7ee8fa', 50, 38);
   }
 
-  _resetParkSession(mode) {
+  _resetParkSession(mode, snapCamera = true) {
     this.tricks.resetRun();
     this.squirrel.resetPosition();
     this.squirrel.syncVisuals(0);
     this.world.resetAcorns();
     this.hud.setAcornCount(0, this.world.acorns.length);
     this.expansions.resetAll({ mode });
-    this._positionCameraBehindSquirrel(7.2, 4.0, mode === 'scoreAttack' ? 0.22 : 0.24);
+    this._positionCameraBehindSquirrel(7.2, 4.0, mode === 'scoreAttack' ? 0.22 : 0.24, snapCamera);
   }
 
-  _startMode(isScoreAttack, enterPlay = true) {
+  _startMode(isScoreAttack, enterPlay = true, smoothCameraSwoop = false) {
     const leavingScoreAttack = this.scoreAttackMode || this.runFinished;
 
     this._exitPhotoModeIfActive();
     this.wardrobe.close(false);
+    this._sessionPreserved = false;
+    this._savedSquirrelYaw = null;
     this.scoreAttackMode = Boolean(isScoreAttack);
     this.runFinished = false;
     this._lastCountdownSec = -1;
@@ -1627,16 +1685,18 @@ export class GameEngine {
     this.hud.setGameMode(this.scoreAttackMode);
     this.hud.setHighScore(this.getActiveHighScore());
 
+    const snapCam = !smoothCameraSwoop;
+
     if (this.scoreAttackMode) {
       this._runPrevAttackHigh = this.attackHighScore;
       this.scoreAttackTime = ENGINE_CONFIG.scoreAttackDuration;
       this.hud.updateTimer(this.scoreAttackTime);
-      this._resetParkSession('scoreAttack');
+      this._resetParkSession('scoreAttack', snapCam);
     } else if (leavingScoreAttack) {
       // Prevent Score Attack points from carrying over and overwriting Free-Roam high score
-      this._resetParkSession('freeroam');
-    } else if (!this._hasStartedOnce && enterPlay) {
-      this._positionCameraBehindSquirrel(7.2, 4.0, 0.24);
+      this._resetParkSession('freeroam', snapCam);
+    } else if (enterPlay) {
+      this._positionCameraBehindSquirrel(7.2, 4.0, 0.24, snapCam);
     }
 
     if (enterPlay) {
@@ -1658,6 +1718,8 @@ export class GameEngine {
   _finishScoreAttack() {
     this._exitPhotoModeIfActive();
     this._releaseActiveInputs();
+    this._sessionPreserved = false;
+    this._savedSquirrelYaw = null;
     this.runFinished = true;
     this.gameActive = false;
     this.uiScreen = 'RUN_COMPLETE';
@@ -1703,6 +1765,10 @@ export class GameEngine {
 
   _enterPlaySession() {
     this.sound.unlock();
+    if (this.characters) this.characters.revertPreview();
+    this._restorePreservedSquirrelPose();
+    this._sessionPreserved = false;
+
     const wasActive = this.gameActive;
     this._hasStartedOnce = true;
     this.gameActive = true;
@@ -1809,7 +1875,11 @@ export class GameEngine {
     });
     this._on(ui.dropInBtn, 'click', (e) => {
       e.stopPropagation();
-      this._dropIn(this.scoreAttackMode);
+      if (this._sessionPreserved && this._hasStartedOnce && !this.runFinished) {
+        this._enterPlaySession();
+      } else {
+        this._dropIn(this.scoreAttackMode);
+      }
     });
 
     // 3. In-Game Pause Menu Controls
@@ -1832,7 +1902,7 @@ export class GameEngine {
     });
     this._on(byId('btn-pause-chars'), 'click', (e) => {
       e.stopPropagation();
-      this.openMainMenu('characters');
+      this.openMainMenu('characters', { preserveSession: true });
     });
     this._on(byId('btn-pause-wardrobe'), 'click', (e) => {
       e.stopPropagation();
@@ -1840,11 +1910,11 @@ export class GameEngine {
     });
     this._on(byId('btn-pause-settings'), 'click', (e) => {
       e.stopPropagation();
-      this.openMainMenu('settings');
+      this.openMainMenu('settings', { preserveSession: true });
     });
     this._on(byId('btn-pause-mainmenu'), 'click', (e) => {
       e.stopPropagation();
-      this.openMainMenu('play');
+      this.openMainMenu('play', { preserveSession: false });
     });
 
     // 4. Settings Grid Tiles & Live HUD Controls
@@ -1888,7 +1958,10 @@ export class GameEngine {
     // 5. Run Complete Scorecard Buttons
     this._on(byId('btn-run-again'), 'click', (e) => { e.stopPropagation(); this._dropIn(true); });
     this._on(byId('btn-run-freeroam'), 'click', (e) => { e.stopPropagation(); this._dropIn(false); });
-    this._on(byId('btn-run-mainmenu'), 'click', (e) => { e.stopPropagation(); this.openMainMenu('play'); });
+    this._on(byId('btn-run-mainmenu'), 'click', (e) => {
+      e.stopPropagation();
+      this.openMainMenu('play', { preserveSession: false });
+    });
 
     // 6. Canvas Click & Turntable Touch Spin
     const canvas = this.renderer.domElement;
@@ -2015,10 +2088,15 @@ export class GameEngine {
         return;
       }
 
-      if (['Space', 'Tab', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+      const inActiveGameplay = this.gameActive && !this.runFinished && !this.wardrobe.isOpen();
+      if (inActiveGameplay && ['Space', 'Tab', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
       }
-      if (e.code === 'KeyU' && !e.repeat) { this._toggleWardrobe(); return; }
+
+      if (e.code === 'KeyU' && !e.repeat) {
+        this._toggleWardrobe();
+        return;
+      }
       if (e.code === 'Escape') {
         if (this.wardrobe.isOpen()) {
           if (this.uiScreen === 'PLAYING' && !this.runFinished) {
@@ -2048,6 +2126,12 @@ export class GameEngine {
             this._enterPlaySession();
             return;
           }
+          if (this.uiScreen === 'MAIN_MENU' && this._sessionPreserved) {
+            if (this.characters) this.characters.revertPreview();
+            this._restorePreservedSquirrelPose();
+            this.openPauseMenu();
+            return;
+          }
           if (this.uiScreen === 'MAIN_MENU' && this._hasStartedOnce) {
             this._enterPlaySession();
             return;
@@ -2056,38 +2140,52 @@ export class GameEngine {
       }
       if (this.wardrobe.isOpen()) return;
 
+      if (e.code === 'KeyM' && !e.repeat) { this._toggleMute(); return; }
+      if ((e.code === 'KeyB' || e.code === 'KeyN' || e.code === 'KeyH') && !e.repeat) {
+        queueMicrotask(() => this._syncMenuUI());
+      }
+
+      // Block gameplay/world hotkeys while Run Complete scorecard is displayed
+      if (this.runFinished) return;
+
       // Keyboard navigation in Squirrel Select!
       if (this.uiScreen === 'MAIN_MENU' && this.mainMenuPanel === 'characters' && !e.repeat) {
         if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+          e.preventDefault();
           this.characters.cycleCharacter(-1);
           return;
         }
         if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+          e.preventDefault();
           this.characters.cycleCharacter(1);
           return;
         }
-        if (e.code === 'Enter' || e.code === 'Space') {
+        if (e.code === 'Enter') {
           const prev = this.characters.getPreview();
           if (prev && this.characters.isUnlocked(prev)) {
-            this._dropIn(this.scoreAttackMode);
+            if (this._sessionPreserved && this._hasStartedOnce) {
+              this._enterPlaySession();
+            } else {
+              this._dropIn(this.scoreAttackMode);
+            }
           }
           return;
         }
       }
 
-      if (e.code === 'KeyM' && !e.repeat) { this._toggleMute(); return; }
       if (e.code === 'KeyL' && !e.repeat) { this._applyLightingMood(this.moodIndex + 1); return; }
       if (e.code === 'KeyK' && !e.repeat) { this._cycleGraphicsStyle(); return; }
       if (e.code === 'KeyG' && !e.repeat) {
-        this._startMode(!this.scoreAttackMode, this.gameActive || this.runFinished);
+        this._startMode(!this.scoreAttackMode, this.gameActive);
         return;
       }
       if (e.code === 'KeyT' && !e.repeat) { this.cyclePark(); return; }
-      if (e.code === 'Tab' && !e.repeat && this.uiScreen === 'PLAYING') { this.hud.toggleChecklist(); return; }
-      if (e.code === 'KeyP' && !e.repeat) { this.togglePhotoMode(); return; }
-      if ((e.code === 'KeyB' || e.code === 'KeyN' || e.code === 'KeyH') && !e.repeat) {
-        queueMicrotask(() => this._syncMenuUI());
+      if (e.code === 'Tab' && !e.repeat && this.uiScreen === 'PLAYING') {
+        e.preventDefault();
+        this.hud.toggleChecklist();
+        return;
       }
+      if (e.code === 'KeyP' && !e.repeat) { this.togglePhotoMode(); return; }
 
       if (this.photoMode) {
         if ((e.code === 'KeyF' || e.code === 'Enter') && !e.repeat) {
@@ -2110,12 +2208,12 @@ export class GameEngine {
       }
 
       if (e.code === 'KeyV' && !e.repeat) { this._toggleFirstPerson(); return; }
-      if (e.code === 'Backspace' && !e.repeat && !this.runFinished && this.gameActive) {
+      if (e.code === 'Backspace' && !e.repeat && this.gameActive) {
         this._quickRespawnToPlaza();
         return;
       }
 
-      if (this.gameActive && !this.runFinished) {
+      if (this.gameActive) {
         this.squirrel.onKeyDown(e.code);
       }
     });
@@ -2515,9 +2613,21 @@ export class GameEngine {
         this._syncCharacterUnlocks();
       }
     } else if (!this.photoMode && !inHitStop) {
-      // Keep ambient park scenery & squirrel showcase alive on Splash / Main Menu / Pause screens!
-      this.world.update(rawDt);
-      this.squirrel.syncVisuals(rawDt);
+      const inShowcase = this.uiScreen === 'SPLASH' || this.uiScreen === 'MAIN_MENU';
+      const wardrobeOpen = Boolean(this.wardrobe && this.wardrobe.isOpen());
+
+      if (inShowcase) {
+        // Keep ambient park scenery, coasters, gondolas & squirrel turntable alive on Splash / Main Menu!
+        this.world.update(rawDt);
+        if (this.splines) {
+          this.splines.update(rawDt, this.squirrel.position, 0, 'IDLE');
+        }
+        this.squirrel.syncVisuals(rawDt);
+      } else if (wardrobeOpen) {
+        // Allow live hat/Kaiju/Mega-Tail previews inside Wardrobe without decaying paused trick poses
+        this.squirrel.syncVisuals(rawDt);
+      }
+
       this.sound.updateContinuous(rawDt, 0, 'IDLE', null);
     }
 
