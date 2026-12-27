@@ -1000,14 +1000,14 @@ export class BoardwalkWorld {
     // Pier Kicker Ramp launching straight off the Mid-Pier over the Giant Orca!
     this.addRamp({ x: 112, z: 7.5, baseY: 4.5, width: 4.4, length: 6.4, height: 2.2, yaw: 0 });
 
-    // Giant Bouncy Inflatable Orca & Deep-Ocean Surf Buoy bobbing beside the Fishing Pier!
+    // Giant Bouncy Inflatable Orca & Deep-Ocean Surf Buoy floating on the Atlantic waterline beside the Pier!
     this.orcaBouncer = this.addBouncer({
       kind: 'orca',
       name: 'INFLATABLE ORCA BOING',
       x: 116,
       z: 24,
       r: 3.6,
-      baseY: 0.35,
+      baseY: -0.52,
       bounceVel: 31.0
     });
 
@@ -1211,7 +1211,7 @@ export class BoardwalkWorld {
 
     // Push Bandshell & Ocean-Tip Pier Pavilion as decks[4] & decks[5]!
     this.decks.push({ x: bx, y: 8.6, z: bz, deckTopY: 7.65 });
-    this.decks.push({ x: 176, y: 12.6, z: 0, deckTopY: 13.55 });
+    this.decks.push({ x: 176, y: 14.0, z: 0, deckTopY: 13.55 });
   }
 
   /* =========================================================================
@@ -1226,11 +1226,15 @@ export class BoardwalkWorld {
     const goldTrim = this._glowMat(0xffbe0b, 1.3);
     const waterMat = this._mat(0x29d4ff, 0.18, 0.12, 0x00b4d8, 0.35);
 
-    // 1. 3-Story Coastal Parking Garage (-94, +4.6, 48) with Rooftop Launch Deck!
+    // 1. 3-Story Coastal Parking Garage (-94, +4.6, 48) with Open Rooftop Launch Deck!
     const gx = -94;
     const gz = 48;
     const garage = new THREE.Group();
     garage.position.set(gx, ty, gz);
+
+    const parapetNSGeo = this._trackGeo(new THREE.BoxGeometry(18.2, 0.72, 0.45));
+    const parapetEWGeo = this._trackGeo(new THREE.BoxGeometry(0.45, 0.72, 26.0));
+    const roofMidCurbGeo = this._trackGeo(new THREE.BoxGeometry(0.45, 0.72, 4.8));
 
     for (let fl = 0; fl < 3; fl++) {
       const slab = new THREE.Mesh(new THREE.BoxGeometry(18, 0.6, 26), fl === 2 ? deckGrey : concreteMat);
@@ -1239,9 +1243,26 @@ export class BoardwalkWorld {
       slab.receiveShadow = true;
       garage.add(slab);
 
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(18.2, 0.9, 26.2), concreteMat);
-      wall.position.y = fl * 3.6 + 0.95;
-      garage.add(wall);
+      // Hollow perimeter parapet curbs (leaves the 3rd-floor deck completely open & flush!)
+      const pY = fl * 3.6 + 0.96;
+      const pN = new THREE.Mesh(parapetNSGeo, concreteMat);
+      pN.position.set(0, pY, -12.88);
+      const pS = new THREE.Mesh(parapetNSGeo, concreteMat);
+      pS.position.set(0, pY, 12.88);
+      const pW = new THREE.Mesh(parapetEWGeo, concreteMat);
+      pW.position.set(-8.88, pY, 0);
+      garage.add(pN, pS, pW);
+
+      if (fl < 2) {
+        const pE = new THREE.Mesh(parapetEWGeo, concreteMat);
+        pE.position.set(8.88, pY, 0);
+        garage.add(pE);
+      } else {
+        // On the walkable roof, leave East ramp entrance (z=+8) & launch kicker (z=-5) wide open!
+        const pEMid = new THREE.Mesh(roofMidCurbGeo, concreteMat);
+        pEMid.position.set(8.88, pY, 2.2);
+        garage.add(pEMid);
+      }
     }
 
     const colGeo = this._trackGeo(new THREE.BoxGeometry(0.8, 7.6, 0.8));
@@ -1261,8 +1282,8 @@ export class BoardwalkWorld {
     // Solid parking garage collider up to the walkable 3rd-floor roof (y = ty + 7.8 = 12.4m!)
     this.addBox(gx, ty + 3.9, gz, 9.1, 3.9, 13.1, 0);
 
-    // Drive-up Concrete Ramp climbing onto the Parking Garage Roof + Rooftop Launch Kicker!
-    this.addRamp({ x: gx + 15.0, z: gz + 8, baseY: ty, width: 5.4, length: 14.0, height: 7.8, yaw: -Math.PI * 0.5 });
+    // Drive-up Concrete Ramp climbing cleanly onto the Parking Garage Roof + Rooftop Launch Kicker!
+    this.addRamp({ x: gx + 15.0, z: gz + 8, baseY: ty - 0.15, width: 5.4, length: 14.0, height: 7.95, yaw: -Math.PI * 0.5 });
     this.addRamp({ x: gx + 4.5, z: gz - 5, baseY: ty + 7.8, width: 5.0, length: 7.4, height: 2.6, yaw: Math.PI * 0.5 });
     this.addGoldenAcorn(new THREE.Vector3(gx, ty + 11.2, gz));
 
@@ -1302,9 +1323,9 @@ export class BoardwalkWorld {
     });
     this.addGoldenAcorn(new THREE.Vector3(hx + 1.5, ty + 16.5, hz));
 
-    // Twin wide Boulevard Stair-Ramps dropping from the West Terrace down onto the Boardwalk!
-    this.addRamp({ x: -64, z:  16, baseY: 0, width: 6.2, length: 12.0, height: 4.6, yaw: -Math.PI * 0.5 });
-    this.addRamp({ x: -64, z: -48, baseY: 0, width: 6.2, length: 12.0, height: 4.6, yaw: -Math.PI * 0.5 });
+    // Twin wide Boulevard Stair-Ramps spanning cleanly from the Boardwalk (x=-54) to the West Terrace (x=-74)!
+    this.addRamp({ x: -64, z:  16, baseY: 0, width: 6.2, length: 20.0, height: 4.6, yaw: -Math.PI * 0.5 });
+    this.addRamp({ x: -64, z: -48, baseY: 0, width: 6.2, length: 20.0, height: 4.6, yaw: -Math.PI * 0.5 });
   }
 
   /* =========================================================================
@@ -1314,9 +1335,10 @@ export class BoardwalkWorld {
     // 1. SW Shipwreck Pirate Cove Lagoon (-74, -1.4, 124)
     const px = -74;
     const pz = 124;
+    const shipYaw = 0.55;
     const ship = new THREE.Group();
     ship.position.set(px, -1.2, pz);
-    ship.rotation.y = 0.55;
+    ship.rotation.y = shipYaw;
 
     const hullWood = this._mat(0x6e3f23, 0.9);
     const deckWood = this._mat(0xb87a42, 0.86);
@@ -1371,10 +1393,14 @@ export class BoardwalkWorld {
     this.pirateFlag = flagPivot;
 
     this._addToScene(ship);
-    this.addBox(px, 0.6, pz, 3.7, 1.8, 8.4, 0.55);
-    this.addBox(px, 3.2, pz, 3.4, 1.0, 3.0, 0.55);
+
+    const sinS = Math.sin(shipYaw);
+    const cosS = Math.cos(shipYaw);
+    this.addBox(px, 0.6, pz, 3.7, 1.8, 8.4, shipYaw);
+    // Raised stern poopDeck transformed into rotated ship world space!
+    this.addBox(px + sinS * -5.4, 3.2, pz + cosS * -5.4, 3.5, 1.0, 2.6, shipYaw);
     this.addRamp({ x: px + 14, z: pz - 8, width: 4.6, length: 7.4, height: 3.4, yaw: -1.0 });
-    this.addGoldenAcorn(new THREE.Vector3(px, 15.4, pz));
+    this.addGoldenAcorn(new THREE.Vector3(px + sinS * 0.5, 15.4, pz + cosS * 0.5));
 
     // 2. SE Beach Volleyball & Mega Trampoline Sand Arena (58, 0, 108)
     const vx = 58;
@@ -1588,6 +1614,7 @@ export class BoardwalkWorld {
         name: cfg.name || 'INFLATABLE ORCA BOING',
         x: cfg.x,
         z: cfg.z,
+        r: cfg.r,
         poleRadius: 0,
         baseY,
         canopyY: baseY + cfg.r * 0.56,
@@ -1682,6 +1709,7 @@ export class BoardwalkWorld {
       name: cfg.name || 'TRAMPOLINE LAUNCH',
       x: cfg.x,
       z: cfg.z,
+      r: cfg.r,
       poleRadius: 0,
       canopyY: gy + 1.32,
       canopyRadius: cfg.r + 0.15,
@@ -2375,12 +2403,12 @@ export class BoardwalkWorld {
       const bob = Math.sin(this.time * 2.1) * 0.16;
       this.orcaBouncer.bounceGroup.position.y = this.orcaBouncer.baseY + bob;
       this.orcaBouncer.bounceGroup.rotation.z = Math.sin(this.time * 1.4) * 0.06;
-      this.orcaBouncer.canopyY = this.orcaBouncer.baseY + 3.6 * 0.56 + bob;
+      this.orcaBouncer.canopyY = this.orcaBouncer.baseY + (this.orcaBouncer.r || 3.6) * 0.56 + bob;
     }
     if (this.hotelPoolFloatie) {
       const bob = Math.sin(this.time * 2.4 + 1.0) * 0.1;
       this.hotelPoolFloatie.bounceGroup.position.y = this.hotelPoolFloatie.baseY + bob;
-      this.hotelPoolFloatie.canopyY = this.hotelPoolFloatie.baseY + 3.0 * 0.56 + bob;
+      this.hotelPoolFloatie.canopyY = this.hotelPoolFloatie.baseY + (this.hotelPoolFloatie.r || 3.0) * 0.56 + bob;
     }
 
     if (this.lighthouseBeacon) {
