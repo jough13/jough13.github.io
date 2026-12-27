@@ -121,6 +121,7 @@ export class CharacterSelect {
     this.bestAcorns = 0;
     this.bestGoals = 0;
     this.sandboxUnlockAll = false;
+    this._unlocksSynced = false;
 
     this.selectedId = this._loadSelectedId();
     this.previewId = this.selectedId;
@@ -175,7 +176,9 @@ export class CharacterSelect {
       e.stopPropagation();
       const previewChar = this.getById(this.previewId);
       if (previewChar && this.isUnlocked(previewChar)) {
-        this.selectCharacter(previewChar.id, true);
+        if (this.selectedId !== previewChar.id) {
+          this.selectCharacter(previewChar.id, true);
+        }
         if (this.onDropIn) this.onDropIn(previewChar);
       }
     });
@@ -267,12 +270,39 @@ export class CharacterSelect {
     return true;
   }
 
+  unregisterCharacter(id) {
+    if (this.roster.length <= 1) return false;
+    const idx = this.roster.findIndex((c) => c.id === id);
+    if (idx === -1) return false;
+
+    this.roster.splice(idx, 1);
+
+    const node = this._cardNodes.get(id);
+    if (node) {
+      if (node.btn && node.btn.parentNode) node.btn.parentNode.removeChild(node.btn);
+      this._cardNodes.delete(id);
+    }
+
+    if (this.selectedId === id) {
+      this.selectedId = this.roster[0].id;
+      this.previewId = this.selectedId;
+      this._saveSelectedId();
+      if (this.onSelect) this.onSelect(this.getSelected(), { applyHat: true });
+    } else if (this.previewId === id) {
+      this.previewId = this.selectedId;
+    }
+
+    this.render();
+    return true;
+  }
+
   syncUnlocks(bestAcorns, bestGoals, sandboxUnlockAll = false) {
     const nextAcorns = Math.max(0, Math.floor(Number(bestAcorns) || 0));
     const nextGoals = Math.max(0, Math.floor(Number(bestGoals) || 0));
     const nextSandbox = Boolean(sandboxUnlockAll);
 
     if (
+      this._unlocksSynced &&
       nextAcorns === this.bestAcorns &&
       nextGoals === this.bestGoals &&
       nextSandbox === this.sandboxUnlockAll
@@ -280,13 +310,14 @@ export class CharacterSelect {
       return;
     }
 
+    this._unlocksSynced = true;
     this.bestAcorns = nextAcorns;
     this.bestGoals = nextGoals;
     this.sandboxUnlockAll = nextSandbox;
 
-    // If current selected squirrel became locked (e.g., turning Sandbox off), fall back cleanly
+    // If current selected squirrel is locked (e.g. boot after progress reset or turning Sandbox off), fall back cleanly
     const cur = this.getSelected();
-    if (!this.isUnlocked(cur)) {
+    if (cur && !this.isUnlocked(cur)) {
       this.selectedId = this.roster[0].id;
       this.previewId = this.selectedId;
       this._saveSelectedId();
@@ -302,8 +333,9 @@ export class CharacterSelect {
     this.previewId = char.id;
 
     if (this.isUnlocked(char)) {
+      const changed = this.selectedId !== char.id;
       this.selectedId = char.id;
-      this._saveSelectedId();
+      if (changed) this._saveSelectedId();
       if (this.onSelect) this.onSelect(char, { applyHat: true });
     } else if (this.onPreview) {
       this.onPreview(char);
@@ -316,9 +348,10 @@ export class CharacterSelect {
   selectCharacter(id, emit = true) {
     const char = this.getById(id);
     if (!char || !this.isUnlocked(char)) return false;
+    const changed = this.selectedId !== char.id;
     this.selectedId = char.id;
     this.previewId = char.id;
-    this._saveSelectedId();
+    if (changed) this._saveSelectedId();
     this.render();
     if (emit && this.onSelect) {
       this.onSelect(char, { applyHat: true });
@@ -344,7 +377,7 @@ export class CharacterSelect {
       this.previewId = this.selectedId;
       const selected = this.getSelected();
       if (this.onSelect && selected) {
-        this.onSelect(selected, { applyHat: false });
+        this.onSelect(selected, { applyHat: false, isRevert: true });
       }
       this.render();
     }
@@ -364,7 +397,7 @@ export class CharacterSelect {
       juice.setPawPalette(pal.main, pal.cream);
     }
     if (applyHat && typeof squirrel.applyCosmetic === 'function') {
-      squirrel.applyCosmetic(char.signatureHat);
+      squirrel.applyCosmetic(char.signatureHat || 'default');
     }
     if (typeof squirrel.setPhysicsModifier === 'function') {
       squirrel.setPhysicsModifier('character', char.modifiers);
@@ -408,7 +441,18 @@ export class CharacterSelect {
       this.previewCharacter(char.id);
     });
 
-    return { btn, badge };
+    return {
+      btn,
+      swatch,
+      nameEl,
+      titleEl,
+      badge,
+      lastAccent: char.accent,
+      lastSwatch: char.swatch,
+      lastIcon: char.icon,
+      lastName: char.name,
+      lastTitle: char.title
+    };
   }
 
   render() {
@@ -420,6 +464,27 @@ export class CharacterSelect {
           node = this._createCard(char);
           this._cardNodes.set(char.id, node);
           this._rosterEl.appendChild(node.btn);
+        } else {
+          if (node.lastAccent !== char.accent) {
+            node.lastAccent = char.accent;
+            node.btn.style.setProperty('--char-accent', char.accent);
+          }
+          if (node.lastSwatch !== char.swatch) {
+            node.lastSwatch = char.swatch;
+            node.swatch.style.background = char.swatch;
+          }
+          if (node.lastIcon !== char.icon) {
+            node.lastIcon = char.icon;
+            node.swatch.textContent = char.icon;
+          }
+          if (node.lastName !== char.name) {
+            node.lastName = char.name;
+            node.nameEl.textContent = char.name;
+          }
+          if (node.lastTitle !== char.title) {
+            node.lastTitle = char.title;
+            node.titleEl.textContent = char.title;
+          }
         }
 
         const unlocked = this.isUnlocked(char);
@@ -430,6 +495,7 @@ export class CharacterSelect {
         node.btn.classList.toggle('selected', isSelected);
         node.btn.classList.toggle('locked', !unlocked);
         node.btn.setAttribute('aria-pressed', String(isPreview));
+        node.btn.setAttribute('aria-label', `${char.name}, ${char.title}${unlocked ? '' : ', locked'}`);
 
         if (!unlocked) {
           node.badge.textContent = char.reqGoals > 0
@@ -455,9 +521,10 @@ export class CharacterSelect {
     if (this._bioEl) this._bioEl.textContent = active.bio;
     if (this._perkEl) this._perkEl.textContent = active.perk;
 
-    if (this._statSpeedEl) this._statSpeedEl.style.width = `${(active.stats.speed / 5) * 100}%`;
-    if (this._statAirEl) this._statAirEl.style.width = `${(active.stats.air / 5) * 100}%`;
-    if (this._statBalEl) this._statBalEl.style.width = `${(active.stats.balance / 5) * 100}%`;
+    const pct = (v) => `${Math.max(0, Math.min(100, ((Number(v) || 0) / 5) * 100))}%`;
+    if (this._statSpeedEl) this._statSpeedEl.style.width = pct(active.stats.speed);
+    if (this._statAirEl) this._statAirEl.style.width = pct(active.stats.air);
+    if (this._statBalEl) this._statBalEl.style.width = pct(active.stats.balance);
 
     if (this._lockBannerEl) {
       const lockText = this.getUnlockRequirementText(active);
