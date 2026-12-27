@@ -9,18 +9,19 @@ const MAX_DOMINO_HITS_PER_FRAME = 6;
 // Authentic Virginia Beach Patrol: tears south down the shoreline under the Fishing Pier,
 // loops around the South Boardwalk, then cruises north right up the Teal Bike Lane!
 const BUGGY_PATROL_WAYPOINTS = [
-  { x:  58, z:   -6 },
-  { x:  56, z:   46 },
-  { x:  38, z:   92 },
-  { x:   8, z:  132 },
-  { x: -28, z:  112 },
-  { x: -28, z:   66 },
-  { x: -10, z:   24 },
-  { x: -10, z:  -36 },
-  { x: -10, z:  -98 },
-  { x:  16, z: -134 },
-  { x:  44, z: -104 },
-  { x:  58, z:  -56 }
+  { x:  58.0, z:   -6 },
+  { x:  56.0, z:   46 },
+  { x:  38.0, z:   88 },
+  { x:  12.0, z:  130 },
+  { x:  -9.6, z:  124 },
+  { x:  -9.6, z:   78 },
+  { x:  -9.6, z:   32 },
+  { x: -10.6, z:    0 },
+  { x:  -9.6, z:  -32 },
+  { x:  -9.6, z:  -92 },
+  { x:  14.0, z: -134 },
+  { x:  44.0, z: -104 },
+  { x:  58.0, z:  -56 }
 ];
 
 const TOURIST_QUOTES = [
@@ -914,7 +915,7 @@ export class BoardwalkEvents {
 
     const route = createPatrolRoute(BUGGY_PATROL_WAYPOINTS, {
       closed: true,
-      tension: 0.42,
+      tension: 0.35,
       getTerrainHeight: (x, z) => this._getTerrainY(x, z),
       yOffset: 0
     });
@@ -1153,11 +1154,13 @@ export class BoardwalkEvents {
     const coolerGeo = this._trackGeo(new THREE.BoxGeometry(0.75, 0.55, 0.5));
     const coolerColors = [0x38e8ff, 0xff4d6d, 0x48e5c2, 0xffbe0b];
     for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
-      const r = i < 8 ? 11.5 : 30.0;
-      const cx = Math.cos(a) * r;
+      const a = (i / 16) * Math.PI * 2 + 0.2;
+      const r = i < 8 ? 13.8 : 30.0;
+      let cx = Math.cos(a) * r;
       const cz = Math.sin(a) * r;
-      const surfY = this._getSurfaceY(cx, cz, this._getTerrainY(cx, cz) + 5.5);
+      // Keep coolers clear of the painted Bike Lane patrol corridor (x = -12..-8)
+      if (cx > -12.5 && cx < -7.5) cx = cx < -10 ? -14.0 : -6.5;
+      const surfY = this._getSurfaceY(cx, cz, this._getTerrainY(cx, cz) + 2.5);
       const box = new THREE.Mesh(coolerGeo, this._mat(coolerColors[i % coolerColors.length], 0.45));
       box.castShadow = true;
       this._registerProp(box, new THREE.Vector3(cx, surfY + 0.28, cz), 0.38, 'COOLER PUNT', 110, 'cooler', false, a, 0.28);
@@ -1967,7 +1970,13 @@ export class BoardwalkEvents {
       this._v1.set(dx, 0, dz);
       if (this._v1.lengthSq() < 0.01) this._v1.set(fwdX, 0, fwdZ);
       this._v1.normalize();
+
+      squirrel.position.x = b.pos.x + this._v1.x * 2.8;
+      squirrel.position.z = b.pos.z + this._v1.z * 2.8;
+      squirrel.position.y = Math.max(squirrel.position.y, b.pos.y + 1.25);
       squirrel.velocity.set(this._v1.x * 17.5, Math.max(squirrel.velocity.y, 12.5), this._v1.z * 17.5);
+      squirrel.ragdollAngVel.set(18, 14, -18);
+
       const fraud = this.tricks.onRagdollImpact('buggy');
       if (fraud) {
         this._v2.set(b.pos.x, b.pos.y + 1.8, b.pos.z);
