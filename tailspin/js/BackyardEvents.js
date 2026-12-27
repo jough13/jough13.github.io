@@ -5,18 +5,21 @@ const CONFETTI_COLORS = [0xff4d6d, 0xffbe0b, 0x48e5c2, 0x38e8ff, 0xc77dff, 0xa8f
 const NUTS_CHARS = ['N', 'U', 'T', 'S'];
 
 const MOWER_PATROL_WAYPOINTS = [
-  { x:   57.5, z:   24 },
-  { x:   57.5, z:  -24 },
+  { x:   58.0, z:   24 },
+  { x:   58.0, z:  -24 },
   { x:   62.0, z:  -64 },
   { x:   54.0, z:  -96 },
-  { x:   12.0, z: -118 },
-  { x:  -48.0, z: -118 },
-  { x:  -92.0, z:  -92 },
+  { x:   14.0, z: -102 },
+  { x:  -22.0, z: -100 },
+  { x:  -58.0, z: -100 },
+  { x:  -96.0, z:  -86 },
   { x: -108.0, z:  -34 },
   { x: -102.0, z:   26 },
-  { x:  -62.0, z:   56 },
-  { x:   -8.0, z:   59 },
-  { x:   56.0, z:   56 }
+  { x:  -56.0, z:   42 },
+  { x:  -12.0, z:   55 },
+  { x:   24.0, z:   57 },
+  { x:   44.0, z:   51 },
+  { x:   60.0, z:   44 }
 ];
 
 export class BackyardEvents {
@@ -75,6 +78,15 @@ export class BackyardEvents {
       return this.world.getTerrainHeight(x, z);
     }
     return 0;
+  }
+
+  onMaterialsUpgraded(remapFn) {
+    if (this.mower && this.mower.beaconMat) {
+      this.mower.beaconMat = remapFn(this.mower.beaconMat);
+    }
+    if (this._letterGoldMat) {
+      this._letterGoldMat = remapFn(this._letterGoldMat);
+    }
   }
 
   init(ctx) {
@@ -252,7 +264,7 @@ export class BackyardEvents {
 
     const route = createPatrolRoute(MOWER_PATROL_WAYPOINTS, {
       closed: true,
-      tension: 0.42,
+      tension: 0.38,
       getTerrainHeight: (x, z) => this._getTerrainY(x, z),
       yOffset: 0
     });
