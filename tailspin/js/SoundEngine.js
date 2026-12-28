@@ -80,6 +80,8 @@ export class SoundEngine {
     this._musicToastTimer = 0;
     this._hudEl = null;
     this._wardrobeEl = null;
+    this._splashEl = null;
+    this._runCompleteEl = null;
 
     // Reusable zero-GC telemetry snapshot
     this._audioStats = {
@@ -176,6 +178,8 @@ export class SoundEngine {
       this._musicToastEl = el;
     }
 
+    const isMobile = document.body.classList.contains('mobile-mode');
+    this._musicToastEl.style.bottom = isMobile ? '162px' : '74px';
     this._musicToastEl.textContent = text;
     this._musicToastEl.style.opacity = '1';
     this._musicToastEl.style.transform = 'translateY(0)';
@@ -263,8 +267,14 @@ export class SoundEngine {
     const tag = target && target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
 
+    if (!this._splashEl) this._splashEl = document.getElementById('splash-screen');
+    if (this._splashEl && !this._splashEl.classList.contains('hidden')) return;
+
     if (!this._wardrobeEl) this._wardrobeEl = document.getElementById('wardrobe-modal');
     if (this._wardrobeEl && this._wardrobeEl.classList.contains('visible')) return;
+
+    if (!this._runCompleteEl) this._runCompleteEl = document.getElementById('run-complete-modal');
+    if (this._runCompleteEl && this._runCompleteEl.classList.contains('visible')) return;
 
     if (e.code === 'KeyN') {
       this.unlock();
@@ -549,6 +559,7 @@ export class SoundEngine {
       return;
     }
 
+    this._musicStarted = true;
     this.currentTrackIdx = chosenIdx;
     const track = this.tracks[chosenIdx];
     const audio = this._ensureMusicElement();
@@ -1240,6 +1251,8 @@ export class SoundEngine {
 
     this._hudEl = null;
     this._wardrobeEl = null;
+    this._splashEl = null;
+    this._runCompleteEl = null;
     this.initialized = false;
     this._activeVoices = 0;
   }
