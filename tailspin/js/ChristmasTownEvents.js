@@ -254,6 +254,29 @@ export class ChristmasTownEvents {
     return this._getTerrainY(x, z);
   }
 
+  _emitPropSmashed(prop, label, points) {
+    if (!this.bus) return;
+    if (typeof this.bus.hasListeners === 'function' && !this.bus.hasListeners('prop:smashed')) {
+      return;
+    }
+    this.bus.emit('prop:smashed', {
+      id: prop.id,
+      category: prop.category,
+      label,
+      points,
+      position: prop.pos.clone()
+    });
+  }
+
+  onMaterialsUpgraded(remapFn) {
+    if (this._snowLetterMat) {
+      this._snowLetterMat = remapFn(this._snowLetterMat);
+    }
+    if (this._projMat) {
+      this._projMat = remapFn(this._projMat);
+    }
+  }
+
   _rebuildCompassCache() {
     this._compassCache.length = 0;
     for (let i = 0; i < this.rivals.length; i++) {
@@ -1124,7 +1147,7 @@ export class ChristmasTownEvents {
       top.position.y = 1.7;
 
       g.add(bot, mid, head, nose, scarf, brim, top);
-      const surfY = this._getSurfaceY(spot.x, spot.z, 25.0);
+      const surfY = this._getSurfaceY(spot.x, spot.z, this._getTerrainY(spot.x, spot.z) + 2.5);
       this._registerProp(g, new THREE.Vector3(spot.x, surfY + 0.02, spot.z), 0.52, 'SNOWMAN PUNT', 180, 'snowman', false, 0, 0.24);
     }
 
@@ -1151,7 +1174,7 @@ export class ChristmasTownEvents {
       const r = i < 10 ? 9.5 : 28.0;
       const gx = Math.cos(a) * r;
       const gz = Math.sin(a) * r;
-      const surfY = this._getSurfaceY(gx, gz, 25.0);
+      const surfY = this._getSurfaceY(gx, gz, this._getTerrainY(gx, gz) + 2.5);
       const box = new THREE.Mesh(giftGeo, this._mat(giftColors[i % giftColors.length], 0.5));
       box.castShadow = true;
       this._registerProp(
@@ -1530,15 +1553,7 @@ export class ChristmasTownEvents {
 
         if (awardBonus) {
           if (p.category === 'cocoa') this._onCocoaPropHit(p.id);
-          if (this.bus) {
-            this.bus.emit('prop:smashed', {
-              id: p.id,
-              category: p.category,
-              label: p.label,
-              points: p.points,
-              position: p.pos.clone()
-            });
-          }
+          this._emitPropSmashed(p, p.label, p.points);
         }
       }
     }
@@ -1634,15 +1649,7 @@ export class ChristmasTownEvents {
         p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
         blasted += 1;
         if (p.category === 'cocoa') this._onCocoaPropHit(p.id);
-        if (this.bus) {
-          this.bus.emit('prop:smashed', {
-            id: p.id,
-            category: p.category,
-            label: p.label,
-            points: p.points,
-            position: p.pos.clone()
-          });
-        }
+        this._emitPropSmashed(p, p.label, p.points);
       }
     }
     if (blasted > 0) {
@@ -2027,7 +2034,14 @@ export class ChristmasTownEvents {
       this._v1.set(dx, 0, dz);
       if (this._v1.lengthSq() < 0.01) this._v1.set(fwdX, 0, fwdZ);
       this._v1.normalize();
+
+      const pushDist = isCoach ? 2.95 : 3.3;
+      squirrel.position.x = hitPos.x + this._v1.x * pushDist;
+      squirrel.position.z = hitPos.z + this._v1.z * pushDist;
+      squirrel.position.y = Math.max(squirrel.position.y, hitPos.y + 1.5);
       squirrel.velocity.set(this._v1.x * 17.5, Math.max(squirrel.velocity.y, 12.5), this._v1.z * 17.5);
+      squirrel.ragdollAngVel.set(18, 14, -18);
+
       const fraud = this.tricks.onRagdollImpact('train');
       if (fraud) {
         this._v2.set(hitPos.x, hitPos.y + 2.5, hitPos.z);
@@ -2132,6 +2146,7 @@ export class ChristmasTownEvents {
     const muts = squirrel.mutators || null;
     const isKaiju = Boolean(muts && muts.giantKaiju);
     const moonGravMult = (muts && muts.moonCanopy) ? 0.55 : 1.0;
+    const angDecay = Math.exp(-3.2 * dt);
 
     const sqSpeed = sqVel.length();
     const useKaijuHit = isKaiju && sqSpeed >= 1.5;
@@ -2183,20 +2198,11 @@ export class ChristmasTownEvents {
               this.sound.playChaosPop();
               this.world.spawnParticles(p.pos, 6, p.particleColor, 4.8, 0.35, 0.72);
               if (p.category === 'cocoa') this._onCocoaPropHit(p.id);
+              this._emitPropSmashed(p, label, p.points);
 
               if (this.juice && (sqSpeed > 13.5 || p.category === 'snowman' || p.category === 'wreath')) {
                 this.juice.triggerHitStop(0.04);
                 this.juice.addScreenShake(0.24);
-              }
-
-              if (this.bus) {
-                this.bus.emit('prop:smashed', {
-                  id: p.id,
-                  category: p.category,
-                  label,
-                  points: p.points,
-                  position: p.pos.clone()
-                });
               }
             }
           }
@@ -2220,7 +2226,7 @@ export class ChristmasTownEvents {
         const groundDrag = Math.exp(-3.4 * dt);
         p.vel.x *= groundDrag;
         p.vel.z *= groundDrag;
-        p.angVel.multiplyScalar(Math.exp(-3.2 * dt));
+        p.angVel.multiplyScalar(angDecay);
       }
       if (p.pos.x > bounds.maxX) { p.pos.x = bounds.maxX; p.vel.x *= -0.6; }
       else if (p.pos.x < bounds.minX) { p.pos.x = bounds.minX; p.vel.x *= -0.6; }
@@ -2260,16 +2266,7 @@ export class ChristmasTownEvents {
               this.sound.playChaosPop();
             }
             this.world.spawnParticles(q.pos, 4, q.particleColor, 4.0, 0.32, 0.65);
-
-            if (this.bus) {
-              this.bus.emit('prop:smashed', {
-                id: q.id,
-                category: q.category,
-                label: q.label,
-                points: q.points,
-                position: q.pos.clone()
-              });
-            }
+            this._emitPropSmashed(q, q.label, q.points);
             if (dominoHitsThisFrame >= MAX_DOMINO_HITS_PER_FRAME) break;
           }
         }
@@ -2575,8 +2572,12 @@ export class ChristmasTownEvents {
     if (this._projMat && !(this._projMat.userData && this._projMat.userData.sharedStyleAsset)) {
       mats.add(this._projMat);
     }
-    if (this._snowLetterMat) mats.add(this._snowLetterMat);
-    if (this._letterHaloMat) mats.add(this._letterHaloMat);
+    if (this._snowLetterMat && !(this._snowLetterMat.userData && this._snowLetterMat.userData.sharedStyleAsset)) {
+      mats.add(this._snowLetterMat);
+    }
+    if (this._letterHaloMat && !(this._letterHaloMat.userData && this._letterHaloMat.userData.sharedStyleAsset)) {
+      mats.add(this._letterHaloMat);
+    }
 
     for (const g of geos) g.dispose();
     for (const m of mats) m.dispose();
