@@ -78,6 +78,8 @@ export class MobileControls {
     this.joyOrigin = { x: 0, y: 0 };
     this.joyMaxRadius = 48;
     this._joySprinting = false;
+    this._lastKnobX = 0;
+    this._lastKnobY = 0;
 
     // Open-screen camera look, two-finger pinch zoom & double-tap quick-center
     this.lookTouchId = null;
@@ -222,6 +224,9 @@ export class MobileControls {
     if (!this.enabled) {
       this._releaseAllInputs();
     } else {
+      if (this.engine && this.engine.hud && typeof this.engine.hud.setChecklistCollapsed === 'function') {
+        this.engine.hud.setChecklistCollapsed(true);
+      }
       this._syncControlsVisibility(this._isGameplayBlocked());
     }
   }
@@ -346,7 +351,11 @@ export class MobileControls {
       dy = (dy / dist) * maxR;
     }
 
-    this.joyKnob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+    if (Math.abs(dx - this._lastKnobX) >= 0.4 || Math.abs(dy - this._lastKnobY) >= 0.4) {
+      this._lastKnobX = dx;
+      this._lastKnobY = dy;
+      this.joyKnob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+    }
 
     const nx = dx / maxR; // -1..+1
     const ny = dy / maxR; // -1..+1 (up is negative)
@@ -362,19 +371,20 @@ export class MobileControls {
     // Avoid firing sprint haptics/glow when counter-steering balance on a rail or manual
     const isBalancing = this.squirrel.state === 'GRIND' || this.squirrel.state === 'MANUAL';
     const wantSprint = !isBalancing && mag > this.sprintThreshold;
-    if (wantSprint && !this._joySprinting) {
-      this._vibrate(8);
+    if (wantSprint !== this._joySprinting) {
+      if (wantSprint) this._vibrate(8);
+      this._joySprinting = wantSprint;
+      this.joyBase.classList.toggle('sprinting', wantSprint);
     }
-    this._joySprinting = wantSprint;
     k.sprint = wantSprint || this._dashSprintHeld;
-
-    this.joyBase.classList.toggle('sprinting', wantSprint);
   }
 
   _releaseJoystick() {
     this.joyTouchId = null;
     this.joyMouseActive = false;
     this._joySprinting = false;
+    this._lastKnobX = 0;
+    this._lastKnobY = 0;
 
     if (this.joyKnob) this.joyKnob.style.transform = 'translate3d(0px, 0px, 0)';
     if (this.joyBase) {
@@ -424,7 +434,7 @@ export class MobileControls {
   _centerCameraBehindSquirrel() {
     if (!this.engine || !this.squirrel || this.engine.photoMode) return;
     this.engine.camYaw = this.squirrel.facingYaw + Math.PI;
-    this.engine.camPitch = 0.24;
+    this.engine.camPitch = this.engine.isFirstPerson ? 0.0 : 0.24;
     this._vibrate(10);
   }
 
@@ -699,11 +709,12 @@ export class MobileControls {
     if (act === 'jump') {
       sq.onKeyDown('Space');
     } else if (act === 'grind') {
-      if (sq.grounded) {
-        sq.onKeyDown('KeyC'); // Hold for Nose-Manual on ground
+      const horizSpeed = Math.hypot(sq.velocity.x, sq.velocity.z);
+      if (sq.grounded && horizSpeed > 3.5) {
+        sq.onKeyDown('KeyC'); // Hold for Nose-Manual while moving on ground
       } else {
-        sq.onKeyDown('KeyF'); // Snap to nearest spline midair
-        if (sq.state === 'AIRBORNE' || sq.state === 'GLIDE') {
+        sq.onKeyDown('KeyF'); // Snap to nearest spline (midair or standstill near a rail)
+        if (sq.state !== 'GRIND') {
           sq.onKeyDown('KeyC'); // Fallback to Acorn Tuck / land-into-manual
         }
       }
