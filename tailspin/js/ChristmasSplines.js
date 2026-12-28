@@ -403,6 +403,16 @@ export class ChristmasSplines {
     const rootIdx = this._rootObjects.indexOf(s.mesh);
     if (rootIdx !== -1) this._rootObjects.splice(rootIdx, 1);
 
+    for (let i = this.skyrideGondolas.length - 1; i >= 0; i--) {
+      if (this.skyrideGondolas[i].spline === s) {
+        const piv = this.skyrideGondolas[i].pivot;
+        this.scene.remove(piv);
+        const rIdx = this._rootObjects.indexOf(piv);
+        if (rIdx !== -1) this._rootObjects.splice(rIdx, 1);
+        this.skyrideGondolas.splice(i, 1);
+      }
+    }
+
     const skyIdx = this.skyrideSplines.indexOf(s);
     if (skyIdx !== -1) this.skyrideSplines.splice(skyIdx, 1);
     const garIdx = this.garlandSplines.indexOf(s);
@@ -528,6 +538,7 @@ export class ChristmasSplines {
     const headlightMat = this._glowMat(0xfff5b8, 1.85);
     const bodyGeo = this._trackGeo(new THREE.BoxGeometry(1.35, 0.78, 2.2));
     const trimGeo = this._trackGeo(new THREE.BoxGeometry(1.44, 0.2, 2.28));
+    const carSpacingT = 2.5 / Math.max(10, this.perimeterLoopSpline.length);
 
     for (let c = 0; c < 3; c++) {
       const car = new THREE.Group();
@@ -556,7 +567,7 @@ export class ChristmasSplines {
       }
 
       this._addToScene(car);
-      this.coasterCars.push({ mesh: car, offsetT: -c * 0.0052 });
+      this.coasterCars.push({ mesh: car, offsetT: -c * carSpacingT });
     }
   }
 
@@ -1225,7 +1236,8 @@ export class ChristmasSplines {
     if (dt > 0 && this.coasterSpeedScale > 0) {
       curve.getTangentAt(this.coasterProgress, this._vB);
       const slopeBoost = THREE.MathUtils.clamp(1.0 - this._vB.y * 1.15, 0.68, 1.52);
-      this.coasterProgress = (this.coasterProgress + dt * 0.036 * slopeBoost * this.coasterSpeedScale) % 1.0;
+      const baseLoopsPerSec = 30.0 / Math.max(10, this.perimeterLoopSpline.length);
+      this.coasterProgress = (this.coasterProgress + dt * baseLoopsPerSec * slopeBoost * this.coasterSpeedScale) % 1.0;
     }
 
     for (let i = 0; i < this.coasterCars.length; i++) {
@@ -1440,5 +1452,20 @@ export class ChristmasSplines {
     this.skyrideSplines.length = 0;
     this.garlandSplines.length = 0;
     this.perimeterLoopSpline = null;
+
+    this._geoOrnament = null;
+    this._geoStockingLeg = null;
+    this._geoStockingFoot = null;
+    this._geoStockingCuff = null;
+    this._geoStar = null;
+    this._geoGondolaHanger = null;
+    this._geoGondolaCabin = null;
+    this._geoGondolaWindow = null;
+    this._geoGondolaRoof = null;
+    this._geoTowerCrossbar = null;
+    this._geoTowerLamp = null;
+    this._geoSupportUnit = null;
+    this._geoCollar = null;
+    this._geoTowerPostUnit = null;
   }
 }
