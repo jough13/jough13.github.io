@@ -140,6 +140,7 @@ export class HUD {
     this.minimalMode = false;
     this._isPlaying = false;
     this._frontendActive = true;
+    this._isScoreAttack = false;
     this._lastChromeMinimal = null;
     this._lastChromeBrandHidden = null;
     this._huntTiles = [];
@@ -169,6 +170,7 @@ export class HUD {
       speedTurbo: false,
       scoreInt: -1,
       bestInt: -1,
+      bestMode: null,
       acornCollected: -1,
       acornTotal: -1,
       lightLabel: '',
@@ -214,7 +216,6 @@ export class HUD {
     this.wallrunBar = byId('wallrun-bar');
     this.chatterPop = byId('chatter-pop');
     this.reticle = byId('reticle');
-    this.startOverlay = byId('start-overlay');
     this.pauseOverlay = byId('pause-overlay');
     this.startBestLine = byId('start-best-line');
     this.wardrobeModal = byId('wardrobe-modal');
@@ -594,9 +595,6 @@ export class HUD {
     const modalVisible = Boolean(this.runModal && this.runModal.classList.contains('visible'));
     const wardrobeVisible = Boolean(this.wardrobeModal && this.wardrobeModal.classList.contains('visible'));
 
-    if (this.startOverlay) {
-      this.startOverlay.classList.toggle('hidden', this._isPlaying || modalVisible || wardrobeVisible);
-    }
     if (this.reticle) {
       this.reticle.classList.toggle(
         'visible',
@@ -634,6 +632,7 @@ export class HUD {
 
   setGameMode(isScoreAttack) {
     const sa = Boolean(isScoreAttack);
+    this._isScoreAttack = sa;
     if (this.modeBtn) {
       this.modeBtn.classList.toggle('active', sa);
       this.modeBtn.setAttribute('aria-pressed', String(sa));
@@ -665,11 +664,13 @@ export class HUD {
 
   setHighScore(best) {
     const val = Math.round(best || 0);
-    if (val === this._cache.bestInt) return;
+    const mode = this._isScoreAttack ? 'SCORE ATTACK' : 'FREE-ROAM';
+    if (val === this._cache.bestInt && mode === this._cache.bestMode) return;
     this._cache.bestInt = val;
+    this._cache.bestMode = mode;
     const formatted = val.toLocaleString();
     if (this.bestScoreEl) this.bestScoreEl.textContent = formatted;
-    if (this.startBestLine) this.startBestLine.textContent = `ALL-TIME HIGH SCORE: ${formatted}`;
+    if (this.startBestLine) this.startBestLine.textContent = `${mode} HIGH SCORE: ${formatted}`;
   }
 
   _getRunRankTitle(score) {
@@ -709,7 +710,6 @@ export class HUD {
       this.runModal.classList.add('visible');
       this.runModal.setAttribute('aria-hidden', 'false');
     }
-    if (this.startOverlay) this.startOverlay.classList.add('hidden');
     if (this.pauseOverlay) this.pauseOverlay.classList.add('hidden');
     if (this.reticle) this.reticle.classList.remove('visible');
   }
@@ -921,7 +921,7 @@ export class HUD {
   }
 
   triggerChatterPop() {
-    if (!this.chatterPop || this.chatterPhrases.length === 0) return;
+    if (!this.chatterPop || this._frontendActive || this.chatterPhrases.length === 0) return;
     let idx = Math.floor(Math.random() * this.chatterPhrases.length);
     if (this.chatterPhrases.length > 1 && idx === this._lastChatterIdx) {
       idx = (idx + 1) % this.chatterPhrases.length;
@@ -1316,6 +1316,9 @@ export class HUD {
     if (this.goalTapeList) this.goalTapeList.textContent = '';
     this._checklistRows.clear();
     this._seenGoalIds.clear();
+    this._lastPortraitId = '';
+    this._lastGoalTapeSig = '';
+    this._lastChecklistProgress = '';
     document.body.classList.remove('theme-christmas');
     if (this._activeCustomThemeClass) {
       document.body.classList.remove(this._activeCustomThemeClass);
