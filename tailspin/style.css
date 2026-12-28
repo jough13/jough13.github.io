@@ -48,12 +48,15 @@ body.theme-boardwalk .speed-panel {
   border-color: rgba(255, 190, 11, 0.42);
 }
 
-/* Hide gameplay HUD chrome cleanly while on Splash Screen or Main Menu */
+/* Hide gameplay HUD chrome & transient popups cleanly while on Splash Screen or Main Menu */
 body.frontend-active #hud,
 body.frontend-active #compass-bar,
 body.frontend-active #timer-pill,
 body.frontend-active #reticle,
-body.frontend-active #mobile-controls {
+body.frontend-active #mobile-controls,
+body.frontend-active #drama-toast,
+body.frontend-active #drama-banner,
+body.frontend-active #chatter-pop {
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
@@ -2053,17 +2056,42 @@ body.mobile-mode #special-panel {
 }
 
 @media (max-width: 600px) and (orientation: portrait) {
-  #compass-bar {
-    top: calc(max(8px, env(safe-area-inset-top)) + 44px);
-    width: 64vw;
-    height: 28px;
+  #hud {
+    padding:
+      max(10px, env(safe-area-inset-top))
+      max(10px, env(safe-area-inset-right))
+      max(10px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left));
   }
-  #compass-bar.shifted { top: calc(max(8px, env(safe-area-inset-top)) + 78px); }
-
-  body.mobile-mode #checklist-panel { display: none !important; }
 
   .hud-top { gap: 6px; }
-  .brand-stack { max-width: 58vw; }
+  .brand-stack { max-width: 58vw; gap: 4px; }
+  .score-block { padding: 4px 7px; gap: 5px; }
+  .acorn-block { padding: 4px 6px; }
+  #total-score { font-size: 15px; }
+  #best-score { font-size: 11px; }
+  #acorn-count { font-size: 14px; }
+  #nuts-tracker { padding: 3px 7px; }
+  .nuts-tile { width: 18px; height: 18px; font-size: 10px; }
+  .quick-pills { gap: 5px; }
+  .hud-pill { padding: 5px 8px; font-size: 9.5px; letter-spacing: 0.5px; }
+
+  /* Place timer & compass cleanly below the top HUD row so nothing overlaps on narrow phones */
+  #timer-pill {
+    top: calc(max(10px, env(safe-area-inset-top)) + 84px);
+    padding: 3px 12px;
+  }
+  #timer-value { font-size: 16px; }
+
+  #compass-bar {
+    top: calc(max(10px, env(safe-area-inset-top)) + 84px);
+    width: min(280px, 76vw);
+    height: 30px;
+  }
+  #compass-bar.shifted { top: calc(max(10px, env(safe-area-inset-top)) + 118px); }
+  #drama-toast { top: calc(max(10px, env(safe-area-inset-top)) + 124px); }
+
+  body.mobile-mode #checklist-panel { display: none !important; }
 
   .start-card { padding: 18px 16px; }
   .start-card h1 { font-size: 30px; }
