@@ -1399,7 +1399,8 @@ export class ChristmasWorld {
       x: dx,
       z: dz,
       poleRadius: 1.25,
-      canopyY: 3.6,
+      poleTopY: 26.2,
+      canopyY: 3.65,
       canopyRadius: 3.1,
       bounceVel: 29.5,
       bounceGroup: carriage,
@@ -1975,14 +1976,24 @@ export class ChristmasWorld {
       g.add(r);
     }
 
+    // Timber scaffold stilts anchoring the overhanging south ski-jump takeoff into the mountainside!
+    const stiltGeo = this._trackGeo(new THREE.BoxGeometry(0.55, 7.2, 0.55));
+    for (const px of [-3.3, 3.3]) {
+      const stilt = new THREE.Mesh(stiltGeo, timberMat);
+      stilt.position.set(px, -1.6, 18.4);
+      stilt.castShadow = true;
+      g.add(stilt);
+    }
+
     this._addToScene(g);
     this.addBox(sx, sy + 0.2, sz - 10, 7.0, 0.65, 8.0, 0);
 
-    // Colossal Olympic Ski-Jump Mega-Ramp aimed straight South over Santa's Workshop & O' Tannenbaum!
+    // Colossal Olympic Ski-Jump Mega-Ramp seated flush with the +14.5m summit runway!
+    const jumpBaseY = this.getTerrainHeight(0, -127.25) - 0.05;
     this.addRamp({
       x: 0,
       z: -120,
-      baseY: this.getTerrainHeight(0, -120) - 0.3,
+      baseY: jumpBaseY,
       width: 7.6,
       length: 14.5,
       height: 5.2,
@@ -1994,8 +2005,8 @@ export class ChristmasWorld {
     this.addBouncer({ kind: 'ornament', name: 'SUMMIT LAUNCH ORNAMENT', x: -24, z: -102, r: 3.2, colorA: 0x38e8ff, colorB: 0xffffff, bounceVel: 31.0 });
     this.addBouncer({ kind: 'gift', name: 'SUMMIT GIFT LAUNCH', x: 24, z: -102, r: 3.2, padColor: 0xff4d6d, bounceVel: 31.0 });
 
-    this.addGoldenAcorn(new THREE.Vector3(0, sy + 6.5, -110));
-    this.addGoldenAcorn(new THREE.Vector3(0, sy + 9.5, -96));
+    this.addGoldenAcorn(new THREE.Vector3(0, jumpBaseY + 7.2, -110));
+    this.addGoldenAcorn(new THREE.Vector3(0, jumpBaseY + 10.0, -96));
   }
 
   /* =========================================================================
