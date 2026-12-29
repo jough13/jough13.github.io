@@ -306,7 +306,7 @@ export class ChristmasSplines {
     const curve = new THREE.CatmullRomCurve3(controlPoints, closed, 'catmullrom', 0.42);
     const length = curve.getLength();
 
-    const radialSegments = type === 'branch' ? 9 : 10;
+    const radialSegments = type === 'branch' ? 14 : 12;
     const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, radialSegments, closed);
 
     if (type === 'branch') {
