@@ -30,9 +30,9 @@ const HIGHSCORE_ATTACK_KEY = 'tailspin_highscore_attack_v1';
 const ENGINE_CONFIG = {
   scoreAttackDuration: 120.0,
   lookSensitivity: 0.0023,
-  shadowMapSizeDesktop: 2048,
+  shadowMapSizeDesktop: 3072,
   shadowMapSizeMobile: 1024,
-  shadowExtent: 56,
+  shadowExtent: 48,
   progressSyncInterval: 0.4,
   zoomMin: -1.8,
   zoomMax: 3.2,
@@ -373,7 +373,9 @@ export class GameEngine {
     this.clock = new THREE.Clock();
 
     const isCoarsePointer = Boolean(
-      window.matchMedia && window.matchMedia('(pointer: coarse)').matches
+      window.matchMedia &&
+      window.matchMedia('(pointer: coarse)').matches &&
+      !window.matchMedia('(pointer: fine)').matches
     );
     this._maxDpr = isCoarsePointer ? 1.5 : 2;
     this._shadowMapSize = isCoarsePointer
@@ -538,7 +540,10 @@ export class GameEngine {
     this.backyardEvents = backyardEvents;
 
     // Borderlands 4 Cel-Shading, Hand-Inked Textures & Post-Processing Pipeline
-    this.styleKit = new StyleKit();
+    const maxAniso = this.renderer?.capabilities?.getMaxAnisotropy
+      ? this.renderer.capabilities.getMaxAnisotropy()
+      : 12;
+    this.styleKit = new StyleKit(maxAniso);
     this.composer = new BorderlandsComposer(this.renderer, this.scene, this.camera);
     this._applyBorderlandsPass(this._parks.get('backyard'));
 
@@ -1387,7 +1392,9 @@ export class GameEngine {
     this.sun.shadow.camera.right = d;
     this.sun.shadow.camera.top = d;
     this.sun.shadow.camera.bottom = -d;
-    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.bias = -0.00028;
+    this.sun.shadow.normalBias = 0.022;
+    this.sun.shadow.radius = 1.6;
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
