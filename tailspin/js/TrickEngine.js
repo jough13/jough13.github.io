@@ -588,6 +588,20 @@ export class TrickEngine {
     if (!name) return;
     const safePts = Math.max(0, Number(points) || 0);
 
+    // While tumbling in an intentional Insurance Fraud dive, fold smashed-prop / pickup
+    // bonuses directly into the pending Fraud jackpot instead of opening a conflicting combo!
+    if (this.dramaEligible) {
+      const fraudAdd = Math.round(safePts * Math.max(1, this.dramaMultiplier));
+      this.dramaPendingPoints += fraudAdd;
+      this.dramaTimer = Math.max(this.dramaTimer, Math.min(this.tuning.dramaWindowSec, 1.5));
+      this.stats.totalTricksLanded += 1;
+      this._addSpecialMeter(5);
+      if (playChime && this.sound) {
+        this.sound.playComboChime(2);
+      }
+      return;
+    }
+
     if (!this.active) {
       this.active = true;
       this.basePoints = 0;
@@ -752,6 +766,72 @@ export class TrickEngine {
       if (this.hud) this.hud.showBailFlash('COMBO DROPPED!');
       if (this.sound) this.sound.playBail();
     }
+  }
+
+  /**
+   * Rescue pending Insurance Fraud points back into an active combo on a frame-perfect Tech Recovery.
+   */
+  recoverPendingDrama() {
+    if (!this.dramaEligible || this.dramaPendingPoints <= 0) {
+      this.dramaEligible = false;
+      this.dramaPendingPoints = 0;
+      this.dramaTimer = 0;
+      return false;
+    }
+
+    const carriedBase = Math.max(
+      1,
+      Math.round(this.dramaPendingPoints / Math.max(1, this.dramaMultiplier))
+    );
+    this.dramaEligible = false;
+    this.dramaPendingPoints = 0;
+    this.dramaTimer = 0;
+
+    this.active = true;
+    this.basePoints = carriedBase;
+    this.multiplier = 1;
+    this.chain.length = 0;
+    this._chainCount = 0;
+    this.lastTrickName = '';
+    this._lastRawTrick = '';
+    this.comboTrickCounts.clear();
+    this._uniqueTricks.clear();
+    this._comboSynergies.clear();
+    this._pushChainLabel('DRAMA CARRY');
+    this.graceTimer = this.graceWindow;
+    return true;
+  }
+
+  /**
+   * Bank pending Insurance Fraud points cleanly when the 2:00 Score Attack clock expires mid-dive.
+   */
+  bankPendingDrama() {
+    if (!this.dramaEligible || this.dramaPendingPoints <= 0) {
+      this.dramaEligible = false;
+      this.dramaPendingPoints = 0;
+      this.dramaTimer = 0;
+      return 0;
+    }
+
+    const payout = Math.round(this.dramaPendingPoints);
+    this.dramaEligible = false;
+    this.dramaPendingPoints = 0;
+    this.dramaTimer = 0;
+
+    this.totalScore += payout;
+    if (payout > this.stats.bestCombo) this.stats.bestCombo = payout;
+    if (this.hud) this.hud.showBankFlash(payout);
+    if (this.sound) this.sound.playBank(payout);
+    if (this.bus) {
+      this.bus.emit('combo:banked', {
+        payout,
+        rank: this.getComboRank(payout),
+        totalScore: this.totalScore,
+        uniqueTricks: 1
+      });
+      this.bus.emit('score:changed', { totalScore: this.totalScore });
+    }
+    return payout;
   }
 
   _pickFraudQuip() {
