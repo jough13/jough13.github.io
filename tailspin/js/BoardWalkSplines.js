@@ -220,7 +220,7 @@ export class BoardwalkSplines {
   _addSpline(name, type, controlPoints, radius, color, tubularSegments = 48, closed = false, emissiveHex = 0xffbe0b) {
     const curve = new THREE.CatmullRomCurve3(controlPoints, closed, 'catmullrom', 0.42);
     const length = curve.getLength();
-    const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, 9, closed);
+    const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, 12, closed);
 
     if (type === 'branch' && !this._detailsBaked) {
       this._queuePalmBridgeTufts(curve, length, radius, this._nextSplineId);
