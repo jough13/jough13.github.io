@@ -10,7 +10,7 @@ const INITIAL_DRAMA_GOALS = [
 ];
 
 function noOutline(mesh) {
-  mesh.userData.hasInkOutline = true;
+  mesh.userData.skipInkOutline = true;
   return mesh;
 }
 
@@ -990,8 +990,9 @@ export class DramaDirector {
 
     const lavaGoal = this._goalById.get('lava');
     if (lavaGoal && !lavaGoal.done) {
-      const terrainY = this._getTerrainY(sqPos.x, sqPos.z);
-      const onGrass = squirrel.grounded && Math.abs(sqPos.y - terrainY) < 0.35;
+      const onGrass = typeof squirrel.isTouchingTerrain === 'function'
+        ? squirrel.isTouchingTerrain(0.35)
+        : (squirrel.grounded && Math.abs(sqPos.y - this._getTerrainY(sqPos.x, sqPos.z)) < 0.35);
       if (onGrass) {
         if (this.lavaTimer !== 0 || this.lavaGrinds !== 0) {
           this.lavaTimer = 0;
