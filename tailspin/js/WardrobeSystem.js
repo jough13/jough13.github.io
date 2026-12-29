@@ -40,6 +40,8 @@ export class WardrobeSystem {
     this.mutatorCatalog = DEFAULT_MUTATOR_CATALOG.map((item) => ({ ...item }));
 
     this.totalGoals = this._detectTotalGoals();
+    this._signatureHatId = 'default';
+    this._loadedRawEquipped = null;
     this.state = this._loadState();
     this.openState = false;
     this._hasUnreadUnlock = false;
@@ -88,7 +90,11 @@ export class WardrobeSystem {
   }
 
   _isCosmeticUnlocked(item, st = this.state) {
-    return st.sandboxUnlockAll || st.bestAcorns >= item.reqAcorns;
+    return (
+      st.sandboxUnlockAll ||
+      st.bestAcorns >= item.reqAcorns ||
+      (this._signatureHatId !== 'default' && item.id === this._signatureHatId)
+    );
   }
 
   _isMutatorUnlocked(mut, st = this.state) {
@@ -146,6 +152,7 @@ export class WardrobeSystem {
       const validEquipped = this.cosmetics.some((c) => c.id === parsed.equipped)
         ? parsed.equipped
         : 'default';
+      this._loadedRawEquipped = validEquipped;
 
       const loaded = {
         bestAcorns,
@@ -383,6 +390,36 @@ export class WardrobeSystem {
     this.render();
     this._emitChange();
     return true;
+  }
+
+  /**
+   * Grant temporary unlock credit for the active squirrel's signature hat
+   * while that character is selected, keeping Wardrobe UI & mutators in sync.
+   */
+  setSignatureHat(hatId = 'default', { equip = false, restoreSaved = false, emit = false } = {}) {
+    const validSig = this.cosmetics.some((c) => c.id === hatId) ? hatId : 'default';
+    this._signatureHatId = validSig;
+
+    if (restoreSaved) {
+      if (this._loadedRawEquipped !== null) {
+        const savedItem = this.cosmetics.find((c) => c.id === this._loadedRawEquipped);
+        if (savedItem && this._isCosmeticUnlocked(savedItem)) {
+          this.state.equipped = savedItem.id;
+        } else {
+          this.state.equipped = validSig;
+        }
+      } else {
+        this.state.equipped = validSig;
+      }
+    } else if (equip) {
+      this.state.equipped = validSig;
+    }
+
+    this._enforceLockConstraints();
+    this._saveState();
+    this.render();
+    if (emit) this._emitChange();
+    return this.state.equipped;
   }
 
   setMutator(id, enabled) {
