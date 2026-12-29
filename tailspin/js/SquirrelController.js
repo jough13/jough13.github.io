@@ -99,6 +99,7 @@ export class SquirrelController {
     this._kaijuVisualScale = 1.0;
     this._megaTailScale = 1.0;
     this.trailEnabled = true;
+    this.showcaseOverride = false;
 
     // Extensible registries (future powerups, zones, custom tricks & cosmetics)
     this.airTrickKeys = { ...DEFAULT_AIR_TRICK_KEYS };
@@ -903,7 +904,9 @@ export class SquirrelController {
     if (withHop) {
       const jumpMult = this.getJumpMult();
       if (isTechRecovery) {
-        if (typeof this.tricks.cancelPendingDrama === 'function') {
+        if (typeof this.tricks.recoverPendingDrama === 'function') {
+          this.tricks.recoverPendingDrama();
+        } else if (typeof this.tricks.cancelPendingDrama === 'function') {
           this.tricks.cancelPendingDrama(true);
         }
         const horizSpeed = Math.max(13.5, Math.hypot(this.velocity.x, this.velocity.z) * 0.95);
@@ -927,6 +930,29 @@ export class SquirrelController {
         this.world.spawnParticles(this.position, 8, 0xffffff, 4.0, 0.35, 0.85);
       }
     }
+  }
+
+  setShowcasePose(active) {
+    const next = Boolean(active);
+    if (this.showcaseOverride === next) return;
+    this.showcaseOverride = next;
+    if (next) {
+      this.visualYaw = this.facingYaw;
+    }
+    this.syncVisuals(0);
+  }
+
+  /**
+   * True whenever the squirrel is resting on or skimming terrain ground level,
+   * including while ragdolled or scaled up by Giant Kaiju.
+   */
+  isTouchingTerrain(clearance = 0.35) {
+    const terrainY = this._getTerrainY(this.position.x, this.position.z);
+    if (this.state === 'RAGDOLL') {
+      const ragFloorAllowance = 0.32 * this.getKaijuScale() + 0.18;
+      return (this.position.y - terrainY) <= Math.max(clearance, ragFloorAllowance);
+    }
+    return this.grounded && Math.abs(this.position.y - terrainY) < clearance;
   }
 
   _trySnapToSpline(radius = 2.0, ignoreCooldown = false) {
@@ -1927,11 +1953,21 @@ export class SquirrelController {
       const rx = f.halfX + 0.42;
       const rz = f.halfZ + 0.42;
       if (Math.abs(lx) < rx && Math.abs(lz) < rz) {
-        const side = lx >= 0 ? 1 : -1;
-        const clampedX = side * rx;
-        this.position.x = f.x + clampedX * f.cos + lz * f.sin;
-        this.position.z = f.z - clampedX * f.sin + lz * f.cos;
-        bounce(f.normalPosX.x * side, 0, f.normalPosX.z * side, 0.72, 'fence');
+        const penX = rx - Math.abs(lx);
+        const penZ = rz - Math.abs(lz);
+        if (penX <= penZ) {
+          const side = lx >= 0 ? 1 : -1;
+          const clampedX = side * rx;
+          this.position.x = f.x + clampedX * f.cos + lz * f.sin;
+          this.position.z = f.z - clampedX * f.sin + lz * f.cos;
+          bounce(f.normalPosX.x * side, 0, f.normalPosX.z * side, 0.72, 'fence');
+        } else {
+          const end = lz >= 0 ? 1 : -1;
+          const clampedZ = end * rz;
+          this.position.x = f.x + lx * f.cos + clampedZ * f.sin;
+          this.position.z = f.z - lx * f.sin + clampedZ * f.cos;
+          bounce(f.tangentPosZ.x * end, 0, f.tangentPosZ.z * end, 0.72, 'fence');
+        }
       }
     }
 
@@ -2606,8 +2642,10 @@ export class SquirrelController {
     const targetMega = this.mutators.megaTail ? 2.5 : 1.0;
     this._megaTailScale = snap ? targetMega : (this._megaTailScale + (targetMega - this._megaTailScale) * Math.min(1, dt * 10));
 
-    const speed = this.velocity.length();
-    const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    const inShowcase = this.showcaseOverride;
+    const vState = inShowcase ? 'IDLE' : this.state;
+    const speed = inShowcase ? 0 : this.velocity.length();
+    const horizSpeed = inShowcase ? 0 : Math.hypot(this.velocity.x, this.velocity.z);
     this.tailPhase += dt * (4.5 + speed * 0.72);
 
     // Update volume-preserving squash-and-stretch spring
@@ -2642,20 +2680,22 @@ export class SquirrelController {
 
     // Expressive Borderlands eyebrows (furrow furiously when screaming/diving, widen on ragdoll!)
     if (rig.brows) {
-      const fury = puffAmt * 0.35 + this.diveEnergy * 0.2;
-      const shock = this.state === 'RAGDOLL' ? 0.022 : 0;
+      const fury = inShowcase ? 0 : (puffAmt * 0.35 + this.diveEnergy * 0.2);
+      const shock = vState === 'RAGDOLL' ? 0.022 : 0;
       for (let i = 0; i < rig.brows.length; i++) {
         const b = rig.brows[i];
-        b.mesh.rotation.z = b.baseRotZ + b.side * (fury - (this.state === 'RAGDOLL' ? 0.25 : 0));
+        b.mesh.rotation.z = b.baseRotZ + b.side * (fury - (vState === 'RAGDOLL' ? 0.25 : 0));
         b.mesh.position.y = b.baseY + shock - fury * 0.02;
       }
     }
 
-    const trick = this.tricks.activeTrick;
+    const trick = inShowcase ? null : this.tricks.activeTrick;
     let tuckAmt = 0;
     let supermanAmt = 0;
 
-    if (trick && this.state !== 'RAGDOLL') {
+    if (inShowcase) {
+      rig.trickPivot.rotation.set(0, 0, 0);
+    } else if (trick && vState !== 'RAGDOLL') {
       const p = THREE.MathUtils.clamp(trick.elapsed / trick.duration, 0, 1);
       const spin = p * Math.PI * 2;
       if (trick.type === 'TAILWHIP') {
@@ -2674,7 +2714,7 @@ export class SquirrelController {
         supermanAmt = Math.sin(p * Math.PI);
         rig.trickPivot.rotation.set(-0.22 * supermanAmt, 0, 0);
       }
-    } else if (this.techRollAnim > 0 && this.state !== 'RAGDOLL') {
+    } else if (this.techRollAnim > 0 && vState !== 'RAGDOLL') {
       const rp = 1 - (this.techRollAnim / 0.36);
       rig.trickPivot.rotation.set(rp * Math.PI * 2, 0, 0);
     } else if (!snap) {
@@ -2684,7 +2724,7 @@ export class SquirrelController {
       rig.trickPivot.rotation.z *= decay;
     }
 
-    if (this.state === 'RAGDOLL') {
+    if (vState === 'RAGDOLL') {
       rig.bodyPivot.position.set(0, 0.32, 0);
       rig.bodyPivot.quaternion.copy(this.ragdollQuat);
       rig.torsoGroup.scale.setScalar(screamScale);
@@ -2703,8 +2743,9 @@ export class SquirrelController {
       // Smooth terrain slope pitch when scurrying over sculpted hills & dunes
       let desiredSlopePitch = 0;
       if (
+        !inShowcase &&
         this.grounded &&
-        this.state !== 'MANUAL' &&
+        vState !== 'MANUAL' &&
         this.world &&
         typeof this.world.getTerrainHeight === 'function'
       ) {
@@ -2721,17 +2762,17 @@ export class SquirrelController {
         : this._groundSlopePitch + (desiredSlopePitch - this._groundSlopePitch) * Math.min(1, dt * 12);
 
       let targetPitch = 0;
-      let targetRoll = THREE.MathUtils.clamp(-this.turnRate * 0.09, -0.35, 0.35);
+      let targetRoll = inShowcase ? 0 : THREE.MathUtils.clamp(-this.turnRate * 0.09, -0.35, 0.35);
 
-      if (this.state === 'CLIMB') { targetPitch = -Math.PI * 0.48; targetRoll = 0; }
-      else if (this.state === 'WALLRUN') { targetPitch = -0.1; targetRoll = this.wallSide * this.wallDir * 0.68; }
-      else if (this.state === 'GRIND') { targetPitch = THREE.MathUtils.clamp(-this.velocity.y * 0.04, -0.4, 0.4); targetRoll = -this.balance * 0.55; }
-      else if (this.state === 'MANUAL') { targetPitch = 0.52; targetRoll = -this.balance * 0.45; }
-      else if (this.state === 'GLIDE') {
+      if (vState === 'CLIMB') { targetPitch = -Math.PI * 0.48; targetRoll = 0; }
+      else if (vState === 'WALLRUN') { targetPitch = -0.1; targetRoll = this.wallSide * this.wallDir * 0.68; }
+      else if (vState === 'GRIND') { targetPitch = THREE.MathUtils.clamp(-this.velocity.y * 0.04, -0.4, 0.4); targetRoll = -this.balance * 0.55; }
+      else if (vState === 'MANUAL') { targetPitch = 0.52; targetRoll = -this.balance * 0.45; }
+      else if (vState === 'GLIDE') {
         targetPitch = 0.14 + this.diveEnergy * 0.48;
         targetRoll = THREE.MathUtils.clamp(-this.turnRate * 0.18, -0.55, 0.55);
       }
-      else if (this.state === 'AIRBORNE') { targetPitch = THREE.MathUtils.clamp(-this.velocity.y * 0.042, -0.5, 0.55); }
+      else if (vState === 'AIRBORNE') { targetPitch = THREE.MathUtils.clamp(-this.velocity.y * 0.042, -0.5, 0.55); }
       else { targetPitch = (horizSpeed > 12 ? 0.1 : 0) + this._groundSlopePitch; }
 
       this._eScratch.set(targetPitch, this.visualYaw, targetRoll, 'YXZ');
@@ -2739,7 +2780,7 @@ export class SquirrelController {
       if (snap) rig.bodyPivot.quaternion.copy(this._qScratch);
       else rig.bodyPivot.quaternion.slerp(this._qScratch, Math.min(1, dt * 15));
 
-      const isGliding = this.state === 'GLIDE' || supermanAmt > 0.1;
+      const isGliding = vState === 'GLIDE' || supermanAmt > 0.1;
       const tuckScale = 1 - tuckAmt * 0.25;
       const sx = (isGliding ? 1.38 - this.diveEnergy * 0.22 : 1.0) * screamScale * (1 + tuckAmt * 0.18) * stretchXZ;
       const sy = (isGliding ? 0.56 : 1.0) * screamScale * (1 + tuckAmt * 0.18) * stretchY;
@@ -2755,9 +2796,9 @@ export class SquirrelController {
       rig.glideFlapL.rotation.z = wingFlutter;
       rig.glideFlapR.rotation.z = -wingFlutter;
 
-      this._animateLimbs(dt, isGliding, tuckAmt, supermanAmt, horizSpeed);
+      this._animateLimbs(dt, isGliding, tuckAmt, supermanAmt, horizSpeed, vState);
 
-      if (this.state === 'IDLE') {
+      if (vState === 'IDLE') {
         this.idleGlanceTimer -= dt;
         if (this.idleGlanceTimer <= 0) {
           this.idleGlanceTimer = 1.4 + Math.random() * 2.2;
@@ -2774,7 +2815,7 @@ export class SquirrelController {
       rig.headGroup.rotation.x = puffAmt > 0 ? -0.42 * puffAmt : (isGliding ? -0.22 - this.diveEnergy * 0.16 : 0);
       for (let i = 0; i < rig.ears.length; i++) {
         const side = i === 0 ? -1 : 1;
-        const idleTwitch = this.state === 'IDLE' ? Math.pow(Math.max(0, Math.sin(this.tailPhase * 1.9 + i * 3.1)), 12) * 0.28 : 0;
+        const idleTwitch = vState === 'IDLE' ? Math.pow(Math.max(0, Math.sin(this.tailPhase * 1.9 + i * 3.1)), 12) * 0.28 : 0;
         rig.ears[i].rotation.z = -side * (0.22 + puffAmt * 0.35 + idleTwitch) + Math.sin(this.tailPhase * 1.3 + i * 2) * 0.08;
       }
     }
@@ -2784,7 +2825,7 @@ export class SquirrelController {
     this._updateTrailRibbon(dt, speed);
   }
 
-  _animateLimbs(dt, isGliding, tuckAmt, supermanAmt, horizSpeed) {
+  _animateLimbs(dt, isGliding, tuckAmt, supermanAmt, horizSpeed, vState = this.state) {
     const rig = this.rig;
     if (supermanAmt > 0.1) {
       rig.legFL.rotation.set(0, 0, Math.PI * 0.5);
@@ -2798,13 +2839,13 @@ export class SquirrelController {
       rig.legFR.rotation.set(-0.25 + sweep, 0, -1.35 + sweep * 0.5);
       rig.legBL.rotation.set(0.35 + sweep, 0, 1.32 - sweep * 0.5);
       rig.legBR.rotation.set(0.35 + sweep, 0, -1.32 + sweep * 0.5);
-    } else if (this.state === 'GRIND') {
+    } else if (vState === 'GRIND') {
       rig.legFL.rotation.set(-0.2, 0, 1.05 + this.balance * 0.4);
       rig.legFR.rotation.set(-0.2, 0, -1.05 + this.balance * 0.4);
       rig.legBL.rotation.set(0.15, 0, 0.1);
       rig.legBR.rotation.set(-0.15, 0, -0.1);
       rig.torsoGroup.position.y = 0.34;
-    } else if (this.state === 'MANUAL') {
+    } else if (vState === 'MANUAL') {
       rig.legFL.rotation.set(-0.35, 0, 0.15);
       rig.legFR.rotation.set(-0.35, 0, -0.15);
       rig.legBL.rotation.set(1.1, 0, 0.35);
@@ -2815,8 +2856,8 @@ export class SquirrelController {
       rig.legFR.rotation.set(0.95, 0, 0.35);
       rig.legBL.rotation.set(-0.95, 0, -0.35);
       rig.legBR.rotation.set(-0.95, 0, 0.35);
-    } else if (this.state === 'CLIMB' || this.state === 'SCURRY' || this.state === 'SPRINT' || this.state === 'WALLRUN') {
-      const strideSpeed = this.state === 'CLIMB' ? Math.abs(this.velocity.y) * 2.2 : horizSpeed * 1.45;
+    } else if (vState === 'CLIMB' || vState === 'SCURRY' || vState === 'SPRINT' || vState === 'WALLRUN') {
+      const strideSpeed = vState === 'CLIMB' ? Math.abs(this.velocity.y) * 2.2 : horizSpeed * 1.45;
       this.gaitPhase += dt * (4 + strideSpeed);
       const amp = Math.min(1.05, 0.25 + strideSpeed * 0.045);
       const s1 = Math.sin(this.gaitPhase) * amp;
@@ -2828,7 +2869,7 @@ export class SquirrelController {
       rig.torsoGroup.position.y = this.grounded
         ? 0.36 + Math.abs(Math.sin(this.gaitPhase)) * Math.min(0.11, horizSpeed * 0.007)
         : 0.36;
-    } else if (this.state === 'AIRBORNE') {
+    } else if (vState === 'AIRBORNE') {
       rig.legFL.rotation.set(-0.65, 0, 0.22);
       rig.legFR.rotation.set(-0.65, 0, -0.22);
       rig.legBL.rotation.set(0.75, 0, 0.18);
