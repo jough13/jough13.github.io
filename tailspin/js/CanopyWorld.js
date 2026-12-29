@@ -101,11 +101,11 @@ export class CanopyWorld {
     this._vecScratch = new THREE.Vector3();
 
     // Shared unit geometries
-    this._unitTrunkGeo = this._trackGeo(new THREE.CylinderGeometry(0.82, 1.15, 1, 9));
-    this._unitCone8 = this._trackGeo(new THREE.ConeGeometry(1, 1, 8));
-    this._unitDodeca1 = this._trackGeo(new THREE.DodecahedronGeometry(1, 1));
+    this._unitTrunkGeo = this._trackGeo(new THREE.CylinderGeometry(0.82, 1.15, 1, 14));
+    this._unitCone8 = this._trackGeo(new THREE.ConeGeometry(1, 1, 14));
+    this._unitDodeca1 = this._trackGeo(new THREE.DodecahedronGeometry(1, 2));
     this._unitBox1 = this._trackGeo(new THREE.BoxGeometry(1, 1, 1));
-    this._rootGeo = this._trackGeo(new THREE.ConeGeometry(0.5, 1.8, 5));
+    this._rootGeo = this._trackGeo(new THREE.ConeGeometry(0.5, 1.8, 8));
 
     // Procedural soft sprite texture for sunlit pollen motes
     this._softDotTex = this._createRadialSpriteTexture(
@@ -115,17 +115,17 @@ export class CanopyWorld {
       'rgba(255, 220, 100, 0)'
     );
 
-    // Shared Golden Acorn geometries & materials
-    this._acornNutGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.36, 0));
-    this._acornCapGeo = this._trackGeo(new THREE.ConeGeometry(0.4, 0.3, 7));
-    this._acornStemGeo = this._trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.2, 5));
+    // Shared high-poly sculpted Golden Acorn geometries & materials
+    this._acornNutGeo = this._trackGeo(new THREE.SphereGeometry(0.36, 18, 14));
+    this._acornCapGeo = this._trackGeo(new THREE.ConeGeometry(0.41, 0.28, 16));
+    this._acornStemGeo = this._trackGeo(new THREE.CylinderGeometry(0.048, 0.048, 0.2, 8));
     this._acornGoldMat = new THREE.MeshStandardMaterial({
       color: 0xffd700,
-      roughness: 0.25,
-      metalness: 0.65,
+      roughness: 0.22,
+      metalness: 0.68,
       emissive: new THREE.Color(0xff9900),
       emissiveIntensity: 0.45,
-      flatShading: true
+      flatShading: false
     });
     this._acornCapMat = this._mat(0x9c5a21, 0.7);
 
@@ -135,7 +135,7 @@ export class CanopyWorld {
     this._initParticlePool();
 
     // Pre-allocated shockwave ring pool
-    this._shockwaveGeo = this._trackGeo(new THREE.TorusGeometry(0.65, 0.095, 6, 22));
+    this._shockwaveGeo = this._trackGeo(new THREE.TorusGeometry(0.65, 0.095, 8, 32));
     this._initShockwavePool();
 
     // 1. Sculpted 340x300 Suburban Terrain, Cul-de-Sac Street & Picket Perimeter
@@ -599,13 +599,13 @@ export class CanopyWorld {
     const terrainMesh = createTerrainMesh({
       bounds: this.bounds,
       skirt: 52,
-      segmentsX: 128,
-      segmentsZ: 112,
+      segmentsX: 192,
+      segmentsZ: 176,
       getHeight: (x, z) => this.getTerrainHeight(x, z),
       getColor: (x, y, z, out) => this._getTerrainColor(x, y, z, out),
       uvTileMeters: 16,
       roughness: 0.94,
-      flatShading: true
+      flatShading: false
     });
     terrainMesh.userData.styleRole = 'terrainWorld';
     this._addToScene(terrainMesh);
