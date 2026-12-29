@@ -1,9 +1,17 @@
+/**
+ * Lightweight standalone procedural Web Audio synthesizer (legacy companion to `SoundEngine.js`).
+ * Kept API-compatible with `SoundEngine` so custom parks or plugins importing `SoundSynth`
+ * never hit missing-method errors. Prefer `SoundEngine` for full continuous loops & music ducking.
+ */
 export class SoundSynth {
   constructor() {
     this.ctx = null;
     this.masterGain = null;
     this.compressor = null;
     this.muted = false;
+    this.musicMuted = true;
+    this._musicStarted = false;
+    this._musicExhausted = true;
     this.volume = 0.85;
     this._activeVoices = 0;
     this.maxVoices = 24;
@@ -420,6 +428,50 @@ export class SoundSynth {
       duration: 0.08,
       volume: 0.11
     });
+  }
+
+  playParry() {
+    this._spawnVoice({ type: 'triangle', freqStart: 920, freqEnd: 1680, duration: 0.12, volume: 0.14 });
+    this._spawnVoice({ type: 'sine', freqStart: 1380, freqEnd: 2120, duration: 0.16, volume: 0.11, delay: 0.03 });
+  }
+
+  playSleighChime() {
+    const notes = [1046.5, 1318.5, 1568.0, 2093.0];
+    for (let i = 0; i < notes.length; i++) {
+      this._spawnVoice({ type: 'sine', freqStart: notes[i], duration: 0.22, volume: 0.09, delay: i * 0.045 });
+    }
+  }
+
+  playSwoop(pitch = 1.0) {
+    const p = Math.max(0.4, Math.min(2.5, Number(pitch) || 1.0));
+    this._spawnVoice({ type: 'sine', freqStart: 220 * p, freqEnd: 620 * p, duration: 0.22, volume: 0.13 });
+  }
+
+  playCountdownTick(urgent = false) {
+    this._spawnVoice({
+      type: urgent ? 'triangle' : 'sine',
+      freqStart: urgent ? 880 : 587.33,
+      duration: urgent ? 0.14 : 0.1,
+      volume: urgent ? 0.15 : 0.11
+    });
+  }
+
+  updateContinuous() {}
+  toggleMusic() { this.musicMuted = !this.musicMuted; return this.musicMuted; }
+  nextTrack() { return null; }
+  prevTrack() { return null; }
+  getCurrentTrack() { return null; }
+  hideMusicToast() {}
+
+  getAudioStats() {
+    return {
+      initialized: Boolean(this.ctx),
+      muted: this.muted,
+      musicMuted: this.musicMuted,
+      activeVoices: this._activeVoices,
+      maxVoices: this.maxVoices,
+      currentTrack: null
+    };
   }
 
   dispose() {
