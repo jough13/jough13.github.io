@@ -860,7 +860,12 @@ export class StyleKit {
 
     rootGroup.traverse((child) => {
       if (!child.isMesh || child.isInstancedMesh || !child.geometry) return;
-      if (child.userData && (child.userData.isInkOutline || child.userData.hasInkOutline)) return;
+      if (
+        child.userData &&
+        (child.userData.isInkOutline || child.userData.hasInkOutline || child.userData.skipInkOutline)
+      ) {
+        return;
+      }
 
       // Skip translucent lenses/glass so inverted-hull black ink doesn't obscure see-through visors
       const primaryMat = Array.isArray(child.material) ? child.material[0] : child.material;
