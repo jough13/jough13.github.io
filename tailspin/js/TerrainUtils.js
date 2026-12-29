@@ -54,13 +54,13 @@ export function smoothstep(edge0, edge1, x) {
 export function createTerrainMesh({
   bounds = { minX: -160, maxX: 160, minZ: -160, maxZ: 160 },
   skirt = 45,
-  segmentsX = 110,
-  segmentsZ = 110,
+  segmentsX = 184,
+  segmentsZ = 184,
   getHeight = () => 0,
   getColor = null,
   uvTileMeters = 16,
   roughness = 0.94,
-  flatShading = true,
+  flatShading = false,
   receiveShadow = true,
   styleRole = 'terrainWorld'
 } = {}) {
@@ -82,6 +82,7 @@ export function createTerrainMesh({
   const colors = getColor ? new Float32Array(count * 3) : null;
   const colScratch = new THREE.Color();
   const invTile = 1 / Math.max(1, uvTileMeters);
+  const aoStep = 2.4;
 
   for (let i = 0; i < count; i++) {
     const wx = posAttr.getX(i) + centerX;
@@ -93,9 +94,20 @@ export function createTerrainMesh({
 
     if (colors) {
       getColor(wx, wy, wz, colScratch);
-      colors[i * 3] = colScratch.r;
-      colors[i * 3 + 1] = colScratch.g;
-      colors[i * 3 + 2] = colScratch.b;
+
+      // Zero-cost baked curvature cavity AO & sunlit ridge highlighting
+      const hAvg = 0.25 * (
+        getHeight(wx - aoStep, wz) +
+        getHeight(wx + aoStep, wz) +
+        getHeight(wx, wz - aoStep) +
+        getHeight(wx, wz + aoStep)
+      );
+      const curvature = THREE.MathUtils.clamp(wy - hAvg, -1.25, 1.25);
+      const shade = 1.0 + curvature * 0.065;
+
+      colors[i * 3]     = THREE.MathUtils.clamp(colScratch.r * shade, 0, 1);
+      colors[i * 3 + 1] = THREE.MathUtils.clamp(colScratch.g * shade, 0, 1);
+      colors[i * 3 + 2] = THREE.MathUtils.clamp(colScratch.b * (shade - curvature * 0.012), 0, 1);
     }
   }
 
