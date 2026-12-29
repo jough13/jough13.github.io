@@ -97,7 +97,7 @@ const INITIAL_BOARDWALK_GOALS = [
   { id: 'fries',      title: 'Boardwalk Fry Heist',  bonus: 2000,  progressText: 'Scream (E) at Capt. Squawk & steal his Fry Bucket' },
   { id: 'tiki',       title: 'Boardwalk Buffet',     bonus: 1500,  progressText: 'Knock 8 fry/smoothie items in 1 combo (0/8)' },
   { id: 'cyclone',    title: 'Atlantic Cyclone',     bonus: 3000,  progressText: 'Grind the full Atlantic Cyclone loop (0%)' },
-  { id: 'sandlava',   title: 'The Sand Is Lava',     bonus: 2500,  progressText: 'Off the sand 20s + 3 grinds (0.0s • 0/3)' },
+  { id: 'sandlava',   title: 'The Sand Is Lava',     bonus: 2500,  progressText: 'Stay elevated 20s + 3 grinds (0.0s • 0/3)' },
   { id: 'beachgoers', title: 'Boardwalk Panic',      bonus: 2000,  progressText: 'Startle 6 strolling beach tourists (0/6)' },
   { id: 'surfhunt',   title: 'Collect S-U-R-F',      bonus: 10000, progressText: 'Spell S-U-R-F across Neptune Boardwalk (0/4)' }
 ];
@@ -1735,15 +1735,16 @@ export class BoardwalkEvents {
 
     const lavaGoal = this._goalById.get('sandlava');
     if (lavaGoal && !lavaGoal.done) {
-      const terrainY = this._getTerrainY(sqPos.x, sqPos.z);
-      const onSand = squirrel.grounded && Math.abs(sqPos.y - terrainY) < 0.35;
+      const onSand = typeof squirrel.isTouchingTerrain === 'function'
+        ? squirrel.isTouchingTerrain(0.35)
+        : (squirrel.grounded && Math.abs(sqPos.y - this._getTerrainY(sqPos.x, sqPos.z)) < 0.35);
       if (onSand) {
         if (this.lavaTimer !== 0 || this.lavaGrinds !== 0) {
           this.lavaTimer = 0;
           this.lavaGrinds = 0;
           this.lastLavaSplineId = -1;
           this._lastLavaTenth = -1;
-          lavaGoal.progressText = 'Off the sand 20s + 3 grinds (0.0s • 0/3)';
+          lavaGoal.progressText = 'Stay elevated 20s + 3 grinds (0.0s • 0/3)';
         }
       } else {
         this.lavaTimer += dt;
@@ -1753,7 +1754,7 @@ export class BoardwalkEvents {
           const tenth = Math.floor(this.lavaTimer * 10);
           if (tenth !== this._lastLavaTenth) {
             this._lastLavaTenth = tenth;
-            lavaGoal.progressText = `Off the sand 20s + 3 grinds (${this.lavaTimer.toFixed(1)}s • ${Math.min(3, this.lavaGrinds)}/3)`;
+            lavaGoal.progressText = `Stay elevated 20s + 3 grinds (${this.lavaTimer.toFixed(1)}s • ${Math.min(3, this.lavaGrinds)}/3)`;
           }
         }
       }
