@@ -99,9 +99,26 @@ export class BoardwalkWorld {
     this._vecScratch = new THREE.Vector3();
 
     this._unitBox1 = this._trackGeo(new THREE.BoxGeometry(1, 1, 1));
-    this._unitCyl10 = this._trackGeo(new THREE.CylinderGeometry(0.85, 1.12, 1, 10));
-    this._unitFrondGeo = this._trackGeo(new THREE.BoxGeometry(0.92, 0.14, 4.4));
-    this._coconutGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.28, 0));
+    this._unitCyl10 = this._trackGeo(new THREE.CylinderGeometry(0.85, 1.12, 1, 16));
+    // Sculpted arched & tapered V-ribbed tropical palm frond (replaces flat rigid plank!)
+    const frondGeo = new THREE.BoxGeometry(0.98, 0.08, 4.4, 4, 1, 10);
+    {
+      const fPos = frondGeo.attributes.position;
+      for (let i = 0; i < fPos.count; i++) {
+        const fx = fPos.getX(i);
+        const fy = fPos.getY(i);
+        const fz = fPos.getZ(i);
+        const u = THREE.MathUtils.clamp((fz + 2.2) / 4.4, 0, 1); // 0..1 along frond length
+        const taper = Math.sin(Math.pow(u, 0.72) * Math.PI) * 1.08 + 0.08;
+        const arch = Math.sin(u * Math.PI) * 0.42 - u * u * 0.36;
+        const vRib = -Math.abs(fx) * 0.22;
+        fPos.setXYZ(i, fx * taper, fy + arch + vRib, fz);
+      }
+      fPos.needsUpdate = true;
+      frondGeo.computeVertexNormals();
+    }
+    this._unitFrondGeo = this._trackGeo(frondGeo);
+    this._coconutGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.28, 1));
 
     this._softDotTex = this._createRadialSpriteTexture(
       64,
@@ -110,23 +127,23 @@ export class BoardwalkWorld {
       'rgba(140, 230, 255, 0)'
     );
 
-    this._acornNutGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.36, 0));
-    this._acornCapGeo = this._trackGeo(new THREE.ConeGeometry(0.4, 0.3, 7));
-    this._acornStemGeo = this._trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.2, 5));
+    this._acornNutGeo = this._trackGeo(new THREE.SphereGeometry(0.36, 18, 14));
+    this._acornCapGeo = this._trackGeo(new THREE.ConeGeometry(0.41, 0.28, 16));
+    this._acornStemGeo = this._trackGeo(new THREE.CylinderGeometry(0.048, 0.048, 0.2, 8));
     this._acornGoldMat = new THREE.MeshStandardMaterial({
       color: 0xffd700,
       roughness: 0.22,
       metalness: 0.7,
       emissive: new THREE.Color(0xff9900),
       emissiveIntensity: 0.55,
-      flatShading: true
+      flatShading: false
     });
     this._acornCapMat = this._mat(0x2a9d8f, 0.55, 0.2);
 
     this.maxParticles = BOARDWALK_CONFIG.maxParticles;
     this.particleGeo = this._trackGeo(new THREE.DodecahedronGeometry(0.14, 0));
     this._initParticlePool();
-    this._shockwaveGeo = this._trackGeo(new THREE.TorusGeometry(0.65, 0.095, 6, 22));
+    this._shockwaveGeo = this._trackGeo(new THREE.TorusGeometry(0.65, 0.095, 8, 32));
     this._initShockwavePool();
 
     // Build Asymmetric Virginia Beach Sunset Boardwalk Pier!
@@ -549,13 +566,13 @@ export class BoardwalkWorld {
     const terrainMesh = createTerrainMesh({
       bounds: this.bounds,
       skirt: 60,
-      segmentsX: 120,
-      segmentsZ: 128,
+      segmentsX: 184,
+      segmentsZ: 192,
       getHeight: (x, z) => this.getTerrainHeight(x, z),
       getColor: (x, y, z, out) => this._getTerrainColor(x, y, z, out),
       uvTileMeters: 16,
       roughness: 0.94,
-      flatShading: true
+      flatShading: false
     });
     terrainMesh.userData.styleRole = 'terrainWorld';
     this._addToScene(terrainMesh);
