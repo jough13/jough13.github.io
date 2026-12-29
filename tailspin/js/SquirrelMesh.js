@@ -29,7 +29,7 @@ function smoothMat(color, roughness = 0.72, metalness = 0.04, emissive = null, e
  * outliner doesn't draw chunky black blobs over tiny facial features.
  */
 function noOutline(mesh) {
-  mesh.userData.hasInkOutline = true;
+  mesh.userData.skipInkOutline = true;
   return mesh;
 }
 
