@@ -4,7 +4,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
-const DEFAULT_MAX_POSTFX_DPR = 1.35;
+const DEFAULT_MAX_POSTFX_DPR_DESKTOP = 1.85;
+const DEFAULT_MAX_POSTFX_DPR_MOBILE = 1.25;
 
 const BORDERLANDS_INK_SHADER = {
   uniforms: {
@@ -13,12 +14,13 @@ const BORDERLANDS_INK_SHADER = {
     tDepth:         { value: null },
     resolution:     { value: new THREE.Vector2(1280, 720) },
     edgeScale:      { value: 1.0 },
+    sharpness:      { value: 0.24 },
     cameraNear:     { value: 0.08 },
     cameraFar:      { value: 380.0 },
     inkStrength:    { value: 0.88 },
     hatchStrength:  { value: 0.24 },
-    vibrance:       { value: 0.16 },
-    vignetteAmt:    { value: 0.22 },
+    vibrance:       { value: 0.18 },
+    vignetteAmt:    { value: 0.20 },
     distFadeRange:  { value: new THREE.Vector2(65.0, 175.0) },
     emissiveRange:  { value: new THREE.Vector2(0.95, 1.45) },
     inkColor:       { value: new THREE.Color(0x0c0e18) }
@@ -35,6 +37,7 @@ const BORDERLANDS_INK_SHADER = {
     uniform sampler2D tDepth;
     uniform vec2 resolution;
     uniform float edgeScale;
+    uniform float sharpness;
     uniform float cameraNear;
     uniform float cameraFar;
     uniform float inkStrength;
@@ -61,11 +64,44 @@ const BORDERLANDS_INK_SHADER = {
     void main() {
       vec4 baseSample = texture2D(tColor, vUv);
       vec3 col = max(baseSample.rgb, vec3(0.0));
+      float lC = toneLuma(col);
       float dC = linearDepth(vUv);
 
       // Preserve bright emissive lights so Christmas lights, visors & neon rails bloom cleanly!
       float peakChannel = max(col.r, max(col.g, col.b));
       float emissiveGuard = 1.0 - smoothstep(emissiveRange.x, emissiveRange.y, peakChannel);
+
+      // 0. Single-pass Directional Edge Anti-Aliasing (FXAA-lite) + Contrast-Adaptive Sharpening (CAS)
+      vec2 px = 1.0 / resolution;
+      vec3 cN = max(texture2D(tColor, vUv + vec2(0.0, px.y)).rgb, vec3(0.0));
+      vec3 cS = max(texture2D(tColor, vUv - vec2(0.0, px.y)).rgb, vec3(0.0));
+      vec3 cW = max(texture2D(tColor, vUv - vec2(px.x, 0.0)).rgb, vec3(0.0));
+      vec3 cE = max(texture2D(tColor, vUv + vec2(px.x, 0.0)).rgb, vec3(0.0));
+
+      float lN = toneLuma(cN);
+      float lS = toneLuma(cS);
+      float lW = toneLuma(cW);
+      float lE = toneLuma(cE);
+
+      float lMin = min(lC, min(min(lN, lS), min(lW, lE)));
+      float lMax = max(lC, max(max(lN, lS), max(lW, lE)));
+      float lRange = lMax - lMin;
+
+      if (lRange > 0.05) {
+        // Sub-pixel directional smoothing along high-contrast geometric & cel-band tangents
+        float horizContrast = abs(lN + lS - 2.0 * lC);
+        float vertContrast = abs(lW + lE - 2.0 * lC);
+        vec3 tangentAvg = (horizContrast >= vertContrast) ? 0.5 * (cW + cE) : 0.5 * (cN + cS);
+        float aaWeight = smoothstep(0.05, 0.22, lRange) * 0.40;
+        col = mix(col, tangentAvg, aaWeight);
+      }
+
+      if (sharpness > 0.001 && lRange < 0.24) {
+        // Halo-free micro-texture sharpening on wood grain, bark, cobblestones & fur
+        vec3 neighborAvg = 0.25 * (cN + cS + cW + cE);
+        float casMask = (1.0 - smoothstep(0.07, 0.24, lRange)) * emissiveGuard;
+        col = max(col + (col - neighborAvg) * (sharpness * casMask), vec3(0.0));
+      }
 
       // Fade ink smoothly over distance so expanded outer districts stay sharp & fog stays clean
       float distFade = 1.0 - smoothstep(distFadeRange.x, distFadeRange.y, dC);
@@ -73,7 +109,7 @@ const BORDERLANDS_INK_SHADER = {
       float edge = 0.0;
       float hatch = 0.0;
 
-      // Early-out skips 12 neighbor texture fetches on sky, far horizon & bright emissive pixels!
+      // Early-out skips neighbor texture fetches on sky, far horizon & bright emissive pixels!
       if (distFade > 0.001 && emissiveGuard > 0.001 && inkStrength > 0.001) {
         vec2 texel = edgeScale / resolution;
 
@@ -84,21 +120,22 @@ const BORDERLANDS_INK_SHADER = {
         float dD = linearDepth(vUv - vec2(0.0, texel.y));
 
         float lapDepth = abs(dL + dR - 2.0 * dC) + abs(dU + dD - 2.0 * dC);
-        float depthEdge = smoothstep(0.06, 0.24, lapDepth / max(1.2, dC * 0.22)) * distFade;
+        float depthEdge = smoothstep(0.055, 0.22, lapDepth / max(1.15, dC * 0.21)) * distFade;
 
         // 2. Internal graphic-novel crease lines (3x3 luminance Sobel)
         float lTL = toneLuma(texture2D(tColor, vUv + vec2(-texel.x,  texel.y)).rgb);
-        float lTC = toneLuma(texture2D(tColor, vUv + vec2( 0.0,      texel.y)).rgb);
         float lTR = toneLuma(texture2D(tColor, vUv + vec2( texel.x,  texel.y)).rgb);
-        float lML = toneLuma(texture2D(tColor, vUv + vec2(-texel.x,  0.0    )).rgb);
-        float lMR = toneLuma(texture2D(tColor, vUv + vec2( texel.x,  0.0    )).rgb);
         float lBL = toneLuma(texture2D(tColor, vUv + vec2(-texel.x, -texel.y)).rgb);
-        float lBC = toneLuma(texture2D(tColor, vUv + vec2( 0.0,     -texel.y)).rgb);
         float lBR = toneLuma(texture2D(tColor, vUv + vec2( texel.x, -texel.y)).rgb);
+
+        float lTC = (abs(edgeScale - 1.0) < 0.12) ? lN : toneLuma(texture2D(tColor, vUv + vec2(0.0, texel.y)).rgb);
+        float lBC = (abs(edgeScale - 1.0) < 0.12) ? lS : toneLuma(texture2D(tColor, vUv - vec2(0.0, texel.y)).rgb);
+        float lML = (abs(edgeScale - 1.0) < 0.12) ? lW : toneLuma(texture2D(tColor, vUv - vec2(texel.x, 0.0)).rgb);
+        float lMR = (abs(edgeScale - 1.0) < 0.12) ? lE : toneLuma(texture2D(tColor, vUv + vec2(texel.x, 0.0)).rgb);
 
         float gx = -lTL - 2.0 * lML - lBL + lTR + 2.0 * lMR + lBR;
         float gy = -lTL - 2.0 * lTC - lTR + lBL + 2.0 * lBC + lBR;
-        float lumaEdge = smoothstep(0.24, 0.56, length(vec2(gx, gy))) * 0.58 * distFade;
+        float lumaEdge = smoothstep(0.22, 0.54, length(vec2(gx, gy))) * 0.60 * distFade;
 
         edge = clamp(max(depthEdge, lumaEdge), 0.0, 1.0) * inkStrength * emissiveGuard;
       }
@@ -121,12 +158,12 @@ const BORDERLANDS_INK_SHADER = {
       col = max(mix(vec3(avg), col, 1.0 + vibrance * emissiveGuard), vec3(0.0));
 
       // Composite shadow hatching & crisp ink silhouettes
-      col = mix(col, inkColor, clamp(hatch + edge, 0.0, 0.92));
+      col = mix(col, inkColor, clamp(hatch + edge, 0.0, 0.93));
 
       // 5. Subtle cinematic graphic-novel corner vignette
       vec2 centered = vUv - 0.5;
-      float vig = 1.0 - dot(centered, centered) * vignetteAmt * 1.6;
-      col *= clamp(vig, 0.65, 1.0);
+      float vig = 1.0 - dot(centered, centered) * vignetteAmt * 1.5;
+      col *= clamp(vig, 0.68, 1.0);
 
       gl_FragColor = vec4(col, baseSample.a);
     }
@@ -151,9 +188,11 @@ export class BorderlandsComposer {
     this.qualityModes = DEFAULT_QUALITY_MODES.map((m) => ({ ...m }));
 
     const isCoarse = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-    this.modeIndex = isCoarse ? 2 : 0; // Desktop -> INK+BLOOM, Mobile -> INK ONLY
+    const hasFine = Boolean(window.matchMedia && window.matchMedia('(pointer: fine)').matches);
+    const useMobileCap = isCoarse && !hasFine;
+    this.modeIndex = useMobileCap ? 2 : 0; // Desktop -> INK+BLOOM, Mobile -> INK ONLY
 
-    this._maxDpr = DEFAULT_MAX_POSTFX_DPR;
+    this._maxDpr = useMobileCap ? DEFAULT_MAX_POSTFX_DPR_MOBILE : DEFAULT_MAX_POSTFX_DPR_DESKTOP;
     this._width = Math.max(1, window.innerWidth);
     this._height = Math.max(1, window.innerHeight);
     this._dpr = Math.min(renderer.getPixelRatio(), this._maxDpr);
@@ -358,6 +397,7 @@ export class BorderlandsComposer {
     if (Number.isFinite(opts.vibrance)) u.vibrance.value = opts.vibrance;
     if (Number.isFinite(opts.vignetteAmt)) u.vignetteAmt.value = opts.vignetteAmt;
     if (Number.isFinite(opts.edgeScale)) u.edgeScale.value = opts.edgeScale;
+    if (Number.isFinite(opts.sharpness)) u.sharpness.value = opts.sharpness;
     if (opts.inkColor !== undefined) u.inkColor.value.set(opts.inkColor);
   }
 
@@ -391,8 +431,8 @@ export class BorderlandsComposer {
     if (Number.isFinite(opts.threshold)) this.bloomPass.threshold = opts.threshold;
   }
 
-  setDprCap(maxDpr = DEFAULT_MAX_POSTFX_DPR) {
-    const clamped = THREE.MathUtils.clamp(Number(maxDpr) || DEFAULT_MAX_POSTFX_DPR, 0.5, 2.0);
+  setDprCap(maxDpr = DEFAULT_MAX_POSTFX_DPR_DESKTOP) {
+    const clamped = THREE.MathUtils.clamp(Number(maxDpr) || DEFAULT_MAX_POSTFX_DPR_DESKTOP, 0.5, 2.0);
     if (Math.abs(clamped - this._maxDpr) < 0.01) return;
     this._maxDpr = clamped;
     this.resize(this._width, this._height);
