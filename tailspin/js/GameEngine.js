@@ -425,6 +425,9 @@ export class GameEngine {
     this.pointerLocked = false;
     this.gameActive = false;
     this.mouseDragging = false;
+    this._lastMouseX = null;
+    this._lastMouseY = null;
+    this._mouseOverUi = false;
     this.photoMode = false;
     this._photoSavedFirstPerson = false;
     this._photoSavedMinimal = false;
@@ -979,6 +982,9 @@ export class GameEngine {
 
   _releaseActiveInputs() {
     this.mouseDragging = false;
+    this._lastMouseX = null;
+    this._lastMouseY = null;
+    this._mouseOverUi = false;
     this._turntableDragging = false;
     this._turntableTouchId = null;
     this._clearPhotoKeys();
@@ -2041,7 +2047,15 @@ export class GameEngine {
     this._on(window, 'touchcancel', endTurntableTouch);
 
     this._on(window, 'contextmenu', (e) => e.preventDefault());
-    this._on(window, 'blur', () => this._clearPhotoKeys());
+    this._on(window, 'blur', () => {
+      this._lastMouseX = null;
+      this._lastMouseY = null;
+      this._clearPhotoKeys();
+    });
+    this._on(document, 'mouseleave', () => {
+      this._lastMouseX = null;
+      this._lastMouseY = null;
+    });
 
     this._on(document, 'pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
@@ -2077,17 +2091,21 @@ export class GameEngine {
         return;
       }
       if (this.photoMode) {
-        if (e.button === 0) this.mouseDragging = true;
+        if (!this.mobile.enabled) {
+          this._requestCanvasPointerLock();
+        } else if (e.button === 0) {
+          this.mouseDragging = true;
+        }
         return;
       }
       if (!this.gameActive) return;
 
-      if (this.pointerLocked) {
+      if (!this.mobile.enabled) {
+        if (!this.pointerLocked) this._requestCanvasPointerLock();
         if (e.button === 0 || e.button === 2) this.squirrel.onMouseTrick(e.button);
       } else {
-        if (!this.mobile.enabled) this._requestCanvasPointerLock();
         if (e.button === 0) this.mouseDragging = true;
-        if (e.button === 0 || e.button === 2) this.squirrel.onMouseTrick(e.button);
+        if (e.button === 2) this.squirrel.onMouseTrick(2);
       }
     });
 
@@ -2102,6 +2120,39 @@ export class GameEngine {
         this._turntableYaw += e.movementX * 0.011;
         return;
       }
+
+      if (!this.mobile.enabled) {
+        if (!this.gameActive || this.runFinished) {
+          this._lastMouseX = e.clientX;
+          this._lastMouseY = e.clientY;
+          return;
+        }
+
+        this._mouseOverUi = Boolean(
+          !this.pointerLocked &&
+          e.target &&
+          e.target.closest &&
+          e.target.closest('button, #checklist-panel')
+        );
+
+        let dx = typeof e.movementX === 'number' ? e.movementX : 0;
+        let dy = typeof e.movementY === 'number' ? e.movementY : 0;
+
+        if (!this.pointerLocked) {
+          if (this._lastMouseX !== null && this._lastMouseY !== null && dx === 0 && dy === 0) {
+            dx = e.clientX - this._lastMouseX;
+            dy = e.clientY - this._lastMouseY;
+          }
+          this._lastMouseX = e.clientX;
+          this._lastMouseY = e.clientY;
+        }
+
+        if (dx !== 0 || dy !== 0) {
+          this.applyLookDelta(dx, dy);
+        }
+        return;
+      }
+
       if (!this.pointerLocked && !this.mouseDragging) return;
       this.applyLookDelta(e.movementX, e.movementY);
     });
@@ -2436,6 +2487,32 @@ export class GameEngine {
     }
 
     // 2. Active Gameplay / Photo Mode / Pause Camera
+    if (
+      this.gameActive &&
+      !this.mobile.enabled &&
+      !this.pointerLocked &&
+      !this.wardrobe.isOpen() &&
+      !this.runFinished &&
+      !this._mouseOverUi &&
+      this._lastMouseX !== null &&
+      this._lastMouseY !== null
+    ) {
+      const vw = Math.max(1, window.innerWidth);
+      const vh = Math.max(1, window.innerHeight);
+      const edgeZone = THREE.MathUtils.clamp(vw * 0.06, 24, 64);
+      if (this._lastMouseY > 84 && this._lastMouseY < vh - 68) {
+        if (this._lastMouseX < edgeZone) {
+          const ramp = 1 - (this._lastMouseX / edgeZone);
+          this.camYaw += ramp * 2.35 * dt;
+          this._manualLookIdleTime = 0;
+        } else if (this._lastMouseX > vw - edgeZone) {
+          const ramp = (this._lastMouseX - (vw - edgeZone)) / edgeZone;
+          this.camYaw -= ramp * 2.35 * dt;
+          this._manualLookIdleTime = 0;
+        }
+      }
+    }
+
     if (this.photoMode) {
       this._updatePhotoControls(dt);
     } else if (this.gameActive) {
