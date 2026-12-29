@@ -167,9 +167,9 @@ export class SplineNetwork {
   }
 
   _initSharedAssets() {
-    this._geoPoleUnit = this._trackGeo(new THREE.CylinderGeometry(0.2, 0.28, 1.0, 8));
+    this._geoPoleUnit = this._trackGeo(new THREE.CylinderGeometry(0.2, 0.28, 1.0, 12));
     this._geoCrossarm = this._trackGeo(new THREE.BoxGeometry(2.6, 0.22, 0.22));
-    this._geoInsulator = this._trackGeo(new THREE.CylinderGeometry(0.1, 0.12, 0.26, 7));
+    this._geoInsulator = this._trackGeo(new THREE.CylinderGeometry(0.1, 0.12, 0.26, 10));
     this._geoShirtBody = this._trackGeo(new THREE.BoxGeometry(0.1, 0.72, 0.56));
     this._geoShirtSleeve = this._trackGeo(new THREE.BoxGeometry(0.1, 0.26, 0.92));
     this._geoTowel = this._trackGeo(new THREE.BoxGeometry(0.08, 1.02, 0.54));
@@ -345,7 +345,7 @@ export class SplineNetwork {
     const length = curve.getLength();
 
     const isOrganic = type === 'branch' || type === 'vine';
-    const radialSegments = isOrganic ? 9 : 8;
+    const radialSegments = isOrganic ? 14 : 10;
     const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, radialSegments, closed);
 
     if (isOrganic) {
