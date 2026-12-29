@@ -121,10 +121,10 @@ export class ChristmasWorld {
     this._colorScratch = new THREE.Color();
     this._vecScratch = new THREE.Vector3();
 
-    this._unitCone14 = this._trackGeo(new THREE.ConeGeometry(1, 1, 14));
-    this._unitCone7 = this._trackGeo(new THREE.ConeGeometry(1, 1, 7));
-    this._unitTrunk14 = this._trackGeo(new THREE.CylinderGeometry(0.78, 1.15, 1, 14));
-    this._rootConeGeo = this._trackGeo(new THREE.ConeGeometry(0.48, 1.7, 8));
+    this._unitCone14 = this._trackGeo(new THREE.ConeGeometry(1, 1, 18));
+    this._unitCone7 = this._trackGeo(new THREE.ConeGeometry(1, 1, 12));
+    this._unitTrunk14 = this._trackGeo(new THREE.CylinderGeometry(0.78, 1.15, 1, 16));
+    this._rootConeGeo = this._trackGeo(new THREE.ConeGeometry(0.48, 1.7, 10));
 
     this._softDotTex = this._createRadialSpriteTexture(
       64,
@@ -133,9 +133,9 @@ export class ChristmasWorld {
       'rgba(200,230,255,0)'
     );
 
-    this._acornNutGeo = this._trackGeo(new THREE.SphereGeometry(0.38, 14, 12));
-    this._acornCapGeo = this._trackGeo(new THREE.ConeGeometry(0.38, 0.28, 12));
-    this._acornStemGeo = this._trackGeo(new THREE.TorusGeometry(0.14, 0.038, 8, 16));
+    this._acornNutGeo = this._trackGeo(new THREE.SphereGeometry(0.38, 20, 16));
+    this._acornCapGeo = this._trackGeo(new THREE.ConeGeometry(0.38, 0.28, 16));
+    this._acornStemGeo = this._trackGeo(new THREE.TorusGeometry(0.14, 0.038, 10, 20));
     this._acornGoldMat = new THREE.MeshStandardMaterial({
       color: 0xffd700,
       roughness: 0.2,
@@ -540,13 +540,13 @@ export class ChristmasWorld {
     const terrainMesh = createTerrainMesh({
       bounds: this.bounds,
       skirt: 55,
-      segmentsX: 128,
-      segmentsZ: 128,
+      segmentsX: 192,
+      segmentsZ: 192,
       getHeight: (x, z) => this.getTerrainHeight(x, z),
       getColor: (x, y, z, out) => this._getTerrainColor(x, y, z, out),
       uvTileMeters: 16,
       roughness: 0.92,
-      flatShading: true
+      flatShading: false
     });
     terrainMesh.userData.styleRole = 'terrainWorld';
     this._addToScene(terrainMesh);
