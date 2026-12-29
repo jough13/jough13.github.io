@@ -1,33 +1,33 @@
 import * as THREE from 'three';
 
 const TOON_PRESETS = {
-  // 4-band crisp graphic-novel stepped shading (shadow -> mid -> lit -> bright rim)
+  // 4-band crisp graphic-novel stepped shading (cool indigo shadow -> warm mid -> lit -> sunlit rim)
   borderlands: new Uint8Array([
-    82,  82,  96,  255,
-    148, 148, 158, 255,
-    214, 214, 214, 255,
-    255, 255, 255, 255
+    76,  80,  102, 255,
+    144, 146, 160, 255,
+    214, 214, 216, 255,
+    255, 253, 247, 255
   ]),
   // 3-band punchy anime cel-shading
   anime: new Uint8Array([
-    92,  94,  112, 255,
-    186, 186, 194, 255,
-    255, 255, 255, 255
+    88,  92,  116, 255,
+    186, 187, 196, 255,
+    255, 254, 250, 255
   ]),
   // High-contrast ink-heavy graphic novel noir
   noir: new Uint8Array([
-    46,  48,  62,  255,
-    126, 128, 140, 255,
-    210, 212, 220, 255,
+    42,  46,  64,  255,
+    124, 128, 144, 255,
+    210, 212, 222, 255,
     255, 255, 255, 255
   ]),
   // 5-band painterly soft-cel shading
   soft: new Uint8Array([
-    96,  98,  112, 255,
-    142, 144, 154, 255,
-    186, 188, 194, 255,
+    92,  96,  116, 255,
+    140, 143, 156, 255,
+    186, 188, 196, 255,
     226, 228, 232, 255,
-    255, 255, 255, 255
+    255, 254, 249, 255
   ])
 };
 
@@ -51,7 +51,8 @@ const NOOP_RAYCAST = () => {};
  * Zero external asset downloads — generates crisp toon ramps & inked tile textures once at startup.
  */
 export class StyleKit {
-  constructor() {
+  constructor(maxAnisotropy = 12) {
+    this._maxAnisotropy = Math.max(4, Math.min(16, Math.floor(Number(maxAnisotropy) || 12)));
     this._gradients = new Map();
     for (const [id, data] of Object.entries(TOON_PRESETS)) {
       this._gradients.set(id, this._createToonGradient(data));
@@ -109,7 +110,54 @@ export class StyleKit {
   }
 
   _createToonGradient(data) {
-    const tex = new THREE.DataTexture(data, data.length / 4, 1, THREE.RGBAFormat);
+    const bandCount = Math.max(1, Math.floor(data.length / 4));
+    // Expand discrete cel bands into a 256-texel anti-aliased stepped ramp:
+    // preserves crisp flat graphic-novel shading bands while eliminating jagged stair-stepping on curved meshes!
+    if (bandCount <= 16 && bandCount >= 2) {
+      const width = 256;
+      const ramp = new Uint8Array(width * 4);
+      const edgeSoftness = 0.085; // ~4-5 texels of smooth transition at each cel boundary
+
+      for (let x = 0; x < width; x++) {
+        const u = (x / (width - 1)) * bandCount;
+        const idx = Math.min(bandCount - 1, Math.floor(u));
+        const frac = u - idx;
+
+        let b0 = idx;
+        let b1 = idx;
+        let t = 0;
+
+        if (frac > 1 - edgeSoftness && idx < bandCount - 1) {
+          b1 = idx + 1;
+          const raw = (frac - (1 - edgeSoftness)) / (edgeSoftness * 2);
+          t = raw * raw * (3 - 2 * raw);
+        } else if (frac < edgeSoftness && idx > 0) {
+          b0 = idx - 1;
+          b1 = idx;
+          const raw = (frac + edgeSoftness) / (edgeSoftness * 2);
+          t = raw * raw * (3 - 2 * raw);
+        }
+
+        const i0 = b0 * 4;
+        const i1 = b1 * 4;
+        const out = x * 4;
+        ramp[out]     = Math.round(data[i0]     + (data[i1]     - data[i0])     * t);
+        ramp[out + 1] = Math.round(data[i0 + 1] + (data[i1 + 1] - data[i0 + 1]) * t);
+        ramp[out + 2] = Math.round(data[i0 + 2] + (data[i1 + 2] - data[i0 + 2]) * t);
+        ramp[out + 3] = 255;
+      }
+
+      const tex = new THREE.DataTexture(ramp, width, 1, THREE.RGBAFormat);
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.generateMipmaps = false;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    const tex = new THREE.DataTexture(data, bandCount, 1, THREE.RGBAFormat);
     tex.minFilter = THREE.NearestFilter;
     tex.magFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
@@ -122,17 +170,17 @@ export class StyleKit {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeatX, repeatY);
-    tex.anisotropy = 4;
+    tex.anisotropy = this._maxAnisotropy;
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.needsUpdate = true;
     return tex;
   }
 
   /**
-   * Subtle Borderlands-style diagonal ink hatch & comic scuff overlay (multiplies cleanly with any base color).
+   * High-definition 512px Borderlands-style diagonal ink hatch & comic paper scuff overlay.
    */
-  _createInkHatchTexture(bg, stroke, alpha = 0.16, density = 18, repX = 2, repY = 2) {
-    const size = 256;
+  _createInkHatchTexture(bg, stroke, alpha = 0.16, density = 20, repX = 2, repY = 2) {
+    const size = 512;
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
@@ -141,16 +189,17 @@ export class StyleKit {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, size, size);
 
-    ctx.fillStyle = 'rgba(20, 26, 40, 0.035)';
-    for (let i = 0; i < 240; i++) {
-      const x = (i * 73) % size;
-      const y = (i * 137) % size;
-      ctx.fillRect(x, y, 3, 2);
+    ctx.fillStyle = 'rgba(20, 26, 40, 0.032)';
+    for (let i = 0; i < 420; i++) {
+      const x = (i * 149) % size;
+      const y = (i * 271) % size;
+      ctx.fillRect(x, y, 4, 2 + (i % 2));
     }
 
     ctx.strokeStyle = stroke;
     ctx.globalAlpha = alpha;
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
     const step = size / density;
     for (let i = -size; i < size * 2; i += step) {
       ctx.beginPath();
@@ -159,12 +208,12 @@ export class StyleKit {
       ctx.stroke();
     }
 
-    ctx.globalAlpha = alpha * 0.7;
-    ctx.lineWidth = 1.4;
-    for (let k = 0; k < 28; k++) {
-      const x = ((k * 97) % (size - 24)) + 12;
-      const y = ((k * 53) % (size - 24)) + 12;
-      const len = 10 + (k % 5) * 4;
+    ctx.globalAlpha = alpha * 0.65;
+    ctx.lineWidth = 1.8;
+    for (let k = 0; k < 48; k++) {
+      const x = ((k * 193) % (size - 40)) + 20;
+      const y = ((k * 107) % (size - 40)) + 20;
+      const len = 18 + (k % 6) * 7;
       ctx.beginPath();
       ctx.moveTo(x, y);
       ctx.lineTo(x + len, y - len * 0.35);
@@ -175,10 +224,10 @@ export class StyleKit {
   }
 
   /**
-   * Neutral comic grass/sand/snow stipple for terrain planes (never tints vertex colors!).
+   * 512px HD neutral comic grass/sand/snow stipple for terrain planes (never tints vertex colors!).
    */
   _createTerrainStippleTexture(repX = 38, repY = 38) {
-    const size = 256;
+    const size = 512;
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
@@ -187,27 +236,27 @@ export class StyleKit {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, size, size);
 
-    for (let i = 0; i < 18; i++) {
-      const x = (i * 67 + 19) % size;
-      const y = (i * 113 + 31) % size;
-      const r = 16 + (i % 4) * 9;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(20, 32, 48, 0.032)' : 'rgba(255, 255, 255, 0.06)';
+    for (let i = 0; i < 32; i++) {
+      const x = (i * 137 + 39) % size;
+      const y = (i * 229 + 61) % size;
+      const r = 24 + (i % 5) * 14;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(20, 32, 48, 0.03)' : 'rgba(255, 255, 255, 0.065)';
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    ctx.strokeStyle = 'rgba(22, 30, 44, 0.13)';
-    ctx.lineWidth = 1.7;
+    ctx.strokeStyle = 'rgba(22, 30, 44, 0.14)';
+    ctx.lineWidth = 2.4;
     ctx.lineCap = 'round';
-    for (let i = 0; i < 42; i++) {
-      const x = ((i * 89) % (size - 24)) + 12;
-      const y = ((i * 53) % (size - 24)) + 12;
+    for (let i = 0; i < 72; i++) {
+      const x = ((i * 179) % (size - 40)) + 20;
+      const y = ((i * 109) % (size - 40)) + 20;
       ctx.beginPath();
-      ctx.moveTo(x - 5, y + 3);
-      ctx.lineTo(x - 1, y - 5);
-      ctx.moveTo(x + 1, y + 4);
-      ctx.lineTo(x + 5, y - 4);
+      ctx.moveTo(x - 8, y + 5);
+      ctx.lineTo(x - 2, y - 9);
+      ctx.moveTo(x + 2, y + 7);
+      ctx.lineTo(x + 8, y - 7);
       ctx.stroke();
     }
 
@@ -215,10 +264,10 @@ export class StyleKit {
   }
 
   /**
-   * Hand-inked wood planks for chalets, fences, decks, ramps & Santa's Workshop.
+   * 512px HD hand-inked wood planks with bevel highlights & wood-knot grain.
    */
   _createWoodInkTexture() {
-    const size = 256;
+    const size = 512;
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
@@ -230,23 +279,52 @@ export class StyleKit {
     const planks = 6;
     const ph = size / planks;
     for (let i = 0; i < planks; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(20, 14, 10, 0.05)' : 'rgba(255, 255, 255, 0.0)';
-      ctx.fillRect(0, i * ph, size, ph);
+      const y0 = i * ph;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(20, 14, 10, 0.055)' : 'rgba(255, 255, 255, 0.0)';
+      ctx.fillRect(0, y0, size, ph);
 
-      ctx.strokeStyle = 'rgba(20, 14, 10, 0.32)';
-      ctx.lineWidth = 2.2;
+      // Subtle sunlit upper plank bevel
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+      ctx.fillRect(0, y0 + 3, size, 4);
+
+      // Bold comic plank seam
+      ctx.strokeStyle = 'rgba(18, 12, 8, 0.36)';
+      ctx.lineWidth = 3.4;
       ctx.beginPath();
-      ctx.moveTo(0, i * ph + 1);
-      ctx.lineTo(size, i * ph + 1);
+      ctx.moveTo(0, y0 + 1.5);
+      ctx.lineTo(size, y0 + 1.5);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(25, 18, 12, 0.14)';
-      ctx.lineWidth = 1.2;
-      for (let g = 0; g < 3; g++) {
-        const gy = i * ph + 9 + g * 12;
+      // Vertical butt-joint seam
+      const jointX = ((i * 173 + 90) % (size - 80)) + 40;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(jointX, y0 + 2);
+      ctx.lineTo(jointX, y0 + ph);
+      ctx.stroke();
+
+      // Flowing wood grain & knot whorls
+      ctx.strokeStyle = 'rgba(25, 18, 12, 0.15)';
+      ctx.lineWidth = 1.9;
+      for (let g = 0; g < 4; g++) {
+        const gy = y0 + 15 + g * 18;
         ctx.beginPath();
         ctx.moveTo(0, gy);
-        ctx.quadraticCurveTo(size * 0.5, gy + (g % 2 === 0 ? 4 : -4), size, gy);
+        ctx.bezierCurveTo(
+          size * 0.33, gy + (g % 2 === 0 ? 7 : -6),
+          size * 0.66, gy + (g % 2 === 0 ? -6 : 7),
+          size, gy
+        );
+        ctx.stroke();
+      }
+
+      if (i % 2 === 1) {
+        const kx = ((i * 211 + 140) % (size - 120)) + 60;
+        const ky = y0 + ph * 0.52;
+        ctx.strokeStyle = 'rgba(22, 15, 10, 0.22)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(kx, ky, 14, 6.5, 0.08, 0, Math.PI * 2);
         ctx.stroke();
       }
     }
@@ -255,10 +333,10 @@ export class StyleKit {
   }
 
   /**
-   * Vertical hand-inked tree bark grooves.
+   * 512px HD vertical hand-inked tree bark plates & fissures.
    */
   _createBarkInkTexture() {
-    const size = 256;
+    const size = 512;
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
@@ -267,19 +345,30 @@ export class StyleKit {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, size, size);
 
-    for (let x = 0; x < size; x += 16) {
-      ctx.strokeStyle = 'rgba(18, 12, 8, 0.28)';
-      ctx.lineWidth = 2.0;
+    for (let x = 0; x < size; x += 28) {
+      ctx.fillStyle = ((x / 28) % 2 === 0) ? 'rgba(20, 12, 8, 0.045)' : 'rgba(255, 255, 255, 0.03)';
+      ctx.fillRect(x, 0, 14, size);
+
+      ctx.strokeStyle = 'rgba(16, 10, 6, 0.32)';
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
-      ctx.moveTo(x + 2, 0);
-      ctx.bezierCurveTo(x + 7, size * 0.33, x - 3, size * 0.66, x + 2, size);
+      ctx.moveTo(x + 4, 0);
+      ctx.bezierCurveTo(x + 14, size * 0.33, x - 6, size * 0.66, x + 4, size);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(18, 12, 8, 0.13)';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(18, 12, 8, 0.16)';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.moveTo(x + 9, 0);
-      ctx.lineTo(x + 11, size);
+      ctx.moveTo(x + 16, 0);
+      ctx.bezierCurveTo(x + 11, size * 0.45, x + 21, size * 0.75, x + 16, size);
+      ctx.stroke();
+
+      // Bark plate cross-fissures
+      const cy = ((x * 19) % (size - 60)) + 30;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(x + 3, cy);
+      ctx.lineTo(x + 18, cy + 12);
       ctx.stroke();
     }
 
@@ -287,16 +376,16 @@ export class StyleKit {
   }
 
   /**
-   * Hand-inked European cobblestones for plazas & stonework.
+   * 512px HD hand-inked beveled cobblestones for plazas & stonework.
    */
   _createCobbleInkTexture() {
-    const size = 256;
+    const size = 512;
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
     const ctx = c.getContext('2d');
 
-    ctx.fillStyle = '#f2f5f9';
+    ctx.fillStyle = '#eef2f7';
     ctx.fillRect(0, 0, size, size);
 
     const rows = 8;
@@ -307,15 +396,31 @@ export class StyleKit {
     for (let r = 0; r < rows; r++) {
       const shift = (r % 2) * (rw * 0.5);
       for (let col = -1; col <= cols; col++) {
-        const x = col * rw + shift;
-        const y = r * rh;
-        const shade = ((r * 13 + col * 7) % 3) * 0.04;
-        ctx.fillStyle = `rgba(20, 28, 42, ${shade.toFixed(2)})`;
-        ctx.fillRect(x + 2, y + 2, rw - 4, rh - 4);
+        const x = col * rw + shift + 4;
+        const y = r * rh + 4;
+        const w = rw - 8;
+        const h = rh - 8;
+        const shade = ((r * 13 + col * 7) % 4) * 0.032;
 
-        ctx.strokeStyle = 'rgba(18, 22, 32, 0.34)';
+        ctx.fillStyle = `rgba(20, 28, 42, ${shade.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 9);
+        ctx.fill();
+
+        // Upper stone rim highlight
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
         ctx.lineWidth = 2.0;
-        ctx.strokeRect(x + 2, y + 2, rw - 4, rh - 4);
+        ctx.beginPath();
+        ctx.moveTo(x + 8, y + 3);
+        ctx.lineTo(x + w - 8, y + 3);
+        ctx.stroke();
+
+        // Bold inked mortar outline
+        ctx.strokeStyle = 'rgba(16, 20, 30, 0.36)';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 9);
+        ctx.stroke();
       }
     }
 
@@ -323,10 +428,10 @@ export class StyleKit {
   }
 
   /**
-   * Stylized Borderlands inked leaf clusters for oaks, pines & hedges.
+   * 512px HD stylized Borderlands inked leaf clusters & veins for oaks, pines & palms.
    */
   _createFoliageInkTexture() {
-    const size = 256;
+    const size = 512;
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
@@ -335,21 +440,29 @@ export class StyleKit {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, size, size);
 
-    ctx.strokeStyle = 'rgba(12, 32, 18, 0.22)';
-    ctx.lineWidth = 1.8;
-    for (let i = 0; i < 44; i++) {
-      const x = ((i * 71) % (size - 28)) + 14;
-      const y = ((i * 109) % (size - 28)) + 14;
-      const r = 10 + (i % 4) * 4;
-      const a0 = (i * 1.1) % (Math.PI * 2);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 64; i++) {
+      const x = ((i * 139) % (size - 48)) + 24;
+      const y = ((i * 211) % (size - 48)) + 24;
+      const r = 16 + (i % 5) * 7;
+      const a0 = (i * 1.15) % (Math.PI * 2);
 
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(12, 36, 18, 0.055)' : 'rgba(255, 255, 255, 0.04)';
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(10, 34, 16, 0.06)' : 'rgba(255, 255, 255, 0.055)';
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
 
+      ctx.strokeStyle = 'rgba(10, 30, 16, 0.24)';
+      ctx.lineWidth = 2.8;
       ctx.beginPath();
-      ctx.arc(x, y, r, a0, a0 + Math.PI * 0.85);
+      ctx.arc(x, y, r, a0, a0 + Math.PI * 0.9);
+      ctx.stroke();
+
+      // Crisp inner leaf midrib stroke
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.moveTo(x - Math.cos(a0) * r * 0.45, y - Math.sin(a0) * r * 0.45);
+      ctx.lineTo(x + Math.cos(a0) * r * 0.55, y + Math.sin(a0) * r * 0.55);
       ctx.stroke();
     }
 
@@ -357,10 +470,10 @@ export class StyleKit {
   }
 
   /**
-   * Crisp pale-blue inked snow-crust strokes for roofs, drifts & frost caps.
+   * 512px HD crisp pale-blue inked snow-crust strokes for roofs, drifts & frost caps.
    */
   _createSnowInkTexture() {
-    const size = 256;
+    const size = 512;
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
@@ -369,16 +482,16 @@ export class StyleKit {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, size, size);
 
-    ctx.strokeStyle = 'rgba(110, 155, 210, 0.2)';
-    ctx.lineWidth = 1.7;
+    ctx.strokeStyle = 'rgba(105, 152, 212, 0.22)';
+    ctx.lineWidth = 2.6;
     ctx.lineCap = 'round';
-    for (let i = 0; i < 30; i++) {
-      const x = ((i * 83) % (size - 32)) + 16;
-      const y = ((i * 59) % (size - 20)) + 10;
-      const w = 16 + (i % 5) * 6;
+    for (let i = 0; i < 48; i++) {
+      const x = ((i * 163) % (size - 64)) + 32;
+      const y = ((i * 113) % (size - 36)) + 18;
+      const w = 28 + (i % 6) * 11;
       ctx.beginPath();
       ctx.moveTo(x, y);
-      ctx.quadraticCurveTo(x + w * 0.5, y - 4, x + w, y + 1);
+      ctx.quadraticCurveTo(x + w * 0.5, y - 8, x + w, y + 2);
       ctx.stroke();
     }
 
@@ -386,10 +499,10 @@ export class StyleKit {
   }
 
   /**
-   * Comic brushed-metal highlight scratches for coaster steel & towers.
+   * 512px HD comic brushed-metal highlight scratches for coaster steel & towers.
    */
   _createMetalInkTexture() {
-    const size = 256;
+    const size = 512;
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
@@ -398,12 +511,13 @@ export class StyleKit {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, size, size);
 
-    ctx.strokeStyle = 'rgba(18, 28, 42, 0.2)';
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < 36; i++) {
-      const x = (i * 59) % size;
-      const y = (i * 97) % size;
-      const len = 18 + (i % 5) * 10;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 58; i++) {
+      const x = (i * 113) % size;
+      const y = (i * 191) % size;
+      const len = 30 + (i % 6) * 16;
+      ctx.strokeStyle = i % 3 === 0 ? 'rgba(255, 255, 255, 0.22)' : 'rgba(18, 28, 42, 0.22)';
+      ctx.lineWidth = i % 3 === 0 ? 2.0 : 2.4;
       ctx.beginPath();
       ctx.moveTo(x, y);
       ctx.lineTo(x + len, y - len * 0.25);
@@ -614,9 +728,22 @@ export class StyleKit {
     return this.textures.inkPaper;
   }
 
+  _classifyInstancedScale(mesh) {
+    if (!mesh || !mesh.geometry) return 'none';
+    if (mesh.userData && mesh.userData.skipInkMap) return 'none';
+    if (mesh.userData && typeof mesh.userData.styleRole === 'string') {
+      return mesh.userData.styleRole;
+    }
+    if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+    const r = mesh.geometry.boundingSphere ? mesh.geometry.boundingSphere.radius : 1.0;
+    // Skip tiny instanced detail meshes (particles, flowers, bulbs, clothespins, seashells)
+    return r < 0.36 ? 'none' : 'std';
+  }
+
   _createToonFromStandard(oldMat, isInstanced, scaleClass, particleMat) {
     const isGlowing = (oldMat.emissiveIntensity || 0) > 0.3;
-    const map = (oldMat === particleMat || isInstanced)
+    const skipMap = oldMat === particleMat || scaleClass === 'none';
+    const map = skipMap
       ? null
       : (oldMat.map || this._pickInkMapForMaterial(oldMat, scaleClass));
 
@@ -664,8 +791,8 @@ export class StyleKit {
       if (!this._needsConversion(obj.material)) return;
 
       const isInst = Boolean(obj.isInstancedMesh);
-      const scaleClass = isInst ? 'std' : this._classifyMeshScale(obj);
-      const vKey = isInst ? 'inst' : scaleClass;
+      const scaleClass = isInst ? this._classifyInstancedScale(obj) : this._classifyMeshScale(obj);
+      const vKey = isInst ? `inst:${scaleClass}` : scaleClass;
 
       const swap = (m) => {
         if (!m || !m.isMeshStandardMaterial) return m;
@@ -708,7 +835,7 @@ export class StyleKit {
       if (!oldMat || !oldMat.isMeshStandardMaterial) return oldMat;
       if (oldMat.userData && oldMat.userData.skipToon) return oldMat;
 
-      const variantKey = isInstanced ? 'inst' : scaleClass;
+      const variantKey = isInstanced ? `inst:${scaleClass}` : scaleClass;
       let variants = variantRemap.get(oldMat);
       if (variants && variants.has(variantKey)) {
         return variants.get(variantKey);
@@ -735,7 +862,7 @@ export class StyleKit {
       if (!this._needsConversion(obj.material)) return;
 
       const isInst = Boolean(obj.isInstancedMesh);
-      const scaleClass = isInst ? 'std' : this._classifyMeshScale(obj);
+      const scaleClass = isInst ? this._classifyInstancedScale(obj) : this._classifyMeshScale(obj);
 
       if (Array.isArray(obj.material)) {
         obj.material = obj.material.map((m) => convertMat(m, isInst, scaleClass));
