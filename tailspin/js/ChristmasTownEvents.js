@@ -1781,8 +1781,9 @@ export class ChristmasTownEvents {
 
     const lavaGoal = this._goalById.get('snowlava');
     if (lavaGoal && !lavaGoal.done) {
-      const terrainY = this._getTerrainY(sqPos.x, sqPos.z);
-      const onSnow = squirrel.grounded && Math.abs(sqPos.y - terrainY) < 0.35;
+      const onSnow = typeof squirrel.isTouchingTerrain === 'function'
+        ? squirrel.isTouchingTerrain(0.35)
+        : (squirrel.grounded && Math.abs(sqPos.y - this._getTerrainY(sqPos.x, sqPos.z)) < 0.35);
       if (onSnow) {
         if (this.lavaTimer !== 0 || this.lavaGrinds !== 0) {
           this.lavaTimer = 0;
