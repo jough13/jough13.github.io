@@ -54,10 +54,7 @@ export class MobileControls {
     this.engine = engine;
     this.squirrel = engine.squirrel;
 
-    this.isTouchDevice =
-      'ontouchstart' in window ||
-      navigator.maxTouchPoints > 0 ||
-      Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    this.isTouchDevice = this._detectDefaultTouchMode();
 
     this.enabled = this.isTouchDevice;
     this._explicitOverride = false;
@@ -114,6 +111,53 @@ export class MobileControls {
     this._buildTouchUI();
     this._bindTouchEvents();
     this._applyEnabled(this.enabled);
+  }
+
+  /**
+   * Smart initial input-mode detection:
+   * Windows/macOS/Linux desktops & touchscreen laptops with a mouse/trackpad
+   * (`pointer: fine` / `hover: hover`) boot into Desktop (MnK) mode, while phones
+   * & tablets (`pointer: coarse` primary or mobile UA without a fine primary pointer)
+   * boot into Touch mode. Hybrid devices still auto-adapt dynamically unless overridden.
+   */
+  _detectDefaultTouchMode() {
+    if (typeof window === 'undefined') return false;
+    const mq = (q) => Boolean(window.matchMedia && window.matchMedia(q).matches);
+
+    const hasFinePrimary = mq('(pointer: fine)');
+    const hasHoverPrimary = mq('(hover: hover)');
+    const hasCoarsePrimary = mq('(pointer: coarse)');
+    const hasTouchHardware =
+      'ontouchstart' in window ||
+      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    const uaMobile =
+      Boolean(typeof navigator !== 'undefined' && navigator.userAgentData && navigator.userAgentData.mobile) ||
+      /Android|iPhone|iPad|iPod|Mobile|Silk|Kindle/i.test(
+        (typeof navigator !== 'undefined' && navigator.userAgent) || ''
+      );
+
+    // Desktops & touch-capable laptops with a fine primary mouse/trackpad default to MnK
+    if ((hasFinePrimary || hasHoverPrimary) && !hasCoarsePrimary && !uaMobile) {
+      return false;
+    }
+    if (hasCoarsePrimary && !hasFinePrimary) {
+      return true;
+    }
+    if (uaMobile && hasTouchHardware) {
+      return true;
+    }
+    return Boolean(hasTouchHardware && !hasFinePrimary && !hasHoverPrimary);
+  }
+
+  _autoSwitchMode(enableTouch) {
+    if (this._explicitOverride || this.enabled === Boolean(enableTouch)) return;
+    this._applyEnabled(enableTouch);
+    if (this.engine && typeof this.engine._syncMenuUI === 'function') {
+      this.engine._syncMenuUI();
+    }
+    if (this.engine && typeof this.engine._syncScreensUI === 'function') {
+      this.engine._syncScreensUI();
+    }
   }
 
   _noteTouchActivity() {
@@ -445,18 +489,24 @@ export class MobileControls {
   }
 
   _bindTouchEvents() {
-    // 0. Auto-enable mobile controls on first real touch for hybrid devices / late DevTools emulation
+    // 0. Smart hybrid auto-switching: real touch enables Touch UI; real physical keyboard/mouse restores MnK!
     this._on(window, 'touchstart', () => {
       this._noteTouchActivity();
-      if (!this.enabled && !this._explicitOverride) {
-        this.isTouchDevice = true;
-        this._applyEnabled(true);
-        if (this.engine && typeof this.engine._syncMenuUI === 'function') {
-          this.engine._syncMenuUI();
-        }
-        if (this.engine && typeof this.engine._syncScreensUI === 'function') {
-          this.engine._syncScreensUI();
-        }
+      this.isTouchDevice = true;
+      this._autoSwitchMode(true);
+    }, { passive: true });
+
+    this._on(window, 'keydown', (e) => {
+      if (this._explicitOverride || !this.enabled || e.repeat) return;
+      if (/^(Key[WASDQEFCR]|Space|ShiftLeft|ShiftRight|Arrow)/.test(e.code)) {
+        this._autoSwitchMode(false);
+      }
+    });
+
+    this._on(window, 'pointermove', (e) => {
+      if (this._explicitOverride || !this.enabled) return;
+      if (e.pointerType === 'mouse' && !this._isSyntheticMouse(e)) {
+        this._autoSwitchMode(false);
       }
     }, { passive: true });
 
