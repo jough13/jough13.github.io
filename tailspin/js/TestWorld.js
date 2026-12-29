@@ -4,13 +4,27 @@ export class TestWorld {
   constructor(scene) {
     this.scene = scene;
     this.parkRadius = 56;
+    this.worldHalf = this.parkRadius;
+    this.bounds = {
+      minX: -this.parkRadius,
+      maxX: this.parkRadius,
+      minZ: -this.parkRadius,
+      maxZ: this.parkRadius
+    };
 
     this.trees = [];
     this.fences = [];
     this.ramps = [];
-    this.umbrellas = [];
+    this.bouncers = [];
+    this.umbrellas = this.bouncers;
     this.boxes = [];
+    this.acorns = [];
+    this.collectedAcorns = 0;
     this.clouds = [];
+
+    this._rootObjects = [];
+    this._particleMats = new Map();
+    this._vFx = new THREE.Vector3();
 
     this.particles = [];
     this.shockwaves = [];
@@ -22,6 +36,24 @@ export class TestWorld {
     this._buildRamps();
     this._buildUmbrellas();
     this._buildParkProps();
+  }
+
+  _addToScene(obj) {
+    this.scene.add(obj);
+    this._rootObjects.push(obj);
+    return obj;
+  }
+
+  getTerrainHeight() {
+    return 0;
+  }
+
+  resetAcorns() {
+    this.collectedAcorns = 0;
+    for (let i = 0; i < this.acorns.length; i++) {
+      this.acorns[i].collected = false;
+      if (this.acorns[i].mesh) this.acorns[i].mesh.visible = true;
+    }
   }
 
   _mat(color, roughness = 0.85, metalness = 0.02, emissiveColor = null) {
@@ -41,7 +73,7 @@ export class TestWorld {
     groundGeo.rotateX(-Math.PI / 2);
     const ground = new THREE.Mesh(groundGeo, this._mat(0x63c74d, 0.92));
     ground.receiveShadow = true;
-    this.scene.add(ground);
+    this._addToScene(ground);
 
     const patchMat1 = this._mat(0x74d658, 0.94);
     const patchMat2 = this._mat(0xdcb97a, 0.95);
@@ -49,13 +81,13 @@ export class TestWorld {
     const plaza = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 8.8, 0.05, 16), patchMat2);
     plaza.position.y = 0.01;
     plaza.receiveShadow = true;
-    this.scene.add(plaza);
+    this._addToScene(plaza);
 
     const ringPath = new THREE.Mesh(new THREE.RingGeometry(21, 24.5, 32), patchMat2);
     ringPath.rotation.x = -Math.PI / 2;
     ringPath.position.y = 0.02;
     ringPath.receiveShadow = true;
-    this.scene.add(ringPath);
+    this._addToScene(ringPath);
 
     for (let i = 0; i < 14; i++) {
       const ang = (i / 14) * Math.PI * 2;
@@ -63,7 +95,7 @@ export class TestWorld {
       const p = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.6, 0.04, 7), patchMat1);
       p.position.set(Math.cos(ang) * dist, 0.015, Math.sin(ang) * dist);
       p.receiveShadow = true;
-      this.scene.add(p);
+      this._addToScene(p);
     }
 
     const curbSegments = 36;
@@ -78,7 +110,7 @@ export class TestWorld {
       wall.rotation.y = -a + Math.PI / 2;
       wall.castShadow = true;
       wall.receiveShadow = true;
-      this.scene.add(wall);
+      this._addToScene(wall);
 
       const bush = new THREE.Mesh(
         new THREE.DodecahedronGeometry(2.2 + (i % 3) * 0.7, 0),
@@ -87,7 +119,7 @@ export class TestWorld {
       bush.position.set(Math.cos(a) * (this.parkRadius + 2.8), 1.6, Math.sin(a) * (this.parkRadius + 2.8));
       bush.scale.set(1.2, 0.85, 1.2);
       bush.castShadow = true;
-      this.scene.add(bush);
+      this._addToScene(bush);
     }
 
     const cloudMat = this._mat(0xffffff, 1.0);
@@ -101,7 +133,7 @@ export class TestWorld {
         group.add(puff);
       }
       group.position.set((Math.random() - 0.5) * 110, 34 + Math.random() * 14, (Math.random() - 0.5) * 110);
-      this.scene.add(group);
+      this._addToScene(group);
       this.clouds.push({ mesh: group, speed: 0.6 + Math.random() * 0.7 });
     }
   }
@@ -159,7 +191,7 @@ export class TestWorld {
       group.add(upperCanopy);
 
       const canopyTopY = cfg.height + cfg.canopyRadius * 0.76 * 0.55 + 1.3;
-      this.scene.add(group);
+      this._addToScene(group);
       this.trees.push({
         x: cfg.x,
         z: cfg.z,
@@ -214,7 +246,7 @@ export class TestWorld {
       topRail.receiveShadow = true;
       group.add(topRail);
 
-      this.scene.add(group);
+      this._addToScene(group);
 
       const cos = Math.cos(cfg.yaw);
       const sin = Math.sin(cfg.yaw);
@@ -274,7 +306,7 @@ export class TestWorld {
       lip.rotation.x = -slopeAngle;
       group.add(lip);
 
-      this.scene.add(group);
+      this._addToScene(group);
 
       this.ramps.push({
         x: cfg.x,
@@ -345,12 +377,14 @@ export class TestWorld {
       canopyGroup.add(finial);
 
       root.add(canopyGroup);
-      this.scene.add(root);
+      this._addToScene(root);
 
-      this.umbrellas.push({
+      this.bouncers.push({
+        name: 'PATIO UMBRELLA',
         x: cfg.x,
         z: cfg.z,
         poleRadius: 0.22,
+        poleTopY: cfg.canopyY + 0.1,
         canopyY: cfg.canopyY + 0.45,
         canopyRadius: cfg.canopyRadius,
         bounceVel: cfg.bounceVel,
@@ -381,7 +415,7 @@ export class TestWorld {
       rock.rotation.set(0.3, r.x, 0.2);
       rock.castShadow = true;
       rock.receiveShadow = true;
-      this.scene.add(rock);
+      this._addToScene(rock);
 
       this.boxes.push({ x: r.x, y: r.s * 0.45, z: r.z, hx: r.s * 0.95, hy: r.s * 0.55, hz: r.s * 0.85 });
     }
@@ -415,13 +449,22 @@ export class TestWorld {
         g.add(leg);
       }
 
-      this.scene.add(g);
+      this._addToScene(g);
       this.boxes.push({ x: b.x, y: 0.45, z: b.z, hx: 1.2, hy: 0.45, hz: 0.65 });
     }
   }
 
+  _getParticleMat(color) {
+    let mat = this._particleMats.get(color);
+    if (!mat) {
+      mat = this._mat(color, 0.9);
+      this._particleMats.set(color, mat);
+    }
+    return mat;
+  }
+
   spawnParticles(pos, count, color, speed = 4.5, life = 0.45, scale = 1.0) {
-    const mat = this._mat(color, 0.9);
+    const mat = this._getParticleMat(color);
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(this.particleGeo, mat);
       mesh.position.copy(pos);
@@ -462,16 +505,15 @@ export class TestWorld {
     );
   }
 
+  triggerBouncerSquish(bouncer) {
+    if (!bouncer) return;
+    bouncer.squishVel = -10.5;
+    this._vFx.set(bouncer.x, bouncer.canopyY + 0.3, bouncer.z);
+    this.spawnParticles(this._vFx, 12, 0xffe066, 7.5, 0.55, 1.25);
+  }
+
   triggerUmbrellaSquish(umbrella) {
-    umbrella.squishVel = -10.5;
-    this.spawnParticles(
-      new THREE.Vector3(umbrella.x, umbrella.canopyY + 0.3, umbrella.z),
-      12,
-      0xffe066,
-      7.5,
-      0.55,
-      1.25
-    );
+    this.triggerBouncerSquish(umbrella);
   }
 
   update(dt) {
@@ -520,5 +562,57 @@ export class TestWorld {
       s.mesh.scale.set(scale, scale, 1 + t * 2.5);
       s.mesh.material.opacity = (1 - t) * 0.92;
     }
+  }
+
+  dispose() {
+    const geos = new Set();
+    const mats = new Set();
+    if (this.particleGeo) geos.add(this.particleGeo);
+    for (const m of this._particleMats.values()) {
+      if (m && !(m.userData && m.userData.sharedStyleAsset)) mats.add(m);
+    }
+
+    for (let i = 0; i < this.particles.length; i++) {
+      this.scene.remove(this.particles[i].mesh);
+    }
+    this.particles.length = 0;
+
+    for (let i = 0; i < this.shockwaves.length; i++) {
+      const s = this.shockwaves[i];
+      this.scene.remove(s.mesh);
+      if (s.mesh.geometry) geos.add(s.mesh.geometry);
+      if (s.mesh.material) mats.add(s.mesh.material);
+    }
+    this.shockwaves.length = 0;
+
+    for (let i = 0; i < this._rootObjects.length; i++) {
+      const obj = this._rootObjects[i];
+      this.scene.remove(obj);
+      obj.traverse((child) => {
+        if (child.userData && child.userData.isInkOutline) return;
+        if (child.geometry) geos.add(child.geometry);
+        if (child.material) {
+          const list = Array.isArray(child.material) ? child.material : [child.material];
+          for (let j = 0; j < list.length; j++) {
+            const m = list[j];
+            if (m && !(m.userData && m.userData.sharedStyleAsset)) mats.add(m);
+          }
+        }
+      });
+    }
+
+    for (const g of geos) g.dispose();
+    for (const m of mats) m.dispose();
+
+    this._rootObjects.length = 0;
+    this._particleMats.clear();
+    this.trees.length = 0;
+    this.fences.length = 0;
+    this.ramps.length = 0;
+    this.bouncers.length = 0;
+    this.boxes.length = 0;
+    this.acorns.length = 0;
+    this.clouds.length = 0;
+    this.particleGeo = null;
   }
 }
