@@ -1,3 +1,4 @@
+
 import * as THREE from 'three';
 import { createSquirrelRig } from './SquirrelMesh.js';
 
@@ -182,7 +183,8 @@ export class SquirrelController {
     );
     this.dropShadow.rotation.x = -Math.PI / 2;
     this.dropShadow.position.y = 0.06;
-    this.dropShadow.userData.isInkOutline = true;
+    this.dropShadow.userData.skipToon = true;
+    this.dropShadow.userData.skipInkOutline = true;
     this.scene.add(this.dropShadow);
 
     // 2. 1-Draw-Call Kinetic Speed / Glide Trail Ribbon
@@ -503,7 +505,8 @@ export class SquirrelController {
     this.trailMesh = new THREE.Mesh(geo, this.trailMat);
     this.trailMesh.frustumCulled = false;
     this.trailMesh.visible = false;
-    this.trailMesh.userData.isInkOutline = true;
+    this.trailMesh.userData.skipToon = true;
+    this.trailMesh.userData.skipInkOutline = true;
     this.scene.add(this.trailMesh);
   }
 
@@ -1289,6 +1292,8 @@ export class SquirrelController {
 
   _updateManual(dt, steerX) {
     if (!this.keys.manual) {
+      this.balance = 0;
+      this.balanceVel = 0;
       this.state = 'SCURRY';
       return;
     }
@@ -1314,6 +1319,8 @@ export class SquirrelController {
     if (this.state !== 'MANUAL') return;
 
     if (!this.grounded) {
+      this.balance = 0;
+      this.balanceVel = 0;
       this.coyoteTimer = this.tuning.coyoteTime;
       this.state = 'AIRBORNE';
       return;
@@ -1336,6 +1343,8 @@ export class SquirrelController {
 
     if (this.jumpBufferTimer > 0) {
       this.jumpBufferTimer = 0;
+      this.balance = 0;
+      this.balanceVel = 0;
       this.grounded = false;
       this.canGlide = false;
       this.airOrigin = 'ground';
@@ -1361,7 +1370,7 @@ export class SquirrelController {
     const horizVel = this._vHorizVel.set(this.velocity.x, 0, this.velocity.z);
     const horizSpeed = horizVel.length();
 
-    const wantsManual = this.grounded && this.keys.manual && horizSpeed > 3.5;
+    const wantsManual = this.grounded && this.keys.manual && (horizSpeed > 1.0 || this.tricks.active);
 
     if (wantsManual) {
       this.state = 'MANUAL';
@@ -2536,13 +2545,13 @@ export class SquirrelController {
     this.dropShadow.material.opacity = Math.max(0.1, 0.56 - h * 0.024);
   }
 
-  _updateTrailRibbon(dt, speed) {
+  _updateTrailRibbon(dt, speed, vState = this.state) {
     if (!this.trailMesh || dt <= 0) return;
 
     const isSpecial = this.tricks.isSpecialActive();
-    const highSpeed = speed > 13.0 || this.state === 'GLIDE' || this.state === 'GRIND' || this.state === 'WALLRUN';
-    const wantTrail = this.trailEnabled && this.rig.root.visible && this.state !== 'RAGDOLL' && (highSpeed || (isSpecial && speed > 6.5));
-    const targetOp = wantTrail ? (isSpecial ? 0.72 : (this.state === 'GLIDE' || this.state === 'GRIND' ? 0.56 : 0.42)) : 0;
+    const highSpeed = speed > 13.0 || vState === 'GLIDE' || vState === 'GRIND' || vState === 'WALLRUN';
+    const wantTrail = !this.showcaseOverride && this.trailEnabled && this.rig.root.visible && vState !== 'RAGDOLL' && (highSpeed || (isSpecial && speed > 6.5));
+    const targetOp = wantTrail ? (isSpecial ? 0.72 : (vState === 'GLIDE' || vState === 'GRIND' ? 0.56 : 0.42)) : 0;
 
     this._trailOpacity += (targetOp - this._trailOpacity) * Math.min(1, dt * 10);
     if (this._trailOpacity < 0.015) {
@@ -2552,9 +2561,9 @@ export class SquirrelController {
     }
 
     if (isSpecial) this._trailColorTarget.setHex(0xffd700);
-    else if (this.state === 'GRIND' && this.activeSpline && this.activeSpline.type === 'vine') {
+    else if (vState === 'GRIND' && this.activeSpline && this.activeSpline.type === 'vine') {
       this._trailColorTarget.setHex(0x66ff66);
-    } else if (this.state === 'GLIDE' || (this.state === 'GRIND' && this.activeSpline && this.activeSpline.type === 'powerline')) {
+    } else if (vState === 'GLIDE' || (vState === 'GRIND' && this.activeSpline && this.activeSpline.type === 'powerline')) {
       this._trailColorTarget.setHex(0x38e8ff);
     } else if (this.mutators.turboJet) {
       this._trailColorTarget.setHex(0xff6b35);
@@ -2665,17 +2674,17 @@ export class SquirrelController {
     if (rig.capePivot && rig.capePivot.visible) {
       const flutter = Math.sin(this.tailPhase * 2.1) * (0.08 + Math.min(0.28, speed * 0.015));
       rig.capePivot.rotation.x = THREE.MathUtils.clamp(0.18 + speed * 0.022, 0.15, 0.78) + flutter;
-      rig.capePivot.rotation.z = THREE.MathUtils.clamp(-this.turnRate * 0.1, -0.35, 0.35);
+      rig.capePivot.rotation.z = inShowcase ? 0 : THREE.MathUtils.clamp(-this.turnRate * 0.1, -0.35, 0.35);
     }
     if (rig.bandanaRibbonPivot && rig.cosmetics.bandana && rig.cosmetics.bandana.visible) {
       const wave = Math.sin(this.tailPhase * 2.8) * (0.1 + Math.min(0.32, speed * 0.018));
       rig.bandanaRibbonPivot.rotation.x = THREE.MathUtils.clamp(speed * 0.02, 0, 0.5) + wave * 0.5;
-      rig.bandanaRibbonPivot.rotation.y = THREE.MathUtils.clamp(-this.turnRate * 0.12, -0.4, 0.4) + wave;
+      rig.bandanaRibbonPivot.rotation.y = (inShowcase ? 0 : THREE.MathUtils.clamp(-this.turnRate * 0.12, -0.4, 0.4)) + wave;
     }
     if (rig.santaPomPivot && rig.cosmetics.santaHat && rig.cosmetics.santaHat.visible) {
       const bob = Math.sin(this.tailPhase * 1.8) * (0.08 + Math.min(0.25, speed * 0.012));
-      rig.santaPomPivot.rotation.x = THREE.MathUtils.clamp(-this.velocity.y * 0.025, -0.45, 0.45) + bob;
-      rig.santaPomPivot.rotation.z = THREE.MathUtils.clamp(-this.turnRate * 0.12, -0.4, 0.4);
+      rig.santaPomPivot.rotation.x = (inShowcase ? 0 : THREE.MathUtils.clamp(-this.velocity.y * 0.025, -0.45, 0.45)) + bob;
+      rig.santaPomPivot.rotation.z = inShowcase ? 0 : THREE.MathUtils.clamp(-this.turnRate * 0.12, -0.4, 0.4);
     }
 
     // Expressive Borderlands eyebrows (furrow furiously when screaming/diving, widen on ragdoll!)
@@ -2820,9 +2829,9 @@ export class SquirrelController {
       }
     }
 
-    this._animateTail(dt, speed, puffAmt, trick);
+    this._animateTail(dt, speed, puffAmt, trick, vState);
     this._updateDropShadow();
-    this._updateTrailRibbon(dt, speed);
+    this._updateTrailRibbon(dt, speed, vState);
   }
 
   _animateLimbs(dt, isGliding, tuckAmt, supermanAmt, horizSpeed, vState = this.state) {
@@ -2885,9 +2894,11 @@ export class SquirrelController {
     }
   }
 
-  _animateTail(dt, speed, puffAmt, trick) {
+  _animateTail(dt, speed, puffAmt, trick, vState = this.state) {
+    const inShowcase = this.showcaseOverride;
     const speedNorm = THREE.MathUtils.clamp(speed / 18, 0, 1.3);
-    const turnSway = THREE.MathUtils.clamp(this.turnRate * 0.14, -0.65, 0.65);
+    const turnSway = inShowcase ? 0 : THREE.MathUtils.clamp(this.turnRate * 0.14, -0.65, 0.65);
+    const diveDamp = inShowcase ? 0 : this.diveEnergy * 0.55;
     const isTailWhip = trick && (trick.type === 'TAILWHIP' || trick.type === 'VORTEX900');
 
     const megaRootScale = this._megaTailScale;
@@ -2897,17 +2908,17 @@ export class SquirrelController {
     for (let i = 0; i < segments.length; i++) {
       const seg = segments[i];
       const delay = i * 0.58;
-      const streamFactor = (this.state === 'GLIDE' || isTailWhip) ? 0.95 : speedNorm * 0.78;
-      const waveY = Math.sin(this.tailPhase - delay) * (0.09 + speedNorm * 0.08) * (1 - this.diveEnergy * 0.55);
-      const waveX = Math.cos(this.tailPhase * 0.85 - delay) * (0.07 + speedNorm * 0.06) * (1 - this.diveEnergy * 0.55);
+      const streamFactor = (vState === 'GLIDE' || isTailWhip) ? 0.95 : speedNorm * 0.78;
+      const waveY = Math.sin(this.tailPhase - delay) * (0.09 + speedNorm * 0.08) * (1 - diveDamp);
+      const waveX = Math.cos(this.tailPhase * 0.85 - delay) * (0.07 + speedNorm * 0.06) * (1 - diveDamp);
 
-      const balanceCounter = (this.state === 'GRIND' || this.state === 'MANUAL') ? this.balance * 0.45 : 0;
+      const balanceCounter = (vState === 'GRIND' || vState === 'MANUAL') ? this.balance * 0.45 : 0;
       const whipFlare = isTailWhip ? 0.45 : 0;
 
       const targetX = THREE.MathUtils.lerp(seg.basePitch, 0.04, Math.min(1, streamFactor))
         + waveX
-        + (this.state === 'AIRBORNE' ? THREE.MathUtils.clamp(this.velocity.y * 0.018, -0.25, 0.25) : 0)
-        + (this.state === 'MANUAL' ? 0.25 : 0)
+        + (vState === 'AIRBORNE' ? THREE.MathUtils.clamp(this.velocity.y * 0.018, -0.25, 0.25) : 0)
+        + (vState === 'MANUAL' ? 0.25 : 0)
         + (puffAmt * 0.25);
 
       const targetY = -turnSway * (0.35 + i * 0.12) + balanceCounter + whipFlare + waveY;
