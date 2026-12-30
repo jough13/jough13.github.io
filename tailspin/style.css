@@ -30,7 +30,8 @@ body.theme-christmas {
 
 body.theme-christmas .brand-block,
 body.theme-christmas #checklist-panel,
-body.theme-christmas .speed-panel {
+body.theme-christmas .speed-panel,
+body.theme-christmas #special-panel:not(.ready) {
   border-color: rgba(126, 232, 250, 0.34);
 }
 
@@ -44,7 +45,8 @@ body.theme-boardwalk {
 
 body.theme-boardwalk .brand-block,
 body.theme-boardwalk #checklist-panel,
-body.theme-boardwalk .speed-panel {
+body.theme-boardwalk .speed-panel,
+body.theme-boardwalk #special-panel:not(.ready) {
   border-color: rgba(255, 190, 11, 0.42);
 }
 
@@ -604,7 +606,7 @@ button:focus-visible {
 .ctrl-desc { color: rgba(240, 248, 255, 0.88); text-align: right; font-size: 11px; font-weight: 600; }
 
 /* =========================================================================
- * BOTTOM TELEMETRY ROW
+ * BOTTOM TELEMETRY ROW (Explicit Grid Tracks Prevent Shift in Minimal/Mobile HUD!)
  * ========================================================================= */
 .hud-bottom {
   display: grid;
@@ -613,7 +615,7 @@ button:focus-visible {
   gap: 14px;
   transition: padding-bottom 0.18s ease;
 }
-.state-panel { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.state-panel { grid-column: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 
 #state-badge {
   display: inline-flex;
@@ -638,7 +640,7 @@ button:focus-visible {
 #wallrun-bar-wrap.visible { opacity: 1; }
 #wallrun-bar { height: 100%; width: 100%; background: linear-gradient(90deg, #ff6b4a, #ffd166); transform-origin: left center; will-change: transform; }
 
-.combo-center { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; min-width: 320px; max-width: 520px; position: relative; }
+.combo-center { grid-column: 2; justify-self: center; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; min-width: 320px; max-width: 520px; position: relative; }
 #balance-wrap { display: flex; flex-direction: column; align-items: center; margin-bottom: 4px; opacity: 0; transform: translateY(10px) scale(0.92); will-change: transform, opacity; transition: opacity 0.14s ease, transform 0.16s ease; }
 #balance-wrap.visible { opacity: 1; transform: translateY(0) scale(1); }
 .balance-label { margin-top: -14px; font-size: 9.5px; font-weight: 900; letter-spacing: 1.5px; color: #fff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.75); }
@@ -691,7 +693,7 @@ button:focus-visible {
 #combo-flash.bank { opacity: 1; color: var(--ts-lime); text-shadow: 0 3px 0 #1b5e20, 0 8px 20px rgba(0, 0, 0, 0.42); transform: translateX(-50%) translateY(-16px) scale(1.1); }
 #combo-flash.bail { opacity: 1; color: #ff4d6d; text-shadow: 0 3px 0 #590d22, 0 8px 20px rgba(0, 0, 0, 0.42); transform: translateX(-50%) translateY(-10px) scale(1.06) rotate(-3deg); }
 
-.right-telemetry { justify-self: end; display: flex; align-items: flex-end; gap: 9px; }
+.right-telemetry { grid-column: 3; justify-self: end; display: flex; align-items: flex-end; gap: 9px; }
 
 #special-panel {
   background: var(--ts-panel);
@@ -1163,6 +1165,11 @@ body.mobile-mode #special-panel {
   align-self: center;
   max-height: 92dvh;
   overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 186, 66, 0.45) rgba(255, 255, 255, 0.05);
 }
 
 .mm-brand { text-align: left; }
