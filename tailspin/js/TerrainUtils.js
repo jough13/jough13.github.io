@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /**
- * Shared terrain, asymmetric bounds & spline-patrol utilities for hand-crafted TAILSPIN parks.
+ * Shared terrain, asymmetric bounds, water-zone & spline-patrol utilities for hand-crafted TAILSPIN parks.
  */
 
 /**
@@ -24,6 +24,87 @@ export function getWorldBounds(world, margin = 0, out = null) {
     target.maxZ = half;
   }
   return target;
+}
+
+/**
+ * Normalize a water zone descriptor (`'circle'`, `'box'`, or `'plane'`) for fast zero-GC splash queries.
+ */
+export function createWaterZone(cfg = {}) {
+  const shape = cfg.shape || 'box';
+  const yaw = Number(cfg.yaw) || 0;
+  return {
+    shape,
+    x: Number(cfg.x) || 0,
+    z: Number(cfg.z) || 0,
+    radius: Number(cfg.radius) || 0,
+    radiusSq: (Number(cfg.radius) || 0) * (Number(cfg.radius) || 0),
+    hx: Number(cfg.hx) || 0,
+    hz: Number(cfg.hz) || 0,
+    minX: cfg.minX !== undefined ? Number(cfg.minX) : -Infinity,
+    maxX: cfg.maxX !== undefined ? Number(cfg.maxX) : Infinity,
+    minZ: cfg.minZ !== undefined ? Number(cfg.minZ) : -Infinity,
+    maxZ: cfg.maxZ !== undefined ? Number(cfg.maxZ) : Infinity,
+    yaw,
+    cos: Math.cos(yaw),
+    sin: Math.sin(yaw),
+    surfaceY: Number(cfg.surfaceY) || 0,
+    depth: Math.max(0.25, Number(cfg.depth) || 1.2),
+    color: cfg.color ?? 0x38e8ff,
+    foamColor: cfg.foamColor ?? 0xeefbff
+  };
+}
+
+/**
+ * Zero-GC water contact query against an array of water zones.
+ * Writes `{ inWater, surfaceY, depth, color, foamColor }` into `out` and returns `out` if touching water, else `null`.
+ */
+export function queryWaterZones(zones, x, y, z, out = null) {
+  if (!zones || zones.length === 0) return null;
+
+  for (let i = 0; i < zones.length; i++) {
+    const w = zones[i];
+    if (y > w.surfaceY + 0.55 || y < w.surfaceY - w.depth - 0.85) continue;
+
+    let hit = false;
+    if (w.shape === 'circle') {
+      const dx = x - w.x;
+      if (Math.abs(dx) <= w.radius) {
+        const dz = z - w.z;
+        if (Math.abs(dz) <= w.radius && dx * dx + dz * dz <= w.radiusSq) {
+          hit = true;
+        }
+      }
+    } else if (w.shape === 'plane') {
+      if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ) {
+        hit = true;
+      }
+    } else {
+      // Oriented bounding box ('box')
+      const dx = x - w.x;
+      const dz = z - w.z;
+      const maxSpan = w.hx + w.hz;
+      if (Math.abs(dx) <= maxSpan && Math.abs(dz) <= maxSpan) {
+        const lx = dx * w.cos - dz * w.sin;
+        const lz = dx * w.sin + dz * w.cos;
+        if (Math.abs(lx) <= w.hx && Math.abs(lz) <= w.hz) {
+          hit = true;
+        }
+      }
+    }
+
+    if (hit) {
+      const target = out || { inWater: true, surfaceY: 0, depth: 0, color: 0x38e8ff, foamColor: 0xeefbff };
+      target.inWater = true;
+      target.surfaceY = w.surfaceY;
+      target.depth = Math.max(0.05, w.surfaceY - y);
+      target.color = w.color;
+      target.foamColor = w.foamColor;
+      return target;
+    }
+  }
+
+  if (out) out.inWater = false;
+  return null;
 }
 
 /**
