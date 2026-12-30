@@ -820,7 +820,7 @@ body.mobile-mode #special-panel {
   padding: 7px 10px 8px;
 }
 
-/* Virtual Thumbstick (Bottom-Left) */
+/* Left Virtual Movement Thumbstick (Bottom-Left) */
 #mobile-joy-zone {
   position: fixed;
   left: max(18px, env(safe-area-inset-left));
@@ -878,6 +878,83 @@ body.mobile-mode #special-panel {
   letter-spacing: 0.9px;
   color: rgba(235, 245, 255, 0.76);
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Right Virtual Camera Look Thumbstick (Mid-Right, above Action Cluster) */
+#mobile-look-zone {
+  position: fixed;
+  right: max(20px, env(safe-area-inset-right));
+  top: 50%;
+  transform: translateY(-62%);
+  width: 112px;
+  height: 112px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+#mobile-look-base {
+  position: relative;
+  width: 98px;
+  height: 98px;
+  border-radius: 50%;
+  background: radial-gradient(circle at center, rgba(24, 20, 34, 0.3) 0%, rgba(13, 21, 31, 0.72) 100%);
+  border: 2.5px solid rgba(255, 186, 66, 0.58);
+  box-shadow: inset 0 0 16px rgba(255, 186, 66, 0.16), 0 6px 20px rgba(0, 0, 0, 0.36);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+#mobile-look-base.active {
+  border-color: var(--ts-yellow);
+  box-shadow: inset 0 0 20px rgba(255, 243, 92, 0.32), 0 0 22px rgba(255, 186, 66, 0.54);
+}
+
+#mobile-look-knob {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 32%, #fffbe6 0%, var(--ts-gold) 48%, var(--ts-orange) 100%);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.48);
+  pointer-events: none;
+  will-change: transform;
+  z-index: 2;
+}
+
+#mobile-look-base.active #mobile-look-knob {
+  border-color: var(--ts-yellow);
+  background: radial-gradient(circle at 35% 32%, #ffffff 0%, var(--ts-yellow) 46%, var(--ts-orange) 100%);
+}
+
+.look-pip {
+  position: absolute;
+  font-size: 7.5px;
+  line-height: 1;
+  color: rgba(255, 224, 102, 0.58);
+  pointer-events: none;
+  z-index: 1;
+}
+.look-pip.up    { top: 5px; left: 50%; transform: translateX(-50%); }
+.look-pip.down  { bottom: 5px; left: 50%; transform: translateX(-50%); }
+.look-pip.left  { left: 6px; top: 50%; transform: translateY(-50%); }
+.look-pip.right { right: 6px; top: 50%; transform: translateY(-50%); }
+
+.look-hint {
+  margin-top: 4px;
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 1.2px;
+  color: rgba(255, 232, 160, 0.85);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.88);
   white-space: nowrap;
   pointer-events: none;
 }
@@ -2136,6 +2213,18 @@ body.mobile-mode #special-panel {
   #mobile-joy-knob { width: 40px; height: 40px; }
   .joy-hint { font-size: 7.5px; }
 
+  #mobile-look-zone {
+    width: 96px;
+    height: 96px;
+    right: max(12px, env(safe-area-inset-right));
+    top: auto;
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 168px);
+    transform: none;
+  }
+  #mobile-look-base { width: 84px; height: 84px; }
+  #mobile-look-knob { width: 36px; height: 36px; }
+  .look-hint { font-size: 7.5px; }
+
   #mobile-action-cluster { right: max(10px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); gap: 5px; }
   .m-btn { padding: 7px 9px; font-size: 9.5px; border-radius: 12px; }
   .m-btn.jump { width: 76px; height: 58px; font-size: 10.5px; border-radius: 16px; }
@@ -2161,6 +2250,20 @@ body.mobile-mode #special-panel {
   #mobile-joy-base { width: 94px; height: 94px; }
   #mobile-joy-knob { width: 38px; height: 38px; }
   .joy-hint { display: none; }
+
+  /* Positioned mid-upper right: cleanly below WARDROBE/PAUSE & above the Action/Trick cluster */
+  #mobile-look-zone {
+    width: 92px;
+    height: 92px;
+    right: max(18px, env(safe-area-inset-right));
+    top: calc(max(8px, env(safe-area-inset-top)) + 54px);
+    bottom: auto;
+    transform: none;
+  }
+  #mobile-look-base { width: 82px; height: 82px; }
+  #mobile-look-knob { width: 34px; height: 34px; }
+  .look-pip { font-size: 6.5px; }
+  .look-hint { font-size: 7.5px; margin-top: 3px; }
 
   #mobile-action-cluster { bottom: max(10px, env(safe-area-inset-bottom)); right: max(14px, env(safe-area-inset-right)); gap: 5px; }
   .m-btn { padding: 6px 8px; font-size: 9.5px; }
