@@ -1,7 +1,11 @@
 const MOBILE_CONFIG = {
   deadzone: 0.2,
+  lookDeadzone: 0.12,
+  lookStickYawRate: 2.95,   // rad/s at full horizontal tilt
+  lookStickPitchRate: 2.15, // rad/s at full vertical tilt
   sprintThreshold: 0.72,
   maxOriginShiftPx: 14,
+  lookMaxOriginShiftPx: 10,
   lookBaseX: 1.35,
   lookBaseY: 1.25,
   lookAccelMax: 1.85,
@@ -64,12 +68,14 @@ export class MobileControls {
 
     // Cross-browser touch timestamp to suppress synthetic mouse events on iOS Safari & Firefox
     this._lastTouchTime = -Infinity;
+    this._lastUpdateMs = performance.now();
 
     // Runtime-tunable thumbstick thresholds
     this.deadzone = MOBILE_CONFIG.deadzone;
+    this.lookDeadzone = MOBILE_CONFIG.lookDeadzone;
     this.sprintThreshold = MOBILE_CONFIG.sprintThreshold;
 
-    // Thumbstick tracking (supports both Touch and Mouse preview)
+    // Left Movement Thumbstick tracking (supports both Touch and Mouse preview)
     this.joyTouchId = null;
     this.joyMouseActive = false;
     this.joyOrigin = { x: 0, y: 0 };
@@ -77,6 +83,20 @@ export class MobileControls {
     this._joySprinting = false;
     this._lastKnobX = 0;
     this._lastKnobY = 0;
+
+    // Right Camera Look Thumbstick tracking (independent multi-touch ID + Mouse preview)
+    this.lookStickTouchId = null;
+    this.lookStickMouseActive = false;
+    this.lookStickOrigin = { x: 0, y: 0 };
+    this.lookStickMaxRadius = 40;
+    this._lookStickX = 0;
+    this._lookStickY = 0;
+    this._lookStickMag = 0;
+    this._lastLookKnobX = 0;
+    this._lastLookKnobY = 0;
+    this._lookStickStart = { x: 0, y: 0 };
+    this._lookStickMoved = false;
+    this._lastLookStickTapTime = 0;
 
     // Open-screen camera look, two-finger pinch zoom & double-tap quick-center
     this.lookTouchId = null;
@@ -222,6 +242,16 @@ export class MobileControls {
         </div>
         <div class="joy-hint">PUSH EDGE TO SPRINT</div>
       </div>
+      <div id="mobile-look-zone" aria-label="Camera Look Thumbstick">
+        <div id="mobile-look-base">
+          <span class="look-pip up" aria-hidden="true">▲</span>
+          <span class="look-pip down" aria-hidden="true">▼</span>
+          <span class="look-pip left" aria-hidden="true">◄</span>
+          <span class="look-pip right" aria-hidden="true">►</span>
+          <div id="mobile-look-knob"></div>
+        </div>
+        <div class="look-hint">LOOK</div>
+      </div>
       <div id="mobile-action-cluster">
         ${rowsHtml}
       </div>
@@ -233,6 +263,9 @@ export class MobileControls {
     this.joyZone = document.getElementById('mobile-joy-zone');
     this.joyBase = document.getElementById('mobile-joy-base');
     this.joyKnob = document.getElementById('mobile-joy-knob');
+    this.lookZone = document.getElementById('mobile-look-zone');
+    this.lookBase = document.getElementById('mobile-look-base');
+    this.lookKnob = document.getElementById('mobile-look-knob');
     this.actionCluster = document.getElementById('mobile-action-cluster');
     this.specialRow = document.getElementById('mobile-special-row');
     this.trickRow = document.getElementById('mobile-trick-row');
@@ -294,6 +327,9 @@ export class MobileControls {
     if (Number.isFinite(opts.deadzone)) {
       this.deadzone = Math.max(0.05, Math.min(0.45, opts.deadzone));
     }
+    if (Number.isFinite(opts.lookDeadzone)) {
+      this.lookDeadzone = Math.max(0.04, Math.min(0.35, opts.lookDeadzone));
+    }
     if (Number.isFinite(opts.sprintThreshold)) {
       this.sprintThreshold = Math.max(0.45, Math.min(0.95, opts.sprintThreshold));
     }
@@ -304,7 +340,7 @@ export class MobileControls {
   }
 
   /**
-   * Swap thumbstick & action cluster for left-handed ergonomics.
+   * Swap movement thumbstick & right-hand cluster (action buttons + look stick) for left-handed ergonomics.
    * @param {boolean} flag
    */
   setMirroredLayout(flag) {
@@ -313,6 +349,10 @@ export class MobileControls {
     if (this.mirrored) {
       this.joyZone.style.left = 'auto';
       this.joyZone.style.right = 'max(14px, env(safe-area-inset-right))';
+      if (this.lookZone) {
+        this.lookZone.style.right = 'auto';
+        this.lookZone.style.left = 'max(14px, env(safe-area-inset-left))';
+      }
       this.actionCluster.style.right = 'auto';
       this.actionCluster.style.left = 'max(14px, env(safe-area-inset-left))';
       this.actionCluster.style.alignItems = 'flex-start';
@@ -320,6 +360,10 @@ export class MobileControls {
     } else {
       this.joyZone.style.left = '';
       this.joyZone.style.right = '';
+      if (this.lookZone) {
+        this.lookZone.style.right = '';
+        this.lookZone.style.left = '';
+      }
       this.actionCluster.style.right = '';
       this.actionCluster.style.left = '';
       this.actionCluster.style.alignItems = '';
@@ -354,10 +398,14 @@ export class MobileControls {
       lookSensitivity: this.lookSensitivity,
       hapticsEnabled: this.hapticsEnabled,
       deadzone: this.deadzone,
+      lookDeadzone: this.lookDeadzone,
       sprintThreshold: this.sprintThreshold
     };
   }
 
+  /* =========================================================================
+   * LEFT MOVEMENT THUMBSTICK
+   * ========================================================================= */
   _beginJoystick(clientX, clientY) {
     // Measure un-transformed joyZone & base width so repeated touches never accumulate drift
     const zoneRect = this.joyZone.getBoundingClientRect();
@@ -444,8 +492,115 @@ export class MobileControls {
     k.sprint = this._dashSprintHeld;
   }
 
+  /* =========================================================================
+   * RIGHT CAMERA LOOK THUMBSTICK
+   * ========================================================================= */
+  _beginLookStick(clientX, clientY) {
+    if (!this.lookZone || !this.lookBase) return;
+    const zoneRect = this.lookZone.getBoundingClientRect();
+    const baseCx = zoneRect.left + zoneRect.width * 0.5;
+    const baseCy = zoneRect.top + zoneRect.height * 0.5;
+
+    const ringWidth = this.lookBase.offsetWidth || zoneRect.width || 96;
+    this.lookStickMaxRadius = Math.max(30, ringWidth * 0.41);
+
+    const maxShift = MOBILE_CONFIG.lookMaxOriginShiftPx;
+    let shiftX = clientX - baseCx;
+    let shiftY = clientY - baseCy;
+    const shiftDist = Math.hypot(shiftX, shiftY);
+    if (shiftDist > maxShift) {
+      shiftX = (shiftX / shiftDist) * maxShift;
+      shiftY = (shiftY / shiftDist) * maxShift;
+    }
+
+    this.lookStickOrigin.x = baseCx + shiftX;
+    this.lookStickOrigin.y = baseCy + shiftY;
+    this._lookStickStart.x = clientX;
+    this._lookStickStart.y = clientY;
+    this._lookStickMoved = false;
+
+    this.lookBase.style.transform = `translate3d(${shiftX.toFixed(1)}px, ${shiftY.toFixed(1)}px, 0)`;
+    this.lookBase.classList.add('active');
+    this._updateLookStickCoords(clientX, clientY);
+  }
+
+  _updateLookStickCoords(clientX, clientY) {
+    if (!this.lookKnob) return;
+    let dx = clientX - this.lookStickOrigin.x;
+    let dy = clientY - this.lookStickOrigin.y;
+    const dist = Math.hypot(dx, dy);
+    const maxR = this.lookStickMaxRadius;
+
+    if (!this._lookStickMoved && Math.hypot(clientX - this._lookStickStart.x, clientY - this._lookStickStart.y) > MOBILE_CONFIG.doubleTapMaxMovePx) {
+      this._lookStickMoved = true;
+    }
+
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+
+    if (Math.abs(dx - this._lastLookKnobX) >= 0.4 || Math.abs(dy - this._lastLookKnobY) >= 0.4) {
+      this._lastLookKnobX = dx;
+      this._lastLookKnobY = dy;
+      this.lookKnob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+    }
+
+    this._lookStickX = dx / maxR;
+    this._lookStickY = dy / maxR;
+    this._lookStickMag = Math.min(1, dist / maxR);
+  }
+
+  _releaseLookStick(checkDoubleTap = false) {
+    const wasTap = checkDoubleTap && !this._lookStickMoved && !this._isGameplayBlocked();
+    this.lookStickTouchId = null;
+    this.lookStickMouseActive = false;
+    this._lookStickX = 0;
+    this._lookStickY = 0;
+    this._lookStickMag = 0;
+    this._lastLookKnobX = 0;
+    this._lastLookKnobY = 0;
+    this._lookStickMoved = false;
+
+    if (this.lookKnob) this.lookKnob.style.transform = 'translate3d(0px, 0px, 0)';
+    if (this.lookBase) {
+      this.lookBase.style.transform = 'translate3d(0px, 0px, 0)';
+      this.lookBase.classList.remove('active');
+    }
+
+    if (wasTap) {
+      const now = performance.now();
+      if (now - this._lastLookStickTapTime <= MOBILE_CONFIG.doubleTapWindowMs) {
+        this._lastLookStickTapTime = 0;
+        this._centerCameraBehindSquirrel();
+      } else {
+        this._lastLookStickTapTime = now;
+      }
+    }
+  }
+
+  _applyLookStick(dt) {
+    const mag = this._lookStickMag;
+    const dead = this.lookDeadzone;
+    if (mag <= dead || dt <= 0 || !this.engine) return;
+
+    const adj = Math.min(1, (mag - dead) / Math.max(0.01, 1 - dead));
+    // Smooth quadratic twin-stick curve: gentle precision near center, snappy spin at outer edge
+    const curve = adj * (0.45 + 0.55 * adj);
+    const invMag = 1 / Math.max(0.0001, mag);
+    const dirX = this._lookStickX * invMag;
+    const dirY = this._lookStickY * invMag;
+
+    const engSens = Math.max(0.0001, this.engine.lookSensitivity || 0.0023);
+    const yawRad = dirX * curve * MOBILE_CONFIG.lookStickYawRate * this.lookSensitivity * dt;
+    const pitchRad = dirY * curve * MOBILE_CONFIG.lookStickPitchRate * this.lookSensitivity * dt;
+
+    this.engine.applyLookDelta(yawRad / engSens, pitchRad / engSens);
+  }
+
   _releaseAllInputs() {
     this._releaseJoystick();
+    this._releaseLookStick(false);
     this.lookTouchId = null;
     this.pinchTouchId = null;
     this._lastPinchDist = 0;
@@ -510,7 +665,7 @@ export class MobileControls {
       }
     }, { passive: true });
 
-    // 1. Virtual Thumbstick Touch & Desktop Mouse Preview
+    // 1. Left Movement Thumbstick Touch & Desktop Mouse Preview
     this._on(this.joyZone, 'touchstart', (e) => {
       this._noteTouchActivity();
       if (!this.enabled || this._isGameplayBlocked()) return;
@@ -533,13 +688,39 @@ export class MobileControls {
       this._beginJoystick(e.clientX, e.clientY);
     });
 
+    // 1b. Right Camera Look Thumbstick Touch & Desktop Mouse Preview
+    this._on(this.lookZone, 'touchstart', (e) => {
+      this._noteTouchActivity();
+      if (!this.enabled || this._isGameplayBlocked()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.engine.sound.unlock();
+      if (this.lookStickTouchId !== null) return;
+
+      const t = e.changedTouches[0];
+      if (!t) return;
+      this.lookStickTouchId = t.identifier;
+      this._beginLookStick(t.clientX, t.clientY);
+    }, { passive: false });
+
+    this._on(this.lookZone, 'mousedown', (e) => {
+      if (!this.enabled || this._isGameplayBlocked() || e.button !== 0 || this._isSyntheticMouse(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.engine.sound.unlock();
+      this.lookStickMouseActive = true;
+      this._beginLookStick(e.clientX, e.clientY);
+    });
+
     this._on(window, 'mousemove', (e) => {
-      if (!this.enabled || !this.joyMouseActive) return;
-      this._updateJoystickCoords(e.clientX, e.clientY);
+      if (!this.enabled) return;
+      if (this.joyMouseActive) this._updateJoystickCoords(e.clientX, e.clientY);
+      if (this.lookStickMouseActive) this._updateLookStickCoords(e.clientX, e.clientY);
     });
 
     this._on(window, 'mouseup', () => {
       if (this.joyMouseActive) this._releaseJoystick();
+      if (this.lookStickMouseActive) this._releaseLookStick(true);
       if (this._mouseAction) {
         const held = this._mouseAction;
         this._mouseAction = null;
@@ -559,6 +740,9 @@ export class MobileControls {
         if (t.identifier === this.joyTouchId) {
           e.preventDefault();
           this._updateJoystickCoords(t.clientX, t.clientY);
+        } else if (t.identifier === this.lookStickTouchId) {
+          e.preventDefault();
+          this._updateLookStickCoords(t.clientX, t.clientY);
         } else if (t.identifier === this.lookTouchId) {
           e.preventDefault();
           const dx = t.clientX - this.lastLook.x;
@@ -598,6 +782,9 @@ export class MobileControls {
         const id = touches[i].identifier;
         if (id === this.joyTouchId) {
           this._releaseJoystick();
+        }
+        if (id === this.lookStickTouchId) {
+          this._releaseLookStick(e.type === 'touchend');
         }
         if (id === this.lookTouchId) {
           if (this.pinchTouchId !== null) {
@@ -647,9 +834,13 @@ export class MobileControls {
 
     // Auto-clear held touch inputs on window blur, tab switch, or screen rotation
     this._on(window, 'blur', () => this._releaseAllInputs());
-    this._on(window, 'orientationchange', () => this._releaseJoystick());
+    this._on(window, 'orientationchange', () => {
+      this._releaseJoystick();
+      this._releaseLookStick(false);
+    });
     this._on(window, 'resize', () => {
       if (this.joyTouchId !== null || this.joyMouseActive) this._releaseJoystick();
+      if (this.lookStickTouchId !== null || this.lookStickMouseActive) this._releaseLookStick(false);
     });
     this._on(document, 'visibilitychange', () => {
       if (document.hidden) this._releaseAllInputs();
@@ -760,7 +951,7 @@ export class MobileControls {
       sq.onKeyDown('Space');
     } else if (act === 'grind') {
       const horizSpeed = Math.hypot(sq.velocity.x, sq.velocity.z);
-      if (sq.grounded && horizSpeed > 3.5) {
+      if (sq.grounded && (horizSpeed > 1.0 || this.engine.tricks?.active)) {
         sq.onKeyDown('KeyC'); // Hold for Nose-Manual while moving on ground
       } else {
         sq.onKeyDown('KeyF'); // Snap to nearest spline (midair or standstill near a rail)
@@ -835,15 +1026,28 @@ export class MobileControls {
     }
   }
 
-  update(state, trickState) {
+  update(state, trickState, dtArg) {
+    const now = performance.now();
+    const dt = Number.isFinite(dtArg)
+      ? Math.max(0, Math.min(0.05, dtArg))
+      : Math.max(0, Math.min(0.05, (now - this._lastUpdateMs) * 0.001));
+    this._lastUpdateMs = now;
+
     if (!this.enabled) return;
 
     const blocked = this._isGameplayBlocked();
     this._syncControlsVisibility(blocked);
 
     if (blocked) {
-      if (this.joyTouchId !== null || this.joyMouseActive || this._activeActions.size > 0) {
+      if (
+        this.joyTouchId !== null ||
+        this.joyMouseActive ||
+        this.lookStickTouchId !== null ||
+        this.lookStickMouseActive ||
+        this._activeActions.size > 0
+      ) {
         this._releaseJoystick();
+        this._releaseLookStick(false);
         this._mouseAction = null;
         if (this._activeActions.size > 0) {
           for (const act of this._activeActions) {
@@ -861,6 +1065,11 @@ export class MobileControls {
         this._lastPinchDist = 0;
       }
       return;
+    }
+
+    // Apply continuous analog camera rotation from the Right Look Thumbstick
+    if (this._lookStickMag > this.lookDeadzone) {
+      this._applyLookStick(dt);
     }
 
     // Clear sprint ring glow automatically if entering balance states while holding the stick
