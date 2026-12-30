@@ -626,12 +626,13 @@ export class StyleKit {
 
   /**
    * Orientation-independent mesh scale & role classification.
-   * Handles explicit `userData.styleRole`, sculpted world-UV heightmap terrains,
-   * flat ground planes, and long narrow strips without stretching ink textures.
+   * Handles UV-less geometries, explicit `userData.styleRole`, sculpted world-UV
+   * heightmap terrains, flat ground planes, and long narrow strips without stretching ink textures.
    */
   _classifyMeshScale(mesh) {
-    if (!mesh || !mesh.geometry) return 'std';
+    if (!mesh || !mesh.geometry) return 'none';
     if (mesh.userData && mesh.userData.skipInkMap) return 'none';
+    if (!mesh.geometry.attributes || !mesh.geometry.attributes.uv) return 'none';
     if (mesh.userData && typeof mesh.userData.styleRole === 'string') {
       return mesh.userData.styleRole;
     }
@@ -731,6 +732,7 @@ export class StyleKit {
   _classifyInstancedScale(mesh) {
     if (!mesh || !mesh.geometry) return 'none';
     if (mesh.userData && mesh.userData.skipInkMap) return 'none';
+    if (!mesh.geometry.attributes || !mesh.geometry.attributes.uv) return 'none';
     if (mesh.userData && typeof mesh.userData.styleRole === 'string') {
       return mesh.userData.styleRole;
     }
@@ -787,7 +789,7 @@ export class StyleKit {
 
     rootObj.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
-      if (obj.userData && obj.userData.isInkOutline) return;
+      if (obj.userData && (obj.userData.isInkOutline || obj.userData.skipToon)) return;
       if (!this._needsConversion(obj.material)) return;
 
       const isInst = Boolean(obj.isInstancedMesh);
@@ -858,7 +860,7 @@ export class StyleKit {
 
     scene.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
-      if (obj.userData && obj.userData.isInkOutline) return;
+      if (obj.userData && (obj.userData.isInkOutline || obj.userData.skipToon)) return;
       if (!this._needsConversion(obj.material)) return;
 
       const isInst = Boolean(obj.isInstancedMesh);
