@@ -500,6 +500,11 @@ export class GameEngine {
     // Event Bus & Core Systems
     this.bus = new GameBus();
     this.sound = new SoundEngine();
+    if (typeof this.sound.setOnMusicStateChange === 'function') {
+      this.sound.setOnMusicStateChange(() => {
+        if (!this._disposed) this._syncMenuUI();
+      });
+    }
     this.hud = new HUD();
     this.compass = new CompassHUD();
     this.juice = new JuiceFX(this.scene, this.camera);
@@ -1662,6 +1667,7 @@ export class GameEngine {
     this._syncCharacterUnlocks();
     this.wardrobe.toggle();
     if (this.wardrobe.isOpen()) {
+      if (!this.mobile.enabled) this.gameActive = false;
       this._releaseActiveInputs();
     }
     this._syncMenuUI();
@@ -2236,7 +2242,7 @@ export class GameEngine {
       if (this.wardrobe.isOpen()) return;
 
       if (e.code === 'KeyM' && !e.repeat) { this._toggleMute(); return; }
-      if ((e.code === 'KeyB' || e.code === 'KeyN' || e.code === 'KeyH') && !e.repeat) {
+      if (e.code === 'KeyH' && !e.repeat) {
         queueMicrotask(() => this._syncMenuUI());
       }
 
