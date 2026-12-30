@@ -212,8 +212,9 @@ function createPerfOverlay(engine) {
     if (typeof engine.getPerformanceStats !== 'function') return;
 
     const s = engine.getPerformanceStats();
-    const park = engine.currentPark === 'christmas'
-      ? 'XMAS TOWN'
+    const parkInfo = typeof engine.getParkInfo === 'function' ? engine.getParkInfo() : null;
+    const park = (parkInfo && parkInfo.shortName)
+      ? parkInfo.shortName
       : String(engine.currentPark || 'backyard').toUpperCase();
     const ink = engine.composer && typeof engine.composer.getQualityMode === 'function'
       ? engine.composer.getQualityMode().id.toUpperCase()
@@ -280,8 +281,7 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
 
   const rawPark = (params.get('park') || '').toLowerCase();
   if (rawPark && typeof engine.switchPark === 'function') {
-    const resolvedPark = (rawPark === 'xmas' || rawPark === 'winter') ? 'christmas' : rawPark;
-    engine.switchPark(resolvedPark);
+    engine.switchPark(rawPark);
   }
 
   const mood = params.get('mood');
@@ -300,6 +300,24 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
   const toon = (params.get('toon') || '').toLowerCase();
   if (toon && engine.styleKit && typeof engine.styleKit.setToonPreset === 'function') {
     engine.styleKit.setToonPreset(toon, engine.scene);
+  }
+
+  if ((params.get('sandbox') === '1' || params.get('sandbox') === 'true') && engine.wardrobe) {
+    if (typeof engine.wardrobe.setSandboxUnlockAll === 'function') {
+      engine.wardrobe.setSandboxUnlockAll(true, false);
+    } else if (engine.wardrobe.state) {
+      engine.wardrobe.state.sandboxUnlockAll = true;
+      engine.wardrobe.render();
+    }
+    if (typeof engine._syncCharacterUnlocks === 'function') {
+      engine._syncCharacterUnlocks();
+    }
+  }
+
+  const charId = params.get('char');
+  if (charId && engine.characters && typeof engine.characters.selectCharacter === 'function') {
+    const match = engine.characters.getRoster().find((c) => c.id.toLowerCase() === charId.toLowerCase());
+    if (match) engine.characters.selectCharacter(match.id, true);
   }
 
   const fur = (params.get('fur') || '').toLowerCase();
@@ -322,15 +340,6 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
   const hudFlag = params.get('hud');
   if ((hudFlag === '0' || hudFlag === 'false') && engine.hud && typeof engine.hud.setMinimalMode === 'function') {
     engine.hud.setMinimalMode(true);
-  }
-
-  if ((params.get('sandbox') === '1' || params.get('sandbox') === 'true') && engine.wardrobe) {
-    if (typeof engine.wardrobe.setSandboxUnlockAll === 'function') {
-      engine.wardrobe.setSandboxUnlockAll(true, false);
-    } else if (engine.wardrobe.state) {
-      engine.wardrobe.state.sandboxUnlockAll = true;
-      engine.wardrobe.render();
-    }
   }
 
   if (params.get('perf') === '1' || params.get('perf') === 'true') {
@@ -440,10 +449,13 @@ function attachRuntimeGuards(engine, perfOverlay) {
       if (engine.squirrel && engine.squirrel._shadowTex) {
         engine.squirrel._shadowTex.needsUpdate = true;
       }
-      if (engine.composer && typeof engine.composer.resize === 'function') {
-        // Force GPU render-target reallocation even when viewport dimensions are unchanged
-        engine.composer._rtW = 0;
-        engine.composer.resize(w, h);
+      if (engine.composer) {
+        if (typeof engine.composer.reallocate === 'function') {
+          engine.composer.reallocate(w, h);
+        } else if (typeof engine.composer.resize === 'function') {
+          engine.composer._rtW = 0;
+          engine.composer.resize(w, h);
+        }
       }
       if (engine.juice && typeof engine.juice.resize === 'function') {
         engine.juice.resize();
