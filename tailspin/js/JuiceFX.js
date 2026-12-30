@@ -19,7 +19,9 @@ const JUICE_CONFIG = {
   stormWindX: 18.0,
   stormWindY: -26.0,
   stormWindZ: 7.0,
-  stormStreakLen: 0.042
+  stormStreakLen: 0.042,
+  waterRipplePoolSize: 24,
+  waterPlumePoolSize: 12
 };
 
 const DEFAULT_COMIC_WORDS = [
@@ -121,12 +123,13 @@ export class JuiceFX {
     }
     this.fpPhase = 0;
 
-    // Pre-allocated scratch vectors for zero-GC paw animation & 3D projection
+    // Pre-allocated scratch vectors for zero-GC paw animation, splashes & 3D projection
     this._vPosL = new THREE.Vector3();
     this._vPosR = new THREE.Vector3();
     this._vRotL = new THREE.Vector3();
     this._vRotR = new THREE.Vector3();
     this._projScratch = new THREE.Vector3();
+    this._splashPosScratch = new THREE.Vector3();
 
     // 5. Dramatic Storm World-Anchored Slanted Rain Streaks (1 draw call)
     this.stormActive = false;
@@ -140,6 +143,9 @@ export class JuiceFX {
     this.stormGroup.visible = false;
     this.scene.add(this.stormGroup);
 
+    // 6. Universal Pooled Animated Water Ripple Rings & 3D Splash Crowns (zero per-frame allocs!)
+    this._initWaterSplashPools();
+
     this.time = 0;
   }
 
@@ -150,6 +156,71 @@ export class JuiceFX {
       el.style.display = 'none';
       this.comicLayer.appendChild(el);
       this._comicPool.push(el);
+    }
+  }
+
+  _initWaterSplashPools() {
+    this._waterRippleGeo = new THREE.RingGeometry(0.42, 0.56, 22);
+    this._waterRippleGeo.rotateX(-Math.PI / 2);
+
+    // Flared open-top stylized water splash crown (origin at water surface y = 0)
+    this._waterPlumeGeo = new THREE.CylinderGeometry(0.68, 0.24, 0.72, 10, 1, true);
+    this._waterPlumeGeo.translate(0, 0.36, 0);
+
+    this._waterRipples = [];
+    this._waterRippleCursor = 0;
+    for (let i = 0; i < JUICE_CONFIG.waterRipplePoolSize; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xeefbff,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const mesh = new THREE.Mesh(this._waterRippleGeo, mat);
+      mesh.visible = false;
+      mesh.userData.skipToon = true;
+      mesh.userData.skipInkOutline = true;
+      this.scene.add(mesh);
+
+      this._waterRipples.push({
+        mesh,
+        mat,
+        active: false,
+        age: 0,
+        maxAge: 0.62,
+        baseScale: 1.0,
+        expand: 2.6,
+        peakOpacity: 0.85
+      });
+    }
+
+    this._waterPlumes = [];
+    this._waterPlumeCursor = 0;
+    for (let i = 0; i < JUICE_CONFIG.waterPlumePoolSize; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xd8f8ff,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const mesh = new THREE.Mesh(this._waterPlumeGeo, mat);
+      mesh.visible = false;
+      mesh.userData.skipToon = true;
+      mesh.userData.skipInkOutline = true;
+      this.scene.add(mesh);
+
+      this._waterPlumes.push({
+        mesh,
+        mat,
+        active: false,
+        age: 0,
+        maxAge: 0.34,
+        baseWidth: 1.0,
+        peakHeight: 1.2,
+        peakOpacity: 0.78
+      });
     }
   }
 
@@ -294,6 +365,106 @@ export class JuiceFX {
   }
 
   /* =========================================================================
+   * PUBLIC WATER SPLASH & RIPPLE API (Universal Across All Parks!)
+   * ========================================================================= */
+  spawnWaterRipple(x, y, z, scale = 1.0, colorHex = 0xeefbff, delay = 0, duration = 0.62, expand = 2.6) {
+    if (!this._waterRipples || this._waterRipples.length === 0) return;
+    const r = this._waterRipples[this._waterRippleCursor];
+    this._waterRippleCursor = (this._waterRippleCursor + 1) % this._waterRipples.length;
+
+    r.active = true;
+    r.age = -Math.max(0, delay);
+    r.maxAge = Math.max(0.2, duration);
+    r.baseScale = Math.max(0.25, scale);
+    r.expand = expand;
+    r.peakOpacity = 0.85;
+    r.mat.color.setHex(colorHex);
+    r.mat.opacity = 0.85;
+    r.mesh.position.set(x, y, z);
+    r.mesh.scale.setScalar(r.baseScale);
+    r.mesh.visible = delay <= 0;
+  }
+
+  _spawnWaterPlume(x, y, z, width = 1.0, height = 1.2, colorHex = 0xd8f8ff, duration = 0.34) {
+    if (!this._waterPlumes || this._waterPlumes.length === 0) return;
+    const p = this._waterPlumes[this._waterPlumeCursor];
+    this._waterPlumeCursor = (this._waterPlumeCursor + 1) % this._waterPlumes.length;
+
+    p.active = true;
+    p.age = 0;
+    p.maxAge = Math.max(0.18, duration);
+    p.baseWidth = Math.max(0.3, width);
+    p.peakHeight = Math.max(0.35, height);
+    p.peakOpacity = 0.78;
+    p.mat.color.setHex(colorHex);
+    p.mat.opacity = 0.78;
+    p.mesh.position.set(x, y, z);
+    p.mesh.rotation.y = Math.random() * Math.PI * 2;
+    p.mesh.scale.set(p.baseWidth * 0.65, 0.15, p.baseWidth * 0.65);
+    p.mesh.visible = true;
+  }
+
+  /**
+   * Spawn a layered stylized water splash (expanding concentric ripples + flaring 3D crown + arcing droplets).
+   * Works universally with any world implementing `spawnParticles()`.
+   */
+  spawnWaterSplash(world, pos, surfaceY, intensity = 0.55, waterInfo = null) {
+    if (!pos) return;
+    const power = THREE.MathUtils.clamp(Number(intensity) || 0.5, 0.2, 1.6);
+    const aquaHex = (waterInfo && waterInfo.color) || 0x38e8ff;
+    const foamHex = (waterInfo && waterInfo.foamColor) || 0xeefbff;
+    const surfY = (Number.isFinite(surfaceY) ? surfaceY : pos.y) + 0.055;
+
+    // 1. Expanding surface ripple ring(s)
+    this.spawnWaterRipple(
+      pos.x,
+      surfY,
+      pos.z,
+      0.55 + power * 0.55,
+      foamHex,
+      0,
+      0.48 + power * 0.26,
+      2.2 + power * 1.4
+    );
+
+    if (power >= 0.72) {
+      // Secondary concentric aqua ripple for splashdowns, jumps & high-speed wakes
+      this.spawnWaterRipple(
+        pos.x,
+        surfY + 0.01,
+        pos.z,
+        0.45 + power * 0.4,
+        aquaHex,
+        0.07,
+        0.58 + power * 0.28,
+        2.9 + power * 1.5
+      );
+    }
+
+    // 2. Stylized 3D flaring water crown on medium-to-heavy splashes & sprints
+    if (power >= 0.48) {
+      this._spawnWaterPlume(
+        pos.x,
+        surfY - 0.02,
+        pos.z,
+        0.55 + power * 0.72,
+        0.52 + power * 1.05,
+        power >= 0.85 ? foamHex : aquaHex,
+        0.26 + power * 0.14
+      );
+    }
+
+    // 3. Arcing white sea-foam & bright aqua water droplets via the world's instanced particle pool
+    if (world && typeof world.spawnParticles === 'function') {
+      this._splashPosScratch.set(pos.x, surfY + 0.1, pos.z);
+      const foamCount = Math.max(2, Math.round(3 + power * 6));
+      const aquaCount = Math.max(2, Math.round(2 + power * 5));
+      world.spawnParticles(this._splashPosScratch, foamCount, foamHex, 3.2 + power * 4.2, 0.34 + power * 0.2, 0.58 + power * 0.34);
+      world.spawnParticles(this._splashPosScratch, aquaCount, aquaHex, 2.8 + power * 3.8, 0.3 + power * 0.18, 0.52 + power * 0.3);
+    }
+  }
+
+  /* =========================================================================
    * PUBLIC CONFIGURATION & EXTENSIBILITY API
    * ========================================================================= */
   setReducedMotion(flag) {
@@ -406,6 +577,20 @@ export class JuiceFX {
     this._specialAura = false;
     this._specialAuraAlpha = 0;
     this._impactRings.length = 0;
+
+    if (this._waterRipples) {
+      for (let i = 0; i < this._waterRipples.length; i++) {
+        this._waterRipples[i].active = false;
+        this._waterRipples[i].mesh.visible = false;
+      }
+    }
+    if (this._waterPlumes) {
+      for (let i = 0; i < this._waterPlumes.length; i++) {
+        this._waterPlumes[i].active = false;
+        this._waterPlumes[i].mesh.visible = false;
+      }
+    }
+
     while (this._activeComics.length > 0) {
       const item = this._activeComics.pop();
       item.el.className = '';
@@ -602,6 +787,52 @@ export class JuiceFX {
     }
   }
 
+  _updateWaterSplashes(dt) {
+    const ripples = this._waterRipples;
+    if (ripples) {
+      for (let i = 0; i < ripples.length; i++) {
+        const r = ripples[i];
+        if (!r.active) continue;
+        r.age += dt;
+        if (r.age < 0) {
+          r.mesh.visible = false;
+          continue;
+        }
+        if (r.age >= r.maxAge) {
+          r.active = false;
+          r.mesh.visible = false;
+          continue;
+        }
+        r.mesh.visible = true;
+        const t = r.age / r.maxAge;
+        const ease = 1 - (1 - t) * (1 - t);
+        const sc = r.baseScale * (1 + ease * r.expand);
+        r.mesh.scale.setScalar(sc);
+        r.mat.opacity = (1 - t) * (1 - t * 0.4) * r.peakOpacity;
+      }
+    }
+
+    const plumes = this._waterPlumes;
+    if (plumes) {
+      for (let i = 0; i < plumes.length; i++) {
+        const p = plumes[i];
+        if (!p.active) continue;
+        p.age += dt;
+        if (p.age >= p.maxAge) {
+          p.active = false;
+          p.mesh.visible = false;
+          continue;
+        }
+        const t = p.age / p.maxAge;
+        const rise = Math.sin(t * Math.PI);
+        const flare = p.baseWidth * (0.65 + t * 1.15);
+        const h = Math.max(0.08, p.peakHeight * rise);
+        p.mesh.scale.set(flare, h, flare);
+        p.mat.opacity = (1 - t) * p.peakOpacity;
+      }
+    }
+  }
+
   _updateStormStreaks(dt, sqPos) {
     if (!this.stormActive || !this._stormData) return;
 
@@ -666,7 +897,10 @@ export class JuiceFX {
       this._updateComics(dt);
     }
 
-    // 2. Smooth frame-rate-independent screen shake
+    // 2. Update pooled water ripples & 3D splash crowns
+    this._updateWaterSplashes(dt);
+
+    // 3. Smooth frame-rate-independent screen shake
     if (this.shakeIntensity > 0.002) {
       const t = this.time * 54 + this._shakeSeed;
       const mag = this.shakeIntensity * 0.55;
@@ -681,7 +915,7 @@ export class JuiceFX {
       this.shakeOffset.set(0, 0, 0);
     }
 
-    // 3. Decay radial impact vignette flash, impact rings & special aura
+    // 4. Decay radial impact vignette flash, impact rings & special aura
     if (this._flashAlpha > 0.004) {
       this._flashAlpha *= Math.exp(-11.5 * dt);
     } else {
@@ -698,10 +932,10 @@ export class JuiceFX {
       if (r.age >= r.maxAge) this._impactRings.splice(i, 1);
     }
 
-    // 4. Draw 2D speed lines, impact rings & flashes (skips entirely when idle!)
+    // 5. Draw 2D speed lines, impact rings & flashes (skips entirely when idle!)
     this._drawOverlayCanvas(speedMph);
 
-    // 5. Update world-anchored storm rain streaks
+    // 6. Update world-anchored storm rain streaks
     if (this.stormActive && sqPos) {
       this._updateStormStreaks(dt, sqPos);
     }
@@ -829,6 +1063,29 @@ export class JuiceFX {
     this._auraGrad = null;
     this._fpFurMeshes.length = 0;
     this._fpPawMeshes.length = 0;
+
+    if (this._waterRipples) {
+      for (let i = 0; i < this._waterRipples.length; i++) {
+        this.scene.remove(this._waterRipples[i].mesh);
+        this._waterRipples[i].mat.dispose();
+      }
+      this._waterRipples.length = 0;
+    }
+    if (this._waterRippleGeo) {
+      this._waterRippleGeo.dispose();
+      this._waterRippleGeo = null;
+    }
+    if (this._waterPlumes) {
+      for (let i = 0; i < this._waterPlumes.length; i++) {
+        this.scene.remove(this._waterPlumes[i].mesh);
+        this._waterPlumes[i].mat.dispose();
+      }
+      this._waterPlumes.length = 0;
+    }
+    if (this._waterPlumeGeo) {
+      this._waterPlumeGeo.dispose();
+      this._waterPlumeGeo = null;
+    }
 
     if (this.speedCtx) {
       this.speedCtx.clearRect(0, 0, this._canvasW, this._canvasH);
