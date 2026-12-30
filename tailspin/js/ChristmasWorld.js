@@ -2462,7 +2462,8 @@ export class ChristmasWorld {
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(s.x, s.y, s.z);
       mesh.rotation.y = s.rotY;
-      mesh.userData.isInkOutline = true;
+      mesh.userData.skipToon = true;
+      mesh.userData.skipInkOutline = true;
       this._addToScene(mesh);
       this.auroraRibbons.push({ mesh, geo, mat, basePos, phase: s.phase });
     }
