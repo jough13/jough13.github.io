@@ -964,6 +964,25 @@ export class BoardwalkWorld {
     pilingInst.instanceMatrix.needsUpdate = true;
     g.add(pilingInst);
 
+    // Batched Timber Handrail Stanchion Posts anchoring the twin 160m Fishing Pier grind rails!
+    const railPostSpots = [];
+    for (let px = 30; px <= 186; px += 6.5) {
+      if (px >= 169 && px <= 183) continue; // Leave Bait Shack walls unobstructed
+      railPostSpots.push({ x: px, z: -5.85 }, { x: px, z: 5.85 });
+    }
+    const railPostGeo = this._trackGeo(new THREE.BoxGeometry(0.18, 1.15, 0.18));
+    const railPostInst = new THREE.InstancedMesh(railPostGeo, pilingMat, railPostSpots.length);
+    railPostInst.castShadow = true;
+    for (let i = 0; i < railPostSpots.length; i++) {
+      this._dummy.position.set(railPostSpots[i].x, 5.06, railPostSpots[i].z);
+      this._dummy.rotation.set(0, 0, 0);
+      this._dummy.scale.set(1, 1, 1);
+      this._dummy.updateMatrix();
+      railPostInst.setMatrixAt(i, this._dummy.matrix);
+    }
+    railPostInst.instanceMatrix.needsUpdate = true;
+    g.add(railPostInst);
+
     // Two-Story Pier Bait, Arcade & Ocean Overlook Pavilion (x = 176, y = 4.5, z = 0)
     const shack = new THREE.Group();
     shack.position.set(176, 4.5, 0);
@@ -1102,7 +1121,8 @@ export class BoardwalkWorld {
       const beam = new THREE.Mesh(beamGeo, beamMat);
       beam.rotation.z = dir * (Math.PI / 2);
       beam.position.x = dir * 23.5;
-      beam.userData.isInkOutline = true;
+      beam.userData.skipToon = true;
+      beam.userData.skipInkOutline = true;
       beaconPivot.add(beam);
     }
     root.add(beaconPivot);
@@ -1299,8 +1319,8 @@ export class BoardwalkWorld {
     // Solid parking garage collider up to the walkable 3rd-floor roof (y = ty + 7.8 = 12.4m!)
     this.addBox(gx, ty + 3.9, gz, 9.1, 3.9, 13.1, 0);
 
-    // Drive-up Concrete Ramp climbing cleanly onto the Parking Garage Roof + Rooftop Launch Kicker!
-    this.addRamp({ x: gx + 15.0, z: gz + 8, baseY: ty - 0.15, width: 5.4, length: 14.0, height: 7.95, yaw: -Math.PI * 0.5 });
+    // Drive-up Concrete Ramp climbing flush onto the Parking Garage Roof + Rooftop Launch Kicker!
+    this.addRamp({ x: gx + 16.2, z: gz + 8, baseY: ty - 0.32, width: 5.4, length: 14.0, height: 8.12, yaw: -Math.PI * 0.5 });
     this.addRamp({ x: gx + 4.5, z: gz - 5, baseY: ty + 7.8, width: 5.0, length: 7.4, height: 2.6, yaw: Math.PI * 0.5 });
     this.addGoldenAcorn(new THREE.Vector3(gx, ty + 11.2, gz));
 
