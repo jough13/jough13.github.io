@@ -16,7 +16,7 @@ const BORDERLANDS_INK_SHADER = {
     edgeScale:      { value: 1.0 },
     sharpness:      { value: 0.24 },
     cameraNear:     { value: 0.08 },
-    cameraFar:      { value: 380.0 },
+    cameraFar:      { value: 760.0 },
     inkStrength:    { value: 0.88 },
     hatchStrength:  { value: 0.24 },
     vibrance:       { value: 0.18 },
@@ -256,11 +256,11 @@ export class BorderlandsComposer {
     }
     this.composer.addPass(this.inkPass);
 
-    // Half-resolution selective HDR Bloom (75% faster GPU fill-rate & guarded resize allocation!)
-    let lastBloomW = Math.max(1, Math.floor(rtW * 0.5));
-    let lastBloomH = Math.max(1, Math.floor(rtH * 0.5));
+    // Half-resolution selective HDR Bloom (75% faster GPU fill-rate & instance-tracked resize guard!)
+    this._lastBloomW = Math.max(1, Math.floor(rtW * 0.5));
+    this._lastBloomH = Math.max(1, Math.floor(rtH * 0.5));
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(lastBloomW, lastBloomH),
+      new THREE.Vector2(this._lastBloomW, this._lastBloomH),
       0.42,
       0.45,
       0.88
@@ -269,9 +269,9 @@ export class BorderlandsComposer {
     this.bloomPass.setSize = (w, h) => {
       const bw = Math.max(1, Math.floor(w * 0.5));
       const bh = Math.max(1, Math.floor(h * 0.5));
-      if (bw === lastBloomW && bh === lastBloomH) return;
-      lastBloomW = bw;
-      lastBloomH = bh;
+      if (bw === this._lastBloomW && bh === this._lastBloomH) return;
+      this._lastBloomW = bw;
+      this._lastBloomH = bh;
       origBloomSetSize(bw, bh);
     };
     this.composer.addPass(this.bloomPass);
@@ -464,6 +464,19 @@ export class BorderlandsComposer {
     return s;
   }
 
+  /**
+   * Force reallocation of all GPU render targets (including UnrealBloomPass mip targets)
+   * after a WebGL context loss/restore event.
+   */
+  reallocate(width = this._width, height = this._height) {
+    if (this._disposed) return;
+    this._rtW = 0;
+    this._rtH = 0;
+    this._lastBloomW = 0;
+    this._lastBloomH = 0;
+    this.resize(width, height);
+  }
+
   resize(width, height) {
     if (this._disposed) return;
     const safeW = Math.max(1, Math.floor(Number(width) || window.innerWidth || 1));
@@ -472,6 +485,11 @@ export class BorderlandsComposer {
 
     const rtW = Math.max(1, Math.floor(safeW * nextDpr));
     const rtH = Math.max(1, Math.floor(safeH * nextDpr));
+
+    if (this._rtW === 0) {
+      this._lastBloomW = 0;
+      this._lastBloomH = 0;
+    }
 
     if (
       safeW === this._width &&
