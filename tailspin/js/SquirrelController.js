@@ -190,12 +190,25 @@ export class SquirrelController {
     // 2. 1-Draw-Call Kinetic Speed / Glide Trail Ribbon
     this._initTrailRibbon();
 
+    // Universal water contact, V-wake & splashdown state (zero-GC)
+    this.inWater = false;
+    this._waterWakeTimer = 0;
+    this._waterAudioTimer = 0;
+    this._waterIdleRippleTimer = 0;
+    this._waterSplashCooldown = 0;
+    this._waterSkimTimer = 0;
+    this._waterWakeSide = 1;
+    this._lastWaterSurfaceY = 0;
+    this._waterScratch = { inWater: false, surfaceY: 0, depth: 0, color: 0x38e8ff, foamColor: 0xeefbff };
+    this._lastWaterInfo = { color: 0x38e8ff, foamColor: 0xeefbff };
+
     // Reusable HUD / telemetry snapshots & bounds scratch (zero allocations at 60 FPS)
     this._balanceInfo = { active: false, value: 0 };
     this._boundsScratch = { minX: -120, maxX: 120, minZ: -120, maxZ: 120 };
     this._telemetry = {
       state: 'IDLE',
       grounded: false,
+      inWater: false,
       speedMph: 0,
       airDashAvailable: true,
       diveEnergy: 0,
@@ -395,6 +408,12 @@ export class SquirrelController {
     }
     this.state = 'AIRBORNE';
     this.grounded = false;
+    this.inWater = false;
+    this._waterWakeTimer = 0;
+    this._waterAudioTimer = 0;
+    this._waterIdleRippleTimer = 0;
+    this._waterSplashCooldown = 0;
+    this._waterSkimTimer = 0;
     this.climbTree = null;
     this.wallFence = null;
     this.activeSpline = null;
@@ -426,6 +445,7 @@ export class SquirrelController {
     const t = this._telemetry;
     t.state = this.state;
     t.grounded = this.grounded;
+    t.inWater = this.inWater;
     t.speedMph = this.getSpeedMph();
     t.airDashAvailable = this.airDashAvailable || (this.mutators.turboJet && this.airDashCooldown <= 0);
     t.diveEnergy = this.diveEnergy;
@@ -583,6 +603,12 @@ export class SquirrelController {
     this.visualYaw = yaw;
     this.state = 'IDLE';
     this.grounded = false;
+    this.inWater = false;
+    this._waterWakeTimer = 0;
+    this._waterAudioTimer = 0;
+    this._waterIdleRippleTimer = 0;
+    this._waterSplashCooldown = 0;
+    this._waterSkimTimer = 0;
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
     this.canGlide = false;
@@ -827,6 +853,10 @@ export class SquirrelController {
     this.world.spawnShockwave(this.position);
     this._vFxPos.copy(this.position).y += 0.5;
     this.world.spawnParticles(this._vFxPos, 12, 0xfff35c, 6.8, 0.42, 0.95);
+    if (this.inWater && this.juice) {
+      this.juice.spawnWaterSplash(this.world, this.position, this._lastWaterSurfaceY, 0.95, this._lastWaterInfo);
+      if (this.sound && typeof this.sound.playWaterSplash === 'function') this.sound.playWaterSplash(0.82);
+    }
     this._triggerSquash(4.2);
     if (this.juice) this.juice.addScreenShake(this.mutators.giantKaiju ? 0.34 : 0.14);
 
@@ -1029,6 +1059,192 @@ export class SquirrelController {
     return true;
   }
 
+  /**
+   * Universal zero-GC water interaction: entry splashdowns, continuous running V-wakes,
+   * jump-out rooster tails, ragdoll cannonballs/skips & low-altitude glide skimming across all parks!
+   */
+  _updateWaterEffects(dt, preVy, preSpeed) {
+    if (!this.world || typeof this.world.getWaterAt !== 'function') {
+      this.inWater = false;
+      return;
+    }
+
+    if (this.state === 'CLIMB' || this.state === 'GRIND' || this.state === 'WALLRUN') {
+      if (this.inWater) {
+        this.inWater = false;
+        if (this.juice && this._waterSplashCooldown <= 0) {
+          this._waterSplashCooldown = 0.1;
+          this.juice.spawnWaterSplash(this.world, this.position, this._lastWaterSurfaceY, 0.48, this._lastWaterInfo);
+        }
+      }
+      return;
+    }
+
+    const kaijuScale = this.getKaijuScale();
+    const kaijuBoost = this.mutators.giantKaiju ? 1.25 : 1.0;
+    const contactY = this.state === 'RAGDOLL'
+      ? (this.position.y - 0.30 * kaijuScale)
+      : this.position.y;
+
+    const water = this.world.getWaterAt(this.position.x, contactY, this.position.z, this._waterScratch);
+
+    if (water) {
+      const renderSurfY = Math.max(water.surfaceY, contactY);
+      this._lastWaterSurfaceY = renderSurfY;
+      this._lastWaterInfo.color = water.color;
+      this._lastWaterInfo.foamColor = water.foamColor;
+
+      const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+
+      // 1. Entry Splashdown or Ragdoll Cannonball!
+      if (!this.inWater) {
+        this.inWater = true;
+        const downSpeed = Math.max(0, -preVy);
+        const isCannonball = this.state === 'RAGDOLL' && (downSpeed > 7.5 || preSpeed > 15.5);
+        const intensity = THREE.MathUtils.clamp(
+          (0.36 + downSpeed * 0.055 + horizSpeed * 0.015 + (isCannonball ? 0.34 : 0)) * kaijuBoost,
+          0.34,
+          1.55
+        );
+
+        if (this._waterSplashCooldown <= 0) {
+          this._waterSplashCooldown = 0.12;
+          this._waterWakeTimer = 0.085;
+          this._waterAudioTimer = 0.14;
+          this._waterIdleRippleTimer = 0.65;
+
+          if (this.juice) {
+            this.juice.spawnWaterSplash(this.world, this.position, renderSurfY, intensity, water);
+            if (isCannonball || downSpeed > 17.0) {
+              this.juice.addScreenShake(isCannonball ? 0.28 : 0.16);
+              this.juice.spawnComicText(isCannonball ? 'CANNONBALL!!' : 'SPLASHDOWN!', '#38e8ff');
+            }
+          }
+          if (this.sound && typeof this.sound.playWaterSplash === 'function') {
+            this.sound.playWaterSplash(intensity);
+          }
+          this._emit('player:waterSplash', () => ({
+            type: isCannonball ? 'cannonball' : 'enter',
+            intensity,
+            position: this.position.clone()
+          }));
+        }
+        return;
+      }
+
+      // 2. Skipping Ragdoll Bounces Across Water
+      if (this.state === 'RAGDOLL' && preVy < -4.2 && this.velocity.y > 1.2 && this._waterSplashCooldown <= 0) {
+        this._waterSplashCooldown = 0.13;
+        const skipInt = THREE.MathUtils.clamp((0.46 + Math.abs(preVy) * 0.05) * kaijuBoost, 0.45, 1.35);
+        if (this.juice) this.juice.spawnWaterSplash(this.world, this.position, renderSurfY, skipInt, water);
+        if (this.sound && typeof this.sound.playWaterSplash === 'function') this.sound.playWaterSplash(skipInt);
+        return;
+      }
+
+      // 3. Continuous Running / Sprinting V-Wake & Rhythmic Paw-Splash Patters
+      if (horizSpeed > 1.35) {
+        const speedNorm = THREE.MathUtils.clamp(horizSpeed / 19.5, 0, 1.35);
+        this._waterWakeTimer -= dt;
+        if (this._waterWakeTimer <= 0) {
+          this._waterWakeTimer = THREE.MathUtils.lerp(0.155, 0.066, Math.min(1, speedNorm));
+          this._waterWakeSide = -this._waterWakeSide;
+          const wakeInt = THREE.MathUtils.clamp((0.26 + speedNorm * 0.48) * kaijuBoost, 0.26, 0.98);
+          if (this.juice && typeof this.juice.spawnWaterWake === 'function') {
+            this.juice.spawnWaterWake(
+              this.world,
+              this.position,
+              this.velocity,
+              renderSurfY,
+              wakeInt,
+              this._waterWakeSide,
+              water
+            );
+          } else if (this.juice) {
+            this.juice.spawnWaterSplash(this.world, this.position, renderSurfY, wakeInt, water);
+          }
+        }
+
+        this._waterAudioTimer -= dt;
+        if (this._waterAudioTimer <= 0) {
+          this._waterAudioTimer = THREE.MathUtils.lerp(0.22, 0.125, Math.min(1, speedNorm));
+          if (this.sound && typeof this.sound.playWaterSplash === 'function') {
+            this.sound.playWaterSplash(THREE.MathUtils.clamp((0.22 + speedNorm * 0.26) * kaijuBoost, 0.2, 0.58));
+          }
+        }
+      } else if (this.grounded) {
+        // 4. Gentle Ambient Concentric Ripple While Standing Idle in Shallow Water
+        this._waterIdleRippleTimer -= dt;
+        if (this._waterIdleRippleTimer <= 0) {
+          this._waterIdleRippleTimer = 0.85;
+          if (this.juice) {
+            this.juice.spawnWaterRipple(
+              this.position.x,
+              renderSurfY + 0.055,
+              this.position.z,
+              0.4 * kaijuScale,
+              water.foamColor,
+              0,
+              0.78,
+              1.85
+            );
+          }
+        }
+      }
+      return;
+    }
+
+    // 5. Jump-Out / Exit Rooster Tail
+    if (this.inWater) {
+      this.inWater = false;
+      const launchVy = Math.max(this.velocity.y, preVy);
+      if (launchVy > 3.0 && this._waterSplashCooldown <= 0) {
+        this._waterSplashCooldown = 0.1;
+        const exitInt = THREE.MathUtils.clamp((0.46 + launchVy * 0.025) * kaijuBoost, 0.45, 0.92);
+        if (this.juice) {
+          this.juice.spawnWaterSplash(this.world, this.position, this._lastWaterSurfaceY, exitInt, this._lastWaterInfo);
+        }
+        if (this.sound && typeof this.sound.playWaterSplash === 'function') {
+          this.sound.playWaterSplash(exitInt * 0.82);
+        }
+        this._emit('player:waterSplash', () => ({
+          type: 'exit',
+          intensity: exitInt,
+          position: this.position.clone()
+        }));
+      }
+      return;
+    }
+
+    // 6. Low-Altitude Glide Water-Skimming Wake (carves a surface ripple trail when wingsuiting inches over water!)
+    if (this.state === 'GLIDE') {
+      const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+      if (horizSpeed > 10.5) {
+        const skimWater =
+          this.world.getWaterAt(this.position.x, this.position.y - 0.42, this.position.z, this._waterScratch) ||
+          this.world.getWaterAt(this.position.x, this.position.y - 0.82, this.position.z, this._waterScratch);
+        if (skimWater && this.position.y > skimWater.surfaceY && (this.position.y - skimWater.surfaceY) <= 1.05) {
+          this._waterSkimTimer -= dt;
+          if (this._waterSkimTimer <= 0) {
+            this._waterSkimTimer = 0.075;
+            this._waterWakeSide = -this._waterWakeSide;
+            const closeness = 1 - THREE.MathUtils.clamp((this.position.y - skimWater.surfaceY) / 1.05, 0, 1);
+            if (this.juice && typeof this.juice.spawnWaterWake === 'function') {
+              this.juice.spawnWaterWake(
+                this.world,
+                this.position,
+                this.velocity,
+                skimWater.surfaceY,
+                0.24 + closeness * 0.26,
+                this._waterWakeSide,
+                skimWater
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
   _checkCanopyLeafBurst() {
     if (this.leafBurstCooldown > 0 || this.grounded) return;
     if (this.velocity.lengthSq() < 25) return;
@@ -1122,7 +1338,11 @@ export class SquirrelController {
     this.swoopCooldown = Math.max(0, this.swoopCooldown - dt);
     this.techRollWindow = Math.max(0, this.techRollWindow - dt);
     this.techRollAnim = Math.max(0, this.techRollAnim - dt);
+    this._waterSplashCooldown = Math.max(0, this._waterSplashCooldown - dt);
     this.targetCameraRoll = 0;
+
+    const preMoveVy = this.velocity.y;
+    const preMoveSpeed = this.velocity.length();
 
     const moveInX = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0);
     const moveInZ = (this.keys.forward ? 1 : 0) - (this.keys.backward ? 1 : 0);
@@ -1149,6 +1369,7 @@ export class SquirrelController {
       this._updateStandardMovement(dt, moveDir, hasInput);
     }
 
+    this._updateWaterEffects(dt, preMoveVy, preMoveSpeed);
     this._checkCanopyLeafBurst();
     this._emitSpecialTrickVFX(dt);
 
@@ -1422,18 +1643,20 @@ export class SquirrelController {
           }
         }
 
-        const dustColor = this.world.theme === 'christmas' ? 0xeef6ff : 0xe0c89a;
-        if (dot < 0.35 && horizSpeed > 8.5) {
-          this.dustTimer -= dt;
-          if (this.dustTimer <= 0) {
-            this.dustTimer = 0.06;
-            this.world.spawnParticles(this.position, 2, dustColor, 2.8, 0.32, 0.75);
-          }
-        } else if (sprinting && horizSpeed > 15.0) {
-          this.dustTimer -= dt;
-          if (this.dustTimer <= 0) {
-            this.dustTimer = 0.11;
-            this.world.spawnParticles(this.position, 1, dustColor, 2.1, 0.26, 0.55);
+        if (!this.inWater) {
+          const dustColor = this.world.theme === 'christmas' ? 0xeef6ff : 0xe0c89a;
+          if (dot < 0.35 && horizSpeed > 8.5) {
+            this.dustTimer -= dt;
+            if (this.dustTimer <= 0) {
+              this.dustTimer = 0.06;
+              this.world.spawnParticles(this.position, 2, dustColor, 2.8, 0.32, 0.75);
+            }
+          } else if (sprinting && horizSpeed > 15.0) {
+            this.dustTimer -= dt;
+            if (this.dustTimer <= 0) {
+              this.dustTimer = 0.11;
+              this.world.spawnParticles(this.position, 1, dustColor, 2.1, 0.26, 0.55);
+            }
           }
         }
 
@@ -1542,7 +1765,9 @@ export class SquirrelController {
         }
         this._triggerSquash(5.4);
         this.sound.playJump(this.mutators.bouncySquirrel ? 1.18 : 1.0);
-        this.world.spawnParticles(this.position, 6, this.world.theme === 'christmas' ? 0xeef6ff : 0xd8efc8, 3.2, 0.3, 0.8);
+        if (!this.inWater) {
+          this.world.spawnParticles(this.position, 6, this.world.theme === 'christmas' ? 0xeef6ff : 0xd8efc8, 3.2, 0.3, 0.8);
+        }
       }
     }
 
@@ -1606,23 +1831,35 @@ export class SquirrelController {
           this.techRollWindow = this.tuning.techRollWindow;
         }
 
+        const landedInWater = Boolean(
+          this.world &&
+          typeof this.world.getWaterAt === 'function' &&
+          this.world.getWaterAt(this.position.x, this.position.y, this.position.z, this._waterScratch)
+        );
         const landDust = this.world.theme === 'christmas' ? 0xeef6ff : 0xe8d4ad;
+
         if (impactVy < -17.5) {
           this._triggerSquash(-10.5);
-          this.world.spawnParticles(this.position, 18, landDust, 6.8, 0.55, 1.15);
-          this.sound.playBonk(1.1);
+          if (!landedInWater) {
+            this.world.spawnParticles(this.position, 18, landDust, 6.8, 0.55, 1.15);
+            this.sound.playBonk(1.1);
+          }
           if (this.juice) {
             this.juice.triggerHitStop(0.04);
             this.juice.addScreenShake(0.36);
-            this.juice.spawnComicText('WHOA!', '#fff35c');
+            if (!landedInWater) this.juice.spawnComicText('WHOA!', '#fff35c');
           }
         } else if (impactVy < -9.5) {
           this._triggerSquash(-7.0);
-          this.world.spawnParticles(this.position, 10, landDust, 4.4, 0.4, 0.85);
+          if (!landedInWater) {
+            this.world.spawnParticles(this.position, 10, landDust, 4.4, 0.4, 0.85);
+          }
           if (this.juice) this.juice.addScreenShake(0.14);
         } else {
           this._triggerSquash(-4.0);
-          this.world.spawnParticles(this.position, 4, landDust, 2.5, 0.25, 0.65);
+          if (!landedInWater) {
+            this.world.spawnParticles(this.position, 4, landDust, 2.5, 0.25, 0.65);
+          }
         }
 
         this._emit('player:landed', () => ({
