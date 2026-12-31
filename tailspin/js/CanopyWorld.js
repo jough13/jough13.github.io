@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createTerrainMesh, computeTerrainNormal, smoothstep } from './TerrainUtils.js';
+import { createTerrainMesh, computeTerrainNormal, smoothstep, createWaterZone, queryWaterZones } from './TerrainUtils.js';
 
 const WORLD_CONFIG = {
   bounds: { minX: -170, maxX: 170, minZ: -150, maxZ: 150 },
@@ -46,6 +46,8 @@ export class CanopyWorld {
     this.picnicTables = [];
     this.feederHooks = [];
     this.gnomeSpots = [];
+    this.waterZones = [];
+    this._waterHitScratch = { inWater: false, surfaceY: 0, depth: 0, color: 0x38e8ff, foamColor: 0xeefbff };
 
     this.acorns = [];
     this.collectedAcorns = 0;
@@ -279,6 +281,16 @@ export class CanopyWorld {
     return this.landmarks[id] || null;
   }
 
+  addWaterZone(cfg) {
+    const zone = createWaterZone(cfg);
+    this.waterZones.push(zone);
+    return zone;
+  }
+
+  getWaterAt(x, y, z, out = null) {
+    return queryWaterZones(this.waterZones, x, y, z, out || this._waterHitScratch);
+  }
+
   setAmbientSpeed(mult = 1.0) {
     const n = Number(mult);
     if (Number.isFinite(n)) {
@@ -291,6 +303,7 @@ export class CanopyWorld {
       theme: this.theme,
       trees: this.trees.length,
       bouncers: this.bouncers.length,
+      waterZones: this.waterZones.length,
       acornsTotal: this.acorns.length,
       acornsCollected: this.collectedAcorns,
       activeParticles: this._activeParticleCount,
@@ -881,6 +894,18 @@ export class CanopyWorld {
 
     this._addToScene(group);
     this.addBox(0, 0.55, 0, 4.9, 0.55, 4.9, 0);
+    this.addWaterZone({
+      shape: 'circle',
+      x: 0,
+      z: 0,
+      radius: 4.6,
+      innerRadius: 0.95,
+      surfaceY: 1.18,
+      depth: 0.28,
+      clearance: 0.22,
+      color: 0x4dd4ff,
+      foamColor: 0xeefbff
+    });
 
     this.bouncers.push({
       name: 'FOUNTAIN GEYSER',
@@ -1998,6 +2023,18 @@ export class CanopyWorld {
     // Walkable Patio Deck, Pool Water, Diving Tower & Cabana Roof Colliders
     this.addBox(px, py + 0.18, pz, 14.0, 0.18, 11.0, 0);
     this.addBox(px, py + 0.375, pz, 9.0, 0.375, 6.8, 0);
+    this.addWaterZone({
+      shape: 'box',
+      x: px,
+      z: pz,
+      hx: 8.0,
+      hz: 5.8,
+      surfaceY: py + 0.76,
+      depth: 0.26,
+      clearance: 0.24,
+      color: 0x29d4ff,
+      foamColor: 0xeefbff
+    });
     this.addBox(px + 11.2, py + 2.4, pz, 1.75, 2.4, 1.95, 0);
     this.addBox(px + 8.4, py + 4.9, pz, 2.4, 0.14, 0.72, 0);
     this.addBox(px - 2, py + 4.4, pz - 8.4, 5.25, 0.22, 2.3, 0);
@@ -2112,6 +2149,19 @@ export class CanopyWorld {
     stream.position.set(cx, -3.72, cz);
     stream.rotation.y = creekAngle;
     this._addToScene(stream);
+    this.addWaterZone({
+      shape: 'box',
+      x: cx,
+      z: cz,
+      hx: 45.5,
+      hz: 4.65,
+      yaw: creekAngle,
+      surfaceY: -3.58,
+      depth: 0.65,
+      clearance: 0.14,
+      color: 0x29d4ff,
+      foamColor: 0xe6fbff
+    });
 
     // Animated Creek Ripple Rings
     for (let i = 0; i < 3; i++) {
@@ -2967,6 +3017,7 @@ export class CanopyWorld {
     this.picnicTables.length = 0;
     this.feederHooks.length = 0;
     this.gnomeSpots.length = 0;
+    this.waterZones.length = 0;
     this.acorns.length = 0;
     this.clouds.length = 0;
     this.fountainRings.length = 0;
