@@ -225,7 +225,7 @@ export class MobileControls {
     layer.id = 'mobile-controls';
     layer.setAttribute('aria-label', 'Touch Controls');
 
-    const rowsHtml = ACTION_ROWS.map((row) => {
+    const renderRow = (row) => {
       const idAttr = row.id ? ` id="${row.id}"` : '';
       const clsAttr = row.className ? ` class="${row.className}"` : '';
       const btnsHtml = row.buttons.map((b) => {
@@ -233,7 +233,9 @@ export class MobileControls {
         return `<button class="m-btn ${b.cls}" data-act="${b.act}" type="button" aria-label="${b.aria}">${b.label}</button>`;
       }).join('');
       return `<div${idAttr}${clsAttr}>${btnsHtml}</div>`;
-    }).join('');
+    };
+
+    const [specialRowDef, trickRowDef, utilRowDef, primaryRowDef] = ACTION_ROWS;
 
     layer.innerHTML = `
       <div id="mobile-joy-zone">
@@ -252,8 +254,13 @@ export class MobileControls {
         </div>
         <div class="look-hint">LOOK</div>
       </div>
+      ${renderRow(specialRowDef)}
       <div id="mobile-action-cluster">
-        ${rowsHtml}
+        <div class="mobile-mid-row">
+          ${renderRow(trickRowDef)}
+          ${renderRow(utilRowDef)}
+        </div>
+        ${renderRow(primaryRowDef)}
       </div>
     `;
 
@@ -269,6 +276,7 @@ export class MobileControls {
     this.actionCluster = document.getElementById('mobile-action-cluster');
     this.specialRow = document.getElementById('mobile-special-row');
     this.trickRow = document.getElementById('mobile-trick-row');
+    this._midRow = layer.querySelector('.mobile-mid-row');
     this._primaryRow = layer.querySelector('.mobile-primary-row');
 
     const buttons = layer.querySelectorAll('.m-btn');
@@ -353,9 +361,14 @@ export class MobileControls {
         this.lookZone.style.right = 'auto';
         this.lookZone.style.left = 'max(14px, env(safe-area-inset-left))';
       }
+      if (this.specialRow) {
+        this.specialRow.style.right = 'auto';
+        this.specialRow.style.left = 'calc(max(14px, env(safe-area-inset-left)) + 104px)';
+      }
       this.actionCluster.style.right = 'auto';
       this.actionCluster.style.left = 'max(14px, env(safe-area-inset-left))';
       this.actionCluster.style.alignItems = 'flex-start';
+      if (this._midRow) this._midRow.style.flexDirection = 'row-reverse';
       if (this._primaryRow) this._primaryRow.style.flexDirection = 'row-reverse';
     } else {
       this.joyZone.style.left = '';
@@ -364,9 +377,14 @@ export class MobileControls {
         this.lookZone.style.right = '';
         this.lookZone.style.left = '';
       }
+      if (this.specialRow) {
+        this.specialRow.style.right = '';
+        this.specialRow.style.left = '';
+      }
       this.actionCluster.style.right = '';
       this.actionCluster.style.left = '';
       this.actionCluster.style.alignItems = '';
+      if (this._midRow) this._midRow.style.flexDirection = '';
       if (this._primaryRow) this._primaryRow.style.flexDirection = '';
     }
   }
@@ -620,6 +638,21 @@ export class MobileControls {
     this.squirrel.keys.sprint = false;
   }
 
+  _clearHiddenButtonStates(actions) {
+    for (let i = 0; i < actions.length; i++) {
+      const act = actions[i];
+      const btn = this._actionButtons.get(act);
+      if (btn) btn.classList.remove('pressed');
+      this._activeActions.delete(act);
+      if (this._mouseAction && this._mouseAction.act === act) {
+        this._mouseAction = null;
+      }
+      for (const [touchId, held] of this._actionTouchIds) {
+        if (held.act === act) this._actionTouchIds.delete(touchId);
+      }
+    }
+  }
+
   _applyAcceleratedLook(dx, dy) {
     const speed = Math.hypot(dx, dy);
     const accel = 1 + Math.min(MOBILE_CONFIG.lookAccelMax - 1, speed * 0.022);
@@ -640,6 +673,7 @@ export class MobileControls {
   _isHiddenRowAction(act) {
     if ((act === 'special1' || act === 'special2') && !this._specialVisible) return true;
     if ((act === 'flip' || act === 'roll' || act === 'whip') && !this._airborneVisible) return true;
+    if ((act === 'scream' || act === 'ragdoll') && this._airborneVisible) return true;
     return false;
   }
 
@@ -1083,6 +1117,8 @@ export class MobileControls {
       this._lastAirborne = isAir;
       this._airborneVisible = isAir;
       if (this.trickRow) this.trickRow.classList.toggle('airborne', isAir);
+      if (this.actionCluster) this.actionCluster.classList.toggle('airborne', isAir);
+      this._clearHiddenButtonStates(isAir ? ['scream', 'ragdoll'] : ['flip', 'roll', 'whip']);
     }
 
     const specialReady = Boolean(trickState && trickState.specialActive);
@@ -1090,7 +1126,11 @@ export class MobileControls {
       this._lastSpecialVisible = specialReady;
       this._specialVisible = specialReady;
       if (this.specialRow) this.specialRow.classList.toggle('visible', specialReady);
-      if (specialReady) this._vibrate(20);
+      if (specialReady) {
+        this._vibrate(20);
+      } else {
+        this._clearHiddenButtonStates(['special1', 'special2']);
+      }
     }
 
     const sq = this.squirrel;
