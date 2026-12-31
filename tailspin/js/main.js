@@ -121,7 +121,7 @@ function setContextLostBanner(visible) {
 }
 
 function applyFurPreset(engine, preset) {
-  if (!engine || !engine.squirrel || !engine.squirrel.rig) return false;
+  if (!engine || engine._disposed || !engine.squirrel || !engine.squirrel.rig) return false;
   const key = String(preset || '').toLowerCase();
   const ok = typeof engine.squirrel.rig.setFurPreset === 'function'
     && engine.squirrel.rig.setFurPreset(key);
@@ -133,7 +133,7 @@ function applyFurPreset(engine, preset) {
 }
 
 function applyFurPalette(engine, main, rich, dark, cream, wing = null) {
-  if (!engine || !engine.squirrel || !engine.squirrel.rig) return false;
+  if (!engine || engine._disposed || !engine.squirrel || !engine.squirrel.rig) return false;
   if (typeof engine.squirrel.rig.setFurPalette === 'function') {
     engine.squirrel.rig.setFurPalette(main, rich, dark, cream, wing);
   }
@@ -144,7 +144,7 @@ function applyFurPalette(engine, main, rich, dark, cream, wing = null) {
 }
 
 function releaseHeldInputs(engine) {
-  if (!engine) return;
+  if (!engine || engine._disposed) return;
   if (typeof engine._releaseActiveInputs === 'function') {
     engine._releaseActiveInputs();
     return;
@@ -183,6 +183,9 @@ function releaseHeldInputs(engine) {
  * LIGHTWEIGHT 4-HZ PERFORMANCE TELEMETRY OVERLAY (Toggle with F3 or ?perf=1)
  * ========================================================================= */
 function createPerfOverlay(engine) {
+  const existing = document.getElementById('tailspin-perf-hud');
+  if (existing) existing.remove();
+
   const el = document.createElement('div');
   el.id = 'tailspin-perf-hud';
   el.style.cssText = [
@@ -206,6 +209,7 @@ function createPerfOverlay(engine) {
 
   let visible = false;
   let timerId = 0;
+  let lastText = '';
 
   const refresh = () => {
     if (!visible || document.hidden || !engine || engine._disposed) return;
@@ -227,7 +231,7 @@ function createPerfOverlay(engine) {
       ? `${pos.x.toFixed(0)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(0)}`
       : '0, 0, 0';
 
-    el.textContent =
+    const nextText =
       `FPS:  ${s.fps}\n` +
       `CALL: ${s.calls}\n` +
       `TRIS: ${s.triangles.toLocaleString()}\n` +
@@ -236,6 +240,11 @@ function createPerfOverlay(engine) {
       `POS:  ${posStr}\n` +
       `PARK: ${park}\n` +
       `GFX:  ${ink} [F3]`;
+
+    if (nextText !== lastText) {
+      lastText = nextText;
+      el.textContent = nextText;
+    }
   };
 
   const setVisible = (flag) => {
@@ -279,17 +288,26 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
     return;
   }
 
-  const rawPark = (params.get('park') || '').toLowerCase();
+  const rawPark = (params.get('park') || '').trim().toLowerCase();
   if (rawPark && typeof engine.switchPark === 'function') {
     engine.switchPark(rawPark);
   }
 
-  const mood = params.get('mood');
+  const mode = (params.get('mode') || '').trim().toLowerCase();
+  if (mode && typeof engine._startMode === 'function') {
+    if (mode === 'attack' || mode === 'score' || mode === 'scoreattack') {
+      engine._startMode(true, false);
+    } else if (mode === 'free' || mode === 'freeroam') {
+      engine._startMode(false, false);
+    }
+  }
+
+  const mood = (params.get('mood') || '').trim();
   if (mood && typeof engine.setLightingMood === 'function') {
     engine.setLightingMood(mood);
   }
 
-  const gfx = (params.get('gfx') || '').toLowerCase();
+  const gfx = (params.get('gfx') || '').trim().toLowerCase();
   if (gfx && engine.composer && typeof engine.composer.setQualityMode === 'function') {
     if (engine.composer.setQualityMode(gfx)) {
       const lbl = document.getElementById('style-label');
@@ -297,12 +315,13 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
     }
   }
 
-  const toon = (params.get('toon') || '').toLowerCase();
+  const toon = (params.get('toon') || '').trim().toLowerCase();
   if (toon && engine.styleKit && typeof engine.styleKit.setToonPreset === 'function') {
     engine.styleKit.setToonPreset(toon, engine.scene);
   }
 
-  if ((params.get('sandbox') === '1' || params.get('sandbox') === 'true') && engine.wardrobe) {
+  const sandbox = (params.get('sandbox') || '').trim().toLowerCase();
+  if ((sandbox === '1' || sandbox === 'true') && engine.wardrobe) {
     if (typeof engine.wardrobe.setSandboxUnlockAll === 'function') {
       engine.wardrobe.setSandboxUnlockAll(true, false);
     } else if (engine.wardrobe.state) {
@@ -314,47 +333,56 @@ function applyUrlLaunchOptions(engine, perfOverlay) {
     }
   }
 
-  const charId = params.get('char');
+  const charId = (params.get('char') || '').trim().toLowerCase();
   if (charId && engine.characters && typeof engine.characters.selectCharacter === 'function') {
-    const match = engine.characters.getRoster().find((c) => c.id.toLowerCase() === charId.toLowerCase());
+    const match = engine.characters.getRoster().find((c) => c.id.toLowerCase() === charId);
     if (match) engine.characters.selectCharacter(match.id, true);
   }
 
-  const fur = (params.get('fur') || '').toLowerCase();
+  const fur = (params.get('fur') || '').trim().toLowerCase();
   if (fur) {
     applyFurPreset(engine, fur);
   }
 
   const timeScale = params.get('timescale');
-  if (timeScale !== null && typeof engine.setTimeScale === 'function') {
+  if (timeScale !== null && timeScale.trim() !== '' && typeof engine.setTimeScale === 'function') {
     const n = Number(timeScale);
     if (Number.isFinite(n)) engine.setTimeScale(n);
   }
 
-  const touch = params.get('touch');
+  const touch = (params.get('touch') || '').trim().toLowerCase();
   if (engine.mobile && typeof engine.mobile.setEnabled === 'function') {
     if (touch === '1' || touch === 'true') engine.mobile.setEnabled(true);
     else if (touch === '0' || touch === 'false') engine.mobile.setEnabled(false);
   }
 
-  const hudFlag = params.get('hud');
+  const hudFlag = (params.get('hud') || '').trim().toLowerCase();
   if ((hudFlag === '0' || hudFlag === 'false') && engine.hud && typeof engine.hud.setMinimalMode === 'function') {
     engine.hud.setMinimalMode(true);
   }
 
-  if (params.get('perf') === '1' || params.get('perf') === 'true') {
+  const mute = (params.get('mute') || '').trim().toLowerCase();
+  if ((mute === '1' || mute === 'true') && typeof engine._toggleMute === 'function' && engine.sound && !engine.sound.muted) {
+    engine._toggleMute();
+  }
+
+  const perf = (params.get('perf') || '').trim().toLowerCase();
+  if (perf === '1' || perf === 'true') {
     perfOverlay.setVisible(true);
   }
 
   if (typeof engine._syncMenuUI === 'function') {
     engine._syncMenuUI();
   }
+  if (typeof engine._syncScreensUI === 'function') {
+    engine._syncScreensUI();
+  }
 }
 
 let installedPlugins = new WeakSet();
 
 function installSinglePlugin(engine, plugin, label = 'plugin') {
-  if (!engine || !plugin) return;
+  if (!engine || engine._disposed || !plugin) return;
   if ((typeof plugin === 'object' || typeof plugin === 'function') && installedPlugins.has(plugin)) {
     return;
   }
@@ -388,8 +416,20 @@ function attachRuntimeGuards(engine, perfOverlay) {
     cleanups.push(() => target.removeEventListener(type, fn, opts));
   };
 
-  // Prevent stuck movement keys on Alt-Tab / window blur / tab switches
+  let lostWasPlaying = false;
+  let contextLost = false;
+
+  // Prevent stuck movement keys on Alt-Tab / window blur / tab switches / mobile bfcache
   on(window, 'blur', () => releaseHeldInputs(engine));
+  on(window, 'pagehide', () => releaseHeldInputs(engine));
+  on(window, 'pageshow', (e) => {
+    if (e.persisted) {
+      releaseHeldInputs(engine);
+      if (engine.clock && typeof engine.clock.getDelta === 'function') {
+        engine.clock.getDelta();
+      }
+    }
+  });
 
   on(document, 'visibilitychange', () => {
     if (document.hidden) {
@@ -401,10 +441,12 @@ function attachRuntimeGuards(engine, perfOverlay) {
 
   // F3 toggles the lightweight Performance Diagnostics HUD
   on(window, 'keydown', (e) => {
-    if (e.code === 'F3' && !e.repeat) {
-      e.preventDefault();
-      perfOverlay.toggle();
-    }
+    if (e.code !== 'F3' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const target = e.target;
+    const tag = target && target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
+    e.preventDefault();
+    perfOverlay.toggle();
   });
 
   // Guard WebGL context loss & full procedural texture restoration (GPU sleep / mobile tab switching)
@@ -412,17 +454,33 @@ function attachRuntimeGuards(engine, perfOverlay) {
   if (canvas) {
     on(canvas, 'webglcontextlost', (e) => {
       e.preventDefault();
+      if (contextLost) return;
+      contextLost = true;
+      lostWasPlaying = Boolean(engine.gameActive && engine.uiScreen === 'PLAYING');
+
       releaseHeldInputs(engine);
+      engine.gameActive = false;
+
+      // Pause RAF loop cleanly so we don't spam WebGL errors or tick timers while context is lost
+      if (engine._rafId) {
+        cancelAnimationFrame(engine._rafId);
+        engine._rafId = 0;
+      }
+
       setContextLostBanner(true);
       console.warn('[TAILSPIN] WebGL context lost — waiting for GPU restore.');
     });
 
     on(canvas, 'webglcontextrestored', () => {
+      contextLost = false;
       setContextLostBanner(false);
+      if (engine._disposed) return;
+
       const w = Math.max(1, window.innerWidth);
       const h = Math.max(1, window.innerHeight);
 
       if (engine.renderer) {
+        engine.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, engine._maxDpr || 2));
         engine.renderer.setSize(w, h);
       }
       if (engine.styleKit) {
@@ -462,6 +520,16 @@ function attachRuntimeGuards(engine, perfOverlay) {
       }
       if (engine.clock && typeof engine.clock.getDelta === 'function') {
         engine.clock.getDelta();
+      }
+
+      // If the player was actively playing, open the Pause overlay so they resume cleanly
+      if (lostWasPlaying && !engine.runFinished && typeof engine.openPauseMenu === 'function') {
+        engine.openPauseMenu();
+      }
+      lostWasPlaying = false;
+
+      if (!engine._rafId && typeof engine._boundAnimate === 'function') {
+        engine._rafId = requestAnimationFrame(engine._boundAnimate);
       }
       console.info('[TAILSPIN] WebGL context restored.');
     });
@@ -535,18 +603,27 @@ window.__TAILSPIN_API__ = {
   reboot: rebootTailspin,
   releaseInputs: () => releaseHeldInputs(window.__TAILSPIN__),
   togglePerfOverlay: () => activePerfOverlay && activePerfOverlay.toggle(),
+  toggleMute: () => window.__TAILSPIN__ && window.__TAILSPIN__._toggleMute(),
   openMenu: (tab = 'settings') => window.__TAILSPIN__ && window.__TAILSPIN__.openPauseMenu(tab),
+  getParks: () => (window.__TAILSPIN__ && typeof window.__TAILSPIN__.getRegisteredParks === 'function')
+    ? window.__TAILSPIN__.getRegisteredParks()
+    : [],
   switchPark: (parkId) => window.__TAILSPIN__ && window.__TAILSPIN__.switchPark(parkId),
   cyclePark: () => window.__TAILSPIN__ && window.__TAILSPIN__.cyclePark(),
   setMood: (mood) => window.__TAILSPIN__ && window.__TAILSPIN__.setLightingMood(mood),
   setTimeScale: (scale) => window.__TAILSPIN__ && window.__TAILSPIN__.setTimeScale(scale),
+  setCharacter: (id) => {
+    const eng = window.__TAILSPIN__;
+    if (!eng || !eng.characters) return false;
+    return eng.characters.selectCharacter(id, true);
+  },
   getFurPresets: () => Object.keys(FUR_PALETTES),
   setFurPreset: (preset) => applyFurPreset(window.__TAILSPIN__, preset),
   setFurPalette: (main, rich, dark, cream, wing = null) =>
     applyFurPalette(window.__TAILSPIN__, main, rich, dark, cream, wing),
   setQuality: (mode) => {
     const eng = window.__TAILSPIN__;
-    if (!eng || !eng.composer || typeof eng.composer.setQualityMode !== 'function') return false;
+    if (!eng || eng._disposed || !eng.composer || typeof eng.composer.setQualityMode !== 'function') return false;
     const ok = eng.composer.setQualityMode(mode);
     if (ok) {
       const lbl = document.getElementById('style-label');
@@ -556,11 +633,11 @@ window.__TAILSPIN_API__ = {
   },
   setToonPreset: (preset) => {
     const eng = window.__TAILSPIN__;
-    return Boolean(eng && eng.styleKit && eng.styleKit.setToonPreset(preset, eng.scene));
+    return Boolean(eng && !eng._disposed && eng.styleKit && eng.styleKit.setToonPreset(preset, eng.scene));
   },
   getStats: () => {
     const eng = window.__TAILSPIN__;
-    if (!eng) return null;
+    if (!eng || eng._disposed) return null;
     return {
       perf: typeof eng.getPerformanceStats === 'function' ? { ...eng.getPerformanceStats() } : null,
       audio: eng.sound && typeof eng.sound.getAudioStats === 'function' ? { ...eng.sound.getAudioStats() } : null,
