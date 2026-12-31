@@ -481,7 +481,22 @@ button:focus-visible {
   transform: translateY(-6px);
   pointer-events: none;
   contain: layout style;
-  transition: opacity 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+  transition: opacity 0.2s ease, transform 0.2s ease, border-color 0.2s ease, max-height 0.2s ease, padding 0.2s ease, margin 0.2s ease;
+}
+
+#heat-panel:not(.visible) {
+  max-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  margin-top: -6px;
+  border-width: 0;
+  overflow: hidden;
+}
+
+#heat-panel.visible {
+  opacity: 1;
+  max-height: 60px;
+  transform: translateY(0);
 }
 
 #heat-panel.visible { opacity: 1; transform: translateY(0); }
@@ -794,7 +809,7 @@ body.mobile-mode #special-hints {
 }
 
 body.mobile-mode .hud-bottom {
-  padding-bottom: 144px;
+  padding-bottom: 0;
 }
 
 body.mobile-mode .state-panel {
@@ -802,22 +817,54 @@ body.mobile-mode .state-panel {
 }
 
 body.mobile-mode .combo-center {
+  position: fixed;
+  left: 50%;
+  bottom: calc(max(18px, env(safe-area-inset-bottom)) + 68px);
+  transform: translateX(-50%);
   min-width: 0;
-  width: min(360px, 60vw);
+  width: min(340px, 54vw);
+  z-index: 16;
+}
+
+body.mobile-mode .right-telemetry {
+  position: fixed;
+  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  z-index: 15;
 }
 
 body.mobile-mode .speed-panel {
-  min-width: 112px;
-  padding: 7px 12px 9px;
+  min-width: 98px;
+  padding: 6px 10px 7px;
+  border-radius: 12px;
 }
 
 body.mobile-mode #speed-value {
-  font-size: 26px;
+  font-size: 22px;
+}
+
+body.mobile-mode .speed-bar-bg {
+  margin-top: 5px;
+  height: 5px;
 }
 
 body.mobile-mode #special-panel {
-  min-width: 128px;
-  padding: 7px 10px 8px;
+  min-width: 138px;
+  padding: 6px 10px 7px;
+  border-radius: 12px;
+}
+
+body.mobile-mode .special-header {
+  margin-bottom: 4px;
+}
+
+body.mobile-mode .special-bar-bg {
+  height: 6px;
 }
 
 /* Left Virtual Movement Thumbstick (Bottom-Left) */
@@ -882,14 +929,15 @@ body.mobile-mode #special-panel {
   pointer-events: none;
 }
 
-/* Right Virtual Camera Look Thumbstick (Mid-Right, above Action Cluster) */
+/* Right Virtual Camera Look Thumbstick (Anchored comfortably above Action Cluster) */
 #mobile-look-zone {
   position: fixed;
-  right: max(20px, env(safe-area-inset-right));
-  top: 50%;
-  transform: translateY(-62%);
-  width: 112px;
-  height: 112px;
+  right: max(18px, env(safe-area-inset-right));
+  top: auto;
+  bottom: calc(max(18px, env(safe-area-inset-bottom)) + 124px);
+  transform: none;
+  width: 104px;
+  height: 104px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -900,8 +948,8 @@ body.mobile-mode #special-panel {
 
 #mobile-look-base {
   position: relative;
-  width: 98px;
-  height: 98px;
+  width: 92px;
+  height: 92px;
   border-radius: 50%;
   background: radial-gradient(circle at center, rgba(24, 20, 34, 0.3) 0%, rgba(13, 21, 31, 0.72) 100%);
   border: 2.5px solid rgba(255, 186, 66, 0.58);
@@ -919,8 +967,8 @@ body.mobile-mode #special-panel {
 }
 
 #mobile-look-knob {
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 32%, #fffbe6 0%, var(--ts-gold) 48%, var(--ts-orange) 100%);
   border: 2.5px solid #ffffff;
@@ -949,7 +997,7 @@ body.mobile-mode #special-panel {
 .look-pip.right { right: 6px; top: 50%; transform: translateY(-50%); }
 
 .look-hint {
-  margin-top: 4px;
+  margin-top: 3px;
   font-size: 8.5px;
   font-weight: 900;
   letter-spacing: 1.2px;
@@ -959,36 +1007,15 @@ body.mobile-mode #special-panel {
   pointer-events: none;
 }
 
-/* Ergonomic Action Cluster (Bottom-Right) */
-#mobile-action-cluster {
+/* Contextual Special Row (Tucked cleanly to the left of the Look Stick when Going Nuts is ready) */
+#mobile-special-row {
   position: fixed;
-  right: max(18px, env(safe-area-inset-right));
-  bottom: max(18px, env(safe-area-inset-bottom));
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 7px;
-  pointer-events: none;
-  touch-action: none;
-}
-
-#mobile-special-row,
-#mobile-trick-row,
-.mobile-util-row,
-.mobile-primary-row {
+  right: calc(max(18px, env(safe-area-inset-right)) + 116px);
+  bottom: calc(max(18px, env(safe-area-inset-bottom)) + 144px);
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 7px;
-  pointer-events: none;
-}
-
-.mobile-primary-row {
-  align-items: flex-end;
-  gap: 8px;
-}
-
-#mobile-special-row {
   opacity: 0;
   transform: translateY(8px) scale(0.92);
   pointer-events: none;
@@ -1004,20 +1031,56 @@ body.mobile-mode #special-panel {
   pointer-events: none;
 }
 
+/* Ergonomic 2-Row Action Cluster (Bottom-Right) */
+#mobile-action-cluster {
+  position: fixed;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.mobile-mid-row,
+.mobile-util-row,
+.mobile-primary-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  pointer-events: none;
+}
+
+.mobile-primary-row {
+  align-items: flex-end;
+  gap: 8px;
+}
+
+/* Option B: Airborne Trick Row swaps cleanly into the Utility Row slot while keeping Air Dash */
 #mobile-trick-row {
-  opacity: 0;
-  transform: translateY(6px) scale(0.92);
+  display: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
   pointer-events: none;
-  transition: opacity 0.14s ease, transform 0.18s cubic-bezier(0.2, 1.35, 0.35, 1);
 }
 
-#mobile-trick-row.airborne {
-  opacity: 1;
-  transform: translateY(0) scale(1);
+#mobile-action-cluster.airborne #mobile-trick-row {
+  display: flex;
+  animation: trickRowPop 0.16s cubic-bezier(0.2, 1.35, 0.35, 1) forwards;
 }
 
-#mobile-trick-row:not(.airborne) .m-btn {
-  pointer-events: none;
+#mobile-action-cluster.airborne .mobile-util-row [data-act="scream"],
+#mobile-action-cluster.airborne .mobile-util-row [data-act="ragdoll"] {
+  display: none;
+}
+
+@keyframes trickRowPop {
+  from { opacity: 0; transform: translateY(4px) scale(0.92); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .m-btn {
@@ -2080,65 +2143,6 @@ body.mobile-mode #special-panel {
 /* =========================================================================
  * RESPONSIVE MAIN MENU & MOBILE POLISH
  * ========================================================================= */
-@media (max-width: 960px) {
-  #main-menu {
-    flex-direction: column;
-    justify-content: space-between;
-    align-items: center;
-    padding:
-      max(10px, env(safe-area-inset-top))
-      max(12px, env(safe-area-inset-right))
-      max(10px, env(safe-area-inset-bottom))
-      max(12px, env(safe-area-inset-left));
-    gap: 10px;
-    background: linear-gradient(180deg, rgba(10, 16, 26, 0.66) 0%, rgba(10, 16, 26, 0.08) 42%, rgba(10, 16, 26, 0.68) 100%);
-  }
-
-  .mm-rail {
-    width: min(640px, 96vw);
-    padding: 10px 12px;
-    gap: 8px;
-    border-radius: 16px;
-    align-self: center;
-  }
-
-  .mm-brand {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .mm-edition { display: none; }
-  .mm-logo { font-size: 24px; margin-top: 0; }
-  .mm-best { margin-top: 0; font-size: 10px; }
-  .mm-squirrel-chip, .mm-footer-hint { display: none; }
-
-  .mm-nav {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-  .mm-nav-btn {
-    flex: 1 1 auto;
-    justify-content: center;
-    padding: 7px 9px;
-    font-size: 10px;
-    transform: none;
-  }
-  .mm-nav-btn > * { transform: none; }
-  .mm-nav-btn:hover, .mm-nav-btn.active { transform: none; }
-
-  .mm-dock {
-    width: min(640px, 96vw);
-    max-height: 58dvh;
-    padding: 14px 14px 12px;
-    border-radius: 16px;
-  }
-  .mm-panel-header h2 { font-size: 18px; }
-  .char-spin-hint { display: none !important; }
-}
-
 @media (max-width: 600px) and (orientation: portrait) {
   #hud {
     padding:
@@ -2189,46 +2193,74 @@ body.mobile-mode #special-panel {
   .wardrobe-card-shell { padding: 18px 16px; }
   .wardrobe-top h2 { font-size: 19px; }
 
-  body.mobile-mode .hud-bottom {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 5px;
-    padding-bottom: 162px;
-  }
-
-  body.mobile-mode .combo-center {
-    width: min(340px, 92vw);
-  }
-
+  /* Portrait Telemetry: tucked neatly above the left stick, completely opposite the Look stick */
   body.mobile-mode .right-telemetry {
-    flex-direction: row;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
+    left: max(10px, env(safe-area-inset-left));
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 114px);
+    transform: none;
+    gap: 6px;
   }
 
-  #mobile-joy-zone { width: 108px; height: 108px; left: max(10px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); }
-  #mobile-joy-base { width: 98px; height: 98px; }
-  #mobile-joy-knob { width: 40px; height: 40px; }
+  body.mobile-mode #special-panel {
+    min-width: 124px;
+    padding: 5px 9px 6px;
+    border-radius: 11px;
+  }
+  body.mobile-mode #special-title { font-size: 9px; letter-spacing: 0.8px; }
+  body.mobile-mode #special-pct { font-size: 10.5px; }
+  body.mobile-mode .special-bar-bg { height: 5px; }
+
+  body.mobile-mode .speed-panel {
+    min-width: 76px;
+    padding: 5px 8px 6px;
+    border-radius: 11px;
+  }
+  body.mobile-mode #speed-value { font-size: 19px; }
+  body.mobile-mode .speed-unit { font-size: 9px; }
+  body.mobile-mode .speed-bar-bg { margin-top: 4px; height: 4px; }
+
+  /* Portrait Combo & Balance float cleanly above the Look stick & Special buttons */
+  body.mobile-mode .combo-center {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 204px);
+    width: min(320px, 88vw);
+  }
+  body.mobile-mode #balance-svg { width: 168px; height: 56px; }
+  body.mobile-mode .balance-label { margin-top: -11px; font-size: 8.5px; }
+  body.mobile-mode #combo-ticker { padding: 6px 14px 7px; border-radius: 12px; }
+  body.mobile-mode #combo-base,
+  body.mobile-mode #combo-mult { font-size: 22px; }
+  body.mobile-mode .combo-x { font-size: 16px; }
+
+  #mobile-joy-zone { width: 104px; height: 104px; left: max(10px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); }
+  #mobile-joy-base { width: 92px; height: 92px; }
+  #mobile-joy-knob { width: 38px; height: 38px; }
   .joy-hint { font-size: 7.5px; }
 
   #mobile-look-zone {
-    width: 96px;
-    height: 96px;
-    right: max(12px, env(safe-area-inset-right));
+    width: 88px;
+    height: 88px;
+    right: max(10px, env(safe-area-inset-right));
     top: auto;
-    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 168px);
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 102px);
     transform: none;
   }
-  #mobile-look-base { width: 84px; height: 84px; }
-  #mobile-look-knob { width: 36px; height: 36px; }
-  .look-hint { font-size: 7.5px; }
+  #mobile-look-base { width: 78px; height: 78px; }
+  #mobile-look-knob { width: 32px; height: 32px; }
+  .look-pip { font-size: 6.5px; }
+  .look-hint { font-size: 7.5px; margin-top: 2px; }
+
+  #mobile-special-row {
+    right: calc(max(10px, env(safe-area-inset-right)) + 96px);
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 160px);
+    gap: 5px;
+  }
 
   #mobile-action-cluster { right: max(10px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); gap: 5px; }
-  .m-btn { padding: 7px 9px; font-size: 9.5px; border-radius: 12px; }
-  .m-btn.jump { width: 76px; height: 58px; font-size: 10.5px; border-radius: 16px; }
-  .m-btn.grind { width: 70px; height: 46px; font-size: 9.5px; border-radius: 13px; }
+  .mobile-mid-row, #mobile-trick-row, .mobile-util-row { gap: 4px; }
+  .mobile-primary-row { gap: 6px; }
+  .m-btn { padding: 6px 7px; font-size: 9px; border-radius: 11px; }
+  .m-btn.jump { width: 74px; height: 54px; font-size: 10px; border-radius: 16px; }
+  .m-btn.grind { width: 68px; height: 44px; font-size: 9px; border-radius: 13px; }
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
@@ -2244,42 +2276,67 @@ body.mobile-mode #special-panel {
   #compass-bar { top: max(8px, env(safe-area-inset-top)); height: 28px; width: 220px; }
   #compass-bar.shifted { top: calc(max(8px, env(safe-area-inset-top)) + 32px); }
 
-  body.mobile-mode .hud-bottom { padding-bottom: 112px; }
+  /* Hide MPH on compact landscape & anchor slim Going Nuts bar at bottom-center */
+  body.mobile-mode .speed-panel { display: none; }
+
+  body.mobile-mode .right-telemetry {
+    left: 50%;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+  }
+
+  body.mobile-mode #special-panel {
+    min-width: 146px;
+    padding: 5px 10px 6px;
+    border-radius: 11px;
+  }
+  body.mobile-mode #special-title { font-size: 9px; letter-spacing: 0.9px; }
+  body.mobile-mode #special-pct { font-size: 10.5px; }
+  body.mobile-mode .special-bar-bg { height: 5px; }
+
+  /* Compact Combo & Balance float cleanly above the bottom-center Going Nuts bar */
+  body.mobile-mode .combo-center {
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 44px);
+    width: min(290px, 44vw);
+  }
+  body.mobile-mode #balance-svg { width: 156px; height: 52px; }
+  body.mobile-mode .balance-label { margin-top: -10px; font-size: 8.5px; }
+  body.mobile-mode #combo-ticker { padding: 5px 12px 6px; border-radius: 11px; }
+  body.mobile-mode #combo-base,
+  body.mobile-mode #combo-mult { font-size: 20px; }
+  body.mobile-mode .combo-x { font-size: 15px; }
+  body.mobile-mode #combo-chain { font-size: 9.5px; margin-top: 3px; }
 
   #mobile-joy-zone { width: 104px; height: 104px; bottom: max(10px, env(safe-area-inset-bottom)); left: max(14px, env(safe-area-inset-left)); }
   #mobile-joy-base { width: 94px; height: 94px; }
   #mobile-joy-knob { width: 38px; height: 38px; }
   .joy-hint { display: none; }
 
-  /* Positioned mid-upper right: cleanly below WARDROBE/PAUSE & above the Action/Trick cluster */
+  /* Lowered comfortably right above the 2-row action cluster */
   #mobile-look-zone {
-    width: 92px;
-    height: 92px;
-    right: max(18px, env(safe-area-inset-right));
-    top: calc(max(8px, env(safe-area-inset-top)) + 54px);
-    bottom: auto;
+    width: 88px;
+    height: 88px;
+    right: max(14px, env(safe-area-inset-right));
+    top: auto;
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 100px);
     transform: none;
   }
-  #mobile-look-base { width: 82px; height: 82px; }
-  #mobile-look-knob { width: 34px; height: 34px; }
+  #mobile-look-base { width: 78px; height: 78px; }
+  #mobile-look-knob { width: 32px; height: 32px; }
   .look-pip { font-size: 6.5px; }
-  .look-hint { font-size: 7.5px; margin-top: 3px; }
+  .look-hint { font-size: 7.5px; margin-top: 2px; }
+
+  /* Special 900 / T-Pose buttons pop out cleanly to the left of the Look stick */
+  #mobile-special-row {
+    right: calc(max(14px, env(safe-area-inset-right)) + 98px);
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 114px);
+    gap: 5px;
+  }
 
   #mobile-action-cluster { bottom: max(10px, env(safe-area-inset-bottom)); right: max(14px, env(safe-area-inset-right)); gap: 5px; }
-  .m-btn { padding: 6px 8px; font-size: 9.5px; }
-  .m-btn.jump { width: 76px; height: 54px; font-size: 10px; }
-  .m-btn.grind { width: 70px; height: 44px; font-size: 9px; }
-}
-
-/* Accessibility: Calm continuous pulse loops & animations when user prefers reduced motion */
-@media (prefers-reduced-motion: reduce) {
-  #timer-pill.urgent,
-  #special-panel.ready,
-  .compass-marker.rival.chasing .cm-icon,
-  .m-btn.special,
-  .comic-pop,
-  .splash-inner,
-  .splash-prompt {
-    animation: none;
-  }
+  .mobile-mid-row, #mobile-trick-row, .mobile-util-row { gap: 5px; }
+  .mobile-primary-row { gap: 6px; }
+  .m-btn { padding: 6px 8px; font-size: 9.5px; border-radius: 11px; }
+  .m-btn.jump { width: 78px; height: 52px; font-size: 10px; border-radius: 16px; }
+  .m-btn.grind { width: 72px; height: 44px; font-size: 9px; border-radius: 13px; }
 }
