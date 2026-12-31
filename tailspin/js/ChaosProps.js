@@ -13,6 +13,7 @@ const DEFAULT_CATEGORY_STYLES = {
 };
 
 const MAX_DOMINO_HITS_PER_FRAME = 6;
+const IDLE_ANIM_RANGE = 85;
 
 export class ChaosProps {
   constructor() {
@@ -39,6 +40,7 @@ export class ChaosProps {
 
     this._stats = { total: 0, awake: 0, smashedCount: 0 };
     this._boundsScratch = { minX: -120, maxX: 120, minZ: -120, maxZ: 120 };
+    this._waterScratch = { inWater: false, surfaceY: 0, depth: 0, color: 0x38e8ff, foamColor: 0xeefbff };
     this._matCache = new Map();
     this._sharedGeos = [];
     this._unsubs = [];
@@ -113,6 +115,13 @@ export class ChaosProps {
     return this._getSurfaceY(x, z, this._getTerrainY(x, z) + 2.5);
   }
 
+  _queryWater(x, y, z) {
+    if (this.world && typeof this.world.getWaterAt === 'function') {
+      return this.world.getWaterAt(x, y, z, this._waterScratch);
+    }
+    return null;
+  }
+
   _emitPropSmashed(prop, label, points) {
     if (!this.bus) return;
     if (typeof this.bus.hasListeners === 'function' && !this.bus.hasListeners('prop:smashed')) {
@@ -158,11 +167,12 @@ export class ChaosProps {
     const rotY = Number(opts.homeRotY) || 0;
     mesh.position.copy(pos);
     if (rotY) mesh.rotation.y = rotY;
-    this.scene.add(mesh);
+    if (this.scene) this.scene.add(mesh);
 
     const category = opts.category || 'misc';
     const catStyle = this._categoryStyles.get(category);
     const radius = opts.radius ?? 0.35;
+    const floats = Boolean(opts.floats);
 
     const prop = {
       id: this._nextPropId++,
@@ -179,7 +189,9 @@ export class ChaosProps {
       category,
       hanging: Boolean(opts.hanging),
       homeHanging: Boolean(opts.hanging),
-      floats: Boolean(opts.floats),
+      floats,
+      homeRestingInWater: floats,
+      restingInWater: floats,
       restitution: opts.restitution ?? 0.52,
       gravity: opts.gravity ?? 24.0,
       drag: opts.drag ?? 3.4,
@@ -197,7 +209,7 @@ export class ChaosProps {
     if (idx === -1) return false;
     const p = this.props[idx];
     if (p.mesh) {
-      this.scene.remove(p.mesh);
+      if (this.scene) this.scene.remove(p.mesh);
       if (disposeAssets) {
         const sharedSet = new Set(this._sharedGeos);
         const cachedMats = new Set(this._matCache.values());
@@ -258,6 +270,7 @@ export class ChaosProps {
       p.vel.set(0, 0, 0);
       p.angVel.set(0, 0, 0);
       p.hanging = p.homeHanging;
+      p.restingInWater = p.homeRestingInWater;
       p.awake = false;
       p.hitCooldown = 0;
       p.mesh.position.copy(p.homePos);
@@ -481,13 +494,18 @@ export class ChaosProps {
       g.add(bandA, bandB);
 
       const surfY = this._getGroundOrPatioY(s.x, s.z);
-      this._registerProp(g, new THREE.Vector3(s.x, surfY + 0.56, s.z), 0.58, 'BEACH BALL SPIKE', 160, 'beachball', false, {
+      const prop = this._registerProp(g, new THREE.Vector3(s.x, surfY + 0.56, s.z), 0.58, 'BEACH BALL SPIKE', 160, 'beachball', false, {
         restOffset: 0.56,
+        floats: false,
         restitution: 0.86,
         gravity: 14.5,
         drag: 1.4,
         particleColor: paletteA[i % paletteA.length]
       });
+      // Beach balls bob naturally if punted into water, while resting still on dry ground
+      prop.floats = true;
+      prop.homeRestingInWater = false;
+      prop.restingInWater = false;
     }
   }
 
@@ -673,7 +691,7 @@ export class ChaosProps {
 
       const surfY = this._getGroundOrPatioY(s.x, s.z);
       const yOffset = s.floats ? 0.16 : 0.22;
-      this._registerProp(g, new THREE.Vector3(s.x, surfY + yOffset, s.z), 0.34, 'RUBBER DUCKY PUNT', 175, 'ducky', false, {
+      const prop = this._registerProp(g, new THREE.Vector3(s.x, surfY + yOffset, s.z), 0.34, 'RUBBER DUCKY PUNT', 175, 'ducky', false, {
         homeRotY: s.rot,
         restOffset: 0.22,
         floats: s.floats,
@@ -682,6 +700,8 @@ export class ChaosProps {
         drag: 2.0,
         particleColor: 0xffe066
       });
+      // Every ducky can float if punted into water, even if it spawned on dry stone
+      prop.floats = true;
     }
   }
 
@@ -689,6 +709,7 @@ export class ChaosProps {
    * AREA BLASTS (SCREAM SHOCKWAVE & MOWER VAULT)
    * ========================================================================= */
   blastFromScream(origin, radius = 12.0) {
+    if (!origin || !(radius > 0)) return;
     let blasted = 0;
     const rSq = radius * radius;
 
@@ -697,9 +718,9 @@ export class ChaosProps {
       if (p.hitCooldown > 0) continue;
 
       const dx = p.pos.x - origin.x;
-      if (Math.abs(dx) > radius) continue;
+      if (dx > radius || dx < -radius) continue;
       const dz = p.pos.z - origin.z;
-      if (Math.abs(dz) > radius) continue;
+      if (dz > radius || dz < -radius) continue;
       const dy = p.pos.y - origin.y;
       const dSq = dx * dx + dy * dy + dz * dz;
 
@@ -707,6 +728,7 @@ export class ChaosProps {
         const dist = Math.max(0.4, Math.sqrt(dSq));
         const power = (1 - dist / radius) * 18 + 7;
         p.hanging = false;
+        p.restingInWater = false;
         p.awake = true;
         p.hitCooldown = 0.35;
         p.vel.set((dx / dist) * power, 6.5 + Math.random() * 6.5, (dz / dist) * power);
@@ -734,6 +756,7 @@ export class ChaosProps {
   }
 
   blastArea(origin, radius = 16.0, opts = {}) {
+    if (!origin || !(radius > 0)) return;
     const rSq = radius * radius;
     const power = opts.power ?? 16.0;
     const upPower = opts.upPower ?? 11.5;
@@ -746,9 +769,9 @@ export class ChaosProps {
       if (p.hitCooldown > 0) continue;
 
       const dx = p.pos.x - origin.x;
-      if (Math.abs(dx) > radius) continue;
+      if (dx > radius || dx < -radius) continue;
       const dz = p.pos.z - origin.z;
-      if (Math.abs(dz) > radius) continue;
+      if (dz > radius || dz < -radius) continue;
       const dSq = dx * dx + dz * dz;
       if (dSq >= rSq) continue;
 
@@ -759,6 +782,7 @@ export class ChaosProps {
 
       const dist = Math.max(0.5, Math.sqrt(dSq));
       p.hanging = false;
+      p.restingInWater = false;
       p.awake = true;
       p.hitCooldown = 0.35;
       p.vel.set((dx / dist) * power, upPower + Math.random() * 5.0, (dz / dist) * power);
@@ -796,6 +820,7 @@ export class ChaosProps {
     const isKaiju = Boolean(muts && muts.giantKaiju);
     const gravMult = ((muts && muts.moonCanopy) ? 0.55 : 1.0) * this.gravityScale;
     const angDecay = Math.exp(-3.2 * dt);
+    const settledAngDecay = Math.exp(-6.5 * dt);
 
     const sqSpeed = sqVel.length();
     const useKaijuHit = isKaiju && sqSpeed >= 1.5;
@@ -803,6 +828,7 @@ export class ChaosProps {
     const sqCenterX = sqPos.x;
     const sqCenterY = sqPos.y + (useKaijuHit ? 0.7 : 0.35);
     const sqCenterZ = sqPos.z;
+    const isFreeAir = sqState === 'AIRBORNE' || sqState === 'GLIDE';
     const bounds = getWorldBounds(this.world, 0.8, this._boundsScratch);
 
     const props = this.props;
@@ -813,97 +839,101 @@ export class ChaosProps {
       const p = props[i];
       if (p.hitCooldown > 0) p.hitCooldown -= dt;
 
+      const dxSq = p.pos.x - sqCenterX;
+      const dzSq = p.pos.z - sqCenterZ;
+
+      // Distance-cull idle sway & water bobbing for props far from the player (> 85m)
       if (p.hanging) {
-        p.mesh.rotation.z = Math.sin(this.time * 2.4 + p.swayPhase) * 0.08;
-      } else if (p.floats && !p.awake) {
-        // Gentle turquoise water bobbing for resting pool rubber duckies!
-        p.mesh.position.y = p.homePos.y + Math.sin(this.time * 2.6 + p.swayPhase) * 0.045;
-        p.mesh.rotation.z = Math.sin(this.time * 1.9 + p.swayPhase) * 0.07;
+        if (dxSq < IDLE_ANIM_RANGE && dxSq > -IDLE_ANIM_RANGE && dzSq < IDLE_ANIM_RANGE && dzSq > -IDLE_ANIM_RANGE) {
+          p.mesh.rotation.z = Math.sin(this.time * 2.4 + p.swayPhase) * 0.08;
+        }
+      } else if (p.restingInWater && !p.awake) {
+        if (dxSq < IDLE_ANIM_RANGE && dxSq > -IDLE_ANIM_RANGE && dzSq < IDLE_ANIM_RANGE && dzSq > -IDLE_ANIM_RANGE) {
+          p.mesh.position.y = p.pos.y + Math.sin(this.time * 2.6 + p.swayPhase) * 0.045;
+          p.mesh.rotation.z = Math.sin(this.time * 1.9 + p.swayPhase) * 0.07;
+        }
       }
 
       // Fast axis-aligned broad-phase rejection before 3D squared distance
       if (p.hitCooldown <= 0) {
         const minD = p.radius + sqRadius;
-        const dx = p.pos.x - sqCenterX;
-        if (Math.abs(dx) < minD) {
-          const dz = p.pos.z - sqCenterZ;
-          if (Math.abs(dz) < minD) {
-            const dy = p.pos.y - sqCenterY;
-            const dSq = dx * dx + dy * dy + dz * dz;
-            if (dSq < minD * minD) {
-              const dist = Math.max(0.1, Math.sqrt(dSq));
-              const nx = dx / dist;
-              const nz = dz / dist;
+        if (dxSq < minD && dxSq > -minD && dzSq < minD && dzSq > -minD) {
+          const dy = p.pos.y - sqCenterY;
+          const dSq = dxSq * dxSq + dy * dy + dzSq * dzSq;
+          if (dSq < minD * minD) {
+            const dist = Math.max(0.1, Math.sqrt(dSq));
+            const nx = dxSq / dist;
+            const nz = dzSq / dist;
 
-              p.hanging = false;
-              p.awake = true;
-              p.hitCooldown = 0.45;
-              this._smashedCount += 1;
+            p.hanging = false;
+            p.restingInWater = false;
+            p.awake = true;
+            p.hitCooldown = 0.45;
+            this._smashedCount += 1;
 
-              let awardLabel = p.label;
-              let awardPoints = p.points;
-              let isJuggle = false;
-              const bounceBias = p.category === 'beachball' ? 1.35 : 1.0;
+            let awardLabel = p.label;
+            let awardPoints = p.points;
+            let isJuggle = false;
+            const bounceBias = p.category === 'beachball' ? 1.35 : 1.0;
 
-              // Playful midair bounce-juggle when landing onto a beach ball from above!
-              if (
-                p.category === 'beachball' &&
-                !squirrel.grounded &&
-                sqState !== 'RAGDOLL' &&
-                sqVel.y < -1.0 &&
-                sqPos.y > p.pos.y + 0.15
-              ) {
-                squirrel.velocity.y = Math.max(squirrel.velocity.y, 8.6);
-                squirrel.canGlide = true;
-                squirrel.airDashAvailable = true;
-                awardLabel = 'BEACH BALL JUGGLE';
-                awardPoints = 220;
-                isJuggle = true;
-              }
+            // Playful midair bounce-juggle when landing onto a beach ball from free air!
+            if (
+              p.category === 'beachball' &&
+              isFreeAir &&
+              !squirrel.grounded &&
+              sqVel.y < -1.0 &&
+              sqPos.y > p.pos.y + 0.15
+            ) {
+              squirrel.velocity.y = Math.max(squirrel.velocity.y, 8.6);
+              squirrel.canGlide = true;
+              squirrel.airDashAvailable = true;
+              awardLabel = 'BEACH BALL JUGGLE';
+              awardPoints = 220;
+              isJuggle = true;
+            }
 
-              if (useKaijuHit) {
-                const kick = Math.max(12.5, sqSpeed * 1.45) * bounceBias;
-                p.vel.set(nx * kick, (7.5 + Math.random() * 4.5) * bounceBias, nz * kick);
-                p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 22);
-                awardLabel = `KAIJU ${awardLabel}`;
-                awardPoints = Math.round(awardPoints * 1.25);
+            if (useKaijuHit) {
+              const kick = Math.max(12.5, sqSpeed * 1.45) * bounceBias;
+              p.vel.set(nx * kick, (7.5 + Math.random() * 4.5) * bounceBias, nz * kick);
+              p.angVel.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 22);
+              awardLabel = `KAIJU ${awardLabel}`;
+              awardPoints = Math.round(awardPoints * 1.25);
+            } else {
+              const kick = Math.max(8.5, sqSpeed * 1.15) * (sqState === 'RAGDOLL' ? 1.35 : 1.0) * bounceBias;
+              p.vel.set(
+                nx * kick + sqVel.x * 0.45,
+                (4.5 + Math.min(8.0, sqSpeed * 0.35) + Math.random() * 2.5) * bounceBias,
+                nz * kick + sqVel.z * 0.45
+              );
+              p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
+            }
+
+            this.tricks.addChaosBonus(awardLabel, awardPoints);
+            if (isJuggle && typeof this.sound.playBounce === 'function') {
+              this.sound.playBounce(1.35);
+            } else {
+              this.sound.playChaosPop();
+            }
+            this.world.spawnParticles(p.pos, p.category === 'feeder' ? 10 : 6, p.particleColor, 4.8, 0.38, 0.72);
+
+            if (this.juice) {
+              if (isJuggle) {
+                this.juice.addScreenShake(0.16);
+                this.juice.spawnComicText('BOOP!!', '#38e8ff');
               } else {
-                const kick = Math.max(8.5, sqSpeed * 1.15) * (sqState === 'RAGDOLL' ? 1.35 : 1.0) * bounceBias;
-                p.vel.set(
-                  nx * kick + sqVel.x * 0.45,
-                  (4.5 + Math.min(8.0, sqSpeed * 0.35) + Math.random() * 2.5) * bounceBias,
-                  nz * kick + sqVel.z * 0.45
-                );
-                p.angVel.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 18);
-              }
-
-              this.tricks.addChaosBonus(awardLabel, awardPoints);
-              if (isJuggle && typeof this.sound.playBounce === 'function') {
-                this.sound.playBounce(1.35);
-              } else {
-                this.sound.playChaosPop();
-              }
-              this.world.spawnParticles(p.pos, p.category === 'feeder' ? 10 : 6, p.particleColor, 4.8, 0.38, 0.72);
-
-              if (this.juice) {
-                if (isJuggle) {
-                  this.juice.addScreenShake(0.16);
-                  this.juice.spawnComicText('BOOP!!', '#38e8ff');
-                } else {
-                  const catStyle = this._categoryStyles.get(p.category);
-                  const isBigHit = sqSpeed > 13.5 || sqState === 'RAGDOLL' || Boolean(catStyle && catStyle.comicText);
-                  if (isBigHit) {
-                    this.juice.triggerHitStop(0.04);
-                    this.juice.addScreenShake(0.26);
-                    if (catStyle && catStyle.comicText) {
-                      this.juice.spawnComicText(catStyle.comicText, catStyle.comicColor);
-                    }
+                const catStyle = this._categoryStyles.get(p.category);
+                const isBigHit = sqSpeed > 13.5 || sqState === 'RAGDOLL' || Boolean(catStyle && catStyle.comicText);
+                if (isBigHit) {
+                  this.juice.triggerHitStop(0.04);
+                  this.juice.addScreenShake(0.26);
+                  if (catStyle && catStyle.comicText) {
+                    this.juice.spawnComicText(catStyle.comicText, catStyle.comicColor);
                   }
                 }
               }
-
-              this._emitPropSmashed(p, awardLabel, awardPoints);
             }
+
+            this._emitPropSmashed(p, awardLabel, awardPoints);
           }
         }
       }
@@ -920,14 +950,23 @@ export class ChaosProps {
       // Surface-aware floor collision (bounces on patios, pool water, gazebo deck & ramps!)
       const surfaceY = this._getSurfaceY(p.pos.x, p.pos.z, p.pos.y + 0.65);
       const floorY = surfaceY + p.restOffset;
+      let hitWater = null;
 
       if (p.pos.y < floorY) {
+        const preImpactVy = p.vel.y;
         p.pos.y = floorY;
-        p.vel.y = p.vel.y < -1.5 ? -p.vel.y * p.restitution : 0;
+
+        hitWater = this._queryWater(p.pos.x, surfaceY, p.pos.z);
+        if (hitWater && preImpactVy < -3.2 && this.juice && typeof this.juice.spawnWaterSplash === 'function') {
+          const splashInt = THREE.MathUtils.clamp(0.28 + Math.abs(preImpactVy) * 0.045, 0.28, 0.85);
+          this.juice.spawnWaterSplash(this.world, p.pos, hitWater.surfaceY, splashInt, hitWater);
+        }
+
+        p.vel.y = preImpactVy < -1.5 ? -preImpactVy * p.restitution : 0;
         const groundDrag = Math.exp(-p.drag * dt);
         p.vel.x *= groundDrag;
         p.vel.z *= groundDrag;
-        p.angVel.multiplyScalar(angDecay);
+        p.angVel.multiplyScalar(p.vel.y === 0 ? settledAngDecay : angDecay);
       }
 
       if (p.pos.x > bounds.maxX) { p.pos.x = bounds.maxX; p.vel.x *= -0.65; }
@@ -947,15 +986,16 @@ export class ChaosProps {
 
           const sumR = p.radius + q.radius;
           const qdx = q.pos.x - p.pos.x;
-          if (Math.abs(qdx) > sumR) continue;
+          if (qdx > sumR || qdx < -sumR) continue;
           const qdz = q.pos.z - p.pos.z;
-          if (Math.abs(qdz) > sumR) continue;
+          if (qdz > sumR || qdz < -sumR) continue;
           const qdy = q.pos.y - p.pos.y;
           const qdSq = qdx * qdx + qdy * qdy + qdz * qdz;
           if (qdSq < sumR * sumR) {
             const qDist = Math.max(0.1, Math.sqrt(qdSq));
             const transfer = Math.min(14.0, Math.sqrt(speedSq) * 0.72);
             q.hanging = false;
+            q.restingInWater = false;
             q.awake = true;
             q.hitCooldown = 0.45;
             q.vel.set((qdx / qDist) * transfer, 4.2 + transfer * 0.35, (qdz / qDist) * transfer);
@@ -976,10 +1016,11 @@ export class ChaosProps {
         }
       }
 
-      if (p.pos.y <= floorY + 0.02 && speedSq < 0.08 && p.angVel.lengthSq() < 0.25) {
+      if (p.pos.y <= floorY + 0.02 && speedSq < 0.08 && p.angVel.lengthSq() < 0.35) {
         p.vel.set(0, 0, 0);
         p.angVel.set(0, 0, 0);
         p.awake = false;
+        p.restingInWater = Boolean(p.floats && (hitWater || this._queryWater(p.pos.x, surfaceY, p.pos.z)));
       }
     }
   }
@@ -993,6 +1034,7 @@ export class ChaosProps {
       p.vel.set(0, 0, 0);
       p.angVel.set(0, 0, 0);
       p.hanging = p.homeHanging;
+      p.restingInWater = p.homeRestingInWater;
       p.awake = false;
       p.hitCooldown = 0;
       p.mesh.position.copy(p.homePos);
@@ -1015,7 +1057,7 @@ export class ChaosProps {
 
     for (let i = 0; i < this.props.length; i++) {
       const mesh = this.props[i].mesh;
-      this.scene.remove(mesh);
+      if (this.scene) this.scene.remove(mesh);
       mesh.traverse((child) => {
         if (child.userData && child.userData.isInkOutline) return;
         if (child.geometry) geos.add(child.geometry);
