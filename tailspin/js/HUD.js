@@ -113,8 +113,6 @@ const RUN_RANKS = [
   { min: 0,     title: 'PARK ROOKIE' }
 ];
 
-const quantizePct = (pct) => `${(Math.round(clamp(pct, 0, 100) * 2) * 0.5).toFixed(1)}%`;
-
 export class HUD {
   constructor() {
     this._bindDomRefs();
@@ -144,6 +142,7 @@ export class HUD {
     this._lastChromeMinimal = null;
     this._lastChromeBrandHidden = null;
     this._huntTiles = [];
+    this._lastNutsComplete = null;
     this.nutsTilesWrap = null;
 
     this._mountSpecialMeter();
@@ -163,10 +162,10 @@ export class HUD {
     this.toastTimer = 0;
     this.pulseTimer = 0;
 
-    // Dirty-checking cache for zero steady-state DOM writes at 60 FPS
+    // Numeric dirty-checking cache for zero steady-state allocations & DOM writes at 60 FPS
     this._cache = {
       speedInt: -1,
-      speedBarW: '',
+      speedBarKey: -1,
       speedTurbo: false,
       scoreInt: -1,
       bestInt: -1,
@@ -175,12 +174,11 @@ export class HUD {
       acornTotal: -1,
       lightLabel: '',
       specialActive: null,
-      specialBarW: '',
-      specialTitle: '',
-      specialPct: '',
+      specialBarKey: -1,
+      specialPctKey: -1,
       state: '',
       wallVisible: false,
-      wallScale: '',
+      wallScaleKey: -1,
       balanceVisible: false,
       balanceKey: NaN,
       balanceDanger: false,
@@ -189,14 +187,16 @@ export class HUD {
       comboMult: -1,
       comboDrama: null,
       comboPending: -1,
-      comboChain: '',
+      comboChainLen: -1,
+      comboChainLast: '',
+      comboChainText: '',
       comboTier: 0,
       linkVisible: false,
-      linkScale: '',
+      linkScaleKey: -1,
       heatVisible: false,
       heatChase: false,
       heatText: '',
-      heatBarW: '',
+      heatBarKey: -1,
       timerSec: -1,
       timerUrgent: null
     };
@@ -396,10 +396,12 @@ export class HUD {
     this.toastTimer = 0;
     this.chatterTimer = 0;
     this.flashTimer = 0;
+    this.pulseTimer = 0;
     if (this.dramaBanner) this.dramaBanner.classList.remove('active');
     if (this.dramaToast) this.dramaToast.classList.remove('active');
     if (this.chatterPop) this.chatterPop.classList.remove('active');
     if (this.comboFlash) this.comboFlash.className = '';
+    if (this.comboTicker) this.comboTicker.classList.remove('pulse');
   }
 
   _mountSpecialMeter() {
@@ -483,11 +485,12 @@ export class HUD {
   _indexHuntTiles(tracker) {
     this._huntTiles = [];
     this.nutsTiles = {};
+    this._lastNutsComplete = null;
     const els = tracker.querySelectorAll('.nuts-tile');
     for (let i = 0; i < els.length; i++) {
       const el = els[i];
       const ch = el.dataset.letter || el.textContent || '';
-      this._huntTiles.push({ char: ch, el });
+      this._huntTiles.push({ char: ch, el, lastGot: false });
       if (ch) this.nutsTiles[ch] = el;
     }
   }
@@ -506,6 +509,7 @@ export class HUD {
 
     this._huntTiles = [];
     this.nutsTiles = {};
+    this._lastNutsComplete = false;
 
     for (let i = 0; i < tileEls.length; i++) {
       const el = tileEls[i];
@@ -515,7 +519,7 @@ export class HUD {
       el.classList.remove('collected');
       el.style.display = ch ? '' : 'none';
       if (ch) {
-        this._huntTiles.push({ char: ch, el });
+        this._huntTiles.push({ char: ch, el, lastGot: false });
         this.nutsTiles[ch] = el;
       }
     }
@@ -535,10 +539,14 @@ export class HUD {
       const tile = this._huntTiles[i];
       const got = isArray ? Boolean(letterState[i]) : Boolean(letterState[tile.char]);
       if (!got) allDone = false;
-      tile.el.classList.toggle('collected', got);
+      if (got !== tile.lastGot) {
+        tile.lastGot = got;
+        tile.el.classList.toggle('collected', got);
+      }
     }
 
-    if (this.nutsTracker) {
+    if (this.nutsTracker && allDone !== this._lastNutsComplete) {
+      this._lastNutsComplete = allDone;
       this.nutsTracker.classList.toggle('complete', allDone);
     }
   }
@@ -646,7 +654,7 @@ export class HUD {
   }
 
   updateTimer(secondsLeft) {
-    const s = Math.max(0, Math.ceil(secondsLeft));
+    const s = Math.max(0, Math.ceil(Number.isFinite(secondsLeft) ? secondsLeft : 0));
     if (s !== this._cache.timerSec) {
       this._cache.timerSec = s;
       const mins = Math.floor(s / 60);
@@ -663,7 +671,7 @@ export class HUD {
   }
 
   setHighScore(best) {
-    const val = Math.round(best || 0);
+    const val = Math.round(Number(best) || 0);
     const mode = this._isScoreAttack ? 'SCORE ATTACK' : 'FREE-ROAM';
     if (val === this._cache.bestInt && mode === this._cache.bestMode) return;
     this._cache.bestInt = val;
@@ -681,7 +689,7 @@ export class HUD {
   }
 
   showRunComplete(finalScore, highScore, isNewRecord, runStats = null) {
-    const score = Math.round(finalScore || 0);
+    const score = Math.round(Number(finalScore) || 0);
     const rank = this._getRunRankTitle(score);
     if (this.runBadge) {
       this.runBadge.textContent = isNewRecord
@@ -689,7 +697,7 @@ export class HUD {
         : `TIME'S UP! • ${rank}`;
     }
     if (this.runFinalScore) this.runFinalScore.textContent = score.toLocaleString();
-    if (this.runHighScore) this.runHighScore.textContent = Math.round(highScore || 0).toLocaleString();
+    if (this.runHighScore) this.runHighScore.textContent = Math.round(Number(highScore) || 0).toLocaleString();
 
     if (runStats) {
       if (this.runStatCombo) {
@@ -794,14 +802,16 @@ export class HUD {
     this._lastGoalTapeSig = sig;
 
     this.goalTapeList.textContent = '';
+    const frag = document.createDocumentFragment();
     for (let i = 0; i < goals.length; i++) {
       const g = goals[i];
       if (!g) continue;
       const li = document.createElement('li');
       if (g.done) li.className = 'done';
       li.textContent = `${g.done ? '✓' : '▸'} ${g.title || ''}`;
-      this.goalTapeList.appendChild(li);
+      frag.appendChild(li);
     }
+    this.goalTapeList.appendChild(frag);
   }
 
   renderChecklist(goals) {
@@ -913,10 +923,10 @@ export class HUD {
       if (this.heatRival) this.heatRival.textContent = label;
     }
 
-    const barW = quantizePct(heatInfo.maxHeat * 100);
-    if (barW !== c.heatBarW) {
-      c.heatBarW = barW;
-      if (this.heatBarFill) this.heatBarFill.style.width = barW;
+    const heatKey = Math.round(clamp(heatInfo.maxHeat * 100, 0, 100) * 2);
+    if (heatKey !== c.heatBarKey) {
+      c.heatBarKey = heatKey;
+      if (this.heatBarFill) this.heatBarFill.style.width = `${(heatKey * 0.5).toFixed(1)}%`;
     }
   }
 
@@ -1003,6 +1013,15 @@ export class HUD {
   }
 
   update(dt, state, speedMph, wallRunRatio, balanceInfo, trickState, heatInfo) {
+    // Skip gameplay HUD DOM work completely while on Splash Screen or Main Menu
+    if (this._frontendActive) {
+      this.displaySpeed = 0;
+      this.displaySpecial = 0;
+      const sc = trickState && Number.isFinite(trickState.totalScore) ? trickState.totalScore : 0;
+      this.displayTotalScore = sc;
+      return;
+    }
+
     this._updateSpeedAndScore(dt, speedMph, trickState ? trickState.totalScore : 0);
     this._updateSpecialMeter(dt, trickState);
     this._updateStateBadge(state, wallRunRatio);
@@ -1014,9 +1033,11 @@ export class HUD {
 
   _updateSpeedAndScore(dt, speedMph, totalScore) {
     const c = this._cache;
+    const safeSpeed = Number.isFinite(speedMph) ? Math.max(0, speedMph) : 0;
+    const safeScore = Number.isFinite(totalScore) ? Math.max(0, totalScore) : 0;
 
-    this.displaySpeed += (speedMph - this.displaySpeed) * Math.min(1, dt * 14);
-    if (Math.abs(speedMph - this.displaySpeed) < 0.05) this.displaySpeed = speedMph;
+    this.displaySpeed += (safeSpeed - this.displaySpeed) * Math.min(1, dt * 14);
+    if (Math.abs(safeSpeed - this.displaySpeed) < 0.05) this.displaySpeed = safeSpeed;
 
     const speedInt = Math.round(this.displaySpeed);
     if (speedInt !== c.speedInt) {
@@ -1035,18 +1056,18 @@ export class HUD {
       }
     }
 
-    const speedBarW = quantizePct((this.displaySpeed / 48) * 100);
-    if (speedBarW !== c.speedBarW) {
-      c.speedBarW = speedBarW;
-      if (this.speedBarFill) this.speedBarFill.style.width = speedBarW;
+    const speedBarKey = Math.round(clamp((this.displaySpeed / 48) * 100, 0, 100) * 2);
+    if (speedBarKey !== c.speedBarKey) {
+      c.speedBarKey = speedBarKey;
+      if (this.speedBarFill) this.speedBarFill.style.width = `${(speedBarKey * 0.5).toFixed(1)}%`;
     }
 
-    if (totalScore < this.displayTotalScore) {
-      this.displayTotalScore = totalScore;
+    if (safeScore < this.displayTotalScore) {
+      this.displayTotalScore = safeScore;
     } else {
-      this.displayTotalScore += (totalScore - this.displayTotalScore) * Math.min(1, dt * 10);
-      if (Math.abs(totalScore - this.displayTotalScore) < 0.5) {
-        this.displayTotalScore = totalScore;
+      this.displayTotalScore += (safeScore - this.displayTotalScore) * Math.min(1, dt * 10);
+      if (Math.abs(safeScore - this.displayTotalScore) < 0.5) {
+        this.displayTotalScore = safeScore;
       }
     }
 
@@ -1061,7 +1082,7 @@ export class HUD {
     if (!this.specialPanel || !trickState) return;
     const c = this._cache;
 
-    const target = trickState.specialMeter || 0;
+    const target = Number.isFinite(trickState.specialMeter) ? clamp(trickState.specialMeter, 0, 100) : 0;
     if (target === 0 && this.displaySpecial > 0 && !trickState.specialActive) {
       this.displaySpecial = 0;
     } else {
@@ -1073,24 +1094,24 @@ export class HUD {
     if (active !== c.specialActive) {
       c.specialActive = active;
       this.specialPanel.classList.toggle('ready', active);
+      if (this.specialTitle) {
+        this.specialTitle.textContent = active ? '⚡ SPECIAL READY!' : 'GOING NUTS';
+      }
+      c.specialPctKey = -1;
     }
 
-    const barW = quantizePct(this.displaySpecial);
-    if (barW !== c.specialBarW) {
-      c.specialBarW = barW;
-      if (this.specialBarFill) this.specialBarFill.style.width = barW;
+    const barKey = Math.round(clamp(this.displaySpecial, 0, 100) * 2);
+    if (barKey !== c.specialBarKey) {
+      c.specialBarKey = barKey;
+      if (this.specialBarFill) this.specialBarFill.style.width = `${(barKey * 0.5).toFixed(1)}%`;
     }
 
-    const title = active ? '⚡ SPECIAL READY!' : 'GOING NUTS';
-    if (title !== c.specialTitle) {
-      c.specialTitle = title;
-      if (this.specialTitle) this.specialTitle.textContent = title;
-    }
-
-    const pct = active ? `${Math.ceil(trickState.specialTimeLeft)}s` : `${Math.round(this.displaySpecial)}%`;
-    if (pct !== c.specialPct) {
-      c.specialPct = pct;
-      if (this.specialPct) this.specialPct.textContent = pct;
+    const pctKey = active
+      ? Math.max(0, Math.ceil(trickState.specialTimeLeft || 0))
+      : Math.round(this.displaySpecial);
+    if (pctKey !== c.specialPctKey) {
+      c.specialPctKey = pctKey;
+      if (this.specialPct) this.specialPct.textContent = active ? `${pctKey}s` : `${pctKey}%`;
     }
   }
 
@@ -1115,10 +1136,10 @@ export class HUD {
     }
 
     if (showWall && this.wallrunBar) {
-      const scaleStr = `scaleX(${clamp(wallRunRatio, 0, 1).toFixed(3)})`;
-      if (scaleStr !== c.wallScale) {
-        c.wallScale = scaleStr;
-        this.wallrunBar.style.transform = scaleStr;
+      const scaleKey = Math.round(clamp(wallRunRatio || 0, 0, 1) * 500);
+      if (scaleKey !== c.wallScaleKey) {
+        c.wallScaleKey = scaleKey;
+        this.wallrunBar.style.transform = `scaleX(${(scaleKey * 0.002).toFixed(3)})`;
       }
     }
   }
@@ -1177,6 +1198,8 @@ export class HUD {
       if (c.comboVisible) {
         c.comboVisible = false;
         c.comboTier = 0;
+        c.comboChainLen = -1;
+        c.comboChainLast = '';
         this.comboTicker.classList.remove('visible');
         this.comboTicker.style.boxShadow = '';
       }
@@ -1228,16 +1251,23 @@ export class HUD {
     }
 
     const chain = trickState.chain;
-    const start = Math.max(0, chain.length - 5);
-    let chainText = start > 0 ? '... + ' : '';
-    for (let i = start; i < chain.length; i++) {
-      if (i > start) chainText += ' + ';
-      chainText += chain[i];
-    }
+    const chainLen = chain ? chain.length : 0;
+    const chainLast = chainLen > 0 ? chain[chainLen - 1] : '';
+    if (chainLen !== c.comboChainLen || chainLast !== c.comboChainLast) {
+      c.comboChainLen = chainLen;
+      c.comboChainLast = chainLast;
 
-    if (chainText !== c.comboChain) {
-      c.comboChain = chainText;
-      if (this.comboChainEl) this.comboChainEl.textContent = chainText;
+      const start = Math.max(0, chainLen - 5);
+      let chainText = start > 0 ? '... + ' : '';
+      for (let i = start; i < chainLen; i++) {
+        if (i > start) chainText += ' + ';
+        chainText += chain[i];
+      }
+
+      if (chainText !== c.comboChainText) {
+        c.comboChainText = chainText;
+        if (this.comboChainEl) this.comboChainEl.textContent = chainText;
+      }
     }
 
     const showLink = trickState.graceRatio > 0 && trickState.graceRatio < 1;
@@ -1247,10 +1277,10 @@ export class HUD {
     }
 
     if (showLink && this.linkBar) {
-      const linkScale = `scaleX(${trickState.graceRatio.toFixed(3)})`;
-      if (linkScale !== c.linkScale) {
-        c.linkScale = linkScale;
-        this.linkBar.style.transform = linkScale;
+      const linkKey = Math.round(clamp(trickState.graceRatio, 0, 1) * 500);
+      if (linkKey !== c.linkScaleKey) {
+        c.linkScaleKey = linkKey;
+        this.linkBar.style.transform = `scaleX(${(linkKey * 0.002).toFixed(3)})`;
       }
     }
   }
