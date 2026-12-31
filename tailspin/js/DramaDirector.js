@@ -31,6 +31,7 @@ export class DramaDirector {
     this.rivals = [];
     this._rivalById = new Map();
     this.projectiles = [];
+    this._projPool = [];
     this.toastCooldown = 0;
     this._wasAnyChasing = false;
 
@@ -46,6 +47,7 @@ export class DramaDirector {
     this.lavaGrinds = 0;
     this.lastLavaSplineId = -1;
     this.loopProgress = 0;
+    this._lastLoopPct = -1;
     this.mittensSwatCooldown = 0;
 
     this._projGeo = null;
@@ -99,6 +101,12 @@ export class DramaDirector {
       return this.world.getTerrainHeight(x, z);
     }
     return 0;
+  }
+
+  onMaterialsUpgraded(remapFn) {
+    if (this._projMat) {
+      this._projMat = remapFn(this._projMat);
+    }
   }
 
   init(ctx) {
@@ -290,13 +298,19 @@ export class DramaDirector {
     root.position.y = heightOffset;
 
     const calmGroup = new THREE.Group();
-    const diamondMat = new THREE.MeshStandardMaterial({
-      color: accentHex,
-      emissive: new THREE.Color(accentHex),
-      emissiveIntensity: 0.45,
-      roughness: 0.3,
-      flatShading: true
-    });
+    const matKey = `marker_${accentHex}`;
+    let diamondMat = this._matCache.get(matKey);
+    if (!diamondMat) {
+      diamondMat = new THREE.MeshStandardMaterial({
+        color: accentHex,
+        emissive: new THREE.Color(accentHex),
+        emissiveIntensity: 0.45,
+        roughness: 0.3,
+        flatShading: true
+      });
+      this._matCache.set(matKey, diamondMat);
+    }
+
     const crownRing = new THREE.Mesh(a.diamondGeo, diamondMat);
     crownRing.scale.set(0.85, 1.25, 0.85);
     calmGroup.add(crownRing);
@@ -801,6 +815,7 @@ export class DramaDirector {
   }
 
   onPlayerScream(pos, radius = 13.5) {
+    if (!pos) return;
     const effRadius = Math.max(13.5, Number(radius) || 13.5);
     const effRadiusSq = effRadius * effRadius;
 
@@ -860,6 +875,7 @@ export class DramaDirector {
   }
 
   onAirTrick(pos) {
+    if (!pos) return;
     for (let i = 0; i < this.rivals.length; i++) {
       const r = this.rivals[i];
       const dx = pos.x - r.pos.x;
@@ -875,6 +891,7 @@ export class DramaDirector {
   }
 
   onSplineGrindStart(spline) {
+    if (!spline) return;
     if (spline.id !== this.lastLavaSplineId) {
       this.lastLavaSplineId = spline.id;
       this.lavaGrinds += 1;
@@ -885,7 +902,11 @@ export class DramaDirector {
     const goal = this._goalById.get('powerline');
     if (!goal || goal.done) return;
     this.loopProgress = Math.min(1, this.loopProgress + Math.abs(deltaT));
-    goal.progressText = `Grind the full perimeter loop (${Math.round(this.loopProgress * 100)}%)`;
+    const pct = Math.round(this.loopProgress * 100);
+    if (pct !== this._lastLoopPct) {
+      this._lastLoopPct = pct;
+      goal.progressText = `Grind the full perimeter loop (${pct}%)`;
+    }
     if (this.loopProgress >= 0.98) this._completeGoal('powerline');
   }
 
@@ -904,26 +925,40 @@ export class DramaDirector {
   }
 
   _spawnRivalAcorn(owner, targetPos) {
-    const mesh = new THREE.Mesh(this._projGeo, this._projMat);
-    mesh.position.copy(owner.pos);
-    mesh.position.y += 1.1;
-    this.scene.add(mesh);
+    let proj = this._projPool.pop();
+    if (!proj) {
+      const mesh = new THREE.Mesh(this._projGeo, this._projMat);
+      proj = { mesh, vel: new THREE.Vector3(), life: 0, ownerId: null, deflected: false };
+    } else {
+      proj.mesh.material = this._projMat;
+      proj.mesh.rotation.set(0, 0, 0);
+      proj.mesh.visible = true;
+    }
 
-    this._v1.copy(targetPos).sub(mesh.position);
+    proj.mesh.position.set(owner.pos.x, owner.pos.y + 1.1, owner.pos.z);
+    if (!proj.mesh.parent && this.scene) this.scene.add(proj.mesh);
+
+    this._v1.copy(targetPos).sub(proj.mesh.position);
     const flightTime = THREE.MathUtils.clamp(this._v1.length() / 24, 0.45, 1.3);
-    const vel = new THREE.Vector3(
+    proj.vel.set(
       this._v1.x / flightTime,
       (this._v1.y + 0.5 * 22 * flightTime * flightTime) / flightTime,
       this._v1.z / flightTime
     );
+    proj.life = 3.0;
+    proj.ownerId = owner.id;
+    proj.deflected = false;
 
-    this.projectiles.push({
-      mesh,
-      vel,
-      life: 3.0,
-      ownerId: owner.id,
-      deflected: false
-    });
+    this.projectiles.push(proj);
+  }
+
+  _recycleProjectile(index) {
+    const p = this.projectiles[index];
+    p.mesh.visible = false;
+    p.ownerId = null;
+    p.deflected = false;
+    this._projPool.push(p);
+    this.projectiles.splice(index, 1);
   }
 
   getGoals() {
@@ -1093,7 +1128,11 @@ export class DramaDirector {
         r.pos.lerp(this._v1, Math.min(1, dt * (distHome > 4.5 ? 2.4 : 6.0)));
 
         if (distHome > 4.5) {
-          r.mesh.rotation.y = Math.atan2(r.pos.x - prevX, r.pos.z - prevZ);
+          const mx = r.pos.x - prevX;
+          const mz = r.pos.z - prevZ;
+          if (mx * mx + mz * mz > 1e-6) {
+            r.mesh.rotation.y = Math.atan2(mx, mz);
+          }
         } else {
           r.mesh.rotation.y = -this.time * 1.4;
         }
@@ -1175,8 +1214,10 @@ export class DramaDirector {
           }
         }
         if (hitRival || p.life <= 0 || p.mesh.position.y < projFloor) {
-          this.scene.remove(p.mesh);
-          this.projectiles.splice(i, 1);
+          if (!hitRival && p.mesh.position.y < projFloor) {
+            this.world.spawnParticles(p.mesh.position, 4, 0x38e8ff, 3.2, 0.25, 0.55);
+          }
+          this._recycleProjectile(i);
         }
         continue;
       }
@@ -1185,17 +1226,20 @@ export class DramaDirector {
         this.sound.playBonk(1.2);
         this.world.spawnParticles(p.mesh.position, 10, 0xff4d6d, 6.0, 0.4, 0.85);
         if (this.juice) this.juice.addScreenShake(0.3);
-        this._v1.copy(p.vel).normalize();
+        this._v1.copy(p.vel);
+        if (this._v1.lengthSq() > 1e-6) this._v1.normalize();
+        else this._v1.set(0, 1, 0);
         squirrel.velocity.addScaledVector(this._v1, 8.0);
         squirrel.velocity.y = Math.max(squirrel.velocity.y, 6.5);
-        this.scene.remove(p.mesh);
-        this.projectiles.splice(i, 1);
+        this._recycleProjectile(i);
         continue;
       }
 
       if (p.life <= 0 || p.mesh.position.y < projFloor) {
-        this.scene.remove(p.mesh);
-        this.projectiles.splice(i, 1);
+        if (p.mesh.position.y < projFloor) {
+          this.world.spawnParticles(p.mesh.position, 4, 0xff4d6d, 3.2, 0.25, 0.5);
+        }
+        this._recycleProjectile(i);
       }
     }
   }
@@ -1355,6 +1399,7 @@ export class DramaDirector {
     this.lavaGrinds = 0;
     this.lastLavaSplineId = -1;
     this.loopProgress = 0;
+    this._lastLoopPct = -1;
 
     for (let i = 0; i < this.rivals.length; i++) {
       const r = this.rivals[i];
@@ -1369,6 +1414,13 @@ export class DramaDirector {
       r.throwCooldown = 1.0;
       r.patrolIdx = 0;
       r.stunTimer = 0;
+      if (r.marker) {
+        r.marker.root.position.set(r.home.x, r.home.y + r.marker.baseY, r.home.z);
+        r.marker.root.scale.setScalar(1);
+        r.marker.calmGroup.visible = true;
+        r.marker.annoyedGroup.visible = false;
+        r.marker.chaseGroup.visible = false;
+      }
       if (r.mesh.userData) {
         if (r.mesh.userData.swatAnim !== undefined) {
           r.mesh.userData.swatAnim = 0;
@@ -1379,10 +1431,9 @@ export class DramaDirector {
       }
     }
 
-    for (let i = 0; i < this.projectiles.length; i++) {
-      this.scene.remove(this.projectiles[i].mesh);
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      this._recycleProjectile(i);
     }
-    this.projectiles.length = 0;
 
     this._resetGoals();
     this.tricks.setDramaMultiplier(1);
@@ -1423,11 +1474,11 @@ export class DramaDirector {
     for (let i = 0; i < this.rivals.length; i++) {
       const r = this.rivals[i];
       if (r.mesh) {
-        this.scene.remove(r.mesh);
+        if (this.scene) this.scene.remove(r.mesh);
         this._collectDisposableAssets(r.mesh, geos, mats);
       }
       if (r.marker && r.marker.root) {
-        this.scene.remove(r.marker.root);
+        if (this.scene) this.scene.remove(r.marker.root);
         this._collectDisposableAssets(r.marker.root, geos, mats);
       }
     }
@@ -1436,16 +1487,21 @@ export class DramaDirector {
     this._compassCache.length = 0;
 
     if (this.barnabyPile) {
-      this.scene.remove(this.barnabyPile);
+      if (this.scene) this.scene.remove(this.barnabyPile);
       this._collectDisposableAssets(this.barnabyPile, geos, mats);
       this.barnabyPile = null;
       this.barnabyAcorn = null;
     }
 
     for (let i = 0; i < this.projectiles.length; i++) {
-      this.scene.remove(this.projectiles[i].mesh);
+      if (this.scene) this.scene.remove(this.projectiles[i].mesh);
     }
     this.projectiles.length = 0;
+
+    for (let i = 0; i < this._projPool.length; i++) {
+      if (this.scene) this.scene.remove(this._projPool[i].mesh);
+    }
+    this._projPool.length = 0;
 
     if (this._projMat && !(this._projMat.userData && this._projMat.userData.sharedStyleAsset)) {
       mats.add(this._projMat);
