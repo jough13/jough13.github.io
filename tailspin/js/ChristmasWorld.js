@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createTerrainMesh, computeTerrainNormal, smoothstep } from './TerrainUtils.js';
+import { createTerrainMesh, computeTerrainNormal, smoothstep, createWaterZone, queryWaterZones } from './TerrainUtils.js';
 
 const WINTER_CONFIG = {
   bounds: { minX: -170, maxX: 170, minZ: -170, maxZ: 170 },
@@ -46,6 +46,8 @@ export class ChristmasWorld {
     this.picnicTables = [];
     this.feederHooks = [];
     this.gnomeSpots = [];
+    this.waterZones = [];
+    this._waterHitScratch = { inWater: false, surfaceY: 0, depth: 0, color: 0x7ee8fa, foamColor: 0xeefbff };
 
     this.acorns = [];
     this.collectedAcorns = 0;
@@ -269,6 +271,16 @@ export class ChristmasWorld {
     return this.landmarks[id] || null;
   }
 
+  addWaterZone(cfg) {
+    const zone = createWaterZone(cfg);
+    this.waterZones.push(zone);
+    return zone;
+  }
+
+  getWaterAt(x, y, z, out = null) {
+    return queryWaterZones(this.waterZones, x, y, z, out || this._waterHitScratch);
+  }
+
   setSnowIntensity(mult = 1.0) {
     const clamped = THREE.MathUtils.clamp(Number(mult) || 0, 0, 2.5);
     this.snowIntensity = clamped;
@@ -306,6 +318,7 @@ export class ChristmasWorld {
       theme: this.theme,
       trees: this.trees.length,
       bouncers: this.bouncers.length,
+      waterZones: this.waterZones.length,
       acornsTotal: this.acorns.length,
       acornsCollected: this.collectedAcorns,
       activeParticles: this._activeParticleCount,
@@ -2938,6 +2951,7 @@ export class ChristmasWorld {
     this.picnicTables.length = 0;
     this.feederHooks.length = 0;
     this.gnomeSpots.length = 0;
+    this.waterZones.length = 0;
     this.acorns.length = 0;
     this.clouds.length = 0;
     this.tannenbaumRings.length = 0;
