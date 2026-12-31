@@ -6,6 +6,7 @@
  *  - player:landed          { position, impactVy }
  *  - player:ragdoll         { intentional, position }
  *  - player:launchRagdoll   { dir, horizontalSpeed, upSpeed, reason }
+ *  - player:waterSplash     { type, intensity, position }
  *  - grind:start            { spline, point }
  *  - grind:loopProgress     { spline, deltaT }
  *  - prop:smashed           { id, category, label, points, position }
@@ -13,6 +14,7 @@
  *  - combo:ended            {}
  *  - combo:banked           { payout, rank, totalScore, uniqueTricks }
  *  - combo:bailed           { reason }
+ *  - combo:trickAdded       { name, points, multiplier, stale, uniqueCount }
  *  - special:activated      {}
  *  - special:ended          {}
  *  - trick:insuranceFraud   { targetType, bonus }
@@ -132,7 +134,21 @@ export class GameBus {
       list.splice(idx, 0, entry);
     }
 
-    return () => this.off(event, fn);
+    return () => this.off(event, original);
+  }
+
+  _onceInternal(event, fn, opts, onFired = null) {
+    if (typeof event !== 'string' || !event || typeof fn !== 'function') {
+      return () => {};
+    }
+
+    const prio = opts && Number.isFinite(opts.priority) ? opts.priority : 0;
+    const wrapper = (payload) => {
+      this.off(event, wrapper);
+      if (onFired) onFired();
+      fn(payload);
+    };
+    return this._addListener(event, wrapper, fn, prio);
   }
 
   /**
@@ -159,16 +175,7 @@ export class GameBus {
    * @returns {Function}
    */
   once(event, fn, opts) {
-    if (typeof event !== 'string' || !event || typeof fn !== 'function') {
-      return () => {};
-    }
-
-    const prio = opts && Number.isFinite(opts.priority) ? opts.priority : 0;
-    const wrapper = (payload) => {
-      this.off(event, wrapper);
-      fn(payload);
-    };
-    return this._addListener(event, wrapper, fn, prio);
+    return this._onceInternal(event, fn, opts, null);
   }
 
   /**
@@ -314,12 +321,18 @@ export class GameBus {
   /**
    * Promise helper that resolves on the next matching firing of `event`.
    * Accepts either `timeoutMs` (number) or `{ timeoutMs, filter, signal }`.
-   * Rejects cleanly on timeout, AbortSignal abort, or `clear()` teardown.
+   * Rejects cleanly on invalid event, timeout, AbortSignal abort, or `clear()` teardown.
    * @param {string} event
    * @param {number|{ timeoutMs?: number, filter?: Function, signal?: AbortSignal }} [timeoutOrOpts=0]
    * @returns {Promise<*>}
    */
   waitFor(event, timeoutOrOpts = 0) {
+    if (typeof event !== 'string' || !event) {
+      const err = new Error('[GameBus] waitFor() requires a non-empty event string');
+      err.code = 'BUS_INVALID_EVENT';
+      return Promise.reject(err);
+    }
+
     const isObj = timeoutOrOpts && typeof timeoutOrOpts === 'object';
     const timeoutMs = isObj ? (Number(timeoutOrOpts.timeoutMs) || 0) : (Number(timeoutOrOpts) || 0);
     const filter = isObj && typeof timeoutOrOpts.filter === 'function' ? timeoutOrOpts.filter : null;
@@ -413,6 +426,14 @@ export class GameBus {
   }
 
   /**
+   * Number of deferred events currently queued for the next `flush()`.
+   * @returns {number}
+   */
+  pendingDeferredCount() {
+    return this._defEvents.length;
+  }
+
+  /**
    * Dispatch all queued deferred events in FIFO order (zero-alloc buffer swap + cascade cap).
    */
   flush() {
@@ -460,9 +481,12 @@ export class GameBus {
    */
   emitThrottled(event, payload, minIntervalMs = 100) {
     if (typeof event !== 'string' || !event) return false;
+    if (this._muted.size > 0 && this._muted.has(event)) return false;
+
+    const interval = Number.isFinite(minIntervalMs) ? Math.max(0, minIntervalMs) : 100;
     const now = performance.now();
     const prev = this._lastThrottleEmit.get(event) ?? -Infinity;
-    if (now - prev < minIntervalMs) return false;
+    if (now - prev < interval) return false;
     this._lastThrottleEmit.set(event, now);
     this.emit(event, payload);
     return true;
@@ -508,13 +532,26 @@ export class GameBus {
 
   /**
    * Emit a discrete gameplay event to all current subscribers.
-   * Zero allocations on the hot path; isolates errors & guards against infinite recursion.
+   * Zero allocations on the hot path; isolates errors & guards against infinite recursion
+   * across direct, prefix, and wildcard listeners.
    * @param {string} event
    * @param {*} payload
    */
   emit(event, payload) {
     if (typeof event !== 'string' || !event) return;
     if (this._muted.size > 0 && this._muted.has(event)) return;
+
+    const list = this._listeners.get(event);
+    const hasDirect = Boolean(list && list.length > 0);
+    const prefixes = this._prefixes;
+    const hasPrefixes = prefixes.length > 0;
+    const anyList = this._any;
+    const hasAny = anyList.length > 0;
+
+    // Fast path: skip depth tracking completely when no listeners or diagnostics are active
+    if (!hasDirect && !hasPrefixes && !hasAny && !this.debug && !this._statsEnabled && this._maxHistory === 0) {
+      return;
+    }
 
     const currentDepth = this._emitting.size > 0 ? (this._emitting.get(event) || 0) : 0;
     if (currentDepth >= MAX_EMIT_DEPTH) {
@@ -536,10 +573,11 @@ export class GameBus {
       if (this._historyCount < this._maxHistory) this._historyCount += 1;
     }
 
-    const list = this._listeners.get(event);
-    if (list && list.length > 0) {
-      this._emitting.set(event, currentDepth + 1);
-      try {
+    if (!hasDirect && !hasPrefixes && !hasAny) return;
+
+    this._emitting.set(event, currentDepth + 1);
+    try {
+      if (hasDirect) {
         for (let i = 0; i < list.length; i++) {
           try {
             list[i].fn(payload);
@@ -547,46 +585,44 @@ export class GameBus {
             this._handleError(`"${event}" listener`, err);
           }
         }
-      } finally {
-        if (this._emitting.has(event)) {
-          if (currentDepth === 0) this._emitting.delete(event);
-          else this._emitting.set(event, currentDepth);
-        }
       }
-    }
 
-    const prefixes = this._prefixes;
-    if (prefixes.length > 0) {
-      this._prefixEmitting += 1;
-      try {
-        for (let i = 0; i < prefixes.length; i++) {
-          const entry = prefixes[i];
-          if (event.startsWith(entry.prefix)) {
-            try {
-              entry.fn(event, payload);
-            } catch (err) {
-              this._handleError(`prefix("${entry.prefix}") listener for "${event}"`, err);
+      if (hasPrefixes) {
+        this._prefixEmitting += 1;
+        try {
+          for (let i = 0; i < prefixes.length; i++) {
+            const entry = prefixes[i];
+            if (event.startsWith(entry.prefix)) {
+              try {
+                entry.fn(event, payload);
+              } catch (err) {
+                this._handleError(`prefix("${entry.prefix}") listener for "${event}"`, err);
+              }
             }
           }
+        } finally {
+          this._prefixEmitting -= 1;
         }
-      } finally {
-        this._prefixEmitting -= 1;
       }
-    }
 
-    const anyList = this._any;
-    if (anyList.length > 0) {
-      this._anyEmitting += 1;
-      try {
-        for (let i = 0; i < anyList.length; i++) {
-          try {
-            anyList[i](event, payload);
-          } catch (err) {
-            this._handleError(`wildcard listener for "${event}"`, err);
+      if (hasAny) {
+        this._anyEmitting += 1;
+        try {
+          for (let i = 0; i < anyList.length; i++) {
+            try {
+              anyList[i](event, payload);
+            } catch (err) {
+              this._handleError(`wildcard listener for "${event}"`, err);
+            }
           }
+        } finally {
+          this._anyEmitting -= 1;
         }
-      } finally {
-        this._anyEmitting -= 1;
+      }
+    } finally {
+      if (this._emitting.has(event)) {
+        if (currentDepth === 0) this._emitting.delete(event);
+        else this._emitting.set(event, currentDepth);
       }
     }
   }
@@ -616,10 +652,7 @@ export class GameBus {
       once: (event, fn, opts) => {
         if (disposed) return () => {};
         let u = () => {};
-        u = this.once(event, (payload) => {
-          unsubs.delete(u);
-          fn(payload);
-        }, opts);
+        u = this._onceInternal(event, fn, opts, () => unsubs.delete(u));
         return track(u);
       },
       onPrefix: (prefix, fn) => {
@@ -636,21 +669,37 @@ export class GameBus {
           err.code = 'BUS_ABORTED';
           return Promise.reject(err);
         }
-        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-        if (ctrl) controllers.add(ctrl);
 
         const baseOpts = timeoutOrOpts && typeof timeoutOrOpts === 'object'
           ? { ...timeoutOrOpts }
           : { timeoutMs: Number(timeoutOrOpts) || 0 };
 
-        if (ctrl && !baseOpts.signal) {
+        const extSignal = baseOpts.signal || null;
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        let onExtAbort = null;
+
+        if (ctrl) {
+          controllers.add(ctrl);
+          if (extSignal) {
+            if (extSignal.aborted) {
+              ctrl.abort();
+            } else {
+              onExtAbort = () => ctrl.abort();
+              extSignal.addEventListener('abort', onExtAbort, { once: true });
+            }
+          }
           baseOpts.signal = ctrl.signal;
         }
 
+        const cleanupWait = () => {
+          if (ctrl) controllers.delete(ctrl);
+          if (extSignal && onExtAbort) {
+            extSignal.removeEventListener('abort', onExtAbort);
+          }
+        };
+
         const p = this.waitFor(event, baseOpts);
-        if (ctrl) {
-          p.then(() => controllers.delete(ctrl), () => controllers.delete(ctrl));
-        }
+        p.then(cleanupWait, cleanupWait);
         return p;
       },
       dispose: () => {
@@ -723,5 +772,9 @@ export class GameBus {
       this._stats.clear();
       this.clearHistory();
     }
+  }
+
+  dispose() {
+    this.clear();
   }
 }
