@@ -11,6 +11,7 @@ const DEFAULT_SPLINE_CONFIG = {
   decorDamping: 4.8
 };
 
+const DECOR_VISUAL_RANGE_SQ = 88 * 88;
 const ORNAMENT_COLORS = [0xff4d6d, 0xffd166, 0x38e8ff, 0x4fd153, 0xc77dff, 0xff924c];
 const GONDOLA_COLORS = [0xd62828, 0x1982c4, 0x2a9d8f, 0xffba08, 0x9b5de5];
 const PINE_TUFT_COLORS = [0x1b6b3a, 0x1f7a44, 0x24824b, 0xe8f4ff, 0xd8ecff];
@@ -239,21 +240,22 @@ export class ChristmasSplines {
     const count = Math.max(4, Math.round(length / 4.6));
     for (let k = 1; k < count; k++) {
       const t = THREE.MathUtils.clamp((k + ((k * 31 + seed) % 10) * 0.03 - 0.15) / count, 0.08, 0.92);
-      const pt = curve.getPointAt(t);
-      const tan = curve.getTangentAt(t).normalize();
+      const mappedT = curve.getUtoTmapping(t);
+      curve.getPoint(mappedT, this._vA);
+      curve.getTangent(mappedT, this._vB).normalize();
       const side = (k + seed) % 2 === 0 ? 1 : -1;
 
-      const px = -tan.z * side;
-      const pz = tan.x * side;
+      const px = -this._vB.z * side;
+      const pz = this._vB.x * side;
       const pLen = Math.hypot(px, pz) || 1;
       const nx = px / pLen;
       const nz = pz / pLen;
 
       const sc = 0.65 + (k % 4) * 0.16;
       this._pineTuftPlacements.push({
-        x: pt.x + nx * (radius + 0.42),
-        y: pt.y - 0.12 + (k % 2) * 0.14,
-        z: pt.z + nz * (radius + 0.42),
+        x: this._vA.x + nx * (radius + 0.42),
+        y: this._vA.y - 0.12 + (k % 2) * 0.14,
+        z: this._vA.z + nz * (radius + 0.42),
         rx: (k * 0.6) % Math.PI,
         ry: (k * 1.4 + seed) % (Math.PI * 2),
         rz: (k * 0.5) % Math.PI,
@@ -265,9 +267,9 @@ export class ChristmasSplines {
 
       if (k % 2 === 0) {
         this._iciclePlacements.push({
-          x: pt.x + nx * (radius * 0.4),
-          y: pt.y - radius - 0.34,
-          z: pt.z + nz * (radius * 0.4),
+          x: this._vA.x + nx * (radius * 0.4),
+          y: this._vA.y - radius - 0.34,
+          z: this._vA.z + nz * (radius * 0.4),
           sx: 0.75 + (k % 3) * 0.15,
           sy: 0.7 + (k % 4) * 0.22,
           sz: 0.75 + (k % 3) * 0.15
@@ -279,12 +281,11 @@ export class ChristmasSplines {
   _queueGarlandFoliageAndBulbs(spline, count, seed = 0) {
     if (this._detailsBaked) return;
     for (let k = 1; k < count; k++) {
-      const t = k / count;
-      const pt = spline.curve.getPointAt(t);
+      spline.curve.getPointAt(k / count, this._vA);
       this._pineTuftPlacements.push({
-        x: pt.x,
-        y: pt.y - 0.04,
-        z: pt.z,
+        x: this._vA.x,
+        y: this._vA.y - 0.04,
+        z: this._vA.z,
         rx: k * 0.5,
         ry: k * 1.1,
         rz: k * 0.4,
@@ -294,9 +295,9 @@ export class ChristmasSplines {
         color: k % 4 === 0 ? 0xe8f4ff : 0x1f7a44
       });
       this._garlandBulbPlacements.push({
-        x: pt.x,
-        y: pt.y - 0.16,
-        z: pt.z,
+        x: this._vA.x,
+        y: this._vA.y - 0.16,
+        z: this._vA.z,
         color: ORNAMENT_COLORS[(k + seed) % ORNAMENT_COLORS.length]
       });
     }
@@ -304,6 +305,7 @@ export class ChristmasSplines {
 
   _addSpline(name, type, controlPoints, radius, color, tubularSegments = 52, closed = false, emissiveHex = 0xff5a00) {
     const curve = new THREE.CatmullRomCurve3(controlPoints, closed, 'catmullrom', 0.42);
+    if (closed) curve.arcLengthDivisions = 400;
     const length = curve.getLength();
 
     const radialSegments = type === 'branch' ? 14 : 12;
@@ -331,13 +333,14 @@ export class ChristmasSplines {
     this._addToScene(mesh);
 
     const sampleCount = Math.max(40, Math.round(length * 1.9));
-    const samples = [];
+    const samples = new Array(sampleCount + 1);
     const box = new THREE.Box3();
     for (let i = 0; i <= sampleCount; i++) {
       const t = i / sampleCount;
-      const pos = curve.getPointAt(t);
-      const tan = curve.getTangentAt(t).normalize();
-      samples.push({ t, pos, tan });
+      const mappedT = curve.getUtoTmapping(t);
+      const pos = curve.getPoint(mappedT);
+      const tan = curve.getTangent(mappedT).normalize();
+      samples[i] = { t, pos, tan };
       box.expandByPoint(pos);
     }
 
@@ -395,7 +398,7 @@ export class ChristmasSplines {
     const idx = this.splines.findIndex((s) => s.id === id);
     if (idx === -1) return false;
     const s = this.splines[idx];
-    this.scene.remove(s.mesh);
+    if (this.scene) this.scene.remove(s.mesh);
     if (s.mesh.geometry) s.mesh.geometry.dispose();
     if (s.material && !(s.material.userData && s.material.userData.sharedStyleAsset)) {
       s.material.dispose();
@@ -406,10 +409,20 @@ export class ChristmasSplines {
     for (let i = this.skyrideGondolas.length - 1; i >= 0; i--) {
       if (this.skyrideGondolas[i].spline === s) {
         const piv = this.skyrideGondolas[i].pivot;
-        this.scene.remove(piv);
+        if (this.scene) this.scene.remove(piv);
         const rIdx = this._rootObjects.indexOf(piv);
         if (rIdx !== -1) this._rootObjects.splice(rIdx, 1);
         this.skyrideGondolas.splice(i, 1);
+      }
+    }
+
+    for (let i = this.hangingDecor.length - 1; i >= 0; i--) {
+      const d = this.hangingDecor[i];
+      if (d.splineId === s.id) {
+        if (this.scene) this.scene.remove(d.pivot);
+        const rIdx = this._rootObjects.indexOf(d.pivot);
+        if (rIdx !== -1) this._rootObjects.splice(rIdx, 1);
+        this.hangingDecor.splice(i, 1);
       }
     }
 
@@ -467,18 +480,19 @@ export class ChristmasSplines {
     this._addToScene(spineMesh);
 
     // Queue 180 track cross-ties linking main rail to lower spine (batched into 1 InstancedMesh!)
+    const loopCurve = this.perimeterLoopSpline.curve;
     const tieCount = 180;
     for (let i = 0; i < tieCount; i++) {
-      const t = i / tieCount;
-      const pt = this.perimeterLoopSpline.curve.getPointAt(t);
-      const tan = this.perimeterLoopSpline.curve.getTangentAt(t);
+      const mappedT = loopCurve.getUtoTmapping(i / tieCount);
+      loopCurve.getPoint(mappedT, this._vA);
+      loopCurve.getTangent(mappedT, this._vB);
       this._coasterTiePlacements.push({
-        x: pt.x,
-        y: pt.y - 0.28,
-        z: pt.z,
-        tx: tan.x,
-        ty: tan.y,
-        tz: tan.z
+        x: this._vA.x,
+        y: this._vA.y - 0.28,
+        z: this._vA.z,
+        tx: this._vB.x,
+        ty: this._vB.y,
+        tz: this._vB.z
       });
     }
 
@@ -489,19 +503,21 @@ export class ChristmasSplines {
     const validSupports = [];
 
     for (let i = 0; i < supportCount; i++) {
-      const t = i / supportCount;
-      const pt = this.perimeterLoopSpline.curve.getPointAt(t);
+      loopCurve.getPointAt(i / supportCount, this._vA);
+      const px = this._vA.x;
+      const py = this._vA.y;
+      const pz = this._vA.z;
 
       // Keep Coaster Station, Rhine Bridge roadway & inner Holiday Express corridor clear!
-      if (Math.hypot(pt.x - 58, pt.z + 10) < 9.5) continue;
-      if (Math.abs(pt.x + 14) < 10 && Math.abs(pt.z - 114) < 18) continue;
-      const radialDist = Math.hypot(pt.x, pt.z);
+      if (Math.hypot(px - 58, pz + 10) < 9.5) continue;
+      if (Math.abs(px + 14) < 10 && Math.abs(pz - 114) < 18) continue;
+      const radialDist = Math.hypot(px, pz);
       if (radialDist > 68.0 && radialDist < 74.5) continue;
 
-      const gy = this._getTerrainY(pt.x, pt.z);
-      const h = Math.max(2.0, pt.y - gy - 0.45);
-      validSupports.push({ x: pt.x, z: pt.z, baseY: gy, h });
-      this.poles.push({ x: pt.x, z: pt.z, baseY: gy, radius: 0.46, height: h, topY: gy + h });
+      const gy = this._getTerrainY(px, pz);
+      const h = Math.max(2.0, py - gy - 0.45);
+      validSupports.push({ x: px, z: pz, baseY: gy, h });
+      this.poles.push({ x: px, z: pz, baseY: gy, radius: 0.46, height: h, topY: gy + h });
     }
 
     if (validSupports.length > 0) {
@@ -735,13 +751,13 @@ export class ChristmasSplines {
     const stockingMat = this._cachedMat(0xd62828, 0.72, 0.04);
 
     for (let k = 1; k < itemCount; k++) {
-      const t = k / itemCount;
-      const pos = spline.curve.getPointAt(t);
-      const tan = spline.curve.getTangentAt(t);
+      const mappedT = spline.curve.getUtoTmapping(k / itemCount);
+      spline.curve.getPoint(mappedT, this._vA);
+      spline.curve.getTangent(mappedT, this._vB);
 
       const pivot = new THREE.Group();
-      pivot.position.copy(pos);
-      pivot.rotation.y = Math.atan2(tan.x, tan.z);
+      pivot.position.copy(this._vA);
+      pivot.rotation.y = Math.atan2(this._vB.x, this._vB.z);
 
       const style = (k + colorOffset) % 3;
       if (style === 0) {
@@ -767,10 +783,11 @@ export class ChristmasSplines {
 
       this._addToScene(pivot);
       this.hangingDecor.push({
+        splineId: spline.id,
         pivot,
-        x: pos.x,
-        y: pos.y,
-        z: pos.z,
+        x: this._vA.x,
+        y: this._vA.y,
+        z: this._vA.z,
         phase: Math.random() * Math.PI * 2,
         swingAngle: 0,
         swingVel: 0,
@@ -1175,7 +1192,9 @@ export class ChristmasSplines {
           else if (bestT < 0.0) bestT += 1.0;
         }
         this._hitPoint.set(cx, cy, cz);
-        this._hitTangent.copy(center.tan).lerp(nb.tan, u).normalize();
+        this._hitTangent.copy(center.tan).lerp(nb.tan, u);
+        if (this._hitTangent.lengthSq() > 1e-8) this._hitTangent.normalize();
+        else this._hitTangent.copy(center.tan);
       }
     }
 
@@ -1187,6 +1206,7 @@ export class ChristmasSplines {
   }
 
   findNearestPoint(pos, maxDist = 2.0, excludeId = -1) {
+    if (!pos) return null;
     const px = pos.x;
     const py = pos.y;
     const pz = pos.z;
@@ -1234,7 +1254,8 @@ export class ChristmasSplines {
 
     const curve = this.perimeterLoopSpline.curve;
     if (dt > 0 && this.coasterSpeedScale > 0) {
-      curve.getTangentAt(this.coasterProgress, this._vB);
+      const headMapped = curve.getUtoTmapping(this.coasterProgress);
+      curve.getTangent(headMapped, this._vB);
       const slopeBoost = THREE.MathUtils.clamp(1.0 - this._vB.y * 1.15, 0.68, 1.52);
       const baseLoopsPerSec = 30.0 / Math.max(10, this.perimeterLoopSpline.length);
       this.coasterProgress = (this.coasterProgress + dt * baseLoopsPerSec * slopeBoost * this.coasterSpeedScale) % 1.0;
@@ -1243,11 +1264,19 @@ export class ChristmasSplines {
     for (let i = 0; i < this.coasterCars.length; i++) {
       const car = this.coasterCars[i];
       const t = (this.coasterProgress + car.offsetT + 1.0) % 1.0;
-      curve.getPointAt(t, this._vA);
-      curve.getTangentAt(t, this._vB);
+      const mappedT = curve.getUtoTmapping(t);
+      curve.getPoint(mappedT, this._vA);
+      curve.getTangent(mappedT, this._vB);
+
       car.mesh.position.copy(this._vA);
       this._lookTarget.copy(this._vA).add(this._vB);
       car.mesh.lookAt(this._lookTarget);
+
+      // Subtle dynamic banking into Alpine Glacier & Frozen Gorge curves
+      const aheadT = (mappedT + 0.008) % 1.0;
+      curve.getTangent(aheadT, this._vC);
+      const turnRate = this._vB.x * this._vC.z - this._vB.z * this._vC.x;
+      car.mesh.rotateZ(THREE.MathUtils.clamp(turnRate * 12.0, -0.42, 0.42));
     }
   }
 
@@ -1261,8 +1290,10 @@ export class ChristmasSplines {
         else if (g.t <= 0.06) { g.t = 0.06; g.dir = 1; }
       }
 
-      g.spline.curve.getPointAt(g.t, this._vA);
-      g.spline.curve.getTangentAt(g.t, this._vB);
+      const curve = g.spline.curve;
+      const mappedT = curve.getUtoTmapping(g.t);
+      curve.getPoint(mappedT, this._vA);
+      curve.getTangent(mappedT, this._vB);
       g.pivot.position.copy(this._vA);
       g.pivot.rotation.y = Math.atan2(this._vB.x, this._vB.z);
       g.pivot.rotation.z = Math.sin(this.time * 1.9 + g.phase) * 0.08;
@@ -1274,36 +1305,42 @@ export class ChristmasSplines {
 
     this._syncCoasterCars(dt);
     this._syncSkyrideGondolas(dt);
+    if (!squirrelPos) return;
 
     const sqX = squirrelPos.x;
     const sqY = squirrelPos.y;
     const sqZ = squirrelPos.z;
-    const whooshRad = this.config.decorWhooshRadius;
     const whooshRadSq = this.config.decorWhooshRadiusSq;
 
     for (let i = 0; i < this.hangingDecor.length; i++) {
       const item = this.hangingDecor[i];
       if (item.whooshCooldown > 0) item.whooshCooldown -= dt;
 
-      if (speed > 4.0 && item.whooshCooldown <= 0) {
-        const dx = sqX - item.x;
-        if (Math.abs(dx) < whooshRad) {
-          const dz = sqZ - item.z;
-          if (Math.abs(dz) < whooshRad) {
-            const dy = sqY - item.y;
-            if (dx * dx + dy * dy + dz * dz < whooshRadSq) {
-              item.whooshCooldown = 0.25;
-              const dir = (i % 2 === 0 ? 1 : -1) * (Math.random() < 0.5 ? 1 : -1);
-              item.swingVel += dir * Math.min(18.0, 6.5 + speed * 0.55);
-            }
-          }
+      const dx = sqX - item.x;
+      const dz = sqZ - item.z;
+      const distSqXZ = dx * dx + dz * dz;
+      const hasSwing = Math.abs(item.swingAngle) > 0.001 || Math.abs(item.swingVel) > 0.001;
+
+      // Distance-cull distant holiday decor sway when resting beyond 88m
+      if (distSqXZ > DECOR_VISUAL_RANGE_SQ && !hasSwing) continue;
+
+      if (speed > 4.0 && item.whooshCooldown <= 0 && distSqXZ < whooshRadSq) {
+        const dy = sqY - item.y;
+        if (distSqXZ + dy * dy < whooshRadSq) {
+          item.whooshCooldown = 0.25;
+          const dir = (i % 2 === 0 ? 1 : -1) * (Math.random() < 0.5 ? 1 : -1);
+          item.swingVel += dir * Math.min(18.0, 6.5 + speed * 0.55);
         }
       }
 
-      if (Math.abs(item.swingAngle) > 0.001 || Math.abs(item.swingVel) > 0.001) {
+      if (hasSwing || Math.abs(item.swingVel) > 0.001) {
         const acc = -this.config.decorSpringK * item.swingAngle - this.config.decorDamping * item.swingVel;
         item.swingVel += acc * dt;
         item.swingAngle = THREE.MathUtils.clamp(item.swingAngle + item.swingVel * dt, -1.55, 1.55);
+        if (Math.abs(item.swingAngle) <= 0.001 && Math.abs(item.swingVel) <= 0.001) {
+          item.swingAngle = 0;
+          item.swingVel = 0;
+        }
       }
 
       const breeze = Math.sin(this.time * 3.0 + item.phase) * 0.2;
@@ -1361,49 +1398,53 @@ export class ChristmasSplines {
       if (s.material.emissiveIntensity > 0) anyResidualGlow = true;
     }
 
-    const fences = this.world.fences;
-    for (let i = 0; i < fences.length; i++) {
-      const f = fences[i];
-      if (!f.visionMat) continue;
-      let targetGlow = 0;
-      if (visionStrength > 0.02) {
-        const maxD = range + f.halfZ;
-        const dx = sqX - f.x;
-        const dz = sqZ - f.z;
-        if (Math.abs(dx) < maxD && Math.abs(dz) < maxD) {
-          const dSq = dx * dx + dz * dz;
-          if (dSq < maxD * maxD) {
-            const proximity = THREE.MathUtils.clamp(1 - (Math.sqrt(dSq) - f.halfZ) * invRange, 0, 1);
-            targetGlow = visionStrength * proximity * 1.05;
+    const fences = this.world && this.world.fences;
+    if (fences) {
+      for (let i = 0; i < fences.length; i++) {
+        const f = fences[i];
+        if (!f.visionMat) continue;
+        let targetGlow = 0;
+        if (visionStrength > 0.02) {
+          const maxD = range + f.halfZ;
+          const dx = sqX - f.x;
+          const dz = sqZ - f.z;
+          if (Math.abs(dx) < maxD && Math.abs(dz) < maxD) {
+            const dSq = dx * dx + dz * dz;
+            if (dSq < maxD * maxD) {
+              const proximity = THREE.MathUtils.clamp(1 - (Math.sqrt(dSq) - f.halfZ) * invRange, 0, 1);
+              targetGlow = visionStrength * proximity * 1.05;
+            }
           }
         }
+        const nextGlow = f.visionMat.emissiveIntensity + (targetGlow - f.visionMat.emissiveIntensity) * smooth;
+        f.visionMat.emissiveIntensity = nextGlow < 0.004 && targetGlow === 0 ? 0 : nextGlow;
+        if (f.visionMat.emissiveIntensity > 0) anyResidualGlow = true;
       }
-      const nextGlow = f.visionMat.emissiveIntensity + (targetGlow - f.visionMat.emissiveIntensity) * smooth;
-      f.visionMat.emissiveIntensity = nextGlow < 0.004 && targetGlow === 0 ? 0 : nextGlow;
-      if (f.visionMat.emissiveIntensity > 0) anyResidualGlow = true;
     }
 
-    const bouncers = this.world.bouncers;
-    for (let i = 0; i < bouncers.length; i++) {
-      const b = bouncers[i];
-      let targetGlow = 0;
-      if (visionStrength > 0.02) {
-        const dx = sqX - b.x;
-        const dz = sqZ - b.z;
-        if (Math.abs(dx) < range && Math.abs(dz) < range) {
-          const dSq = dx * dx + dz * dz;
-          if (dSq < rangeSq) {
-            const proximity = THREE.MathUtils.clamp(1 - Math.sqrt(dSq) * invRange, 0, 1);
-            targetGlow = visionStrength * proximity * 0.95;
+    const bouncers = this.world && this.world.bouncers;
+    if (bouncers) {
+      for (let i = 0; i < bouncers.length; i++) {
+        const b = bouncers[i];
+        let targetGlow = 0;
+        if (visionStrength > 0.02) {
+          const dx = sqX - b.x;
+          const dz = sqZ - b.z;
+          if (Math.abs(dx) < range && Math.abs(dz) < range) {
+            const dSq = dx * dx + dz * dz;
+            if (dSq < rangeSq) {
+              const proximity = THREE.MathUtils.clamp(1 - Math.sqrt(dSq) * invRange, 0, 1);
+              targetGlow = visionStrength * proximity * 0.95;
+            }
           }
         }
-      }
-      const mats = b.visionMats;
-      for (let j = 0; j < mats.length; j++) {
-        const m = mats[j];
-        const nextGlow = m.emissiveIntensity + (targetGlow - m.emissiveIntensity) * smooth;
-        m.emissiveIntensity = nextGlow < 0.004 && targetGlow === 0 ? 0 : nextGlow;
-        if (m.emissiveIntensity > 0) anyResidualGlow = true;
+        const mats = b.visionMats;
+        for (let j = 0; j < mats.length; j++) {
+          const m = mats[j];
+          const nextGlow = m.emissiveIntensity + (targetGlow - m.emissiveIntensity) * smooth;
+          m.emissiveIntensity = nextGlow < 0.004 && targetGlow === 0 ? 0 : nextGlow;
+          if (m.emissiveIntensity > 0) anyResidualGlow = true;
+        }
       }
     }
 
@@ -1422,7 +1463,7 @@ export class ChristmasSplines {
 
     for (let i = 0; i < this._rootObjects.length; i++) {
       const obj = this._rootObjects[i];
-      this.scene.remove(obj);
+      if (this.scene) this.scene.remove(obj);
       obj.traverse((child) => {
         if (child.userData && child.userData.isInkOutline) return;
         if (child.geometry) geos.add(child.geometry);
@@ -1444,6 +1485,10 @@ export class ChristmasSplines {
     this._rootObjects.length = 0;
     this._sharedGeos.length = 0;
     this._matCache.clear();
+    this._pineTuftPlacements.length = 0;
+    this._iciclePlacements.length = 0;
+    this._garlandBulbPlacements.length = 0;
+    this._coasterTiePlacements.length = 0;
     this.splines.length = 0;
     this.poles.length = 0;
     this.hangingDecor.length = 0;
