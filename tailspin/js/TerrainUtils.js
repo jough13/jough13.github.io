@@ -32,12 +32,16 @@ export function getWorldBounds(world, margin = 0, out = null) {
 export function createWaterZone(cfg = {}) {
   const shape = cfg.shape || 'box';
   const yaw = Number(cfg.yaw) || 0;
+  const radius = Math.max(0, Number(cfg.radius) || 0);
+  const innerRadius = Math.max(0, Number(cfg.innerRadius) || 0);
   return {
     shape,
     x: Number(cfg.x) || 0,
     z: Number(cfg.z) || 0,
-    radius: Number(cfg.radius) || 0,
-    radiusSq: (Number(cfg.radius) || 0) * (Number(cfg.radius) || 0),
+    radius,
+    radiusSq: radius * radius,
+    innerRadius,
+    innerRadiusSq: innerRadius * innerRadius,
     hx: Number(cfg.hx) || 0,
     hz: Number(cfg.hz) || 0,
     minX: cfg.minX !== undefined ? Number(cfg.minX) : -Infinity,
@@ -48,7 +52,8 @@ export function createWaterZone(cfg = {}) {
     cos: Math.cos(yaw),
     sin: Math.sin(yaw),
     surfaceY: Number(cfg.surfaceY) || 0,
-    depth: Math.max(0.25, Number(cfg.depth) || 1.2),
+    depth: Math.max(0.15, Number(cfg.depth) || 0.8),
+    clearance: cfg.clearance !== undefined ? Math.max(0.05, Number(cfg.clearance)) : 0.25,
     color: cfg.color ?? 0x38e8ff,
     foamColor: cfg.foamColor ?? 0xeefbff
   };
@@ -63,15 +68,18 @@ export function queryWaterZones(zones, x, y, z, out = null) {
 
   for (let i = 0; i < zones.length; i++) {
     const w = zones[i];
-    if (y > w.surfaceY + 0.55 || y < w.surfaceY - w.depth - 0.85) continue;
+    if (y > w.surfaceY + w.clearance || y < w.surfaceY - w.depth) continue;
 
     let hit = false;
     if (w.shape === 'circle') {
       const dx = x - w.x;
       if (Math.abs(dx) <= w.radius) {
         const dz = z - w.z;
-        if (Math.abs(dz) <= w.radius && dx * dx + dz * dz <= w.radiusSq) {
-          hit = true;
+        if (Math.abs(dz) <= w.radius) {
+          const dSq = dx * dx + dz * dz;
+          if (dSq <= w.radiusSq && dSq >= w.innerRadiusSq) {
+            hit = true;
+          }
         }
       }
     } else if (w.shape === 'plane') {
