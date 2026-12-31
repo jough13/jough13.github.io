@@ -20,8 +20,8 @@ const JUICE_CONFIG = {
   stormWindY: -26.0,
   stormWindZ: 7.0,
   stormStreakLen: 0.042,
-  waterRipplePoolSize: 24,
-  waterPlumePoolSize: 12
+  waterRipplePoolSize: 40,
+  waterPlumePoolSize: 18
 };
 
 const DEFAULT_COMIC_WORDS = [
@@ -160,12 +160,41 @@ export class JuiceFX {
   }
 
   _initWaterSplashPools() {
-    this._waterRippleGeo = new THREE.RingGeometry(0.42, 0.56, 22);
+    this._waterRippleGeo = new THREE.RingGeometry(0.4, 0.56, 24);
     this._waterRippleGeo.rotateX(-Math.PI / 2);
 
-    // Flared open-top stylized water splash crown (origin at water surface y = 0)
-    this._waterPlumeGeo = new THREE.CylinderGeometry(0.68, 0.24, 0.72, 10, 1, true);
-    this._waterPlumeGeo.translate(0, 0.36, 0);
+    // Sculpted scalloped 8-point comic splash crown with aqua-to-foam vertex color gradient (origin at y = 0)
+    const crownH = 0.76;
+    const plumeGeo = new THREE.CylinderGeometry(0.72, 0.22, crownH, 16, 2, true);
+    plumeGeo.translate(0, crownH * 0.5, 0);
+    {
+      const posAttr = plumeGeo.attributes.position;
+      const colArr = new Float32Array(posAttr.count * 3);
+      for (let i = 0; i < posAttr.count; i++) {
+        const vx = posAttr.getX(i);
+        const vy = posAttr.getY(i);
+        const vz = posAttr.getZ(i);
+        const v = THREE.MathUtils.clamp(vy / crownH, 0, 1);
+        const theta = Math.atan2(vz, vx);
+        const spike = 0.5 + 0.5 * Math.cos(theta * 8);
+
+        const flare = 1 + v * v * (0.14 + spike * 0.16);
+        const rimY = v > 0.75
+          ? vy * (0.68 + spike * 0.52)
+          : vy * (0.88 + spike * 0.14);
+        posAttr.setXYZ(i, vx * flare, rimY, vz * flare);
+
+        // Soft aqua base -> crisp bright white sea-foam tips
+        const foamMix = v * v;
+        colArr[i * 3]     = 0.58 + 0.42 * foamMix;
+        colArr[i * 3 + 1] = 0.92 + 0.08 * foamMix;
+        colArr[i * 3 + 2] = 1.0;
+      }
+      posAttr.needsUpdate = true;
+      plumeGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+      plumeGeo.computeVertexNormals();
+    }
+    this._waterPlumeGeo = plumeGeo;
 
     this._waterRipples = [];
     this._waterRippleCursor = 0;
@@ -179,6 +208,7 @@ export class JuiceFX {
       });
       const mesh = new THREE.Mesh(this._waterRippleGeo, mat);
       mesh.visible = false;
+      mesh.renderOrder = 4;
       mesh.userData.skipToon = true;
       mesh.userData.skipInkOutline = true;
       this.scene.add(mesh);
@@ -200,6 +230,7 @@ export class JuiceFX {
     for (let i = 0; i < JUICE_CONFIG.waterPlumePoolSize; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xd8f8ff,
+        vertexColors: true,
         transparent: true,
         opacity: 0,
         side: THREE.DoubleSide,
@@ -207,6 +238,7 @@ export class JuiceFX {
       });
       const mesh = new THREE.Mesh(this._waterPlumeGeo, mat);
       mesh.visible = false;
+      mesh.renderOrder = 4;
       mesh.userData.skipToon = true;
       mesh.userData.skipInkOutline = true;
       this.scene.add(mesh);
@@ -219,7 +251,7 @@ export class JuiceFX {
         maxAge: 0.34,
         baseWidth: 1.0,
         peakHeight: 1.2,
-        peakOpacity: 0.78
+        peakOpacity: 0.82
       });
     }
   }
@@ -385,7 +417,7 @@ export class JuiceFX {
     r.mesh.visible = delay <= 0;
   }
 
-  _spawnWaterPlume(x, y, z, width = 1.0, height = 1.2, colorHex = 0xd8f8ff, duration = 0.34) {
+  _spawnWaterPlume(x, y, z, width = 1.0, height = 1.2, colorHex = 0xd8f8ff, duration = 0.34, tiltX = 0, tiltZ = 0) {
     if (!this._waterPlumes || this._waterPlumes.length === 0) return;
     const p = this._waterPlumes[this._waterPlumeCursor];
     this._waterPlumeCursor = (this._waterPlumeCursor + 1) % this._waterPlumes.length;
@@ -393,15 +425,92 @@ export class JuiceFX {
     p.active = true;
     p.age = 0;
     p.maxAge = Math.max(0.18, duration);
-    p.baseWidth = Math.max(0.3, width);
-    p.peakHeight = Math.max(0.35, height);
-    p.peakOpacity = 0.78;
+    p.baseWidth = Math.max(0.28, width);
+    p.peakHeight = Math.max(0.32, height);
+    p.peakOpacity = 0.84;
     p.mat.color.setHex(colorHex);
-    p.mat.opacity = 0.78;
+    p.mat.opacity = 0.84;
     p.mesh.position.set(x, y, z);
-    p.mesh.rotation.y = Math.random() * Math.PI * 2;
+    p.mesh.rotation.set(tiltX, Math.random() * Math.PI * 2, tiltZ);
     p.mesh.scale.set(p.baseWidth * 0.65, 0.15, p.baseWidth * 0.65);
     p.mesh.visible = true;
+  }
+
+  /**
+   * Spawn a directional V-wake stride splash & backward rooster-tail spray when running through water.
+   * Zero per-frame allocations!
+   */
+  spawnWaterWake(world, pos, vel, surfaceY, intensity = 0.5, side = 1, waterInfo = null) {
+    if (!pos) return;
+    const power = THREE.MathUtils.clamp(Number(intensity) || 0.45, 0.2, 1.35);
+    const aquaHex = (waterInfo && waterInfo.color) || 0x38e8ff;
+    const foamHex = (waterInfo && waterInfo.foamColor) || 0xeefbff;
+    const surfY = (Number.isFinite(surfaceY) ? surfaceY : pos.y) + 0.055;
+
+    const vx = vel ? vel.x : 0;
+    const vz = vel ? vel.z : 0;
+    const horiz = Math.hypot(vx, vz);
+    const fx = horiz > 0.1 ? vx / horiz : 0;
+    const fz = horiz > 0.1 ? vz / horiz : 1;
+    const rx = -fz;
+    const rz = fx;
+
+    const pawX = pos.x - fx * 0.12 + rx * side * 0.18;
+    const pawZ = pos.z - fz * 0.12 + rz * side * 0.18;
+
+    // 1. Primary expanding foam ripple at the planted paw
+    this.spawnWaterRipple(
+      pawX,
+      surfY,
+      pawZ,
+      0.34 + power * 0.34,
+      foamHex,
+      0,
+      0.44 + power * 0.22,
+      2.1 + power * 1.35
+    );
+
+    // 2. Trailing opposite-flank aqua wake ring forming a crisp V-wake chevron at sprint speed
+    if (power >= 0.46) {
+      this.spawnWaterRipple(
+        pos.x - fx * 0.34 - rx * side * 0.24,
+        surfY + 0.006,
+        pos.z - fz * 0.34 - rz * side * 0.24,
+        0.28 + power * 0.28,
+        aquaHex,
+        0.04,
+        0.48 + power * 0.2,
+        2.35 + power * 1.25
+      );
+    }
+
+    // 3. Backward-tilted scalloped rooster-tail splash crown kicking up behind the heels
+    if (power >= 0.36) {
+      const tiltMag = Math.min(0.46, 0.16 + power * 0.28);
+      this._spawnWaterPlume(
+        pawX - fx * 0.14,
+        surfY - 0.02,
+        pawZ - fz * 0.14,
+        0.34 + power * 0.45,
+        0.34 + power * 0.68,
+        power >= 0.68 ? foamHex : aquaHex,
+        0.2 + power * 0.1,
+        -fz * tiltMag,
+        fx * tiltMag
+      );
+    }
+
+    // 4. V-wake sea-foam & aqua spray droplets kicking outward behind the squirrel
+    if (world && typeof world.spawnParticles === 'function') {
+      const sprayCount = Math.max(1, Math.round(1 + power * 3));
+      this._splashPosScratch.set(
+        pawX - fx * 0.2 + rx * side * 0.12,
+        surfY + 0.08,
+        pawZ - fz * 0.2 + rz * side * 0.12
+      );
+      world.spawnParticles(this._splashPosScratch, sprayCount, foamHex, 2.5 + power * 3.4, 0.26 + power * 0.16, 0.46 + power * 0.26);
+      world.spawnParticles(this._splashPosScratch, Math.max(1, sprayCount - 1), aquaHex, 2.2 + power * 3.0, 0.24 + power * 0.14, 0.42 + power * 0.24);
+    }
   }
 
   /**
