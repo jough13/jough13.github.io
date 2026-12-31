@@ -37,6 +37,7 @@ export class SoundEngine {
     this._activeVoices = 0;
     this.maxVoices = AUDIO_CONFIG.maxVoices;
     this._noiseBuffer = null;
+    this._lastSplashTime = 0;
 
     // Continuous procedural loops
     this.windSrc = null;
@@ -1233,6 +1234,86 @@ export class SoundEngine {
       duration: 0.12,
       volume: vol
     });
+  }
+
+  playWaterSplash(intensity = 0.55) {
+    if (!this._isReady()) return;
+    const now = this.ctx.currentTime;
+    if (now - this._lastSplashTime < 0.04) return;
+    this._lastSplashTime = now;
+
+    const power = Math.max(0.18, Math.min(1.5, Number(intensity) || 0.55));
+    const jit = this._jitter(0.08);
+
+    // 1. Bandpass-filtered white-noise spray burst
+    if (this._noiseBuffer && this._activeVoices < this.maxVoices) {
+      const dur = Math.min(0.36, 0.09 + power * 0.17);
+      const src = this.ctx.createBufferSource();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+
+      src.buffer = this._noiseBuffer;
+      filter.type = 'bandpass';
+      const fStart = (1850 - power * 420) * jit;
+      const fEnd = Math.max(420, (1150 - power * 380) * jit);
+      filter.frequency.setValueAtTime(fStart, now);
+      filter.frequency.exponentialRampToValueAtTime(fEnd, now + dur * 0.9);
+      filter.Q.value = Math.max(0.9, 1.8 - power * 0.45);
+
+      const sprayVol = Math.min(0.18, 0.038 + power * 0.095);
+      gain.gain.setValueAtTime(0.0005, now);
+      gain.gain.linearRampToValueAtTime(sprayVol, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + dur);
+
+      src.connect(filter).connect(gain).connect(this.sfxGain);
+      this._activeVoices += 1;
+      src.onended = () => {
+        this._activeVoices = Math.max(0, this._activeVoices - 1);
+        try {
+          src.disconnect();
+          filter.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore
+        }
+      };
+
+      const maxOffset = Math.max(0, this._noiseBuffer.duration - dur - 0.05);
+      src.start(now, Math.random() * maxOffset, dur + 0.02);
+    }
+
+    // 2. Bubbly upward water droplet plop
+    const plopStart = (power >= 0.8 ? 220 : 340) * jit;
+    const plopEnd = (power >= 0.8 ? 540 : 760) * jit;
+    this._spawnVoice({
+      type: 'sine',
+      freqStart: plopStart,
+      freqEnd: plopEnd,
+      freqRampTime: 0.065 + power * 0.04,
+      duration: 0.085 + power * 0.05,
+      volume: Math.min(0.14, 0.035 + power * 0.065)
+    });
+
+    // 3. Hollow cavity plunge + trailing bubble pop on big splashdowns & cannonballs
+    if (power >= 0.72) {
+      this._spawnVoice({
+        type: 'sine',
+        freqStart: 165 * jit,
+        freqEnd: 62,
+        freqRampTime: 0.14,
+        duration: 0.16,
+        volume: Math.min(0.16, power * 0.095)
+      });
+      this._spawnVoice({
+        type: 'sine',
+        freqStart: 420 * jit,
+        freqEnd: 940 * jit,
+        freqRampTime: 0.055,
+        duration: 0.075,
+        volume: Math.min(0.085, power * 0.05),
+        delay: 0.055
+      });
+    }
   }
 
   dispose() {
