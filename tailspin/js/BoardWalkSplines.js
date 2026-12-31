@@ -11,6 +11,7 @@ const DEFAULT_SPLINE_CONFIG = {
   decorDamping: 4.8
 };
 
+const DECOR_VISUAL_RANGE_SQ = 88 * 88;
 const TIKI_BULB_COLORS = [0xffbe0b, 0xff4d6d, 0x38e8ff, 0x48e5c2, 0xff6b35, 0xc77dff];
 const PENNANT_COLORS = [0xff4d6d, 0xffbe0b, 0x38e8ff, 0x48e5c2, 0xff6b35];
 const FROND_TUFT_COLORS = [0x3eb84c, 0x4fd153, 0x52c74c, 0x2a9d8f];
@@ -46,6 +47,7 @@ export class BoardwalkSplines {
 
     this._vA = new THREE.Vector3();
     this._vB = new THREE.Vector3();
+    this._vC = new THREE.Vector3();
     this._hitPoint = new THREE.Vector3();
     this._hitTangent = new THREE.Vector3();
     this._hitScratch = { spline: null, t: 0, point: this._hitPoint, tangent: this._hitTangent, dist: 0 };
@@ -180,18 +182,20 @@ export class BoardwalkSplines {
     const count = Math.max(3, Math.round(length / 5.2));
     for (let k = 1; k < count; k++) {
       const t = THREE.MathUtils.clamp(k / count, 0.1, 0.9);
-      const pt = curve.getPointAt(t);
-      const tan = curve.getTangentAt(t).normalize();
+      const u = curve.getUtoTmapping(t);
+      curve.getPoint(u, this._vA);
+      curve.getTangent(u, this._vB).normalize();
+
       const side = (k + seed) % 2 === 0 ? 1 : -1;
-      const pLen = Math.hypot(-tan.z, tan.x) || 1;
-      const nx = (-tan.z / pLen) * side;
-      const nz = (tan.x / pLen) * side;
+      const pLen = Math.hypot(-this._vB.z, this._vB.x) || 1;
+      const nx = (-this._vB.z / pLen) * side;
+      const nz = (this._vB.x / pLen) * side;
       const sc = 0.58 + (k % 3) * 0.16;
 
       this._frondTuftPlacements.push({
-        x: pt.x + nx * (radius + 0.38),
-        y: pt.y - 0.1,
-        z: pt.z + nz * (radius + 0.38),
+        x: this._vA.x + nx * (radius + 0.38),
+        y: this._vA.y - 0.1,
+        z: this._vA.z + nz * (radius + 0.38),
         rx: (k * 0.5) % Math.PI,
         ry: (k * 1.3 + seed) % (Math.PI * 2),
         rz: (k * 0.4) % Math.PI,
@@ -207,11 +211,11 @@ export class BoardwalkSplines {
     if (this._detailsBaked) return;
     for (let k = 1; k < count; k++) {
       const t = k / count;
-      const pt = spline.curve.getPointAt(t);
+      spline.curve.getPointAt(t, this._vA);
       this._bulbPlacements.push({
-        x: pt.x,
-        y: pt.y - 0.18,
-        z: pt.z,
+        x: this._vA.x,
+        y: this._vA.y - 0.18,
+        z: this._vA.z,
         color: TIKI_BULB_COLORS[(k + seed) % TIKI_BULB_COLORS.length]
       });
     }
@@ -219,6 +223,7 @@ export class BoardwalkSplines {
 
   _addSpline(name, type, controlPoints, radius, color, tubularSegments = 48, closed = false, emissiveHex = 0xffbe0b) {
     const curve = new THREE.CatmullRomCurve3(controlPoints, closed, 'catmullrom', 0.42);
+    if (closed) curve.arcLengthDivisions = 400;
     const length = curve.getLength();
     const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, 12, closed);
 
@@ -241,13 +246,14 @@ export class BoardwalkSplines {
     this._addToScene(mesh);
 
     const sampleCount = Math.max(40, Math.round(length * 1.9));
-    const samples = [];
+    const samples = new Array(sampleCount + 1);
     const box = new THREE.Box3();
     for (let i = 0; i <= sampleCount; i++) {
       const t = i / sampleCount;
-      const pos = curve.getPointAt(t);
-      const tan = curve.getTangentAt(t).normalize();
-      samples.push({ t, pos, tan });
+      const mappedT = curve.getUtoTmapping(t);
+      const pos = curve.getPoint(mappedT);
+      const tan = curve.getTangent(mappedT).normalize();
+      samples[i] = { t, pos, tan };
       box.expandByPoint(pos);
     }
 
@@ -302,11 +308,22 @@ export class BoardwalkSplines {
     const idx = this.splines.findIndex((s) => s.id === id);
     if (idx === -1) return false;
     const s = this.splines[idx];
-    this.scene.remove(s.mesh);
+    if (this.scene) this.scene.remove(s.mesh);
     if (s.mesh.geometry) s.mesh.geometry.dispose();
     if (s.material && !(s.material.userData && s.material.userData.sharedStyleAsset)) s.material.dispose();
     const rootIdx = this._rootObjects.indexOf(s.mesh);
     if (rootIdx !== -1) this._rootObjects.splice(rootIdx, 1);
+
+    // Cleanly remove any hanging pennants/buoys/lanterns attached to this spline
+    for (let i = this.hangingDecor.length - 1; i >= 0; i--) {
+      const d = this.hangingDecor[i];
+      if (d.splineId === s.id) {
+        if (this.scene) this.scene.remove(d.pivot);
+        const rIdx = this._rootObjects.indexOf(d.pivot);
+        if (rIdx !== -1) this._rootObjects.splice(rIdx, 1);
+        this.hangingDecor.splice(i, 1);
+      }
+    }
 
     const zIdx = this.ziplineSplines.indexOf(s);
     if (zIdx !== -1) this.ziplineSplines.splice(zIdx, 1);
@@ -363,14 +380,15 @@ export class BoardwalkSplines {
     this._addToScene(spineMesh);
 
     // Queue 190 wooden track cross-ties (batched into 1 InstancedMesh!)
+    const loopCurve = this.perimeterLoopSpline.curve;
     const tieCount = 190;
     for (let i = 0; i < tieCount; i++) {
-      const t = i / tieCount;
-      const pt = this.perimeterLoopSpline.curve.getPointAt(t);
-      const tan = this.perimeterLoopSpline.curve.getTangentAt(t);
+      const mappedT = loopCurve.getUtoTmapping(i / tieCount);
+      loopCurve.getPoint(mappedT, this._vA);
+      loopCurve.getTangent(mappedT, this._vB);
       this._coasterTiePlacements.push({
-        x: pt.x, y: pt.y - 0.28, z: pt.z,
-        tx: tan.x, ty: tan.y, tz: tan.z
+        x: this._vA.x, y: this._vA.y - 0.28, z: this._vA.z,
+        tx: this._vB.x, ty: this._vB.y, tz: this._vB.z
       });
     }
 
@@ -380,17 +398,19 @@ export class BoardwalkSplines {
     const validSupports = [];
 
     for (let i = 0; i < 36; i++) {
-      const t = i / 36;
-      const pt = this.perimeterLoopSpline.curve.getPointAt(t);
+      loopCurve.getPointAt(i / 36, this._vA);
+      const px = this._vA.x;
+      const py = this._vA.y;
+      const pz = this._vA.z;
 
       // Keep the 165m Fishing Pier deck, Parking Garage roof & Hotel roof clear of support pillars!
-      if (pt.x > 24 && pt.x < 192 && Math.abs(pt.z) < 12.5) continue;
-      if (pt.x < -80 && pt.x > -108 && (Math.abs(pt.z - 48) < 15 || Math.abs(pt.z + 54) < 15)) continue;
+      if (px > 24 && px < 192 && Math.abs(pz) < 12.5) continue;
+      if (px < -80 && px > -108 && (Math.abs(pz - 48) < 15 || Math.abs(pz + 54) < 15)) continue;
 
-      const gy = this._getTerrainY(pt.x, pt.z);
-      const h = Math.max(2.0, pt.y - gy - 0.45);
-      validSupports.push({ x: pt.x, z: pt.z, baseY: gy, h });
-      this.poles.push({ x: pt.x, z: pt.z, baseY: gy, radius: 0.44, height: h, topY: gy + h });
+      const gy = this._getTerrainY(px, pz);
+      const h = Math.max(2.0, py - gy - 0.45);
+      validSupports.push({ x: px, z: pz, baseY: gy, h });
+      this.poles.push({ x: px, z: pz, baseY: gy, radius: 0.44, height: h, topY: gy + h });
     }
 
     if (validSupports.length > 0) {
@@ -426,6 +446,7 @@ export class BoardwalkSplines {
     const neonTrim = this._glowMat(0xffbe0b, 1.0);
     const lampMat = this._glowMat(0x7ee8fa, 1.9);
     const bodyGeo = this._trackGeo(new THREE.BoxGeometry(1.38, 0.78, 2.25));
+    const stripeGeo = this._trackGeo(new THREE.BoxGeometry(1.44, 0.2, 2.3));
     const finGeo = this._trackGeo(new THREE.ConeGeometry(0.28, 0.78, 4));
     const carSpacingT = 2.55 / Math.max(10, this.perimeterLoopSpline.length);
 
@@ -436,7 +457,7 @@ export class BoardwalkSplines {
       body.castShadow = true;
       car.add(body);
 
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.2, 2.3), c === 0 ? neonTrim : sharkBelly);
+      const stripe = new THREE.Mesh(stripeGeo, c === 0 ? neonTrim : sharkBelly);
       stripe.position.y = 0.88;
       car.add(stripe);
 
@@ -470,14 +491,14 @@ export class BoardwalkSplines {
    * ========================================================================= */
   _hangPennantsAlongSpline(spline, count) {
     for (let k = 1; k < count; k++) {
-      const t = k / count;
-      const pos = spline.curve.getPointAt(t);
-      const tan = spline.curve.getTangentAt(t);
+      const mappedT = spline.curve.getUtoTmapping(k / count);
+      spline.curve.getPoint(mappedT, this._vA);
+      spline.curve.getTangent(mappedT, this._vB);
       const mat = this._cachedMat(PENNANT_COLORS[k % PENNANT_COLORS.length], 0.65, 0.05);
 
       const pivot = new THREE.Group();
-      pivot.position.copy(pos);
-      pivot.rotation.y = Math.atan2(tan.x, tan.z);
+      pivot.position.copy(this._vA);
+      pivot.rotation.y = Math.atan2(this._vB.x, this._vB.z);
 
       const flag = new THREE.Mesh(this._geoPennant, mat);
       flag.rotation.x = Math.PI;
@@ -486,10 +507,11 @@ export class BoardwalkSplines {
 
       this._addToScene(pivot);
       this.hangingDecor.push({
+        splineId: spline.id,
         pivot,
-        x: pos.x,
-        y: pos.y,
-        z: pos.z,
+        x: this._vA.x,
+        y: this._vA.y,
+        z: this._vA.z,
         phase: k * 0.55,
         swingAngle: 0,
         swingVel: 0,
@@ -560,13 +582,13 @@ export class BoardwalkSplines {
     const boardColors = [0x38e8ff, 0xffbe0b, 0x48e5c2, 0xff6b35];
 
     for (let k = 1; k < itemCount; k++) {
-      const t = k / itemCount;
-      const pos = spline.curve.getPointAt(t);
-      const tan = spline.curve.getTangentAt(t);
+      const mappedT = spline.curve.getUtoTmapping(k / itemCount);
+      spline.curve.getPoint(mappedT, this._vA);
+      spline.curve.getTangent(mappedT, this._vB);
 
       const pivot = new THREE.Group();
-      pivot.position.copy(pos);
-      pivot.rotation.y = Math.atan2(tan.x, tan.z);
+      pivot.position.copy(this._vA);
+      pivot.rotation.y = Math.atan2(this._vB.x, this._vB.z);
 
       const style = (k + offset) % 3;
       if (style === 0) {
@@ -592,10 +614,11 @@ export class BoardwalkSplines {
 
       this._addToScene(pivot);
       this.hangingDecor.push({
+        splineId: spline.id,
         pivot,
-        x: pos.x,
-        y: pos.y,
-        z: pos.z,
+        x: this._vA.x,
+        y: this._vA.y,
+        z: this._vA.z,
         phase: Math.random() * Math.PI * 2,
         swingAngle: 0,
         swingVel: 0,
@@ -902,7 +925,9 @@ export class BoardwalkSplines {
           else if (bestT < 0.0) bestT += 1.0;
         }
         this._hitPoint.set(cx, cy, cz);
-        this._hitTangent.copy(center.tan).lerp(nb.tan, u).normalize();
+        this._hitTangent.copy(center.tan).lerp(nb.tan, u);
+        if (this._hitTangent.lengthSq() > 1e-8) this._hitTangent.normalize();
+        else this._hitTangent.copy(center.tan);
       }
     }
 
@@ -914,6 +939,7 @@ export class BoardwalkSplines {
   }
 
   findNearestPoint(pos, maxDist = 2.0, excludeId = -1) {
+    if (!pos) return null;
     const px = pos.x;
     const py = pos.y;
     const pz = pos.z;
@@ -961,7 +987,8 @@ export class BoardwalkSplines {
 
     const curve = this.perimeterLoopSpline.curve;
     if (dt > 0 && this.coasterSpeedScale > 0) {
-      curve.getTangentAt(this.coasterProgress, this._vB);
+      const headMapped = curve.getUtoTmapping(this.coasterProgress);
+      curve.getTangent(headMapped, this._vB);
       const slopeBoost = THREE.MathUtils.clamp(1.0 - this._vB.y * 1.15, 0.68, 1.52);
       const baseLoopsPerSec = 32.0 / Math.max(10, this.perimeterLoopSpline.length);
       this.coasterProgress = (this.coasterProgress + dt * baseLoopsPerSec * slopeBoost * this.coasterSpeedScale) % 1.0;
@@ -970,17 +997,26 @@ export class BoardwalkSplines {
     for (let i = 0; i < this.coasterCars.length; i++) {
       const car = this.coasterCars[i];
       const t = (this.coasterProgress + car.offsetT + 1.0) % 1.0;
-      curve.getPointAt(t, this._vA);
-      curve.getTangentAt(t, this._vB);
+      const mappedT = curve.getUtoTmapping(t);
+      curve.getPoint(mappedT, this._vA);
+      curve.getTangent(mappedT, this._vB);
+
       car.mesh.position.copy(this._vA);
       this._lookTarget.copy(this._vA).add(this._vB);
       car.mesh.lookAt(this._lookTarget);
+
+      // Subtle aerodynamic banking into coastal turns
+      const aheadT = (mappedT + 0.008) % 1.0;
+      curve.getTangent(aheadT, this._vC);
+      const turnRate = this._vB.x * this._vC.z - this._vB.z * this._vC.x;
+      car.mesh.rotateZ(THREE.MathUtils.clamp(turnRate * 12.0, -0.42, 0.42));
     }
   }
 
   update(dt, squirrelPos, speed, activeState) {
     this.time += dt;
     this._syncCoasterCars(dt);
+    if (!squirrelPos) return;
 
     const sqX = squirrelPos.x;
     const sqY = squirrelPos.y;
@@ -992,25 +1028,31 @@ export class BoardwalkSplines {
       const item = this.hangingDecor[i];
       if (item.whooshCooldown > 0) item.whooshCooldown -= dt;
 
-      if (speed > 4.0 && item.whooshCooldown <= 0) {
-        const dx = sqX - item.x;
-        if (Math.abs(dx) < whooshRad) {
-          const dz = sqZ - item.z;
-          if (Math.abs(dz) < whooshRad) {
-            const dy = sqY - item.y;
-            if (dx * dx + dy * dy + dz * dz < whooshRadSq) {
-              item.whooshCooldown = 0.25;
-              const dir = (i % 2 === 0 ? 1 : -1) * (Math.random() < 0.5 ? 1 : -1);
-              item.swingVel += dir * Math.min(18.0, 6.5 + speed * 0.55);
-            }
-          }
+      const dx = sqX - item.x;
+      const dz = sqZ - item.z;
+      const distSqXZ = dx * dx + dz * dz;
+      const hasSwing = Math.abs(item.swingAngle) > 0.001 || Math.abs(item.swingVel) > 0.001;
+
+      // Distance-cull distant hanging decor sway when resting beyond 88m
+      if (distSqXZ > DECOR_VISUAL_RANGE_SQ && !hasSwing) continue;
+
+      if (speed > 4.0 && item.whooshCooldown <= 0 && distSqXZ < whooshRadSq) {
+        const dy = sqY - item.y;
+        if (distSqXZ + dy * dy < whooshRadSq) {
+          item.whooshCooldown = 0.25;
+          const dir = (i % 2 === 0 ? 1 : -1) * (Math.random() < 0.5 ? 1 : -1);
+          item.swingVel += dir * Math.min(18.0, 6.5 + speed * 0.55);
         }
       }
 
-      if (Math.abs(item.swingAngle) > 0.001 || Math.abs(item.swingVel) > 0.001) {
+      if (hasSwing || Math.abs(item.swingVel) > 0.001) {
         const acc = -this.config.decorSpringK * item.swingAngle - this.config.decorDamping * item.swingVel;
         item.swingVel += acc * dt;
         item.swingAngle = THREE.MathUtils.clamp(item.swingAngle + item.swingVel * dt, -1.55, 1.55);
+        if (Math.abs(item.swingAngle) <= 0.001 && Math.abs(item.swingVel) <= 0.001) {
+          item.swingAngle = 0;
+          item.swingVel = 0;
+        }
       }
 
       const breeze = Math.sin(this.time * 3.4 + item.phase) * 0.24;
@@ -1068,49 +1110,53 @@ export class BoardwalkSplines {
       if (s.material.emissiveIntensity > 0) anyResidualGlow = true;
     }
 
-    const fences = this.world.fences;
-    for (let i = 0; i < fences.length; i++) {
-      const f = fences[i];
-      if (!f.visionMat) continue;
-      let targetGlow = 0;
-      if (visionStrength > 0.02) {
-        const maxD = range + f.halfZ;
-        const dx = sqX - f.x;
-        const dz = sqZ - f.z;
-        if (Math.abs(dx) < maxD && Math.abs(dz) < maxD) {
-          const dSq = dx * dx + dz * dz;
-          if (dSq < maxD * maxD) {
-            const proximity = THREE.MathUtils.clamp(1 - (Math.sqrt(dSq) - f.halfZ) * invRange, 0, 1);
-            targetGlow = visionStrength * proximity * 1.05;
+    const fences = this.world && this.world.fences;
+    if (fences) {
+      for (let i = 0; i < fences.length; i++) {
+        const f = fences[i];
+        if (!f.visionMat) continue;
+        let targetGlow = 0;
+        if (visionStrength > 0.02) {
+          const maxD = range + f.halfZ;
+          const dx = sqX - f.x;
+          const dz = sqZ - f.z;
+          if (Math.abs(dx) < maxD && Math.abs(dz) < maxD) {
+            const dSq = dx * dx + dz * dz;
+            if (dSq < maxD * maxD) {
+              const proximity = THREE.MathUtils.clamp(1 - (Math.sqrt(dSq) - f.halfZ) * invRange, 0, 1);
+              targetGlow = visionStrength * proximity * 1.05;
+            }
           }
         }
+        const nextGlow = f.visionMat.emissiveIntensity + (targetGlow - f.visionMat.emissiveIntensity) * smooth;
+        f.visionMat.emissiveIntensity = nextGlow < 0.004 && targetGlow === 0 ? 0 : nextGlow;
+        if (f.visionMat.emissiveIntensity > 0) anyResidualGlow = true;
       }
-      const nextGlow = f.visionMat.emissiveIntensity + (targetGlow - f.visionMat.emissiveIntensity) * smooth;
-      f.visionMat.emissiveIntensity = nextGlow < 0.004 && targetGlow === 0 ? 0 : nextGlow;
-      if (f.visionMat.emissiveIntensity > 0) anyResidualGlow = true;
     }
 
-    const bouncers = this.world.bouncers;
-    for (let i = 0; i < bouncers.length; i++) {
-      const b = bouncers[i];
-      let targetGlow = 0;
-      if (visionStrength > 0.02) {
-        const dx = sqX - b.x;
-        const dz = sqZ - b.z;
-        if (Math.abs(dx) < range && Math.abs(dz) < range) {
-          const dSq = dx * dx + dz * dz;
-          if (dSq < rangeSq) {
-            const proximity = THREE.MathUtils.clamp(1 - Math.sqrt(dSq) * invRange, 0, 1);
-            targetGlow = visionStrength * proximity * 0.95;
+    const bouncers = this.world && this.world.bouncers;
+    if (bouncers) {
+      for (let i = 0; i < bouncers.length; i++) {
+        const b = bouncers[i];
+        let targetGlow = 0;
+        if (visionStrength > 0.02) {
+          const dx = sqX - b.x;
+          const dz = sqZ - b.z;
+          if (Math.abs(dx) < range && Math.abs(dz) < range) {
+            const dSq = dx * dx + dz * dz;
+            if (dSq < rangeSq) {
+              const proximity = THREE.MathUtils.clamp(1 - Math.sqrt(dSq) * invRange, 0, 1);
+              targetGlow = visionStrength * proximity * 0.95;
+            }
           }
         }
-      }
-      const mats = b.visionMats;
-      for (let j = 0; j < mats.length; j++) {
-        const m = mats[j];
-        const nextGlow = m.emissiveIntensity + (targetGlow - m.emissiveIntensity) * smooth;
-        m.emissiveIntensity = nextGlow < 0.004 && targetGlow === 0 ? 0 : nextGlow;
-        if (m.emissiveIntensity > 0) anyResidualGlow = true;
+        const mats = b.visionMats;
+        for (let j = 0; j < mats.length; j++) {
+          const m = mats[j];
+          const nextGlow = m.emissiveIntensity + (targetGlow - m.emissiveIntensity) * smooth;
+          m.emissiveIntensity = nextGlow < 0.004 && targetGlow === 0 ? 0 : nextGlow;
+          if (m.emissiveIntensity > 0) anyResidualGlow = true;
+        }
       }
     }
 
@@ -1127,7 +1173,7 @@ export class BoardwalkSplines {
 
     for (let i = 0; i < this._rootObjects.length; i++) {
       const obj = this._rootObjects[i];
-      this.scene.remove(obj);
+      if (this.scene) this.scene.remove(obj);
       obj.traverse((child) => {
         if (child.userData && child.userData.isInkOutline) return;
         if (child.geometry) geos.add(child.geometry);
@@ -1147,6 +1193,9 @@ export class BoardwalkSplines {
     this._rootObjects.length = 0;
     this._sharedGeos.length = 0;
     this._matCache.clear();
+    this._coasterTiePlacements.length = 0;
+    this._bulbPlacements.length = 0;
+    this._frondTuftPlacements.length = 0;
     this.splines.length = 0;
     this.poles.length = 0;
     this.hangingDecor.length = 0;
