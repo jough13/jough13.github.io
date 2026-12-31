@@ -62,11 +62,13 @@ export class SoundEngine {
     this.tracks = DEFAULT_MUSIC_TRACKS.map((t) => ({ ...t }));
     this.currentTrackIdx = 0;
     this._failedTracks = new Set();
+    this._loadingTrackUrl = '';
     this._musicExhausted = false;
     this._musicStarted = false;
     this._musicAudio = null;
     this._musicSourceNode = null;
     this._musicUsesWebAudio = false;
+    this._musicPauseTimer = 0;
     this._duckTimer = 0;
     this._duckFactor = 1.0;
     this._onMusicStateChange = null;
@@ -101,8 +103,12 @@ export class SoundEngine {
 
     this._onVisibilityChange = this._handleVisibilityChange.bind(this);
     this._onKeyDown = this._handleMusicHotkeys.bind(this);
-    document.addEventListener('visibilitychange', this._onVisibilityChange);
-    window.addEventListener('keydown', this._onKeyDown);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this._onVisibilityChange);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', this._onKeyDown);
+    }
   }
 
   _clampPitch(pitch, min = 0.25, max = 4.0) {
@@ -166,6 +172,8 @@ export class SoundEngine {
   _showMusicToast(text) {
     if (this._disposed || !this.toastEnabled || typeof document === 'undefined' || !document.body) return;
     if (this._isHudHidden()) return;
+    if (!this._splashEl) this._splashEl = document.getElementById('splash-screen');
+    if (this._splashEl && !this._splashEl.classList.contains('hidden')) return;
 
     if (!this._musicToastEl) {
       const el = document.createElement('div');
@@ -194,7 +202,7 @@ export class SoundEngine {
     }
 
     const isMobile = document.body.classList.contains('mobile-mode');
-    this._musicToastEl.style.bottom = isMobile ? '162px' : '74px';
+    this._musicToastEl.style.bottom = isMobile ? '168px' : '74px';
     this._musicToastEl.textContent = text;
     this._musicToastEl.style.opacity = '1';
     this._musicToastEl.style.transform = 'translateY(0)';
@@ -207,6 +215,28 @@ export class SoundEngine {
       }
       this._musicToastTimer = 0;
     }, 2600);
+  }
+
+  _clearMusicPauseTimer() {
+    if (this._musicPauseTimer) {
+      clearTimeout(this._musicPauseTimer);
+      this._musicPauseTimer = 0;
+    }
+  }
+
+  _scheduleMusicPause() {
+    this._clearMusicPauseTimer();
+    if (!this._musicAudio || this._musicAudio.paused) return;
+    if (!this._musicUsesWebAudio) {
+      this._musicAudio.pause();
+      return;
+    }
+    this._musicPauseTimer = window.setTimeout(() => {
+      this._musicPauseTimer = 0;
+      if (!this._disposed && this._musicAudio && (this.muted || this.musicMuted) && !this._musicAudio.paused) {
+        this._musicAudio.pause();
+      }
+    }, 120);
   }
 
   unlock() {
@@ -259,6 +289,7 @@ export class SoundEngine {
       this._musicStarted = true;
       this._startMusicTrack(this.currentTrackIdx);
     } else if (this._musicAudio && !this.muted && !this.musicMuted && this._musicAudio.paused && !this._musicExhausted) {
+      this._clearMusicPauseTimer();
       this._musicAudio.play().catch(() => {});
     }
   }
@@ -266,6 +297,7 @@ export class SoundEngine {
   _handleVisibilityChange() {
     if (this._disposed || !this.ctx) return;
     if (document.hidden) {
+      this._clearMusicPauseTimer();
       if (this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
       if (this._musicAudio && !this._musicAudio.paused) this._musicAudio.pause();
     } else if (!this.muted) {
@@ -277,7 +309,7 @@ export class SoundEngine {
   }
 
   _handleMusicHotkeys(e) {
-    if (this._disposed || e.repeat) return;
+    if (this._disposed || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const target = e.target;
     const tag = target && target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
@@ -314,22 +346,32 @@ export class SoundEngine {
   toggleMute() {
     this.muted = !this.muted;
     if (this.masterGain && this.ctx) {
+      if (!this.muted && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.masterVolume, this.ctx.currentTime, 0.025);
     }
     this._syncFallbackMusicVolume();
-    if (!this.muted && !this.musicMuted && this._musicAudio && this._musicAudio.paused && !this._musicExhausted && this._musicStarted) {
+    if (this.muted) {
+      this._scheduleMusicPause();
+    } else if (!this.musicMuted && this._musicAudio && this._musicAudio.paused && !this._musicExhausted && this._musicStarted) {
+      this._clearMusicPauseTimer();
       this._musicAudio.play().catch(() => {});
     }
+    this._notifyMusicState();
     return this.muted;
   }
 
   toggleMusic() {
     this.musicMuted = !this.musicMuted;
     if (this.musicGain && this.ctx) {
-      this.musicGain.gain.setTargetAtTime(this.musicMuted ? 0 : this.musicVolume, this.ctx.currentTime, 0.04);
+      this.musicGain.gain.setTargetAtTime(this.musicMuted ? 0 : this.musicVolume, this.ctx.currentTime, 0.035);
     }
     this._syncFallbackMusicVolume();
-    if (!this.musicMuted && !this.muted && this._musicAudio && this._musicAudio.paused && !this._musicExhausted) {
+    if (this.musicMuted) {
+      this._scheduleMusicPause();
+    } else if (!this.muted && this._musicAudio && this._musicAudio.paused && !this._musicExhausted) {
+      this._clearMusicPauseTimer();
       this._musicAudio.play().catch(() => {});
     }
     this._notifyMusicState();
@@ -337,7 +379,9 @@ export class SoundEngine {
   }
 
   setMasterVolume(vol) {
-    this.masterVolume = Math.max(0, Math.min(1, Number(vol) || 0));
+    const n = Number(vol);
+    if (!Number.isFinite(n)) return;
+    this.masterVolume = Math.max(0, Math.min(1, n));
     if (this.masterGain && this.ctx && !this.muted) {
       this.masterGain.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.025);
     }
@@ -345,14 +389,18 @@ export class SoundEngine {
   }
 
   setSfxVolume(vol) {
-    this.sfxVolume = Math.max(0, Math.min(1, Number(vol) || 0));
+    const n = Number(vol);
+    if (!Number.isFinite(n)) return;
+    this.sfxVolume = Math.max(0, Math.min(1, n));
     if (this.sfxGain && this.ctx) {
       this.sfxGain.gain.setTargetAtTime(this.sfxVolume, this.ctx.currentTime, 0.025);
     }
   }
 
   setMusicVolume(vol) {
-    this.musicVolume = Math.max(0, Math.min(1, Number(vol) || 0));
+    const n = Number(vol);
+    if (!Number.isFinite(n)) return;
+    this.musicVolume = Math.max(0, Math.min(1, n));
     if (this.musicGain && this.ctx && !this.musicMuted) {
       this.musicGain.gain.setTargetAtTime(this.musicVolume, this.ctx.currentTime, 0.04);
     }
@@ -529,6 +577,8 @@ export class SoundEngine {
     this._onMusicError = () => {
       if (this._disposed) return;
       const current = this.tracks[this.currentTrackIdx];
+      // Ignore stale error events from an earlier track after a rapid skip
+      if (current && current.url !== this._loadingTrackUrl) return;
       if (current) this._failedTracks.add(current.url);
 
       // Find the next track that hasn't failed yet; if all are missing, log a clear hint once
@@ -584,9 +634,11 @@ export class SoundEngine {
       return;
     }
 
+    this._clearMusicPauseTimer();
     this._musicStarted = true;
     this.currentTrackIdx = chosenIdx;
     const track = this.tracks[chosenIdx];
+    this._loadingTrackUrl = track.url;
     const audio = this._ensureMusicElement();
 
     audio.src = track.url;
@@ -732,6 +784,7 @@ export class SoundEngine {
 
   updateContinuous(dt, speed, state, splineType = null) {
     if (this._disposed || !this.initialized || !this.ctx || this.ctx.state !== 'running') return;
+    if (!Number.isFinite(dt) || !Number.isFinite(speed)) return;
     const now = this.ctx.currentTime;
 
     // 1. Recover smooth music ducking envelope
@@ -776,13 +829,13 @@ export class SoundEngine {
       return;
     }
 
-    // 3. Speed & glide airflow loop (only schedule Web Audio changes on meaningful delta)
+    // 3. Speed & glide airflow loop (snaps cleanly to 0 when idle, skips tiny deltas)
     const speedNorm = Math.min(1.4, Math.max(0, (speed - 3.5) / 22));
     const glideBoost = state === 'GLIDE' ? 0.055 : 0;
     const targetWindVol = Math.min(0.18, speedNorm * 0.11 + glideBoost);
     const targetWindFreq = 260 + speedNorm * 1350 + (state === 'GLIDE' ? 320 : 0);
 
-    if (Math.abs(targetWindVol - this._lastWindVol) > 0.002) {
+    if ((targetWindVol === 0 && this._lastWindVol !== 0) || Math.abs(targetWindVol - this._lastWindVol) > 0.002) {
       this._lastWindVol = targetWindVol;
       this.windGain.gain.setTargetAtTime(targetWindVol, now, 0.06);
     }
@@ -1254,8 +1307,8 @@ export class SoundEngine {
 
       src.buffer = this._noiseBuffer;
       filter.type = 'bandpass';
-      const fStart = (1850 - power * 420) * jit;
-      const fEnd = Math.max(420, (1150 - power * 380) * jit);
+      const fStart = Math.max(80, (1850 - power * 420) * jit);
+      const fEnd = Math.max(80, Math.max(420, (1150 - power * 380) * jit));
       filter.frequency.setValueAtTime(fStart, now);
       filter.frequency.exponentialRampToValueAtTime(fEnd, now + dur * 0.9);
       filter.Q.value = Math.max(0.9, 1.8 - power * 0.45);
@@ -1321,9 +1374,14 @@ export class SoundEngine {
     this._disposed = true;
     this._onMusicStateChange = null;
 
-    document.removeEventListener('visibilitychange', this._onVisibilityChange);
-    window.removeEventListener('keydown', this._onKeyDown);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', this._onKeyDown);
+    }
     this._customSounds.clear();
+    this._clearMusicPauseTimer();
 
     if (this._musicToastTimer) {
       clearTimeout(this._musicToastTimer);
@@ -1361,6 +1419,18 @@ export class SoundEngine {
       }
     }
 
+    this.windSrc = null;
+    this.windFilter = null;
+    this.windGain = null;
+    this.grindSrc = null;
+    this.grindFilter = null;
+    this.grindGain = null;
+    this.grindOsc = null;
+    this.grindOscFilter = null;
+    this.grindOscGain = null;
+    this._musicSourceNode = null;
+    this._noiseBuffer = null;
+
     if (this.ctx) {
       if (this.ctx.state !== 'closed') {
         this.ctx.close().catch(() => {});
@@ -1368,10 +1438,18 @@ export class SoundEngine {
       this.ctx = null;
     }
 
+    this.masterGain = null;
+    this.compressor = null;
+    this.sfxGain = null;
+    this.musicGain = null;
+    this.musicDuckGain = null;
+    this.musicFilter = null;
+
     this._hudEl = null;
     this._wardrobeEl = null;
     this._splashEl = null;
     this._runCompleteEl = null;
+    this._audioStats.currentTrack = null;
     this.initialized = false;
     this._activeVoices = 0;
   }
