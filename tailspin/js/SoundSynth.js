@@ -15,6 +15,8 @@ export class SoundSynth {
     this.volume = 0.85;
     this._activeVoices = 0;
     this.maxVoices = 24;
+    this._noiseBuffer = null;
+    this._lastSplashTime = 0;
 
     this._customSounds = new Map();
     this._chimeScale = [1.0, 1.122, 1.26, 1.498, 1.682, 2.0, 2.245, 2.52, 2.997, 3.364];
@@ -413,6 +415,78 @@ export class SoundSynth {
     });
   }
 
+  playWaterSplash(intensity = 0.55) {
+    if (!this._isReady()) return;
+    const now = this.ctx.currentTime;
+    if (now - this._lastSplashTime < 0.04) return;
+    this._lastSplashTime = now;
+
+    const power = Math.max(0.18, Math.min(1.5, Number(intensity) || 0.55));
+    const jit = this._jitter(0.08);
+
+    if (!this._noiseBuffer) {
+      const len = Math.floor(this.ctx.sampleRate * 1.0);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      this._noiseBuffer = buf;
+    }
+
+    if (this._activeVoices < this.maxVoices) {
+      const dur = Math.min(0.34, 0.09 + power * 0.16);
+      const src = this.ctx.createBufferSource();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+
+      src.buffer = this._noiseBuffer;
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime((1800 - power * 400) * jit, now);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(420, (1120 - power * 360) * jit), now + dur * 0.9);
+      filter.Q.value = Math.max(0.9, 1.8 - power * 0.45);
+
+      const sprayVol = Math.min(0.17, 0.036 + power * 0.09);
+      gain.gain.setValueAtTime(0.0005, now);
+      gain.gain.linearRampToValueAtTime(sprayVol, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+
+      src.connect(filter).connect(gain).connect(this.masterGain);
+      this._activeVoices += 1;
+      src.onended = () => {
+        this._activeVoices = Math.max(0, this._activeVoices - 1);
+        try {
+          src.disconnect();
+          filter.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore
+        }
+      };
+
+      const maxOffset = Math.max(0, this._noiseBuffer.duration - dur - 0.04);
+      src.start(now, Math.random() * maxOffset, dur + 0.02);
+    }
+
+    this._spawnVoice({
+      type: 'sine',
+      freqStart: (power >= 0.8 ? 220 : 340) * jit,
+      freqEnd: (power >= 0.8 ? 540 : 760) * jit,
+      freqRampTime: 0.065 + power * 0.04,
+      duration: 0.085 + power * 0.05,
+      volume: Math.min(0.14, 0.035 + power * 0.065)
+    });
+
+    if (power >= 0.72) {
+      this._spawnVoice({
+        type: 'sine',
+        freqStart: 165 * jit,
+        freqEnd: 62,
+        freqRampTime: 0.14,
+        duration: 0.16,
+        volume: Math.min(0.16, power * 0.09)
+      });
+    }
+  }
+
   playAcornPickup() {
     this._spawnVoice({ type: 'sine', freqStart: 880, duration: 0.15, volume: 0.11, delay: 0 });
     this._spawnVoice({ type: 'sine', freqStart: 1318.5, duration: 0.17, volume: 0.11, delay: 0.045 });
@@ -487,6 +561,7 @@ export class SoundSynth {
       this.ctx = null;
       this.masterGain = null;
       this.compressor = null;
+      this._noiseBuffer = null;
       this._activeVoices = 0;
     }
   }
