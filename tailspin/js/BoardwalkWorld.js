@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createTerrainMesh, computeTerrainNormal, smoothstep } from './TerrainUtils.js';
+import { createTerrainMesh, computeTerrainNormal, smoothstep, createWaterZone, queryWaterZones } from './TerrainUtils.js';
 
 const BOARDWALK_CONFIG = {
   bounds: { minX: -120, maxX: 200, minZ: -170, maxZ: 170 },
@@ -43,6 +43,8 @@ export class BoardwalkWorld {
     this.picnicTables = [];
     this.feederHooks = [];
     this.gnomeSpots = [];
+    this.waterZones = [];
+    this._waterHitScratch = { inWater: false, surfaceY: 0, depth: 0, color: 0x29d4ff, foamColor: 0xeefbff };
 
     this.acorns = [];
     this.collectedAcorns = 0;
@@ -246,6 +248,16 @@ export class BoardwalkWorld {
     return this.landmarks[id] || null;
   }
 
+  addWaterZone(cfg) {
+    const zone = createWaterZone(cfg);
+    this.waterZones.push(zone);
+    return zone;
+  }
+
+  getWaterAt(x, y, z, out = null) {
+    return queryWaterZones(this.waterZones, x, y, z, out || this._waterHitScratch);
+  }
+
   setAmbientSpeed(mult = 1.0) {
     const n = Number(mult);
     if (Number.isFinite(n)) this.ambientSpeedScale = THREE.MathUtils.clamp(n, 0, 3.0);
@@ -261,6 +273,7 @@ export class BoardwalkWorld {
       theme: this.theme,
       trees: this.trees.length,
       bouncers: this.bouncers.length,
+      waterZones: this.waterZones.length,
       acornsTotal: this.acorns.length,
       acornsCollected: this.collectedAcorns,
       activeParticles: this._activeParticleCount,
@@ -607,6 +620,19 @@ export class BoardwalkWorld {
       this.oceanWaves.push({ mesh: foam, mat: foamMat, baseX: 54 + i * 24, phase: i * 1.25 });
     }
 
+    // Atlantic Ocean Surf Water Zones (split cleanly around the SE dry sand Beach Volleyball Court at (58, 108)!)
+    const surfCfg = {
+      shape: 'plane',
+      surfaceY: -0.65,
+      depth: 0.6,
+      clearance: 0.13,
+      color: 0x29d4ff,
+      foamColor: 0xeefbff
+    };
+    this.addWaterZone({ ...surfCfg, minX: 55.5, maxX: 220, minZ: -175, maxZ: 98.5 });
+    this.addWaterZone({ ...surfCfg, minX: 55.5, maxX: 220, minZ: 117.5, maxZ: 175 });
+    this.addWaterZone({ ...surfCfg, minX: 71.5, maxX: 220, minZ: 98.5, maxZ: 117.5 });
+
     // Iconic 330m Virginia Beach Timber Boardwalk Promenade & Painted Teal Bike Path!
     const boardMat = this._mat(0xc98d52, 0.88);
     const bikeLaneMat = this._mat(0x46798f, 0.86);
@@ -896,7 +922,21 @@ export class BoardwalkWorld {
 
     this._addToScene(group);
 
-    this.addBox(0, 0.7, 0, 6.9, 0.7, 6.9, 0);
+    // Two-tier fountain collider: ankle-deep outer water basin (topY = 1.0m) + central dry marble plinth (topY = 1.4m)
+    this.addBox(0, 0.5, 0, 6.9, 0.5, 6.9, 0);
+    this.addBox(0, 0.7, 0, 4.2, 0.7, 4.2, 0);
+    this.addWaterZone({
+      shape: 'circle',
+      x: 0,
+      z: 0,
+      radius: 6.85,
+      innerRadius: 4.35,
+      surfaceY: 1.03,
+      depth: 0.28,
+      clearance: 0.22,
+      color: 0x29d4ff,
+      foamColor: 0xeefbff
+    });
     this.trees.push({
       type: 'neptune',
       x: 0,
@@ -1347,6 +1387,18 @@ export class BoardwalkWorld {
 
     this._addToScene(hotel);
     this.addBox(hx, ty + 4.9, hz, 9.1, 4.9, 13.1, 0);
+    this.addWaterZone({
+      shape: 'box',
+      x: hx + 1.5,
+      z: hz,
+      hx: 5.35,
+      hz: 8.1,
+      surfaceY: ty + 10.13,
+      depth: 0.5,
+      clearance: 0.25,
+      color: 0x38e8ff,
+      foamColor: 0xf0fcff
+    });
 
     // Giant Bouncy Rooftop Pool Floatie launching off the Hotel Roof!
     this.hotelPoolFloatie = this.addBouncer({
@@ -1386,6 +1438,17 @@ export class BoardwalkWorld {
     const lagoonWater = new THREE.Mesh(new THREE.CylinderGeometry(24, 24, 0.25, 24), coveWaterMat);
     lagoonWater.position.set(px, -1.15, pz);
     this._addToScene(lagoonWater);
+    this.addWaterZone({
+      shape: 'circle',
+      x: px,
+      z: pz,
+      radius: 23.5,
+      surfaceY: -1.02,
+      depth: 0.65,
+      clearance: 0.14,
+      color: 0x21b8d4,
+      foamColor: 0xe6fbff
+    });
 
     const hull = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.6, 16.5), hullWood);
     hull.position.y = 1.8;
@@ -2629,6 +2692,7 @@ export class BoardwalkWorld {
     this.picnicTables.length = 0;
     this.feederHooks.length = 0;
     this.gnomeSpots.length = 0;
+    this.waterZones.length = 0;
     this.acorns.length = 0;
     this.clouds.length = 0;
     this.seagulls.length = 0;
