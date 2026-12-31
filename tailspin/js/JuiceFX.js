@@ -12,6 +12,7 @@ const JUICE_CONFIG = {
   speedLineFullSpan: 17,
   speedLineTurboMph: 42,
   maxCanvasDpr: 1.5,
+  maxImpactRings: 4,
   stormCount: 260,
   stormBoxX: 60,
   stormBoxY: 34,
@@ -54,8 +55,12 @@ export class JuiceFX {
     this._onMotionChange = (e) => {
       this.reducedMotion = Boolean(e.matches);
     };
-    if (this._motionQuery && typeof this._motionQuery.addEventListener === 'function') {
-      this._motionQuery.addEventListener('change', this._onMotionChange);
+    if (this._motionQuery) {
+      if (typeof this._motionQuery.addEventListener === 'function') {
+        this._motionQuery.addEventListener('change', this._onMotionChange);
+      } else if (typeof this._motionQuery.addListener === 'function') {
+        this._motionQuery.addListener(this._onMotionChange);
+      }
     }
 
     // 1. Hit-Stop (40ms freeze) & Smooth Multi-Frequency Screen-Shake
@@ -66,13 +71,17 @@ export class JuiceFX {
     this._shakeSeed = Math.random() * 100;
     this.shakeOffset = new THREE.Vector3();
 
-    // Subtle radial impact vignette flash, impact rings & optional special aura
+    // Subtle radial impact vignette flash, pre-allocated impact rings & optional special aura
     this._flashAlpha = 0;
     this._flashColor = '255, 243, 92';
     this._flashGradCache = new Map();
     this._specialAura = false;
     this._specialAuraAlpha = 0;
     this._impactRings = [];
+    this._activeImpactRingCount = 0;
+    for (let i = 0; i < JUICE_CONFIG.maxImpactRings; i++) {
+      this._impactRings.push({ active: false, age: 0, maxAge: 0.34, rgb: '255, 243, 92', maxScale: 0.55 });
+    }
     this._auraGrad = null;
 
     // Customizable speed-line RGB triplets
@@ -91,9 +100,9 @@ export class JuiceFX {
     // 3. Radial Anime / Mirror's Edge Speed-Lines 2D Canvas (precomputed cos/sin + batched buckets!)
     this.speedCanvas = document.getElementById('speed-lines-canvas');
     this.speedCtx = this.speedCanvas ? this.speedCanvas.getContext('2d') : null;
-    this._canvasW = Math.max(1, window.innerWidth);
-    this._canvasH = Math.max(1, window.innerHeight);
-    this._canvasDpr = 1;
+    this._canvasW = 0;
+    this._canvasH = 0;
+    this._canvasDpr = 0;
     this._canvasDirty = false;
 
     this.speedLines = [];
@@ -144,6 +153,8 @@ export class JuiceFX {
     this.scene.add(this.stormGroup);
 
     // 6. Universal Pooled Animated Water Ripple Rings & 3D Splash Crowns (zero per-frame allocs!)
+    this._activeRippleCount = 0;
+    this._activePlumeCount = 0;
     this._initWaterSplashPools();
 
     this.time = 0;
@@ -151,12 +162,14 @@ export class JuiceFX {
 
   _initComicPool() {
     if (!this.comicLayer) return;
+    const frag = document.createDocumentFragment();
     for (let i = 0; i < JUICE_CONFIG.comicMaxActive; i++) {
       const el = document.createElement('div');
       el.style.display = 'none';
-      this.comicLayer.appendChild(el);
+      frag.appendChild(el);
       this._comicPool.push(el);
     }
+    this.comicLayer.appendChild(frag);
   }
 
   _initWaterSplashPools() {
@@ -237,6 +250,8 @@ export class JuiceFX {
         depthWrite: false
       });
       const mesh = new THREE.Mesh(this._waterPlumeGeo, mat);
+      // 'XZY' lets random Y spin rotate the 8 scallops around the crown's own tilted symmetry axis!
+      mesh.rotation.order = 'XZY';
       mesh.visible = false;
       mesh.renderOrder = 4;
       mesh.userData.skipToon = true;
@@ -361,6 +376,7 @@ export class JuiceFX {
   _getFlashGradient(rgbColor) {
     let grad = this._flashGradCache.get(rgbColor);
     if (!grad && this.speedCtx) {
+      if (this._flashGradCache.size >= 12) this._flashGradCache.clear();
       const cx = this._canvasW * 0.5;
       const cy = this._canvasH * 0.5;
       const maxR = Math.hypot(cx, cy);
@@ -374,18 +390,31 @@ export class JuiceFX {
 
   resize() {
     if (!this.speedCanvas || !this.speedCtx) return;
-    this._canvasW = Math.max(1, window.innerWidth);
-    this._canvasH = Math.max(1, window.innerHeight);
-    this._canvasDpr = Math.min(window.devicePixelRatio || 1, JUICE_CONFIG.maxCanvasDpr);
+    const nextW = Math.max(1, window.innerWidth);
+    const nextH = Math.max(1, window.innerHeight);
+    const nextDpr = Math.min(window.devicePixelRatio || 1, JUICE_CONFIG.maxCanvasDpr);
 
-    this.speedCanvas.width = Math.max(1, Math.floor(this._canvasW * this._canvasDpr));
-    this.speedCanvas.height = Math.max(1, Math.floor(this._canvasH * this._canvasDpr));
-    this.speedCtx.setTransform(this._canvasDpr, 0, 0, this._canvasDpr, 0, 0);
+    if (
+      nextW === this._canvasW &&
+      nextH === this._canvasH &&
+      Math.abs(nextDpr - this._canvasDpr) < 0.001 &&
+      this._auraGrad !== null
+    ) {
+      return;
+    }
+
+    this._canvasW = nextW;
+    this._canvasH = nextH;
+    this._canvasDpr = nextDpr;
+
+    this.speedCanvas.width = Math.max(1, Math.floor(nextW * nextDpr));
+    this.speedCanvas.height = Math.max(1, Math.floor(nextH * nextDpr));
+    this.speedCtx.setTransform(nextDpr, 0, 0, nextDpr, 0, 0);
     this.speedCtx.lineCap = 'round';
 
     // Pre-cache golden Special Mode radial aura gradient & invalidate flash gradient cache
-    const cx = this._canvasW * 0.5;
-    const cy = this._canvasH * 0.5;
+    const cx = nextW * 0.5;
+    const cy = nextH * 0.5;
     const maxR = Math.hypot(cx, cy);
     const grad = this.speedCtx.createRadialGradient(cx, cy, maxR * 0.56, cx, cy, maxR * 1.04);
     grad.addColorStop(0, 'rgba(255, 215, 0, 0)');
@@ -404,7 +433,10 @@ export class JuiceFX {
     const r = this._waterRipples[this._waterRippleCursor];
     this._waterRippleCursor = (this._waterRippleCursor + 1) % this._waterRipples.length;
 
-    r.active = true;
+    if (!r.active) {
+      r.active = true;
+      this._activeRippleCount += 1;
+    }
     r.age = -Math.max(0, delay);
     r.maxAge = Math.max(0.2, duration);
     r.baseScale = Math.max(0.25, scale);
@@ -422,7 +454,10 @@ export class JuiceFX {
     const p = this._waterPlumes[this._waterPlumeCursor];
     this._waterPlumeCursor = (this._waterPlumeCursor + 1) % this._waterPlumes.length;
 
-    p.active = true;
+    if (!p.active) {
+      p.active = true;
+      this._activePlumeCount += 1;
+    }
     p.age = 0;
     p.maxAge = Math.max(0.18, duration);
     p.baseWidth = Math.max(0.28, width);
@@ -649,13 +684,19 @@ export class JuiceFX {
   }
 
   triggerImpactRing(rgbColor = '255, 243, 92', maxRadiusScale = 0.55) {
-    if (this.reducedMotion || this._impactRings.length >= 4) return;
-    this._impactRings.push({
-      age: 0,
-      maxAge: 0.34,
-      rgb: rgbColor,
-      maxScale: maxRadiusScale
-    });
+    if (this.reducedMotion || this._activeImpactRingCount >= JUICE_CONFIG.maxImpactRings) return;
+    for (let i = 0; i < this._impactRings.length; i++) {
+      const slot = this._impactRings[i];
+      if (!slot.active) {
+        slot.active = true;
+        slot.age = 0;
+        slot.maxAge = 0.34;
+        slot.rgb = rgbColor;
+        slot.maxScale = maxRadiusScale;
+        this._activeImpactRingCount += 1;
+        return;
+      }
+    }
   }
 
   triggerHitStop(duration = 0.04) {
@@ -685,7 +726,12 @@ export class JuiceFX {
     this._flashAlpha = 0;
     this._specialAura = false;
     this._specialAuraAlpha = 0;
-    this._impactRings.length = 0;
+    this._stormInit = false;
+
+    for (let i = 0; i < this._impactRings.length; i++) {
+      this._impactRings[i].active = false;
+    }
+    this._activeImpactRingCount = 0;
 
     if (this._waterRipples) {
       for (let i = 0; i < this._waterRipples.length; i++) {
@@ -693,12 +739,15 @@ export class JuiceFX {
         this._waterRipples[i].mesh.visible = false;
       }
     }
+    this._activeRippleCount = 0;
+
     if (this._waterPlumes) {
       for (let i = 0; i < this._waterPlumes.length; i++) {
         this._waterPlumes[i].active = false;
         this._waterPlumes[i].mesh.visible = false;
       }
     }
+    this._activePlumeCount = 0;
 
     while (this._activeComics.length > 0) {
       const item = this._activeComics.pop();
@@ -773,8 +822,8 @@ export class JuiceFX {
   spawnWorldComicText(worldPos, text, color = '#fff35c') {
     if (!worldPos || !this.camera) return;
     this._projScratch.copy(worldPos).project(this.camera);
-    // Ignore points behind the camera
-    if (this._projScratch.z > 1.0) {
+    // Ignore points behind the camera or clipped past the near/far planes
+    if (this._projScratch.z > 1.0 || this._projScratch.z < -1.0) {
       this.spawnComicText(text, color);
       return;
     }
@@ -897,8 +946,8 @@ export class JuiceFX {
   }
 
   _updateWaterSplashes(dt) {
-    const ripples = this._waterRipples;
-    if (ripples) {
+    if (this._activeRippleCount > 0 && this._waterRipples) {
+      const ripples = this._waterRipples;
       for (let i = 0; i < ripples.length; i++) {
         const r = ripples[i];
         if (!r.active) continue;
@@ -910,6 +959,7 @@ export class JuiceFX {
         if (r.age >= r.maxAge) {
           r.active = false;
           r.mesh.visible = false;
+          this._activeRippleCount = Math.max(0, this._activeRippleCount - 1);
           continue;
         }
         r.mesh.visible = true;
@@ -921,8 +971,8 @@ export class JuiceFX {
       }
     }
 
-    const plumes = this._waterPlumes;
-    if (plumes) {
+    if (this._activePlumeCount > 0 && this._waterPlumes) {
+      const plumes = this._waterPlumes;
       for (let i = 0; i < plumes.length; i++) {
         const p = plumes[i];
         if (!p.active) continue;
@@ -930,6 +980,7 @@ export class JuiceFX {
         if (p.age >= p.maxAge) {
           p.active = false;
           p.mesh.visible = false;
+          this._activePlumeCount = Math.max(0, this._activePlumeCount - 1);
           continue;
         }
         const t = p.age / p.maxAge;
@@ -952,7 +1003,8 @@ export class JuiceFX {
     const halfX = bx * 0.5;
     const halfZ = bz * 0.5;
 
-    const baseAnchorY = Math.max(0, sqPos.y - 6);
+    // Track squirrel's full elevation (including sunken Creek Ravine, Skate Bowl & Rhine Gorge!)
+    const baseAnchorY = sqPos.y - 8;
     let shiftX = 0;
     let shiftY = 0;
     let shiftZ = 0;
@@ -1006,8 +1058,10 @@ export class JuiceFX {
       this._updateComics(dt);
     }
 
-    // 2. Update pooled water ripples & 3D splash crowns
-    this._updateWaterSplashes(dt);
+    // 2. Update pooled water ripples & 3D splash crowns (O(1) skip when none active)
+    if (this._activeRippleCount > 0 || this._activePlumeCount > 0) {
+      this._updateWaterSplashes(dt);
+    }
 
     // 3. Smooth frame-rate-independent screen shake
     if (this.shakeIntensity > 0.002) {
@@ -1024,7 +1078,7 @@ export class JuiceFX {
       this.shakeOffset.set(0, 0, 0);
     }
 
-    // 4. Decay radial impact vignette flash, impact rings & special aura
+    // 4. Decay radial impact vignette flash, pooled impact rings & special aura
     if (this._flashAlpha > 0.004) {
       this._flashAlpha *= Math.exp(-11.5 * dt);
     } else {
@@ -1035,14 +1089,21 @@ export class JuiceFX {
     this._specialAuraAlpha += (auraTarget - this._specialAuraAlpha) * Math.min(1, dt * 6);
     if (this._specialAuraAlpha < 0.003 && auraTarget === 0) this._specialAuraAlpha = 0;
 
-    for (let i = this._impactRings.length - 1; i >= 0; i--) {
-      const r = this._impactRings[i];
-      r.age += dt;
-      if (r.age >= r.maxAge) this._impactRings.splice(i, 1);
+    if (this._activeImpactRingCount > 0) {
+      for (let i = 0; i < this._impactRings.length; i++) {
+        const r = this._impactRings[i];
+        if (!r.active) continue;
+        r.age += dt;
+        if (r.age >= r.maxAge) {
+          r.active = false;
+          this._activeImpactRingCount = Math.max(0, this._activeImpactRingCount - 1);
+        }
+      }
     }
 
     // 5. Draw 2D speed lines, impact rings & flashes (skips entirely when idle!)
-    this._drawOverlayCanvas(speedMph);
+    const safeSpeed = Number.isFinite(speedMph) ? speedMph : 0;
+    this._drawOverlayCanvas(safeSpeed);
 
     // 6. Update world-anchored storm rain streaks
     if (this.stormActive && sqPos) {
@@ -1062,7 +1123,7 @@ export class JuiceFX {
     const intensity = this.reducedMotion ? rawIntensity * 0.35 : rawIntensity;
     const hasFlash = this._flashAlpha > 0.004;
     const hasAura = this._specialAuraAlpha > 0.004;
-    const hasRings = this._impactRings.length > 0;
+    const hasRings = this._activeImpactRingCount > 0;
 
     if (intensity <= 0.02 && !hasFlash && !hasAura && !hasRings) {
       if (this._canvasDirty) {
@@ -1105,6 +1166,7 @@ export class JuiceFX {
     if (hasRings) {
       for (let i = 0; i < this._impactRings.length; i++) {
         const ring = this._impactRings[i];
+        if (!ring.active) continue;
         const p = ring.age / ring.maxAge;
         const ease = 1 - (1 - p) * (1 - p);
         const rad = maxR * (0.08 + ease * ring.maxScale);
@@ -1152,8 +1214,12 @@ export class JuiceFX {
   }
 
   dispose() {
-    if (this._motionQuery && typeof this._motionQuery.removeEventListener === 'function') {
-      this._motionQuery.removeEventListener('change', this._onMotionChange);
+    if (this._motionQuery) {
+      if (typeof this._motionQuery.removeEventListener === 'function') {
+        this._motionQuery.removeEventListener('change', this._onMotionChange);
+      } else if (typeof this._motionQuery.removeListener === 'function') {
+        this._motionQuery.removeListener(this._onMotionChange);
+      }
     }
 
     for (let i = 0; i < this._activeComics.length; i++) {
@@ -1168,6 +1234,7 @@ export class JuiceFX {
     }
     this._comicPool.length = 0;
     this._impactRings.length = 0;
+    this._activeImpactRingCount = 0;
     this._flashGradCache.clear();
     this._auraGrad = null;
     this._fpFurMeshes.length = 0;
@@ -1175,22 +1242,26 @@ export class JuiceFX {
 
     if (this._waterRipples) {
       for (let i = 0; i < this._waterRipples.length; i++) {
-        this.scene.remove(this._waterRipples[i].mesh);
+        if (this.scene) this.scene.remove(this._waterRipples[i].mesh);
         this._waterRipples[i].mat.dispose();
       }
       this._waterRipples.length = 0;
     }
+    this._activeRippleCount = 0;
+
     if (this._waterRippleGeo) {
       this._waterRippleGeo.dispose();
       this._waterRippleGeo = null;
     }
     if (this._waterPlumes) {
       for (let i = 0; i < this._waterPlumes.length; i++) {
-        this.scene.remove(this._waterPlumes[i].mesh);
+        if (this.scene) this.scene.remove(this._waterPlumes[i].mesh);
         this._waterPlumes[i].mat.dispose();
       }
       this._waterPlumes.length = 0;
     }
+    this._activePlumeCount = 0;
+
     if (this._waterPlumeGeo) {
       this._waterPlumeGeo.dispose();
       this._waterPlumeGeo = null;
@@ -1201,7 +1272,7 @@ export class JuiceFX {
     }
 
     if (this.fpRig) {
-      this.camera.remove(this.fpRig);
+      if (this.camera) this.camera.remove(this.fpRig);
       const geos = new Set();
       const mats = new Set();
       this.fpRig.traverse((child) => {
@@ -1220,9 +1291,10 @@ export class JuiceFX {
     }
 
     if (this.stormGroup) {
-      this.scene.remove(this.stormGroup);
+      if (this.scene) this.scene.remove(this.stormGroup);
       if (this.stormGroup.geometry) this.stormGroup.geometry.dispose();
       if (this.stormGroup.material) this.stormGroup.material.dispose();
     }
+    this._stormData = null;
   }
 }
