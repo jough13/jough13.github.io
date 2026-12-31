@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { createPatrolRoute } from './TerrainUtils.js';
 
 const CONFETTI_COLORS = [0xff4d6d, 0xffbe0b, 0x48e5c2, 0x38e8ff, 0xc77dff, 0xa8ff78, 0xff6b35];
+const UPDRAFT_LEAF_COLORS = [0x4fd153, 0x8ac926, 0xffe066, 0x7ee8fa];
 const NUTS_CHARS = ['N', 'U', 'T', 'S'];
+const UPDRAFT_LEAF_COUNT = 16;
+const UPDRAFT_VISUAL_RANGE_SQ = 95 * 95;
+const MOWER_CLIP_RANGE_SQ = 75 * 75;
 
 const MOWER_PATROL_WAYPOINTS = [
   { x:   58.0, z:   24 },
@@ -50,6 +54,8 @@ export class BackyardEvents {
     this._matCache = new Map();
     this._sharedGeos = [];
     this._updraftGeos = null;
+    this._updraftLeafMat = null;
+    this._updraftRingMats = null;
     this._ringGeo = null;
     this._ringInnerGeo = null;
     this._letterGoldMat = null;
@@ -61,6 +67,8 @@ export class BackyardEvents {
     this._v2 = new THREE.Vector3();
     this._v3 = new THREE.Vector3();
     this._tanScratch = new THREE.Vector3();
+    this._leafDummy = new THREE.Object3D();
+    this._colorScratch = new THREE.Color();
   }
 
   _createFreshNutsGoal() {
@@ -86,6 +94,14 @@ export class BackyardEvents {
     }
     if (this._letterGoldMat) {
       this._letterGoldMat = remapFn(this._letterGoldMat);
+    }
+    if (this._updraftLeafMat) {
+      this._updraftLeafMat = remapFn(this._updraftLeafMat);
+    }
+    for (let i = 0; i < this.boostRings.length; i++) {
+      if (this.boostRings[i].outerMat) {
+        this.boostRings[i].outerMat = remapFn(this.boostRings[i].outerMat);
+      }
     }
   }
 
@@ -115,14 +131,20 @@ export class BackyardEvents {
 
   _mat(color, roughness = 0.72, metalness = 0.08, emissive = null) {
     if (emissive !== null) {
-      return new THREE.MeshStandardMaterial({
-        color,
-        roughness,
-        metalness,
-        emissive: new THREE.Color(emissive),
-        emissiveIntensity: 0.45,
-        flatShading: true
-      });
+      const eKey = `em_${color}_${emissive}_${roughness}_${metalness}`;
+      let eMat = this._matCache.get(eKey);
+      if (!eMat) {
+        eMat = new THREE.MeshStandardMaterial({
+          color,
+          roughness,
+          metalness,
+          emissive: new THREE.Color(emissive),
+          emissiveIntensity: 0.45,
+          flatShading: true
+        });
+        this._matCache.set(eKey, eMat);
+      }
+      return eMat;
     }
     const key = `${color}_${roughness}_${metalness}`;
     let mat = this._matCache.get(key);
@@ -139,7 +161,7 @@ export class BackyardEvents {
   setMowerSpeed(metersPerSecond) {
     const n = Number(metersPerSecond);
     if (this.mower && Number.isFinite(n)) {
-      this.mower.speed = n;
+      this.mower.speed = THREE.MathUtils.clamp(n, -40, 40);
     }
   }
 
@@ -157,6 +179,7 @@ export class BackyardEvents {
     this.mower.root.position.copy(this.mower.pos);
     this.mower.root.rotation.set(pose.pitch, pose.yaw, 0, 'YXZ');
     this.mower.hitCooldown = 0;
+    this.mower.clipTimer = 0;
     this.mower.squish = 0;
     this.mower.squishVel = 0;
     this.mower.shellGroup.scale.set(1, 1, 1);
@@ -303,8 +326,30 @@ export class BackyardEvents {
   }
 
   /* =========================================================================
-   * 2. TERRAIN-PLANTED BACKYARD LEAF-BLOWER UPDRAFTS
+   * 2. TERRAIN-PLANTED BACKYARD LEAF-BLOWER UPDRAFTS (Instanced Swirling Leaves!)
    * ========================================================================= */
+  _syncUpdraftLeaves(u, dt) {
+    const dummy = this._leafDummy;
+    const leaves = u.leaves;
+    const tSpin = this.time * 4.2;
+
+    for (let i = 0; i < leaves.length; i++) {
+      const lf = leaves[i];
+      if (dt > 0) {
+        lf.heightFrac = (lf.heightFrac + lf.speed * dt) % 1;
+      }
+      const y = 1.2 + lf.heightFrac * u.height;
+      const ang = tSpin + lf.phase + lf.heightFrac * Math.PI * 4.5;
+      const rad = lf.radius * (0.75 + lf.heightFrac * 0.55);
+      dummy.position.set(Math.cos(ang) * rad, y, Math.sin(ang) * rad);
+      dummy.rotation.set(ang * 0.7, ang, ang * 0.5);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      u.leafInst.setMatrixAt(i, dummy.matrix);
+    }
+    u.leafInst.instanceMatrix.needsUpdate = true;
+  }
+
   addUpdraft(cfg) {
     if (!cfg || !Number.isFinite(Number(cfg.x)) || !Number.isFinite(Number(cfg.z))) return null;
 
@@ -319,12 +364,20 @@ export class BackyardEvents {
           this._trackGeo(new THREE.TorusGeometry(3.2, 0.08, 5, 18))
         ]
       };
+      this._updraftLeafMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.75,
+        metalness: 0.04,
+        flatShading: true
+      });
+      this._updraftRingMats = [0, 1, 2].map(() => (
+        new THREE.MeshBasicMaterial({ color: 0xb8f5ff, transparent: true, opacity: 0.55 })
+      ));
     }
 
     const gy = Number.isFinite(cfg.baseY) ? cfg.baseY : this._getTerrainY(cfg.x, cfg.z);
     const blowerYellow = this._mat(0xffba08, 0.55, 0.2);
     const nozzleDark = this._mat(0x2b323a, 0.65, 0.35);
-    const leafColors = [0x4fd153, 0x8ac926, 0xffe066, 0x7ee8fa];
 
     const root = new THREE.Group();
     root.position.set(cfg.x, gy, cfg.z);
@@ -343,41 +396,51 @@ export class BackyardEvents {
 
     const rings = [];
     for (let r = 0; r < 3; r++) {
-      const ring = new THREE.Mesh(
-        this._updraftGeos.rings[r],
-        new THREE.MeshBasicMaterial({ color: 0xb8f5ff, transparent: true, opacity: 0.55 })
-      );
+      const ring = new THREE.Mesh(this._updraftGeos.rings[r], this._updraftRingMats[r]);
       ring.rotation.x = Math.PI / 2;
       ring.position.y = 1.2 + r * 5.5;
       root.add(ring);
       rings.push({ mesh: ring, offset: r * 0.33 });
     }
 
-    const ribbons = [];
-    for (let i = 0; i < 16; i++) {
-      const leaf = new THREE.Mesh(this._updraftGeos.leaf, this._mat(leafColors[i % leafColors.length], 0.75));
-      root.add(leaf);
-      ribbons.push({
-        mesh: leaf,
-        phase: (i / 16) * Math.PI * 2,
+    // Batch all 16 swirling leaves into 1 draw call per updraft!
+    const leafInst = new THREE.InstancedMesh(this._updraftGeos.leaf, this._updraftLeafMat, UPDRAFT_LEAF_COUNT);
+    leafInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    leafInst.frustumCulled = false;
+
+    const leaves = [];
+    for (let i = 0; i < UPDRAFT_LEAF_COUNT; i++) {
+      leaves.push({
+        phase: (i / UPDRAFT_LEAF_COUNT) * Math.PI * 2,
         heightFrac: Math.random(),
         radius: 1.1 + (i % 4) * 0.58,
         speed: 0.32 + (i % 3) * 0.09
       });
+      this._colorScratch.setHex(UPDRAFT_LEAF_COLORS[i % UPDRAFT_LEAF_COLORS.length]);
+      leafInst.setColorAt(i, this._colorScratch);
     }
+    if (leafInst.instanceColor) leafInst.instanceColor.needsUpdate = true;
+    root.add(leafInst);
 
     this.scene.add(root);
+    const radius = Number.isFinite(Number(cfg.radius)) ? Math.max(0.5, Number(cfg.radius)) : 4.3;
     const entry = {
       root,
-      x: cfg.x,
-      z: cfg.z,
+      x: Number(cfg.x),
+      z: Number(cfg.z),
       baseY: gy,
-      radius: cfg.radius ?? 4.3,
-      height: cfg.height ?? 22,
+      radius,
+      radiusSq: radius * radius,
+      height: Number.isFinite(Number(cfg.height)) ? Math.max(4, Number(cfg.height)) : 22,
       rings,
-      ribbons,
+      leafInst,
+      leaves,
       boostCooldown: 0
     };
+
+    // Pose leaves on frame 0 so updrafts look lush immediately on Splash Screen / Main Menu
+    this._syncUpdraftLeaves(entry, 0);
+
     this.updrafts.push(entry);
     return entry;
   }
@@ -415,14 +478,21 @@ export class BackyardEvents {
     group.rotation.y = cfg.yaw || 0;
 
     const ringColor = cfg.color ?? 0x38e8ff;
-    const outerMat = new THREE.MeshStandardMaterial({
-      color: ringColor,
-      emissive: new THREE.Color(cfg.emissive ?? 0x00b4d8),
-      emissiveIntensity: 0.95,
-      roughness: 0.2,
-      metalness: 0.5,
-      flatShading: false
-    });
+    const emissiveHex = cfg.emissive ?? 0x00b4d8;
+    const outerKey = `ring_${ringColor}_${emissiveHex}`;
+    let outerMat = this._matCache.get(outerKey);
+    if (!outerMat) {
+      outerMat = new THREE.MeshStandardMaterial({
+        color: ringColor,
+        emissive: new THREE.Color(emissiveHex),
+        emissiveIntensity: 0.95,
+        roughness: 0.2,
+        metalness: 0.5,
+        flatShading: false
+      });
+      this._matCache.set(outerKey, outerMat);
+    }
+
     const innerMat = new THREE.MeshBasicMaterial({
       color: 0xfff35c,
       transparent: true,
@@ -434,6 +504,7 @@ export class BackyardEvents {
     group.add(outer, inner);
     this.scene.add(group);
 
+    const radius = Number.isFinite(Number(cfg.radius)) ? Math.max(0.5, Number(cfg.radius)) : 2.65;
     const entry = {
       group,
       inner,
@@ -441,7 +512,8 @@ export class BackyardEvents {
       innerMat,
       pos: new THREE.Vector3(cfg.x, cfg.y, cfg.z),
       baseY: cfg.y,
-      radius: cfg.radius ?? 2.65,
+      radius,
+      radiusSq: radius * radius,
       cooldown: 0,
       phase: Math.random() * Math.PI * 2
     };
@@ -585,7 +657,8 @@ export class BackyardEvents {
     if (!m || !m.route) return;
 
     m.hitCooldown = Math.max(0, m.hitCooldown - dt);
-    m.progress = (m.progress + (m.speed * dt) / Math.max(1, m.route.length)) % 1.0;
+    const deltaProg = (m.speed * dt) / Math.max(1, m.route.length);
+    m.progress = (((m.progress + deltaProg) % 1.0) + 1.0) % 1.0;
 
     const pose = m.route.sample(m.progress, m.pos, this._tanScratch);
     const fwdX = this._tanScratch.x;
@@ -594,33 +667,35 @@ export class BackyardEvents {
     m.root.position.copy(m.pos);
     m.root.rotation.set(pose.pitch, pose.yaw, 0, 'YXZ');
 
-    m.bladeGroup.rotation.y += 28.0 * dt;
+    const sqPos = squirrel.position;
+    const dx = sqPos.x - m.pos.x;
+    const dz = sqPos.z - m.pos.z;
+    const distSqXZ = dx * dx + dz * dz;
+    const nearPlayer = distSqXZ < 324; // 18m proximity alert!
+
+    m.bladeGroup.rotation.y += (nearPlayer ? 36.0 : 28.0) * dt;
     const wheelSpin = (m.speed / 0.42) * dt;
     for (let i = 0; i < m.wheels.length; i++) m.wheels[i].rotation.x += wheelSpin;
-    m.beaconMat.emissiveIntensity = Math.sin(this.time * 14.0) > 0 ? 2.2 : 0.25;
+    m.beaconMat.emissiveIntensity = Math.sin(this.time * (nearPlayer ? 22.0 : 14.0)) > 0 ? 2.2 : 0.25;
 
     const acc = -150 * m.squish - 10 * m.squishVel;
     m.squishVel += acc * dt;
-    m.squish += m.squishVel * dt;
+    m.squish = THREE.MathUtils.clamp(m.squish + m.squishVel * dt, -0.75, 0.75);
     const sy = Math.max(0.55, 1 + m.squish * 0.45);
     const sxz = 1 - m.squish * 0.22;
     m.shellGroup.scale.set(sxz, sy, sxz);
 
-    m.clipTimer -= dt;
-    if (m.clipTimer <= 0) {
-      m.clipTimer = 0.22;
-      this._v1.set(m.pos.x, m.pos.y + 0.35, m.pos.z);
-      this.world.spawnParticles(this._v1, 1, 0x4fd153, 2.8, 0.35, 0.6);
+    // Only spend particle pool slots on grass clippings when Mower is visible near player
+    if (distSqXZ < MOWER_CLIP_RANGE_SQ) {
+      m.clipTimer -= dt;
+      if (m.clipTimer <= 0) {
+        m.clipTimer = 0.22;
+        this._v1.set(m.pos.x, m.pos.y + 0.35, m.pos.z);
+        this.world.spawnParticles(this._v1, 1, 0x4fd153, 2.8, 0.35, 0.6);
+      }
     }
 
-    if (m.hitCooldown > 0) return;
-
-    const sqPos = squirrel.position;
-    const dx = sqPos.x - m.pos.x;
-    if (Math.abs(dx) >= 2.35) return;
-    const dz = sqPos.z - m.pos.z;
-    if (Math.abs(dz) >= 2.35) return;
-    if (dx * dx + dz * dz >= 2.35 * 2.35) return;
+    if (m.hitCooldown > 0 || distSqXZ >= 2.35 * 2.35) return;
 
     // Terrain-relative vertical height over the Mower chassis!
     const relY = sqPos.y - m.pos.y;
@@ -690,12 +765,13 @@ export class BackyardEvents {
     } else if (relY < 0.85) {
       m.hitCooldown = 1.25;
       this._v1.set(fwdX, 0, fwdZ);
+      if (this._v1.lengthSq() > 0.0001) this._v1.normalize();
       this._v2.set(dx, 0, dz);
       if (this._v2.lengthSq() > 0.001) {
         this._v2.normalize();
         this._v1.addScaledVector(this._v2, 0.6);
       }
-      if (this._v1.lengthSq() < 0.01) this._v1.set(fwdX, 0, fwdZ);
+      if (this._v1.lengthSq() < 0.01) this._v1.set(1, 0, 0);
       this._v1.normalize();
 
       if (this.bus) {
@@ -725,56 +801,60 @@ export class BackyardEvents {
   }
 
   _updateUpdrafts(dt, squirrel) {
+    if (this.updrafts.length === 0) return;
+
+    // Update the 3 shared updraft ring opacities once per frame instead of 18 times
+    const ringMats = this._updraftRingMats;
+    if (ringMats) {
+      for (let r = 0; r < 3; r++) {
+        const p = (this.time * 0.65 + r * 0.33) % 1;
+        ringMats[r].opacity = Math.sin(p * Math.PI) * 0.55;
+      }
+    }
+
     const sqPos = squirrel.position;
+    const canLiftState = squirrel.state !== 'GRIND' && squirrel.state !== 'CLIMB';
 
     for (let i = 0; i < this.updrafts.length; i++) {
       const u = this.updrafts[i];
-      u.boostCooldown = Math.max(0, u.boostCooldown - dt);
+      if (u.boostCooldown > 0) u.boostCooldown = Math.max(0, u.boostCooldown - dt);
 
-      for (let rIdx = 0; rIdx < u.rings.length; rIdx++) {
-        const r = u.rings[rIdx];
-        const p = (this.time * 0.65 + r.offset) % 1;
-        r.mesh.position.y = 1.0 + p * (u.height - 2.0);
-        const sc = 0.75 + p * 0.65;
-        r.mesh.scale.set(sc, sc, 1);
-        r.mesh.material.opacity = Math.sin(p * Math.PI) * 0.55;
-      }
-
-      for (let lIdx = 0; lIdx < u.ribbons.length; lIdx++) {
-        const lf = u.ribbons[lIdx];
-        lf.heightFrac = (lf.heightFrac + lf.speed * dt) % 1;
-        const y = 1.2 + lf.heightFrac * u.height;
-        const ang = this.time * 4.2 + lf.phase + lf.heightFrac * Math.PI * 4.5;
-        const rad = lf.radius * (0.75 + lf.heightFrac * 0.55);
-        lf.mesh.position.set(Math.cos(ang) * rad, y, Math.sin(ang) * rad);
-        lf.mesh.rotation.set(ang * 0.7, ang, ang * 0.5);
-      }
-
-      const relY = sqPos.y - u.baseY;
-      if (relY < -1.0 || relY >= u.height + 1.5 || squirrel.state === 'GRIND' || squirrel.state === 'CLIMB') continue;
       const dx = sqPos.x - u.x;
-      if (Math.abs(dx) >= u.radius) continue;
       const dz = sqPos.z - u.z;
-      if (Math.abs(dz) >= u.radius) continue;
+      const distSq = dx * dx + dz * dz;
 
-      if (dx * dx + dz * dz < u.radius * u.radius) {
-        const targetLift = squirrel.state === 'GLIDE' ? 23.5 : 21.0;
-        if (squirrel.velocity.y < targetLift) {
-          squirrel.velocity.y += (targetLift - squirrel.velocity.y) * Math.min(1, dt * 8.5);
+      // Distance-cull visual animation for far-away updrafts (> 95m)
+      if (distSq < UPDRAFT_VISUAL_RANGE_SQ) {
+        for (let rIdx = 0; rIdx < u.rings.length; rIdx++) {
+          const r = u.rings[rIdx];
+          const p = (this.time * 0.65 + r.offset) % 1;
+          r.mesh.position.y = 1.0 + p * (u.height - 2.0);
+          const sc = 0.75 + p * 0.65;
+          r.mesh.scale.set(sc, sc, 1);
         }
-        squirrel.grounded = false;
-        squirrel.canGlide = true;
-        squirrel.airDashAvailable = true;
+        this._syncUpdraftLeaves(u, dt);
+      }
 
-        if (u.boostCooldown <= 0) {
-          u.boostCooldown = 2.4;
-          this.sound.playJump(1.48);
-          this.tricks.addTrick('THERMAL BOOST', 300, true, true);
-          this.world.spawnParticles(sqPos, 10, 0x7ee8fa, 5.5, 0.45, 0.9);
-          if (this.juice) {
-            this.juice.addScreenShake(0.16);
-            this.juice.spawnComicText('THERMAL BOOST!!', '#7ee8fa');
-          }
+      if (!canLiftState || distSq >= u.radiusSq) continue;
+      const relY = sqPos.y - u.baseY;
+      if (relY < -1.0 || relY >= u.height + 1.5) continue;
+
+      const targetLift = squirrel.state === 'GLIDE' ? 23.5 : 21.0;
+      if (squirrel.velocity.y < targetLift) {
+        squirrel.velocity.y += (targetLift - squirrel.velocity.y) * Math.min(1, dt * 8.5);
+      }
+      squirrel.grounded = false;
+      squirrel.canGlide = true;
+      squirrel.airDashAvailable = true;
+
+      if (u.boostCooldown <= 0) {
+        u.boostCooldown = 2.4;
+        this.sound.playJump(1.48);
+        this.tricks.addTrick('THERMAL BOOST', 300, true, true);
+        this.world.spawnParticles(sqPos, 10, 0x7ee8fa, 5.5, 0.45, 0.9);
+        if (this.juice) {
+          this.juice.addScreenShake(0.16);
+          this.juice.spawnComicText('THERMAL BOOST!!', '#7ee8fa');
         }
       }
     }
@@ -785,24 +865,31 @@ export class BackyardEvents {
 
     for (let i = 0; i < this.boostRings.length; i++) {
       const ring = this.boostRings[i];
-      ring.group.position.y = ring.baseY + Math.sin(this.time * 2.2 + ring.phase) * 0.32;
+      const bobY = ring.baseY + Math.sin(this.time * 2.2 + ring.phase) * 0.32;
+      ring.group.position.y = bobY;
+      ring.pos.y = bobY;
       ring.inner.rotation.z += 2.6 * dt;
 
       if (ring.cooldown > 0) {
         ring.cooldown = Math.max(0, ring.cooldown - dt);
-        const readyScale = ring.cooldown <= 0 ? 1.0 : 0.72;
-        ring.group.scale.setScalar(readyScale);
-        ring.innerMat.opacity = ring.cooldown <= 0 ? 0.8 : 0.18;
+        if (ring.cooldown <= 0) {
+          ring.group.scale.setScalar(1.0);
+          ring.innerMat.opacity = 0.8;
+        } else if (ring.cooldown < 0.45) {
+          const recharge = 1 - (ring.cooldown / 0.45);
+          ring.group.scale.setScalar(0.72 + recharge * 0.28);
+          ring.innerMat.opacity = 0.18 + recharge * 0.62;
+        }
         continue;
       }
 
       const gp = ring.group.position;
       const dx = gp.x - sqPos.x;
-      if (Math.abs(dx) > ring.radius) continue;
+      if (dx > ring.radius || dx < -ring.radius) continue;
       const dz = gp.z - sqPos.z;
-      if (Math.abs(dz) > ring.radius) continue;
+      if (dz > ring.radius || dz < -ring.radius) continue;
       const dy = gp.y - sqPos.y;
-      if (dx * dx + dy * dy + dz * dz <= ring.radius * ring.radius) {
+      if (dx * dx + dy * dy + dz * dz <= ring.radiusSq) {
         ring.cooldown = 8.0;
         ring.group.scale.setScalar(0.72);
         ring.innerMat.opacity = 0.18;
@@ -846,9 +933,9 @@ export class BackyardEvents {
 
       const lp = l.mesh.position;
       const dx = lp.x - sqPos.x;
-      if (Math.abs(dx) > pickupRadius) continue;
+      if (dx > pickupRadius || dx < -pickupRadius) continue;
       const dz = lp.z - sqPos.z;
-      if (Math.abs(dz) > pickupRadius) continue;
+      if (dz > pickupRadius || dz < -pickupRadius) continue;
       const dy = lp.y - sqPos.y;
 
       if (dx * dx + dy * dy + dz * dz <= rSq) {
@@ -917,9 +1004,12 @@ export class BackyardEvents {
     }
 
     for (let i = 0; i < this.boostRings.length; i++) {
-      this.boostRings[i].cooldown = 0;
-      this.boostRings[i].group.scale.setScalar(1);
-      this.boostRings[i].innerMat.opacity = 0.8;
+      const ring = this.boostRings[i];
+      ring.cooldown = 0;
+      ring.group.scale.setScalar(1);
+      ring.group.position.y = ring.baseY;
+      ring.pos.y = ring.baseY;
+      ring.innerMat.opacity = 0.8;
     }
 
     this.letterState = { N: false, U: false, T: false, S: false };
@@ -959,36 +1049,48 @@ export class BackyardEvents {
     }
 
     if (this.mower && this.mower.root) {
-      this.scene.remove(this.mower.root);
+      if (this.scene) this.scene.remove(this.mower.root);
       this._collectDisposable(this.mower.root, geos, mats);
       this.mower = null;
     }
     for (let i = 0; i < this.updrafts.length; i++) {
       if (this.updrafts[i].root) {
-        this.scene.remove(this.updrafts[i].root);
+        if (this.scene) this.scene.remove(this.updrafts[i].root);
         this._collectDisposable(this.updrafts[i].root, geos, mats);
       }
     }
     this.updrafts.length = 0;
 
     for (let i = 0; i < this.boostRings.length; i++) {
-      this.scene.remove(this.boostRings[i].group);
+      if (this.scene) this.scene.remove(this.boostRings[i].group);
       this._collectDisposable(this.boostRings[i].group, geos, mats);
     }
     this.boostRings.length = 0;
 
     for (let i = 0; i < this.letters.length; i++) {
-      this.scene.remove(this.letters[i].mesh);
+      if (this.scene) this.scene.remove(this.letters[i].mesh);
       this._collectDisposable(this.letters[i].mesh, geos, mats);
     }
     this.letters.length = 0;
 
+    if (this._updraftLeafMat && !(this._updraftLeafMat.userData && this._updraftLeafMat.userData.sharedStyleAsset)) {
+      mats.add(this._updraftLeafMat);
+    }
+    if (this._updraftRingMats) {
+      for (let i = 0; i < this._updraftRingMats.length; i++) {
+        const m = this._updraftRingMats[i];
+        if (m && !(m.userData && m.userData.sharedStyleAsset)) mats.add(m);
+      }
+    }
     if (this._letterGoldMat && !(this._letterGoldMat.userData && this._letterGoldMat.userData.sharedStyleAsset)) {
       mats.add(this._letterGoldMat);
     }
     if (this._letterHaloMat && !(this._letterHaloMat.userData && this._letterHaloMat.userData.sharedStyleAsset)) {
       mats.add(this._letterHaloMat);
     }
+
+    this._updraftLeafMat = null;
+    this._updraftRingMats = null;
     this._letterGoldMat = null;
     this._letterHaloMat = null;
 
