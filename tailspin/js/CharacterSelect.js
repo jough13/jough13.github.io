@@ -102,7 +102,13 @@ export const DEFAULT_SQUIRREL_ROSTER = [
 ];
 
 function hexToCss(hex) {
-  return `#${(Number(hex) >>> 0).toString(16).padStart(6, '0')}`;
+  return `#${((Number(hex) >>> 0) & 0xffffff).toString(16).padStart(6, '0')}`;
+}
+
+function clampMod(val, fallback = 1.0) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0.25, Math.min(2.5, n));
 }
 
 export class CharacterSelect {
@@ -117,6 +123,10 @@ export class CharacterSelect {
       stats: { ...c.stats },
       modifiers: { ...c.modifiers }
     }));
+    this._byId = new Map();
+    for (let i = 0; i < this.roster.length; i++) {
+      this._byId.set(this.roster[i].id, this.roster[i]);
+    }
 
     this.bestAcorns = 0;
     this.bestGoals = 0;
@@ -140,21 +150,24 @@ export class CharacterSelect {
 
     this._cardNodes = new Map();
     this._cleanupFns = [];
+    this._lastInspectorKey = '';
 
     this._bindEvents();
     this.render();
   }
 
   _on(target, type, fn) {
-    if (!target) return;
+    if (!target) return () => {};
     target.addEventListener(type, fn);
-    this._cleanupFns.push(() => target.removeEventListener(type, fn));
+    const unbind = () => target.removeEventListener(type, fn);
+    this._cleanupFns.push(unbind);
+    return unbind;
   }
 
   _loadSelectedId() {
     try {
       const saved = localStorage.getItem(CHAR_STORAGE_KEY);
-      if (saved && this.roster.some((c) => c.id === saved)) {
+      if (saved && this._byId.has(saved)) {
         return saved;
       }
     } catch {
@@ -171,10 +184,17 @@ export class CharacterSelect {
     }
   }
 
+  _firstUnlocked() {
+    for (let i = 0; i < this.roster.length; i++) {
+      if (this.isUnlocked(this.roster[i])) return this.roster[i];
+    }
+    return this.roster[0] || null;
+  }
+
   _bindEvents() {
     this._on(this._dropInBtn, 'click', (e) => {
       e.stopPropagation();
-      const previewChar = this.getById(this.previewId);
+      const previewChar = this.getPreview();
       if (previewChar && this.isUnlocked(previewChar)) {
         if (this.selectedId !== previewChar.id) {
           this.selectCharacter(previewChar.id, true);
@@ -197,18 +217,15 @@ export class CharacterSelect {
   }
 
   getById(id) {
-    for (let i = 0; i < this.roster.length; i++) {
-      if (this.roster[i].id === id) return this.roster[i];
-    }
-    return this.roster[0] || null;
+    return this._byId.get(id) || null;
   }
 
   getSelected() {
-    return this.getById(this.selectedId);
+    return this._byId.get(this.selectedId) || this._firstUnlocked();
   }
 
   getPreview() {
-    return this.getById(this.previewId);
+    return this._byId.get(this.previewId) || this.getSelected();
   }
 
   isUnlocked(char) {
@@ -219,26 +236,45 @@ export class CharacterSelect {
     return acornsOk && goalsOk;
   }
 
+  getUnlockedCount() {
+    let count = 0;
+    for (let i = 0; i < this.roster.length; i++) {
+      if (this.isUnlocked(this.roster[i])) count += 1;
+    }
+    return count;
+  }
+
+  getStats() {
+    return {
+      selectedId: this.selectedId,
+      previewId: this.previewId,
+      total: this.roster.length,
+      unlocked: this.getUnlockedCount(),
+      sandboxUnlockAll: this.sandboxUnlockAll
+    };
+  }
+
   getUnlockRequirementText(char) {
     if (!char || this.isUnlocked(char)) return '';
     const reqs = [];
     if (char.reqGoals > 0 && this.bestGoals < char.reqGoals) {
-      reqs.push(`CLEAR ${char.reqGoals} CHAOS GOAL${char.reqGoals > 1 ? 'S' : ''}`);
+      reqs.push(`CLEAR ${char.reqGoals} CHAOS GOAL${char.reqGoals > 1 ? 'S' : ''} (${this.bestGoals}/${char.reqGoals})`);
     }
     if (char.reqAcorns > 0 && this.bestAcorns < char.reqAcorns) {
-      reqs.push(`COLLECT ${char.reqAcorns} GOLDEN ACORNS`);
+      reqs.push(`COLLECT ${char.reqAcorns} GOLDEN ACORN${char.reqAcorns > 1 ? 'S' : ''} (${this.bestAcorns}/${char.reqAcorns})`);
     }
     return reqs.length > 0 ? `🔒 ${reqs.join(' & ')} (OR SANDBOX UNLOCK)` : '';
   }
 
   registerCharacter(spec) {
-    if (!spec || !spec.id) return false;
+    if (!spec || typeof spec.id !== 'string' || !spec.id.trim()) return false;
+    const id = spec.id.trim();
     const furKey = FUR_PALETTES[spec.fur] ? spec.fur : 'ginger';
     const pal = FUR_PALETTES[furKey];
 
     const entry = {
-      id: String(spec.id),
-      name: String(spec.name || spec.id).toUpperCase(),
+      id,
+      name: String(spec.name || id).toUpperCase(),
       title: String(spec.title || 'CUSTOM SQUIRREL').toUpperCase(),
       icon: String(spec.icon || '🐿️'),
       fur: furKey,
@@ -253,19 +289,21 @@ export class CharacterSelect {
         balance: Math.max(1, Math.min(5, Math.round(spec.stats?.balance ?? 4)))
       },
       modifiers: {
-        speedMult: Number.isFinite(spec.modifiers?.speedMult) ? spec.modifiers.speedMult : 1.0,
-        jumpMult: Number.isFinite(spec.modifiers?.jumpMult) ? spec.modifiers.jumpMult : 1.0,
-        gravityMult: Number.isFinite(spec.modifiers?.gravityMult) ? spec.modifiers.gravityMult : 1.0,
-        frictionMult: Number.isFinite(spec.modifiers?.frictionMult) ? spec.modifiers.frictionMult : 1.0
+        speedMult: clampMod(spec.modifiers?.speedMult, 1.0),
+        jumpMult: clampMod(spec.modifiers?.jumpMult, 1.0),
+        gravityMult: clampMod(spec.modifiers?.gravityMult, 1.0),
+        frictionMult: clampMod(spec.modifiers?.frictionMult, 1.0)
       },
       reqAcorns: Math.max(0, Math.floor(Number(spec.reqAcorns) || 0)),
       reqGoals: Math.max(0, Math.floor(Number(spec.reqGoals) || 0))
     };
 
-    const idx = this.roster.findIndex((c) => c.id === entry.id);
+    const idx = this.roster.findIndex((c) => c.id === id);
     if (idx !== -1) this.roster[idx] = entry;
     else this.roster.push(entry);
+    this._byId.set(id, entry);
 
+    this._lastInspectorKey = '';
     this.render();
     return true;
   }
@@ -276,22 +314,28 @@ export class CharacterSelect {
     if (idx === -1) return false;
 
     this.roster.splice(idx, 1);
+    this._byId.delete(id);
 
     const node = this._cardNodes.get(id);
     if (node) {
+      if (node.unbind) node.unbind();
       if (node.btn && node.btn.parentNode) node.btn.parentNode.removeChild(node.btn);
       this._cardNodes.delete(id);
     }
 
     if (this.selectedId === id) {
-      this.selectedId = this.roster[0].id;
+      const fallback = this._firstUnlocked();
+      this.selectedId = fallback ? fallback.id : this.roster[0].id;
       this.previewId = this.selectedId;
       this._saveSelectedId();
-      if (this.onSelect) this.onSelect(this.getSelected(), { applyHat: true });
+      if (this.onSelect && fallback) this.onSelect(fallback, { applyHat: true });
     } else if (this.previewId === id) {
       this.previewId = this.selectedId;
+      const sel = this.getSelected();
+      if (this.onSelect && sel) this.onSelect(sel, { applyHat: false, isRevert: true });
     }
 
+    this._lastInspectorKey = '';
     this.render();
     return true;
   }
@@ -315,15 +359,19 @@ export class CharacterSelect {
     this.bestGoals = nextGoals;
     this.sandboxUnlockAll = nextSandbox;
 
-    // If current selected squirrel is locked (e.g. boot after progress reset or turning Sandbox off), fall back cleanly
+    // If current selected squirrel is locked (e.g. progress reset or turning Sandbox off), fall back cleanly
     const cur = this.getSelected();
     if (cur && !this.isUnlocked(cur)) {
-      this.selectedId = this.roster[0].id;
-      this.previewId = this.selectedId;
-      this._saveSelectedId();
-      if (this.onSelect) this.onSelect(this.getSelected(), { applyHat: true });
+      const fallback = this._firstUnlocked();
+      if (fallback) {
+        this.selectedId = fallback.id;
+        this.previewId = this.selectedId;
+        this._saveSelectedId();
+        if (this.onSelect) this.onSelect(fallback, { applyHat: true });
+      }
     }
 
+    this._lastInspectorKey = '';
     this.render();
   }
 
@@ -362,8 +410,9 @@ export class CharacterSelect {
   cycleCharacter(dir = 1) {
     const len = this.roster.length;
     if (len === 0) return null;
+    const step = Number.isFinite(dir) && dir !== 0 ? Math.trunc(dir) : 1;
     const curIdx = this.roster.findIndex((c) => c.id === this.previewId);
-    const nextIdx = (((curIdx === -1 ? 0 : curIdx) + dir) % len + len) % len;
+    const nextIdx = (((curIdx === -1 ? 0 : curIdx) + step) % len + len) % len;
     const nextChar = this.roster[nextIdx];
     this.previewCharacter(nextChar.id);
     return nextChar;
@@ -386,7 +435,7 @@ export class CharacterSelect {
   /**
    * Apply a character's fur palette, 1st-person paw palette, optional signature hat & physics modifiers.
    */
-  applyCharacterToRig(char, { squirrel, juice, applyHat = true } = {}) {
+  applyCharacterToRig(char, { squirrel, juice, applyHat = true, applyPhysics = true } = {}) {
     if (!char || !squirrel || !squirrel.rig) return;
     const pal = FUR_PALETTES[char.fur] || FUR_PALETTES.ginger;
 
@@ -399,13 +448,13 @@ export class CharacterSelect {
     if (applyHat && typeof squirrel.applyCosmetic === 'function') {
       squirrel.applyCosmetic(char.signatureHat || 'default');
     }
-    if (typeof squirrel.setPhysicsModifier === 'function') {
+    if (applyPhysics && typeof squirrel.setPhysicsModifier === 'function') {
       squirrel.setPhysicsModifier('character', char.modifiers);
     }
   }
 
   /* =========================================================================
-   * POOLED DOM RENDERING
+   * POOLED, DIRTY-CHECKED DOM RENDERING
    * ========================================================================= */
   _createCard(char) {
     const btn = document.createElement('button');
@@ -436,10 +485,12 @@ export class CharacterSelect {
 
     btn.append(swatch, meta, badge);
 
-    this._on(btn, 'click', (e) => {
+    const onClick = (e) => {
       e.stopPropagation();
       this.previewCharacter(char.id);
-    });
+    };
+    btn.addEventListener('click', onClick);
+    const unbind = () => btn.removeEventListener('click', onClick);
 
     return {
       btn,
@@ -447,23 +498,31 @@ export class CharacterSelect {
       nameEl,
       titleEl,
       badge,
+      unbind,
       lastAccent: char.accent,
       lastSwatch: char.swatch,
       lastIcon: char.icon,
       lastName: char.name,
-      lastTitle: char.title
+      lastTitle: char.title,
+      lastUnlocked: null,
+      lastPreview: null,
+      lastSelected: null,
+      lastBadge: ''
     };
   }
 
   render() {
     if (this._rosterEl) {
+      let frag = null;
+
       for (let i = 0; i < this.roster.length; i++) {
         const char = this.roster[i];
         let node = this._cardNodes.get(char.id);
         if (!node) {
           node = this._createCard(char);
           this._cardNodes.set(char.id, node);
-          this._rosterEl.appendChild(node.btn);
+          if (!frag) frag = document.createDocumentFragment();
+          frag.appendChild(node.btn);
         } else {
           if (node.lastAccent !== char.accent) {
             node.lastAccent = char.accent;
@@ -491,28 +550,42 @@ export class CharacterSelect {
         const isPreview = this.previewId === char.id;
         const isSelected = this.selectedId === char.id;
 
-        node.btn.classList.toggle('active', isPreview);
-        node.btn.classList.toggle('selected', isSelected);
-        node.btn.classList.toggle('locked', !unlocked);
-        node.btn.setAttribute('aria-pressed', String(isPreview));
-        node.btn.setAttribute('aria-label', `${char.name}, ${char.title}${unlocked ? '' : ', locked'}`);
+        if (isPreview !== node.lastPreview) {
+          node.lastPreview = isPreview;
+          node.btn.classList.toggle('active', isPreview);
+          node.btn.setAttribute('aria-pressed', String(isPreview));
+        }
+        if (isSelected !== node.lastSelected) {
+          node.lastSelected = isSelected;
+          node.btn.classList.toggle('selected', isSelected);
+        }
+        if (unlocked !== node.lastUnlocked) {
+          node.lastUnlocked = unlocked;
+          node.btn.classList.toggle('locked', !unlocked);
+          node.btn.setAttribute('aria-label', `${char.name}, ${char.title}${unlocked ? '' : ', locked'}`);
+        }
 
-        if (!unlocked) {
-          node.badge.textContent = char.reqGoals > 0
-            ? `🔒 ${char.reqGoals}G`
-            : `🔒 🌰${char.reqAcorns}`;
-        } else if (isSelected) {
-          node.badge.textContent = '★ READY';
-        } else {
-          node.badge.textContent = 'SELECT';
+        const badgeText = !unlocked
+          ? (char.reqGoals > 0 ? `🔒 ${char.reqGoals}G` : `🔒 🌰${char.reqAcorns}`)
+          : (isSelected ? '★ READY' : 'SELECT');
+        if (badgeText !== node.lastBadge) {
+          node.lastBadge = badgeText;
+          node.badge.textContent = badgeText;
         }
       }
+
+      if (frag) this._rosterEl.appendChild(frag);
     }
 
     const active = this.getPreview();
     if (!active) return;
 
     const unlocked = this.isUnlocked(active);
+    const lockText = unlocked ? '' : this.getUnlockRequirementText(active);
+    const inspKey = `${active.id}|${unlocked ? 1 : 0}|${lockText}|${active.name}|${active.title}|${active.perk}`;
+    if (inspKey === this._lastInspectorKey) return;
+    this._lastInspectorKey = inspKey;
+
     if (this._nameEl) {
       this._nameEl.textContent = active.name;
       this._nameEl.style.color = active.accent;
@@ -527,7 +600,6 @@ export class CharacterSelect {
     if (this._statBalEl) this._statBalEl.style.width = pct(active.stats.balance);
 
     if (this._lockBannerEl) {
-      const lockText = this.getUnlockRequirementText(active);
       this._lockBannerEl.textContent = lockText;
       this._lockBannerEl.hidden = unlocked;
     }
@@ -545,7 +617,14 @@ export class CharacterSelect {
       this._cleanupFns[i]();
     }
     this._cleanupFns.length = 0;
-    if (this._rosterEl) this._rosterEl.textContent = '';
+
+    for (const node of this._cardNodes.values()) {
+      if (node.unbind) node.unbind();
+    }
     this._cardNodes.clear();
+    this._byId.clear();
+    this._lastInspectorKey = '';
+
+    if (this._rosterEl) this._rosterEl.textContent = '';
   }
 }
