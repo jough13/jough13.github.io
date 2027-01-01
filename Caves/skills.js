@@ -1,11 +1,47 @@
 // --- START OF FILE skills.js ---
 
 /**
- * Handles all skill logic based on SKILL_DATA
- * and the player's skillbook.
+ * Shared tile collision helper for ranged & lunge skills.
+ * Walkable forest tiles ('F') do not block projectiles or lunges.
+ */
+function _getSkillTileInfo(x, y) {
+    let tile = '.';
+    let isSolid = false;
+    let hasLiveEnemy = false;
+
+    if (gameState.mapMode === 'dungeon') {
+        const map = typeof chunkManager !== 'undefined' ? chunkManager.caveMaps[gameState.currentCaveId] : null;
+        tile = map?.[y]?.[x] || ' ';
+        const theme = typeof CAVE_THEMES !== 'undefined' ? CAVE_THEMES[gameState.currentCaveTheme] : null;
+        const wallTile = theme ? theme.wall : '▓';
+        hasLiveEnemy = Boolean(gameState.instancedEnemies && gameState.instancedEnemies.some(e => e && e.x === x && e.y === y && e.health > 0));
+        if (!hasLiveEnemy && (tile === wallTile || tile === '▓' || tile === '▒' || tile === '+' || tile === '🔒' || tile === ' ')) {
+            isSolid = true;
+        }
+    } else if (gameState.mapMode === 'castle') {
+        const map = typeof chunkManager !== 'undefined' ? chunkManager.castleMaps[gameState.currentCastleId] : null;
+        tile = map?.[y]?.[x] || ' ';
+        hasLiveEnemy = Boolean(gameState.instancedEnemies && gameState.instancedEnemies.some(e => e && e.x === x && e.y === y && e.health > 0));
+        if (!hasLiveEnemy && (tile === '▓' || tile === '▒' || tile === '🧱' || tile === '+' || tile === '🔒' || tile === ' ')) {
+            isSolid = true;
+        }
+    } else {
+        const enemyId = `overworld:${x},${-y}`;
+        const liveEnemy = gameState.sharedEnemies ? gameState.sharedEnemies[enemyId] : null;
+        hasLiveEnemy = Boolean(liveEnemy && liveEnemy.health > 0);
+        tile = hasLiveEnemy ? liveEnemy.tile : (typeof chunkManager !== 'undefined' ? chunkManager.getTile(x, y) : '.');
+        if (!hasLiveEnemy && ['^', '▓', '▒', '🧱', '+', '☒', '🔒'].includes(tile)) {
+            isSolid = true;
+        }
+    }
+
+    return { tile, isSolid, hasLiveEnemy };
+}
+
+/**
+ * Handles all skill logic based on SKILL_DATA and the player's skillbook.
  * @param {string} skillId - The ID of the skill to use (e.g., "brace").
  */
-
 async function useSkill(skillId) {
     if (typeof isProcessingMove !== 'undefined' && isProcessingMove) return;
 
@@ -26,41 +62,45 @@ async function useSkill(skillId) {
             return;
         }
 
-        const skillLevel = player.skillbook[skillId] || 0; 
+        const skillLevel = Number(player.skillbook[skillId]) || 0;
 
-        // Ranged attack is an innate skill granted by equipping a bow, no level needed
         if (skillLevel === 0 && skillId !== 'ranged_attack') {
             logMessage("{gray:You don't know that skill.}");
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             return;
         }
 
-        // --- 1. Check Player Level Requirement ---
         if (player.level < skillData.requiredLevel) {
             logMessage(`{red:You must be Level ${skillData.requiredLevel} to use this skill.}`);
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             return;
         }
 
-        // --- 2. Check Resource Cost ---
-        // 🚨 BUG FIX: Strict number parsing
+        // --- Resource Cost Check ---
         const cost = Number(skillData.cost) || 0;
-        const costType = skillData.costType; 
+        const costType = skillData.costType;
 
-        if ((Number(player[costType]) || 0) < cost) {
+        if (costType === 'health') {
+            if ((Number(player.health) || 0) <= cost) {
+                logMessage("{red:You are too weak to push your body further.}");
+                if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
+                return;
+            }
+        } else if ((Number(player[costType]) || 0) < cost) {
             logMessage(`{red:You don't have enough ${costType} to use that.}`);
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
-            
-            // JUICE & PERFORMANCE: Cached DOM lookup for flashing
+
             const displayEl = typeof statDisplays !== 'undefined' ? statDisplays[costType] : document.getElementById(`${costType}Display`);
             if (displayEl && typeof triggerStatFlash === 'function') triggerStatFlash(displayEl, false);
-            return; 
+            return;
         }
 
-        // --- ROBUSTNESS WIN: Hotbar Weapon Verification via Tags ---
+        // --- Weapon / Offhand Requirement Verification via Tags ---
         const wpn = player.equipment.weapon || {};
-        const wpnTags = wpn.tags || [];
-        
+        const wpnTags = Array.isArray(wpn.tags) ? wpn.tags : [];
+        const offhand = player.equipment.offhand || {};
+        const offhandTags = Array.isArray(offhand.tags) ? offhand.tags : [];
+
         if (skillId === 'deflect' && !wpnTags.includes('blade')) {
             logMessage("{red:You must equip a bladed weapon to use Deflect.}");
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
@@ -71,8 +111,30 @@ async function useSkill(skillId) {
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             return;
         }
+        if (skillId === 'shieldWall' && !offhandTags.includes('shield')) {
+            logMessage("{red:You must equip a Shield in your off-hand to use Shield Wall.}");
+            if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
+            return;
+        }
+        if (skillId === 'earthquake' && !wpnTags.includes('blunt')) {
+            logMessage("{red:You must equip a Hammer or blunt weapon to use Earthquake.}");
+            if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
+            return;
+        }
+        if (skillId === 'volley') {
+            if (!wpnTags.includes('bow')) {
+                logMessage("{red:You must equip a Bow to use Volley.}");
+                if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
+                return;
+            }
+            if (!player.equipment.ammo || player.equipment.ammo.quantity <= 0) {
+                logMessage("{red:You need equipped arrows to fire a Volley!}");
+                if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
+                return;
+            }
+        }
 
-        // Auto-dismount for menu-casts (Hotbar already handles this, but menu clicks need it)
+        // Auto-dismount for combat actions
         if (player.isMounted) {
             player.isMounted = false;
             logMessage(`{orange:You leap from your mount into combat!}`);
@@ -81,71 +143,67 @@ async function useSkill(skillId) {
             if (typeof render === 'function') render();
         }
 
-        // --- 3. Handle Targeting ---
+        // --- Targeting ---
         if (skillData.target === 'aimed') {
-            // --- Aimed Skills (e.g., Lunge) ---
-            // Cost is checked, but *not* deducted. execute functions will deduct it.
             gameState.isAiming = true;
-            gameState.abilityToAim = skillId; 
-            
+            gameState.abilityToAim = skillId;
+
             const skillModal = document.getElementById('skillModal');
             if (skillModal) skillModal.classList.add('hidden');
-            
+
             logMessage(`{yellow:${skillData.name}: Press an arrow key or WASD to use. (Esc) to cancel.}`);
             if (typeof AudioSystem !== 'undefined') AudioSystem.playHover();
-            return; 
+            if (typeof renderHotbar === 'function') renderHotbar();
+            if (typeof render === 'function') render();
+            return;
 
         } else if (skillData.target === 'self') {
-            // --- Self-Cast Skills (e.g., Brace) ---
-            
-            // 🚨 INTEGRATION WIN: Use central state dispatcher for costs!
-            if (typeof window.modifyVital === 'function') window.modifyVital(costType, -cost);
-            else player[costType] -= cost; 
-            
+            // Deduct cost (Health costs like Adrenaline bypass Arcane Shield)
+            if (costType === 'health') {
+                player.health = Math.max(1, player.health - cost);
+                const hpDisp = typeof statDisplays !== 'undefined' ? statDisplays.health : document.getElementById('healthDisplay');
+                if (hpDisp && typeof triggerStatFlash === 'function') triggerStatFlash(hpDisp, false);
+            } else if (typeof window.modifyVital === 'function') {
+                window.modifyVital(costType, -cost);
+            } else {
+                player[costType] -= cost;
+            }
+
             let skillUsedSuccessfully = false;
 
-            // --- 4. Execute Skill Effect ---
             switch (skillId) {
                 case 'brace': {
                     if (player.defenseBonusTurns > 0) {
                         logMessage("{gray:You are already bracing!}");
                         break;
                     }
-                    // 🚨 BUG FIX: Include Constitution buffs!
                     const effCon = (Number(player.constitution) || 1) + (Number(player.constitutionBonus) || 0);
-                    const defenseBonus = Math.floor(skillData.baseDefense + (effCon * 0.5 * skillLevel));
-                    
+                    const defenseBonus = Math.floor((Number(skillData.baseDefense) || 1) + (effCon * 0.5 * skillLevel));
+
                     player.defenseBonus = defenseBonus;
-                    player.defenseBonusTurns = skillData.duration;
+                    player.defenseBonusTurns = (Number(skillData.duration) || 3) + 1; // +1 so endPlayerTurn leaves full turns
 
                     logMessage(`{gray:You brace for impact, gaining +${defenseBonus} Defense!}`);
 
-                    if (typeof playerRef !== 'undefined') {
-                        playerRef.update({
-                            defenseBonus: player.defenseBonus,
-                            defenseBonusTurns: player.defenseBonusTurns
-                        });
-                    }
-                    
                     if (typeof ParticleSystem !== 'undefined') {
                         ParticleSystem.createFloatingText(player.x, player.y, "🛡️", "#9ca3af");
                     }
-                    
+
                     skillUsedSuccessfully = true;
                     break;
                 }
+
                 case 'channel': {
                     const effWits = (Number(player.wits) || 1) + (Number(player.witsBonus) || 0);
                     let manaGain = 5 + (effWits * 2);
-                    
-                    // --- EXPANSION WIN: Archmage Synergy ---
+
                     if (player.talents && player.talents.includes('mana_flow')) {
                         manaGain += 5;
                         logMessage("{purple:Your Mana Flow talent deepens the channel!}");
                     }
-                    
+
                     const actualGain = typeof window.modifyVital === 'function' ? window.modifyVital('mana', manaGain) : 0;
-                    
+
                     if (actualGain > 0) {
                         logMessage(`{blue:You channel energy... +${actualGain} Mana.}`);
                         if (typeof AudioSystem !== 'undefined') AudioSystem.playMagic();
@@ -153,128 +211,123 @@ async function useSkill(skillId) {
                         skillUsedSuccessfully = true;
                     } else {
                         logMessage("{gray:Your mana is already full.}");
-                        skillUsedSuccessfully = false; // Refund cost
+                        skillUsedSuccessfully = false;
                     }
                     break;
                 }
+
                 case 'deflect': {
-                    player.thornsValue = 100; // Reflect huge damage
-                    player.thornsTurns = 1;   // Only for the very next turn/hit
+                    player.thornsValue = Math.max(Number(player.thornsValue) || 0, 100);
+                    // Minimum 2 so endPlayerTurn() ticks it to 1 and it remains active for incoming enemy attacks!
+                    player.thornsTurns = Math.max(Number(player.thornsTurns) || 0, Number(skillData.duration) || 2, 2);
                     logMessage("{gray:You raise your blade, ready to deflect the next blow.}");
-                    
+
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playAttack('light');
                     if (typeof ParticleSystem !== 'undefined') {
                         ParticleSystem.createFloatingText(player.x, player.y, "STANCE", "#9ca3af");
-                        // JUICE WIN: Glowing blue aura indicates the stance is active
-                        for(let i = 0; i < 8; i++) {
+                        for (let i = 0; i < 8; i++) {
                             const angle = (Math.PI / 4) * i;
                             ParticleSystem.spawn(player.x + Math.cos(angle) * 1.2, player.y + Math.sin(angle) * 1.2, '#93c5fd', 'dust', '', 4);
                         }
                     }
-                    
+
                     skillUsedSuccessfully = true;
                     break;
                 }
+
                 case 'vanish': {
-                    player.stealthTurns = skillData.duration;
+                    // SKILL_DATA.vanish had duration: 0; default cleanly to 5 turns of stealth!
+                    player.stealthTurns = Math.max(Number(player.stealthTurns) || 0, Number(skillData.duration) || 5);
                     logMessage("{gray:You throw a smoke bomb and vanish from sight!}");
                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(player.x, player.y, '#9ca3af', 20);
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playNoise(0.3, 0.1, 800);
-                    if (typeof playerRef !== 'undefined') playerRef.update({ stealthTurns: player.stealthTurns });
                     skillUsedSuccessfully = true;
                     break;
                 }
+
                 case 'stealth': {
-                    player.stealthTurns = skillData.duration;
+                    player.stealthTurns = Math.max(Number(player.stealthTurns) || 0, Number(skillData.duration) || 5);
                     logMessage("{gray:You fade into the shadows... (Invisible)}");
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playNoise(0.2, 0.05, 400);
                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(player.x, player.y, '#374151', 10);
-                    if (typeof playerRef !== 'undefined') playerRef.update({ stealthTurns: player.stealthTurns });
                     skillUsedSuccessfully = true;
                     break;
                 }
+
                 case 'adrenaline': {
-                    const stamGain = 10;
-                    const actualGain = typeof window.modifyVital === 'function' ? window.modifyVital('stamina', stamGain) : 0;
-                    
+                    const actualGain = typeof window.modifyVital === 'function' ? window.modifyVital('stamina', 10) : 0;
+
                     if (actualGain > 0) {
                         logMessage(`{green:You push past the pain! (+${actualGain} Stamina)}`);
-                        if (typeof AudioSystem !== 'undefined') AudioSystem.playHeal(); 
+                        if (typeof AudioSystem !== 'undefined') AudioSystem.playHeal();
                         if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(player.x, player.y, `+${actualGain}`, '#facc15');
                         skillUsedSuccessfully = true;
                     } else {
                         logMessage("{gray:You are already fully energized.}");
-                        skillUsedSuccessfully = false; // Refund cost
+                        player.health = Math.min(player.maxHealth, player.health + cost);
+                        skillUsedSuccessfully = false;
                     }
                     break;
                 }
+
                 case 'whirlwind': {
-                    // 🚨 BUG FIX: Accurately calculate effective stats
                     const effStr = (Number(player.strength) || 1) + (Number(player.strengthBonus) || 0);
                     const effDex = (Number(player.dexterity) || 1) + (Number(player.dexterityBonus) || 0);
                     let baseDmg = (effStr + effDex) * skillLevel;
-                    
-                    // --- LORE & EXPANSION WIN: Two-Handed Whirlwind Synergy ---
+
                     if (player.equipment.weapon && player.equipment.weapon.isTwoHanded) {
                         baseDmg = Math.floor(baseDmg * 1.5);
                         logMessage("{orange:Your massive two-handed weapon creates a devastating sweep!}");
                     } else {
                         logMessage("{red:You spin in a deadly vortex!}");
                     }
-                    
+
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playAttack('heavy');
-                    gameState.screenShake = 15; // JUICE: Heavy screen shake
-                    
-                    // JUICE WIN: Environmental Elemental Synergy
+                    gameState.screenShake = 15;
+
                     let currentTile = '.';
                     if (typeof chunkManager !== 'undefined') {
                         if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') currentTile = chunkManager.getTile(player.x, player.y);
                         else if (gameState.mapMode === 'dungeon') currentTile = chunkManager.caveMaps[gameState.currentCaveId]?.[player.y]?.[player.x] || '.';
                         else currentTile = chunkManager.castleMaps[gameState.currentCastleId]?.[player.y]?.[player.x] || '.';
                     }
-                    
+
                     let pColor = (player.equipment.weapon && player.equipment.weapon.isTwoHanded) ? '#f97316' : '#d4d4d8';
-                    if (currentTile === '~' || currentTile === '≈') pColor = '#3b82f6'; // Water Spout
-                    else if (currentTile === '🔥' || currentTile === '🌋') pColor = '#ef4444'; // Fire Vortex
-                    
-                    // JUICE: Radial particle burst
+                    if (currentTile === '~' || currentTile === '≈') pColor = '#3b82f6';
+                    else if (currentTile === '🔥' || currentTile === '🌋') pColor = '#ef4444';
+
                     if (typeof ParticleSystem !== 'undefined') {
                         for (let i = 0; i < 8; i++) {
                             const angle = (Math.PI / 4) * i;
-                            ParticleSystem.spawn(player.x + Math.cos(angle)*1.5, player.y + Math.sin(angle)*1.5, pColor, 'dust', '', 5);
+                            ParticleSystem.spawn(player.x + Math.cos(angle) * 1.5, player.y + Math.sin(angle) * 1.5, pColor, 'dust', '', 5);
                         }
                     }
 
-                    // --- AOE BATCHING ---
                     const whirlwindBatchedPayload = {};
                     let hitSomething = false;
 
                     for (let y = -1; y <= 1; y++) {
                         for (let x = -1; x <= 1; x++) {
-                            if (x === 0 && y === 0) continue; 
+                            if (x === 0 && y === 0) continue;
                             const tx = player.x + x;
                             const ty = player.y + y;
 
                             if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
                                 const enemyId = `overworld:${tx},${-ty}`;
                                 const liveEnemy = gameState.sharedEnemies[enemyId];
-                                const tile = liveEnemy ? liveEnemy.tile : chunkManager.getTile(tx, ty);
-                                
-                                const enemyData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[tile] : null;
-                                if (enemyData) {
-                                    const finalDmg = Math.max(1, baseDmg - (enemyData.defense || 0));
+                                if (liveEnemy && liveEnemy.health > 0) {
+                                    const enemyData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[liveEnemy.tile] : liveEnemy;
+                                    const finalDmg = Math.max(1, baseDmg - (liveEnemy.defense || 0));
                                     if (typeof handleOverworldCombat === 'function') {
-                                        // Await the response and pass `true` to trigger Batch Mode
-                                        const res = await handleOverworldCombat(tx, ty, enemyData, tile, finalDmg, true);
+                                        const res = await handleOverworldCombat(tx, ty, enemyData, liveEnemy.tile, finalDmg, true);
                                         if (res && res.hit) {
-                                            Object.assign(whirlwindBatchedPayload, res.payload);
+                                            if (res.payload) Object.assign(whirlwindBatchedPayload, res.payload);
                                             hitSomething = true;
                                         }
                                     }
                                 }
                             } else {
-                                // 🚨 GHOST GUARD
-                                let enemy = gameState.instancedEnemies.find(e => e && e.x === tx && e.y === ty && e.health > 0);
+                                const enemy = gameState.instancedEnemies.find(e => e && e.x === tx && e.y === ty && e.health > 0);
                                 if (enemy) {
                                     enemy.health = Number(enemy.health);
                                     if (isNaN(enemy.health)) enemy.health = Number(enemy.maxHealth) || 10;
@@ -282,9 +335,9 @@ async function useSkill(skillId) {
                                     const finalDmg = Math.max(1, baseDmg - (enemy.defense || 0));
                                     enemy.health -= finalDmg;
                                     logMessage(`Whirlwind hits ${enemy.name} for {red:${finalDmg}}!`);
-                                    
+
                                     if (typeof ParticleSystem !== 'undefined') {
-                                        ParticleSystem.createExplosion(tx, ty, '#ef4444', 3); // Blood spray
+                                        ParticleSystem.createExplosion(tx, ty, '#ef4444', 3);
                                         ParticleSystem.createFloatingText(tx, ty, `-${finalDmg}`, '#ef4444');
                                     }
 
@@ -298,7 +351,6 @@ async function useSkill(skillId) {
                         }
                     }
 
-                    // Send exactly ONE network request for the entire Whirlwind burst!
                     if (Object.keys(whirlwindBatchedPayload).length > 0 && typeof rtdb !== 'undefined') {
                         rtdb.ref().update(whirlwindBatchedPayload).catch(e => console.error("Whirlwind Sync Error:", e));
                     } else if (!hitSomething) {
@@ -308,23 +360,114 @@ async function useSkill(skillId) {
                     skillUsedSuccessfully = true;
                     break;
                 }
-                case 'shieldWall': {
-                    const defBoost = 10 + Math.floor(skillLevel * 0.5);
-                    player.defenseBonus = defBoost;
-                    player.defenseBonusTurns = skillData.duration || 3;
-                    logMessage(`{blue:You plant your feet and become a fortress! (+${defBoost} Def)}`);
-                    if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(player.x, player.y, "🛡️", "#3b82f6");
-                    if (typeof playerRef !== 'undefined') playerRef.update({ defenseBonus: player.defenseBonus, defenseBonusTurns: player.defenseBonusTurns });
+
+                case 'volley': {
+                    const ammo = player.equipment.ammo;
+                    const effDex = (Number(player.dexterity) || 1) + (Number(player.dexterityBonus) || 0);
+                    const weaponDamage = Number(wpn.damage) || 0;
+                    const ammoDamage = Number(ammo.damage) || 0;
+                    const isFire = ammo.name.includes('Fire');
+                    const isPoison = ammo.name.includes('Poison');
+                    const arrowColor = isFire ? '#f97316' : (isPoison ? '#22c55e' : '#d4d4d8');
+
+                    let rawPower = Math.floor((effDex + weaponDamage + ammoDamage) * (Number(skillData.baseDamageMultiplier) || 0.8)) + Math.floor(skillLevel * 1.5);
+                    if (player.talents && player.talents.includes('eagle_eye')) rawPower = Math.floor(rawPower * 1.5);
+                    if (player.stealthTurns > 0) {
+                        player.stealthTurns = 0;
+                        if (player.talents && player.talents.includes('shadow_strike')) rawPower = Math.floor(rawPower * 4);
+                    }
+                    const volleyDmg = Math.max(1, rawPower);
+
+                    // Consume 1 arrow per volley
+                    ammo.quantity--;
+                    if (ammo.quantity <= 0) {
+                        logMessage("{red:You loosed your last arrow in the volley!}");
+                        const invIdx = player.inventory.findIndex(i => i && i.isEquipped && i.slot === 'ammo' && i.name === ammo.name);
+                        if (invIdx > -1) player.inventory.splice(invIdx, 1);
+                        player.equipment.ammo = null;
+                    }
+
+                    logMessage("{yellow:You loose a rapid Volley of arrows in every direction!}");
+                    if (typeof AudioSystem !== 'undefined') AudioSystem.playBow();
+
+                    const volleyBatchedPayload = {};
+                    let hitAny = false;
+
+                    for (let y = -1; y <= 1; y++) {
+                        for (let x = -1; x <= 1; x++) {
+                            if (x === 0 && y === 0) continue;
+                            const tx = player.x + x;
+                            const ty = player.y + y;
+
+                            if (typeof ParticleSystem !== 'undefined') {
+                                ParticleSystem.spawn(tx, ty, arrowColor, 'dust', '', 3);
+                            }
+
+                            if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
+                                const enemyId = `overworld:${tx},${-ty}`;
+                                const liveEnemy = gameState.sharedEnemies[enemyId];
+                                if (liveEnemy && liveEnemy.health > 0) {
+                                    const enemyData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[liveEnemy.tile] : liveEnemy;
+                                    const finalDmg = Math.max(1, volleyDmg - (liveEnemy.defense || 0));
+                                    const res = await handleOverworldCombat(tx, ty, enemyData, liveEnemy.tile, finalDmg, true);
+                                    if (res && res.hit) {
+                                        const path = EnemyNetworkManager.getPath(tx, ty, enemyId);
+                                        if (res.payload && res.payload[path]) {
+                                            if (isFire) res.payload[path].burnTurns = Math.max(Number(res.payload[path].burnTurns) || 0, 3);
+                                            if (isPoison) res.payload[path].poisonTurns = Math.max(Number(res.payload[path].poisonTurns) || 0, 3);
+                                            if (gameState.sharedEnemies[enemyId]) gameState.sharedEnemies[enemyId] = res.payload[path];
+                                        }
+                                        Object.assign(volleyBatchedPayload, res.payload);
+                                        hitAny = true;
+                                    }
+                                }
+                            } else {
+                                const enemy = gameState.instancedEnemies.find(e => e && e.x === tx && e.y === ty && e.health > 0);
+                                if (enemy) {
+                                    const finalDmg = Math.max(1, volleyDmg - (enemy.defense || 0));
+                                    enemy.health -= finalDmg;
+                                    logMessage(`Volley hits ${enemy.name} for {red:${finalDmg}}!`);
+                                    if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(tx, ty, `-${finalDmg}`, '#ef4444');
+                                    if (enemy.health <= 0) {
+                                        logMessage(`You defeated ${enemy.name}!`);
+                                        if (typeof handleInstancedEnemyDeath === 'function') handleInstancedEnemyDeath(enemy, tx, ty);
+                                    } else {
+                                        if (isFire) enemy.burnTurns = Math.max(enemy.burnTurns || 0, 3);
+                                        if (isPoison) enemy.poisonTurns = Math.max(enemy.poisonTurns || 0, 3);
+                                    }
+                                    hitAny = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if (Object.keys(volleyBatchedPayload).length > 0 && typeof rtdb !== 'undefined') {
+                        rtdb.ref().update(volleyBatchedPayload).catch(e => console.error("Volley Batch Error:", e));
+                    } else if (!hitAny) {
+                        logMessage("{gray:Your arrows whistle past empty air.}");
+                    }
+
                     skillUsedSuccessfully = true;
                     break;
                 }
+
+                case 'shieldWall': {
+                    const defBoost = 10 + Math.floor(skillLevel * 0.5);
+                    player.defenseBonus = Math.max(Number(player.defenseBonus) || 0, defBoost);
+                    player.defenseBonusTurns = (Number(skillData.duration) || 3) + 1;
+                    logMessage(`{blue:You plant your feet and become a fortress! (+${player.defenseBonus} Def)}`);
+                    if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(player.x, player.y, "🛡️", "#3b82f6");
+                    skillUsedSuccessfully = true;
+                    break;
+                }
+
                 case 'earthquake': {
                     const effStr = (Number(player.strength) || 1) + (Number(player.strengthBonus) || 0);
-                    const eqDmg = Math.floor((effStr + (player.equipment.weapon?.damage || 0)) * 0.5);
+                    const eqDmg = Math.max(1, Math.floor((effStr + (wpn.damage || 0)) * 0.5));
                     logMessage("{yellow:You slam your weapon into the ground, shattering the earth!}");
                     gameState.screenShake = 20;
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playHit();
-                    
+
                     const batchedPayload = {};
                     for (let y = -1; y <= 1; y++) {
                         for (let x = -1; x <= 1; x++) {
@@ -332,34 +475,47 @@ async function useSkill(skillId) {
                             const tx = player.x + x;
                             const ty = player.y + y;
                             if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(tx, ty, '#78350f', 5);
-                            
-                            let enemyInfo = null;
-                            let enemyId = null;
+
                             if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
-                                enemyId = `overworld:${tx},${-ty}`;
-                                enemyInfo = gameState.sharedEnemies[enemyId];
-                            } else {
-                                enemyInfo = gameState.instancedEnemies.find(e => e && e.x === tx && e.y === ty && e.health > 0);
-                            }
-                            
-                            if (enemyInfo) {
-                                if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
+                                const enemyId = `overworld:${tx},${-ty}`;
+                                const enemyInfo = gameState.sharedEnemies[enemyId];
+                                if (enemyInfo && enemyInfo.health > 0) {
+                                    const enemyData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[enemyInfo.tile] : enemyInfo;
                                     const finalDmg = Math.max(1, eqDmg - (enemyInfo.defense || 0));
-                                    const res = await window.handleOverworldCombat(tx, ty, enemyInfo, enemyInfo.tile, finalDmg, true);
-                                    if (res && res.hit) {
-                                        res.payload[EnemyNetworkManager.getPath(tx, ty, enemyId)].stunTurns = 2; // Inject stun!
+                                    const res = await handleOverworldCombat(tx, ty, enemyData, enemyInfo.tile, finalDmg, true);
+                                    if (res && res.hit && res.payload) {
+                                        const path = EnemyNetworkManager.getPath(tx, ty, enemyId);
+                                        // Guard against null payload when the enemy died from the hit!
+                                        if (res.payload[path] && !enemyInfo.isBoss) {
+                                            res.payload[path].stunTurns = Math.max(Number(res.payload[path].stunTurns) || 0, 2);
+                                            if (gameState.sharedEnemies[enemyId]) {
+                                                gameState.sharedEnemies[enemyId].stunTurns = res.payload[path].stunTurns;
+                                            }
+                                            if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(tx, ty, "STUNNED", "#facc15");
+                                        }
                                         Object.assign(batchedPayload, res.payload);
                                     }
-                                } else {
+                                }
+                            } else {
+                                const enemyInfo = gameState.instancedEnemies.find(e => e && e.x === tx && e.y === ty && e.health > 0);
+                                if (enemyInfo) {
                                     const finalDmg = Math.max(1, eqDmg - (enemyInfo.defense || 0));
                                     enemyInfo.health -= finalDmg;
-                                    enemyInfo.stunTurns = 2; // Inject stun!
-                                    logMessage(`Earthquake hits ${enemyInfo.name} for {red:${finalDmg}} and stuns them!`);
-                                    if (enemyInfo.health <= 0 && typeof handleInstancedEnemyDeath === 'function') handleInstancedEnemyDeath(enemyInfo, tx, ty);
+                                    if (!enemyInfo.isBoss) {
+                                        enemyInfo.stunTurns = Math.max(Number(enemyInfo.stunTurns) || 0, 2);
+                                        logMessage(`Earthquake hits ${enemyInfo.name} for {red:${finalDmg}} and stuns them!`);
+                                        if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(tx, ty, "STUNNED", "#facc15");
+                                    } else {
+                                        logMessage(`Earthquake hits ${enemyInfo.name} for {red:${finalDmg}}!`);
+                                    }
+                                    if (enemyInfo.health <= 0 && typeof handleInstancedEnemyDeath === 'function') {
+                                        handleInstancedEnemyDeath(enemyInfo, tx, ty);
+                                    }
                                 }
                             }
                         }
                     }
+
                     if (Object.keys(batchedPayload).length > 0 && typeof rtdb !== 'undefined') {
                         rtdb.ref().update(batchedPayload).catch(e => console.error("Earthquake Batch Error:", e));
                     }
@@ -368,21 +524,19 @@ async function useSkill(skillId) {
                 }
             }
 
-            // --- 5. Finalize Self-Cast Turn ---
             if (skillUsedSuccessfully) {
-                if (typeof playerRef !== 'undefined') playerRef.update({ [costType]: player[costType] }); 
-                
                 const skillModal = document.getElementById('skillModal');
                 if (skillModal) skillModal.classList.add('hidden');
-                
+
                 triggerAbilityCooldown(skillId);
                 if (typeof endPlayerTurn === 'function') await endPlayerTurn();
-                if (typeof renderEquipment === 'function') renderEquipment(); 
+                if (typeof renderEquipment === 'function') renderEquipment();
+                if (typeof renderInventory === 'function') renderInventory();
             } else {
-                // Refund resource if skill failed 
-                if (typeof window.modifyVital === 'function') window.modifyVital(costType, cost);
-                else player[costType] += cost;
-                
+                if (costType !== 'health') {
+                    if (typeof window.modifyVital === 'function') window.modifyVital(costType, cost);
+                    else player[costType] += cost;
+                }
                 if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             }
         }
@@ -394,35 +548,33 @@ async function useSkill(skillId) {
 async function executeMeleeSkill(skillId, dirX, dirY) {
     const player = gameState.player;
     const skillData = typeof SKILL_DATA !== 'undefined' ? SKILL_DATA[skillId] : null;
-    const skillLevel = player.skillbook[skillId] || 1;
+    const skillLevel = Number(player.skillbook[skillId]) || 1;
 
     let hit = false;
     if (!skillData) return;
-    
-    // --- ROBUSTNESS WIN: Sub-skill requirements ---
-    if (skillId === 'shieldBash') {
-        const offhand = player.equipment.offhand || {};
-        const offhandTags = offhand.tags || [];
-        
-        if (!offhandTags.includes('shield')) {
-            logMessage("{red:You must have a Shield equipped in your off-hand to use Shield Bash!}");
-            gameState.isAiming = false;
-            if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
-            return;
-        }
-    }
 
-    // --- 🚨 ROBUSTNESS WIN: Sub-skill requirements ---
     const wpn = player.equipment.weapon || {};
-    const wpnTags = wpn.tags || [];
+    const wpnTags = Array.isArray(wpn.tags) ? wpn.tags : [];
+    const offhand = player.equipment.offhand || {};
+    const offhandTags = Array.isArray(offhand.tags) ? offhand.tags : [];
 
-    if (skillId === 'mutilate' || skillId === 'assassinate') {
-        if (!wpnTags.includes('dagger')) {
-            logMessage("{red:You must have a Dagger equipped to use this technique!}");
-            gameState.isAiming = false;
-            if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
-            return;
-        }
+    if (skillId === 'shieldBash' && !offhandTags.includes('shield')) {
+        logMessage("{red:You must have a Shield equipped in your off-hand to use Shield Bash!}");
+        gameState.isAiming = false;
+        if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
+        return;
+    }
+    if (skillId === 'crush' && !wpnTags.includes('blunt') && !wpnTags.includes('axe')) {
+        logMessage("{red:You must equip a Hammer, Club, or Axe to use Crush!}");
+        gameState.isAiming = false;
+        if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
+        return;
+    }
+    if ((skillId === 'mutilate' || skillId === 'assassinate') && !wpnTags.includes('dagger')) {
+        logMessage("{red:You must have a Dagger equipped to use this technique!}");
+        gameState.isAiming = false;
+        if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
+        return;
     }
     if (skillId === 'assassinate' && player.stealthTurns <= 0) {
         logMessage("{red:You must be hidden in Stealth to Assassinate!}");
@@ -430,65 +582,54 @@ async function executeMeleeSkill(skillId, dirX, dirY) {
         if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
         return;
     }
-    if (skillId === 'flurry') {
-        if (wpn.name !== 'Fists') {
-            logMessage("{red:You must be unarmed to use a Flurry of Blows!}");
-            gameState.isAiming = false;
-            if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
-            return;
-        }
+    if (skillId === 'flurry' && wpn.name !== 'Fists') {
+        logMessage("{red:You must be unarmed to use a Flurry of Blows!}");
+        gameState.isAiming = false;
+        if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
+        return;
     }
-    if (skillId === 'pommel_strike') {
-        if (!wpnTags.includes('blade') && !wpnTags.includes('blunt')) {
-            logMessage("{red:You need a solid bladed or blunt weapon for a Pommel Strike!}");
-            gameState.isAiming = false;
-            if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
-            return;
-        }
+    if (skillId === 'pommel_strike' && !wpnTags.includes('blade') && !wpnTags.includes('blunt')) {
+        logMessage("{red:You need a solid bladed or blunt weapon for a Pommel Strike!}");
+        gameState.isAiming = false;
+        if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
+        return;
     }
 
-    // --- 🚨 LOCK THE ENGINE ---
     if (typeof isProcessingMove !== 'undefined' && isProcessingMove) return;
 
     try {
         isProcessingMove = true;
-        // Re-verify resource cost!
-        if (player[skillData.costType] < skillData.cost) {
+
+        if ((Number(player[skillData.costType]) || 0) < (Number(skillData.cost) || 0)) {
             logMessage(`{red:You lack the ${skillData.costType} to execute this skill!}`);
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             return;
         }
 
-        // Calculate Damage
-        const weaponDamage = player.equipment.weapon ? player.equipment.weapon.damage : 0;
-        const playerStrength = player.strength + (player.strengthBonus || 0);
-
+        const weaponDamage = Number(wpn.damage) || 0;
+        const playerStrength = (Number(player.strength) || 1) + (Number(player.strengthBonus) || 0);
         let rawPower = playerStrength + weaponDamage;
 
-        // --- APPLY PASSIVE MODIFIERS (Blood Rage) ---
         if (typeof getPlayerDamageModifier === 'function') {
             rawPower = getPlayerDamageModifier(rawPower);
         }
 
-        const baseDmg = rawPower * skillData.baseDamageMultiplier;
-        const finalDmg = Math.max(1, Math.floor(baseDmg + (player.strength * 0.5 * skillLevel)));
+        const baseDmg = rawPower * (Number(skillData.baseDamageMultiplier) || 1.0);
+        const finalDmg = Math.max(1, Math.floor(baseDmg + (playerStrength * 0.5 * skillLevel)));
 
-        // Target Logic
         const targetX = player.x + dirX;
         const targetY = player.y + dirY;
 
-        let enemiesToHit = [{ x: targetX, y: targetY }];
+        const enemiesToHit = [{ x: targetX, y: targetY }];
 
-        // If Cleave, add side targets
         if (skillId === 'cleave') {
-            if (dirX !== 0) { 
+            if (dirX !== 0) {
                 enemiesToHit.push({ x: targetX, y: targetY - 1 });
                 enemiesToHit.push({ x: targetX, y: targetY + 1 });
-            } else { 
+            } else {
                 enemiesToHit.push({ x: targetX - 1, y: targetY });
                 enemiesToHit.push({ x: targetX + 1, y: targetY });
             }
-            // Cleave visual
             if (typeof ParticleSystem !== 'undefined') {
                 ParticleSystem.spawn(targetX, targetY, '#e5e7eb', 'dust', '', 4);
                 ParticleSystem.spawn(enemiesToHit[1].x, enemiesToHit[1].y, '#e5e7eb', 'dust', '', 3);
@@ -496,88 +637,74 @@ async function executeMeleeSkill(skillId, dirX, dirY) {
             }
         }
 
-        // --- AOE BATCHING FOR MELEE SKILLS ---
+        const isStunSkill = (skillId === 'shieldBash' || skillId === 'crush' || skillId === 'kick' || skillId === 'pommel_strike');
+        const stunDuration = (skillId === 'kick' || skillId === 'pommel_strike') ? 2 : 3;
         const meleeBatchedPayload = {};
 
-         for (const coords of enemiesToHit) {
-            let tile;
-            let map;
-            
-            if (typeof chunkManager === 'undefined') break; // Safety fallback
+        for (const coords of enemiesToHit) {
+            if (typeof chunkManager === 'undefined') break;
 
-            if (gameState.mapMode === 'dungeon') {
-                map = chunkManager.caveMaps[gameState.currentCaveId];
-
-                tile = map?.[coords.y]?.[coords.x] || ' ';
-            } else if (gameState.mapMode === 'castle') {
-                map = chunkManager.castleMaps[gameState.currentCastleId];
-
-                tile = map?.[coords.y]?.[coords.x] || ' ';
-            } else {
-                const enemyId = `overworld:${coords.x},${-coords.y}`;
-                const liveEnemy = gameState.sharedEnemies[enemyId];
-                tile = liveEnemy ? liveEnemy.tile : chunkManager.getTile(coords.x, coords.y);
-            }
-
+            const { tile } = _getSkillTileInfo(coords.x, coords.y);
             const enemyData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[tile] : null;
-            if (enemyData) {
 
+            if (enemyData) {
                 if (player.stealthTurns > 0) {
                     player.stealthTurns = 0;
                     logMessage("You emerge from the shadows!");
-                    if (typeof playerRef !== 'undefined') playerRef.update({ stealthTurns: 0 });
                 }
 
                 hit = true;
 
-                // Apply Damage
                 if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
                     const enemyId = `overworld:${coords.x},${-coords.y}`;
                     const liveEnemy = gameState.sharedEnemies[enemyId];
-                    const enemyInfo = liveEnemy || enemyData;
-                    
-                    const mitigatedDmg = Math.max(1, finalDmg - (enemyData.defense || 0));
-                    
-                    // LORE WIN: Flavorful combat log
-                    logMessage(`You hit the ${enemyInfo.name} for {red:${mitigatedDmg}} damage!`);
-                    
+                    if (!liveEnemy || liveEnemy.health <= 0) continue;
+
+                    const mitigatedDmg = Math.max(1, finalDmg - (liveEnemy.defense || 0));
+                    logMessage(`You hit the ${liveEnemy.name} for {red:${mitigatedDmg}} damage!`);
+
                     if (typeof handleOverworldCombat === 'function') {
-                        // Pass 'true' to trigger batching mode
                         const res = await handleOverworldCombat(coords.x, coords.y, enemyData, tile, mitigatedDmg, true);
-                        if (res && res.hit) {
+                        if (res && res.hit && res.payload) {
+                            const path = EnemyNetworkManager.getPath(coords.x, coords.y, enemyId);
+                            if (isStunSkill && res.payload[path]) {
+                                gameState.screenShake = (skillId === 'kick' || skillId === 'pommel_strike') ? 8 : 15;
+                                if (!liveEnemy.isBoss) {
+                                    res.payload[path].stunTurns = Math.max(Number(res.payload[path].stunTurns) || 0, stunDuration);
+                                    if (gameState.sharedEnemies[enemyId]) gameState.sharedEnemies[enemyId].stunTurns = res.payload[path].stunTurns;
+                                    logMessage(`{yellow:${liveEnemy.name} is stunned!}`);
+                                    if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(coords.x, coords.y, "STUNNED", "#facc15");
+                                } else {
+                                    logMessage(`{gray:The boss shrugs off your stun attempt!}`);
+                                }
+                            }
                             Object.assign(meleeBatchedPayload, res.payload);
                         }
                     }
                 } else {
-                    // 🚨 GHOST GUARD
-                    let enemy = gameState.instancedEnemies.find(e => e && e.x === coords.x && e.y === coords.y && e.health > 0);
+                    const enemy = gameState.instancedEnemies.find(e => e && e.x === coords.x && e.y === coords.y && e.health > 0);
                     if (enemy) {
                         enemy.health = Number(enemy.health);
                         if (isNaN(enemy.health)) enemy.health = Number(enemy.maxHealth) || 10;
 
-                        // ▼ Subtract Defense ▼
                         const mitigatedDmg = Math.max(1, finalDmg - (enemy.defense || 0));
                         enemy.health -= mitigatedDmg;
                         logMessage(`You hit the ${enemy.name} for {red:${mitigatedDmg}} damage!`);
-                        
+
                         if (typeof ParticleSystem !== 'undefined') {
-                            // JUICE WIN: Unique particle color based on the skill
-                            let pColor = '#ef4444'; // Default Blood Red
-                            if (skillId === 'kick') pColor = '#facc15'; // Yellow stun sparks
-                            if (skillId === 'shieldBash') pColor = '#d4d4d8'; // Grey shield splinters
-                            
+                            let pColor = '#ef4444';
+                            if (skillId === 'kick' || skillId === 'pommel_strike') pColor = '#facc15';
+                            else if (skillId === 'shieldBash') pColor = '#d4d4d8';
+
                             ParticleSystem.createExplosion(coords.x, coords.y, pColor, 6);
                             ParticleSystem.createFloatingText(coords.x, coords.y, `-${mitigatedDmg}`, '#ef4444');
                         }
 
-                        // --- EXPANSION WIN: APPLY STUN & JUICE (Shield Bash, Crush, OR Kick) ---
-                        if (skillId === 'shieldBash' || skillId === 'crush' || skillId === 'kick' || skillId === 'pommel_strike') {
-                            // Heavy Hit Feel
-                            gameState.screenShake = (skillId === 'kick' || skillId === 'pommel_strike') ? 8 : 15; 
-                            
+                        if (isStunSkill) {
+                            gameState.screenShake = (skillId === 'kick' || skillId === 'pommel_strike') ? 8 : 15;
+
                             if (!enemy.isBoss) {
-                                // Kick and Pommel Strike stun for 2 turns, heavy bashes stun for 3
-                                enemy.stunTurns = (skillId === 'kick' || skillId === 'pommel_strike') ? 2 : 3;
+                                enemy.stunTurns = Math.max(Number(enemy.stunTurns) || 0, stunDuration);
                                 logMessage(`{yellow:${enemy.name} is stunned!}`);
                                 if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(coords.x, coords.y, "STUNNED", "#facc15");
                             } else {
@@ -594,7 +721,6 @@ async function executeMeleeSkill(skillId, dirX, dirY) {
             }
         }
 
-        // Dispatch all targets hit by Cleave in one network call!
         if (Object.keys(meleeBatchedPayload).length > 0 && typeof rtdb !== 'undefined') {
             rtdb.ref().update(meleeBatchedPayload).catch(e => console.error("Melee Batch Error:", e));
         }
@@ -603,36 +729,38 @@ async function executeMeleeSkill(skillId, dirX, dirY) {
             logMessage("{gray:You swing at empty air.}");
             if (typeof AudioSystem !== 'undefined') AudioSystem.playAttack('light');
         } else {
-            // 🚨 BUG FIX & METRICS WIN: Route stamina drain properly
             if (typeof window.modifyVital === 'function') window.modifyVital(skillData.costType, -skillData.cost);
             else player[skillData.costType] -= skillData.cost;
-            
+
             if (typeof AudioSystem !== 'undefined') {
                 if (skillId === 'crush' || skillId === 'shieldBash') AudioSystem.playAttack('heavy');
                 else if (skillId === 'cleave') AudioSystem.playAttack('sweep');
-                else AudioSystem.playAttack('normal');
+                else if (skillId === 'mutilate') {
+                    AudioSystem.playAttack('pierce');
+                    setTimeout(() => AudioSystem.playAttack('pierce'), 90);
+                } else {
+                    AudioSystem.playAttack('normal');
+                }
             }
+            triggerAbilityCooldown(skillId);
         }
 
-        triggerAbilityCooldown(skillId);
         if (typeof endPlayerTurn === 'function') await endPlayerTurn();
         if (typeof render === 'function') render();
 
     } finally {
-        // --- 🚨 UNLOCK THE ENGINE ---
         isProcessingMove = false;
     }
 }
 
 /**
- * Prepares and executes a ranged attack using an equipped bow
+ * Prepares and executes a ranged attack using an equipped bow or crossbow.
  */
 async function executeRangedAttack(dirX, dirY) {
     const player = gameState.player;
     const skillData = typeof SKILL_DATA !== 'undefined' ? SKILL_DATA['ranged_attack'] : null;
     if (!skillData) return;
-    
-    // --- AMMO CHECK ---
+
     const ammo = player.equipment.ammo;
     if (!ammo || ammo.quantity <= 0) {
         logMessage("{red:You need to equip arrows to shoot!}");
@@ -641,53 +769,47 @@ async function executeRangedAttack(dirX, dirY) {
         return;
     }
 
-    // --- WEAPON CHECK VIA TAGS ---
     const weapon = player.equipment.weapon || {};
-    const wpnTags = weapon.tags || [];
-    
-    if (!wpnTags.includes('bow') && !wpnTags.includes('crossbow')) {
-        logMessage("{red:You must have a bow or crossbow equipped to shoot!}");
+    const wpnTags = Array.isArray(weapon.tags) ? weapon.tags : [];
+
+    if (!wpnTags.includes('bow') && !wpnTags.includes('crossbow') && !wpnTags.includes('firearm')) {
+        logMessage("{red:You must have a ranged weapon equipped to shoot!}");
         gameState.isAiming = false;
         if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
         return;
     }
 
-    // --- 🚨 LOCK THE ENGINE ---
     if (typeof isProcessingMove !== 'undefined' && isProcessingMove) return;
 
     try {
         isProcessingMove = true;
-        // Re-verify resource cost!
+
         if (player.stamina < skillData.cost) {
             logMessage(`{red:You lack the stamina to draw the string!}`);
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             return;
         }
 
-        // --- 1. Deduct Cost ---
         if (typeof window.modifyVital === 'function') window.modifyVital('stamina', -skillData.cost);
         else player.stamina -= skillData.cost;
-        
+
         let hitSomething = false;
         let finalTargetX = player.x;
         let finalTargetY = player.y;
 
-        // --- 2. Calculate Base Damage & Elements ---
-        const weaponDamage = player.equipment.weapon ? player.equipment.weapon.damage : 0;
-        const ammoDamage = ammo.damage || 0;
-        
+        const weaponDamage = Number(weapon.damage) || 0;
+        const ammoDamage = Number(ammo.damage) || 0;
+
         let isFire = ammo.name.includes('Fire');
         const isPoison = ammo.name.includes('Poison');
         const isHeavyCrossbow = wpnTags.includes('armor_piercing');
 
-        let arrowColor = '#d4d4d8'; // Default grey
-        if (isFire) arrowColor = '#f97316';   // Orange
-        if (isPoison) arrowColor = '#22c55e'; // Green
-        
-        // Ranged attacks scale off Dexterity + Bow Dmg + Arrow Dmg
-        let rawPower = player.dexterity + (player.dexterityBonus || 0) + weaponDamage + ammoDamage;
+        let arrowColor = '#d4d4d8';
+        if (isFire) arrowColor = '#f97316';
+        if (isPoison) arrowColor = '#22c55e';
 
-        // JUICE: Crossbows hit harder but cause recoil
+        let rawPower = (Number(player.dexterity) || 1) + (Number(player.dexterityBonus) || 0) + weaponDamage + ammoDamage;
+
         if (isHeavyCrossbow) {
             rawPower += 2;
             gameState.screenShake = 8;
@@ -696,12 +818,10 @@ async function executeRangedAttack(dirX, dirY) {
         if (player.talents && player.talents.includes('eagle_eye')) {
             rawPower = Math.floor(rawPower * 1.5);
         }
-        
+
         if (player.stealthTurns > 0) {
             player.stealthTurns = 0;
             logMessage("{gray:You fire from the shadows!}");
-            if (typeof playerRef !== 'undefined') playerRef.update({ stealthTurns: 0 });
-            
             if (player.talents && player.talents.includes('shadow_strike')) {
                 rawPower = Math.floor(rawPower * 4);
                 logMessage("{purple:Shadow Strike! (4x Damage)}");
@@ -710,99 +830,79 @@ async function executeRangedAttack(dirX, dirY) {
 
         let totalDamage = Math.max(1, rawPower);
 
-        // --- CONSUME AMMO ---
+        // Consume Ammo
         ammo.quantity--;
         if (ammo.quantity <= 0) {
             logMessage("{red:You fired your last arrow!}");
-            
-            // 🚨 BUG FIX: Safe Inventory splice by strictly matching the UUID or object reference
             const invIndex = player.inventory.findIndex(i => i && i.isEquipped && i.slot === 'ammo' && i.name === ammo.name);
             if (invIndex > -1) player.inventory.splice(invIndex, 1);
-            
-            // Explicitly nullify the equipment slot so the UI and combat engine know it's gone
             player.equipment.ammo = null;
         }
 
-        // --- 3. Projectile Loop (Dynamic Range) ---
         if (isHeavyCrossbow) logMessage("THWACK! You fire a heavy bolt!");
         else logMessage("You loose an arrow!");
-        
-        if (typeof AudioSystem !== 'undefined') AudioSystem.playBow(); 
-        
-        // Pull range from the equipped weapon, fallback to 4
-        const maxRange = player.equipment.weapon.range || 4;
+
+        if (typeof AudioSystem !== 'undefined') AudioSystem.playBow();
+
+        const maxRange = weapon.range || 4;
 
         for (let i = 1; i <= maxRange; i++) {
             const targetX = player.x + (dirX * i);
             const targetY = player.y + (dirY * i);
 
-            // --- ANIMATED ARROW TRAIL ---
             if (typeof ParticleSystem !== 'undefined') {
-                setTimeout(() => {
-                    ParticleSystem.spawn(targetX, targetY, arrowColor, 'dust', '', 3);
-                }, i * 40); 
+                setTimeout(() => ParticleSystem.spawn(targetX, targetY, arrowColor, 'dust', '', 3), i * 40);
             }
 
-            let tile;
-            let isSolid = false;
+            const { tile, isSolid } = _getSkillTileInfo(targetX, targetY);
 
-            if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
-                const enemyId = `overworld:${targetX},${-targetY}`;
-                const liveEnemy = gameState.sharedEnemies[enemyId];
-                tile = liveEnemy ? liveEnemy.tile : chunkManager.getTile(targetX, targetY);
-                if (['^', 'F', '🧱', '+', '☒'].includes(tile) && !liveEnemy) isSolid = true;
-            } else {
-                const map = (gameState.mapMode === 'dungeon') ? chunkManager.caveMaps[gameState.currentCaveId] : chunkManager.castleMaps[gameState.currentCastleId];
-                
-                // Optional chaining ensures off-map rays safely return ' '
-                tile = map?.[targetY]?.[targetX] || ' ';
-                
-                const theme = typeof CAVE_THEMES !== 'undefined' ? CAVE_THEMES[gameState.currentCaveTheme] : null;
-                const wallTile = theme ? theme.wall : '▓';
-                if (tile === wallTile || tile === '▒' || tile === '+') isSolid = true;
-            }
-            
-            // --- LORE & GAMEPLAY WIN: IGNITION SYNERGY ---
+            // Ignition Synergy
             if (!isFire && (tile === '🔥' || tile === '🌋')) {
                 isFire = true;
                 arrowColor = '#f97316';
                 logMessage("{orange:Your arrow catches fire as it passes through the flames!}");
             }
-            
-            // --- ENVIRONMENTAL INTERACTIONS (FIRE ARROWS) ---
+
+            // Fire Arrow Environmental Interactions (Properly awaited & batched!)
             if (isFire && tile === '🛢') {
                 logMessage("{orange:BOOM! Your Fire Arrow ignited an Oil Barrel!}");
                 if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(targetX, targetY, '#f97316', 15);
                 if (typeof AudioSystem !== 'undefined') AudioSystem.playNoise(0.4, 0.2, 200);
-                
-                if (gameState.mapMode === 'overworld') chunkManager.setWorldTile(targetX, targetY, '.');
-                else if (gameState.mapMode === 'dungeon') chunkManager.caveMaps[gameState.currentCaveId][targetY][targetX] = '.';
+                gameState.screenShake = 15;
+
+                if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') chunkManager.setWorldTile(targetX, targetY, '.');
+                else if (gameState.mapMode === 'dungeon') chunkManager.caveMaps[gameState.currentCaveId][targetY][targetX] = (CAVE_THEMES[gameState.currentCaveTheme]?.floor || '.');
                 else chunkManager.castleMaps[gameState.currentCastleId][targetY][targetX] = '.';
-                
-                // Splash damage!
+                gameState.mapDirty = true;
+
+                const barrelPayload = {};
                 for (let ey = -1; ey <= 1; ey++) {
                     for (let ex = -1; ex <= 1; ex++) {
                         if (typeof applySpellDamage === 'function') {
-                            applySpellDamage(targetX + ex, targetY + ey, 15, 'fireball');
+                            const res = await applySpellDamage(targetX + ex, targetY + ey, 15, 'fireball', true);
+                            if (res && res.hit && res.payload) Object.assign(barrelPayload, res.payload);
                         }
                     }
+                }
+                if (Object.keys(barrelPayload).length > 0 && typeof rtdb !== 'undefined') {
+                    rtdb.ref().update(barrelPayload).catch(e => console.error("Barrel Batch Error:", e));
                 }
                 hitSomething = true;
                 break;
             } else if (isFire && tile === '≈' && Math.random() < 0.15) {
-                // SWAMP GAS EXPLOSION
                 logMessage("{orange:The arrow ignites a pocket of swamp gas!}");
                 if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(targetX, targetY, '#facc15', 10);
-                if (typeof applySpellDamage === 'function') applySpellDamage(targetX, targetY, 10, 'fireball'); // AoE damage
+                if (typeof applySpellDamage === 'function') await applySpellDamage(targetX, targetY, 10, 'fireball');
                 hitSomething = true;
                 break;
             }
-            
+
             if (isFire && gameState.mapMode === 'dungeon' && tile === '🕸') {
                 const map = chunkManager.caveMaps[gameState.currentCaveId];
                 const theme = typeof CAVE_THEMES !== 'undefined' ? CAVE_THEMES[gameState.currentCaveTheme] : null;
                 if (map && map[targetY] && theme) {
                     map[targetY][targetX] = theme.floor;
+                    gameState.mapDirty = true;
                     logMessage("{orange:Your Fire Arrow burns away the spider web!}");
                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(targetX, targetY, '#f97316', 3);
                     hitSomething = true;
@@ -819,25 +919,35 @@ async function executeRangedAttack(dirX, dirY) {
 
             if (enemyData) {
                 hitSomething = true;
-                
-                // 🚨 BUG FIX WIN: Capture the damage specifically for this hit BEFORE halving it!
-                let currentHitDamage = totalDamage;
-                
+                const currentHitDamage = totalDamage;
+
                 if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
                     const enemyId = `overworld:${targetX},${-targetY}`;
                     const liveEnemy = gameState.sharedEnemies[enemyId];
-                    const enemyInfo = liveEnemy || enemyData;
-                    
-                    const finalDmg = Math.max(1, currentHitDamage - (enemyData.defense || 0));
-                    
-                    logMessage(`You shoot the ${enemyInfo.name} for {red:${finalDmg}} damage!`);
-                    
-                    if (typeof handleOverworldCombat === 'function') {
-                        await handleOverworldCombat(targetX, targetY, enemyData, tile, finalDmg);
+                    if (liveEnemy && liveEnemy.health > 0) {
+                        const finalDmg = Math.max(1, currentHitDamage - (liveEnemy.defense || 0));
+                        logMessage(`You shoot the ${liveEnemy.name} for {red:${finalDmg}} damage!`);
+
+                        if (typeof handleOverworldCombat === 'function') {
+                            const hitOk = await handleOverworldCombat(targetX, targetY, enemyData, tile, finalDmg);
+                            if (hitOk && (isFire || isPoison) && gameState.sharedEnemies[enemyId] && typeof rtdb !== 'undefined' && typeof EnemyNetworkManager !== 'undefined') {
+                                const updates = {};
+                                if (isFire) {
+                                    updates.burnTurns = Math.max(Number(gameState.sharedEnemies[enemyId].burnTurns) || 0, 3);
+                                    gameState.sharedEnemies[enemyId].burnTurns = updates.burnTurns;
+                                    logMessage(`{orange:The ${liveEnemy.name} is scorched by the flames!}`);
+                                }
+                                if (isPoison) {
+                                    updates.poisonTurns = Math.max(Number(gameState.sharedEnemies[enemyId].poisonTurns) || 0, 3);
+                                    gameState.sharedEnemies[enemyId].poisonTurns = updates.poisonTurns;
+                                    logMessage(`{green:The ${liveEnemy.name} is poisoned!}`);
+                                }
+                                rtdb.ref(EnemyNetworkManager.getPath(targetX, targetY, enemyId)).update(updates).catch(() => {});
+                            }
+                        }
                     }
                 } else {
-                    // 🚨 GHOST GUARD
-                    let enemy = gameState.instancedEnemies.find(e => e && e.x === targetX && e.y === targetY && e.health > 0);
+                    const enemy = gameState.instancedEnemies.find(e => e && e.x === targetX && e.y === targetY && e.health > 0);
                     if (enemy) {
                         enemy.health = Number(enemy.health);
                         if (isNaN(enemy.health)) enemy.health = Number(enemy.maxHealth) || 10;
@@ -845,20 +955,18 @@ async function executeRangedAttack(dirX, dirY) {
                         const finalDmg = Math.max(1, currentHitDamage - (enemy.defense || 0));
                         enemy.health -= finalDmg;
                         logMessage(`You shoot the ${enemy.name} for {red:${finalDmg}} damage!`);
-                        
+
                         if (typeof ParticleSystem !== 'undefined') {
                             ParticleSystem.createExplosion(targetX, targetY, arrowColor, 3);
                             ParticleSystem.createFloatingText(targetX, targetY, `-${finalDmg}`, '#ef4444');
                         }
                         if (typeof AudioSystem !== 'undefined') AudioSystem.playHit();
 
-                        // --- ELEMENTAL STATUS EFFECTS ---
                         if (isFire) {
                             logMessage(`{orange:The ${enemy.name} is scorched by the flames!}`);
-                            if (enemy.burnTurns === undefined) enemy.burnTurns = 0;
-                            enemy.burnTurns += 3;
+                            enemy.burnTurns = (Number(enemy.burnTurns) || 0) + 3;
                         }
-                        if (isPoison && enemy.poisonTurns <= 0) {
+                        if (isPoison && (enemy.poisonTurns || 0) <= 0) {
                             enemy.poisonTurns = 3;
                             logMessage(`{green:The ${enemy.name} is poisoned!}`);
                         }
@@ -870,24 +978,18 @@ async function executeRangedAttack(dirX, dirY) {
                     }
                 }
 
-                // --- 🚨 CROSSBOW PHANTOM PIERCE FIX ---
-                // If it's a heavy crossbow, the bolt punches through to the next tile but loses 50% damage!
                 if (isHeavyCrossbow && currentHitDamage > 1) {
-                    totalDamage = Math.floor(currentHitDamage * 0.5); // Halve the momentum for the next target!
-                    
-                    // If the damage halves to 0 (e.g. 1 * 0.5), the bolt loses all momentum and drops!
+                    totalDamage = Math.floor(currentHitDamage * 0.5);
                     if (totalDamage < 1) {
                         logMessage(`{gray:The heavy bolt loses its momentum and falls.}`);
-                        break; 
+                        break;
                     }
-                    
                     logMessage(`{orange:The heavy bolt pierces right through!}`);
-                    // We DO NOT break here, allowing the loop to continue to the next tile!
                 } else {
-                    break; // Standard arrows (or crossbow bolts with 1 damage) stop after hitting one target
+                    break;
                 }
             }
-            
+
             finalTargetX = targetX;
             finalTargetY = targetY;
         }
@@ -897,127 +999,86 @@ async function executeRangedAttack(dirX, dirY) {
             if (typeof ParticleSystem !== 'undefined') {
                 ParticleSystem.createFloatingText(finalTargetX, finalTargetY, "Miss", "#9ca3af");
             }
-            
-            // --- 🚨 BUG FIX WIN: RECOVERABLE AMMO IN DUNGEONS ---
+
             if (ammo && ammo.name === 'Wooden Arrow' && Math.random() < 0.50) {
-                let validFloor = true;
-                let dropTile;
-                
-                if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
-                    dropTile = chunkManager.getTile(finalTargetX, finalTargetY);
-                } else {
-                    const map = (gameState.mapMode === 'dungeon') ? chunkManager.caveMaps[gameState.currentCaveId] : chunkManager.castleMaps[gameState.currentCastleId];
-                    dropTile = (map && map[finalTargetY] && map[finalTargetY][finalTargetX]) ? map[finalTargetY][finalTargetX] : ' ';
-                }
+                const { tile: dropTile } = _getSkillTileInfo(finalTargetX, finalTargetY);
+                const isBlockedDrop = ['~', '≈', ' ', '📦', '⚰️', '🏺', '🚪', '🔼', '▓', '▒'].includes(dropTile) ||
+                    (typeof ITEM_DATA !== 'undefined' && ITEM_DATA[dropTile]) ||
+                    (typeof ENEMY_DATA !== 'undefined' && ENEMY_DATA[dropTile]);
 
-                if (['~', '≈', ' '].includes(dropTile)) validFloor = false; 
-
-                if ((typeof ITEM_DATA !== 'undefined' && ITEM_DATA[dropTile]) || 
-                    (typeof ENEMY_DATA !== 'undefined' && ENEMY_DATA[dropTile]) || 
-                    ['📦', '⚰️', '🏺', '🚪', '🔼', '▓', '▒'].includes(dropTile)) {
-                    validFloor = false; 
-                }
-
-                if (validFloor) {
+                if (!isBlockedDrop) {
                     if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
-                        if (typeof chunkManager !== 'undefined' && typeof chunkManager.setWorldTile === 'function') {
-                            chunkManager.setWorldTile(finalTargetX, finalTargetY, '➹', 2); // Drops for 2 hours
-                        }
+                        if (typeof chunkManager !== 'undefined') chunkManager.setWorldTile(finalTargetX, finalTargetY, '➹', 2);
                     } else if (gameState.mapMode === 'dungeon') {
                         chunkManager.caveMaps[gameState.currentCaveId][finalTargetY][finalTargetX] = '➹';
                     } else if (gameState.mapMode === 'castle') {
                         chunkManager.castleMaps[gameState.currentCastleId][finalTargetY][finalTargetX] = '➹';
                     }
-                    
                     gameState.mapDirty = true;
                     logMessage("{gray:You see your arrow sticking out of the ground nearby.}");
                 }
             }
         }
 
-        // --- 4. Finalize Turn ---
-        if (typeof playerRef !== 'undefined') {
-            playerRef.update({
-                inventory: typeof getSanitizedInventory === 'function' ? getSanitizedInventory() : player.inventory // Sync ammo removal
-            });
-        }
-        
-        if (typeof endPlayerTurn === 'function') await endPlayerTurn(); 
+        if (typeof endPlayerTurn === 'function') await endPlayerTurn();
         if (typeof renderEquipment === 'function') renderEquipment();
-        if (typeof render === 'function') render(); 
+        if (typeof renderInventory === 'function') renderInventory();
+        if (typeof render === 'function') render();
 
     } finally {
-        // --- 🚨 UNLOCK THE ENGINE ---
         isProcessingMove = false;
     }
 }
 
 async function executeLunge(dirX, dirY) {
     const player = gameState.player;
-    const skillId = "lunge"; 
+    const skillId = "lunge";
     const skillData = typeof SKILL_DATA !== 'undefined' ? SKILL_DATA[skillId] : null;
-    const skillLevel = player.skillbook[skillId] || 1;
+    const skillLevel = Number(player.skillbook[skillId]) || 1;
 
     let hit = false;
     if (!skillData) return;
 
-    // --- 🚨 LOCK THE ENGINE ---
     if (typeof isProcessingMove !== 'undefined' && isProcessingMove) return;
 
     try {
         isProcessingMove = true;
-        // SECURITY FIX: Re-verify resource cost!
+
         if (player.stamina < skillData.cost) {
             logMessage(`{red:You lack the stamina to lunge!}`);
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             return;
         }
 
-        // --- 1. Deduct Cost ---
         if (typeof window.modifyVital === 'function') window.modifyVital('stamina', -skillData.cost);
         else player.stamina -= skillData.cost;
 
-        // --- 2. Calculate Base Damage ---
-        const weaponDamage = player.equipment.weapon ? player.equipment.weapon.damage : 0;
-        const playerStrength = player.strength + (player.strengthBonus || 0);
+        const weaponDamage = player.equipment.weapon ? (Number(player.equipment.weapon.damage) || 0) : 0;
+        const playerStrength = (Number(player.strength) || 1) + (Number(player.strengthBonus) || 0);
 
         let rawPower = playerStrength + weaponDamage;
-
-        // --- APPLY PASSIVE MODIFIERS (Blood Rage) ---
         if (typeof getPlayerDamageModifier === 'function') {
             rawPower = getPlayerDamageModifier(rawPower);
         }
-        const playerBaseDamage = rawPower;
 
-        // PERFORMANCE WIN: Fast-path target loop breaks instantly on walls!
+        // Check tile i=1 first so Lunge cannot pierce through solid walls!
+        const tile1Check = _getSkillTileInfo(player.x + dirX, player.y + dirY);
+        if (tile1Check.isSolid) {
+            logMessage("{gray:Your lunge is blocked by a solid object.}");
+            if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
+            if (typeof endPlayerTurn === 'function') await endPlayerTurn();
+            return;
+        }
+
         for (let i = 2; i <= 3; i++) {
             const targetX = player.x + (dirX * i);
             const targetY = player.y + (dirY * i);
 
-            // JUICE: Dust Trail
             if (typeof ParticleSystem !== 'undefined') {
-                ParticleSystem.spawn(player.x + (dirX * (i-1)), player.y + (dirY * (i-1)), '#d4d4d8', 'dust', '', 4);
+                ParticleSystem.spawn(player.x + (dirX * (i - 1)), player.y + (dirY * (i - 1)), '#d4d4d8', 'dust', '', 4);
             }
 
-            let tile;
-            let isSolid = false;
-            
-            if (gameState.mapMode === 'dungeon') {
-                const map = chunkManager.caveMaps[gameState.currentCaveId];
-                tile = (map && map[targetY] && map[targetY][targetX]) ? map[targetY][targetX] : ' ';
-                const theme = typeof CAVE_THEMES !== 'undefined' ? CAVE_THEMES[gameState.currentCaveTheme] : null;
-                const wallTile = theme ? theme.wall : '▓';
-                if (tile === wallTile || tile === '▒' || tile === '+') isSolid = true;
-            } else if (gameState.mapMode === 'castle') {
-                const map = chunkManager.castleMaps[gameState.currentCastleId];
-                tile = (map && map[targetY] && map[targetY][targetX]) ? map[targetY][targetX] : ' ';
-                if (tile === '▓' || tile === '▒' || tile === '+') isSolid = true;
-            } else {
-                const enemyId = `overworld:${targetX},${-targetY}`;
-                const liveEnemy = gameState.sharedEnemies[enemyId];
-                tile = liveEnemy ? liveEnemy.tile : chunkManager.getTile(targetX, targetY);
-                if (['^', 'F', '🧱', '+', '☒'].includes(tile) && !liveEnemy) isSolid = true;
-            }
+            const { tile, isSolid } = _getSkillTileInfo(targetX, targetY);
 
             if (isSolid) {
                 logMessage("{gray:Your lunge is blocked by a solid object.}");
@@ -1030,37 +1091,35 @@ async function executeLunge(dirX, dirY) {
                 if (player.stealthTurns > 0) {
                     player.stealthTurns = 0;
                     logMessage("{gray:You strike from the shadows!}");
-                    if (typeof playerRef !== 'undefined') playerRef.update({ stealthTurns: 0 });
                 }
 
                 hit = true;
 
-                // --- 3. Calculate Final Damage ---
-                const baseLungeDamage = playerBaseDamage * skillData.baseDamageMultiplier;
-                const finalDmg = Math.max(1, Math.floor(baseLungeDamage + (player.strength * skillLevel)));
-                const totalLungeDamage = Math.max(1, finalDmg - (enemyData.defense || 0));
+                const baseLungeDamage = rawPower * (Number(skillData.baseDamageMultiplier) || 1.0);
+                const finalDmg = Math.max(1, Math.floor(baseLungeDamage + (playerStrength * skillLevel)));
 
                 if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
                     const enemyId = `overworld:${targetX},${-targetY}`;
                     const liveEnemy = gameState.sharedEnemies[enemyId];
-                    const enemyInfo = liveEnemy || enemyData;
-                    
-                    logMessage(`You lunge and attack the ${enemyInfo.name} for {red:${totalLungeDamage}} damage!`);
-                    
-                    if (typeof handleOverworldCombat === 'function') {
-                        await handleOverworldCombat(targetX, targetY, enemyData, tile, totalLungeDamage);
+                    if (liveEnemy && liveEnemy.health > 0) {
+                        const totalLungeDamage = Math.max(1, finalDmg - (liveEnemy.defense || 0));
+                        logMessage(`You lunge and attack the ${liveEnemy.name} for {red:${totalLungeDamage}} damage!`);
+
+                        if (typeof handleOverworldCombat === 'function') {
+                            await handleOverworldCombat(targetX, targetY, enemyData, tile, totalLungeDamage);
+                        }
                     }
                 } else {
-                    // 🚨 GHOST GUARD
-                    let enemy = gameState.instancedEnemies.find(e => e && e.x === targetX && e.y === targetY && e.health > 0);
+                    const enemy = gameState.instancedEnemies.find(e => e && e.x === targetX && e.y === targetY && e.health > 0);
                     if (enemy) {
                         enemy.health = Number(enemy.health);
                         if (isNaN(enemy.health)) enemy.health = Number(enemy.maxHealth) || 10;
 
+                        const totalLungeDamage = Math.max(1, finalDmg - (enemy.defense || 0));
                         enemy.health -= totalLungeDamage;
                         logMessage(`You hit the ${enemy.name} for {red:${totalLungeDamage}} damage!`);
                         if (typeof ParticleSystem !== 'undefined') {
-                            ParticleSystem.createExplosion(targetX, targetY, '#ef4444', 4); 
+                            ParticleSystem.createExplosion(targetX, targetY, '#ef4444', 4);
                             ParticleSystem.createFloatingText(targetX, targetY, `-${totalLungeDamage}`, '#ef4444');
                         }
                         if (typeof AudioSystem !== 'undefined') AudioSystem.playAttack('pierce');
@@ -1071,7 +1130,7 @@ async function executeLunge(dirX, dirY) {
                         }
                     }
                 }
-                break; 
+                break;
             }
         }
 
@@ -1080,11 +1139,10 @@ async function executeLunge(dirX, dirY) {
             if (typeof AudioSystem !== 'undefined') AudioSystem.playAttack('light');
         } else {
             if (typeof AudioSystem !== 'undefined') AudioSystem.playAttack('normal');
+            triggerAbilityCooldown('lunge');
         }
 
-        // --- 4. Finalize Turn ---
-        triggerAbilityCooldown('lunge');
-        if (typeof endPlayerTurn === 'function') await endPlayerTurn(); 
+        if (typeof endPlayerTurn === 'function') await endPlayerTurn();
         if (typeof render === 'function') render();
 
     } finally {
@@ -1097,21 +1155,17 @@ async function executeQuickstep(dirX, dirY) {
     const skillData = typeof SKILL_DATA !== 'undefined' ? SKILL_DATA['quickstep'] : null;
     if (!skillData) return;
 
-    // --- LOCK THE ENGINE ---
     if (typeof isProcessingMove !== 'undefined' && isProcessingMove) return;
 
     try {
         isProcessingMove = true;
-        // Re-verify resource cost!
+
         if (player.stamina < skillData.cost) {
             logMessage(`{red:You are too exhausted to quickstep!}`);
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             return;
         }
 
-        // Wall-Phasing Raycast
-        // Rather than blindly skipping to tile 2 (allowing you to jump over walls), 
-        // we physically check tile 1 and tile 2. If tile 1 is a solid wall, the dash stops!
         let targetX = player.x;
         let targetY = player.y;
         let hitEnemy = false;
@@ -1119,60 +1173,40 @@ async function executeQuickstep(dirX, dirY) {
         for (let i = 1; i <= 2; i++) {
             const checkX = player.x + (dirX * i);
             const checkY = player.y + (dirY * i);
+            const { tile, isSolid, hasLiveEnemy } = _getSkillTileInfo(checkX, checkY);
 
-            // Check collision
-            let tile = '.';
-            if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
-                tile = chunkManager.getTile(checkX, checkY);
-            } else if (gameState.mapMode === 'dungeon') {
-                const map = chunkManager.caveMaps[gameState.currentCaveId];
+            if (isSolid) break;
 
-                tile = map?.[checkY]?.[checkX] || ' ';
-            } else if (gameState.mapMode === 'castle') {
-                const map = chunkManager.castleMaps[gameState.currentCastleId];
-
-                tile = map?.[checkY]?.[checkX] || ' ';
-            }
-
-            if (['▓', '▒', '🧱', '^', '+', '☒'].includes(tile)) {
-                break; // Stop at solid wall! Cannot phase through!
-            }
-
-            // Dagger Flurry Check
-            if (typeof ENEMY_DATA !== 'undefined' && ENEMY_DATA[tile]) {
+            if (hasLiveEnemy || (typeof ENEMY_DATA !== 'undefined' && ENEMY_DATA[tile])) {
                 targetX = checkX;
                 targetY = checkY;
                 hitEnemy = true;
-                break; // Stop AT the enemy to execute the flurry!
+                break;
             }
 
-            // It's empty floor, we can dash here
             targetX = checkX;
             targetY = checkY;
         }
 
-        // Did we move at all?
         if (targetX === player.x && targetY === player.y) {
             logMessage("{gray:Path blocked.}");
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
-            gameState.isAiming = false; 
-            return; 
+            gameState.isAiming = false;
+            return;
         }
 
-        // 1. DEDUCT COST
         if (typeof window.modifyVital === 'function') window.modifyVital('stamina', -skillData.cost);
         else player.stamina -= skillData.cost;
 
         if (hitEnemy) {
-            // LORE WIN: Flavor text changes based on Assassin Talents
             if (player.talents && player.talents.includes('shadow_strike')) {
                 logMessage("{purple:You step through the shadows, unleash a flurry of strikes, and vanish back!}");
             } else {
                 logMessage("{purple:You dash forward, unleashing a flurry of strikes, and bounce back!}");
             }
-            
+
             gameState.screenShake = 5;
-            
+
             if (typeof AudioSystem !== 'undefined') {
                 AudioSystem.playAttack('light');
                 setTimeout(() => AudioSystem.playAttack('pierce'), 100);
@@ -1180,96 +1214,80 @@ async function executeQuickstep(dirX, dirY) {
             }
 
             if (typeof ParticleSystem !== 'undefined') {
-                ParticleSystem.createExplosion(targetX, targetY, '#d4d4d8', 8); // Flurry slashes
-                ParticleSystem.createExplosion(targetX, targetY, '#ef4444', 4); // Blood
+                ParticleSystem.createExplosion(targetX, targetY, '#d4d4d8', 8);
+                ParticleSystem.createExplosion(targetX, targetY, '#ef4444', 4);
             }
 
-            // Calculate raw physical power for the flurry
-            let effDex = (Number(player.dexterity) || 1) + (Number(player.dexterityBonus) || 0);
-            let rawPower = Math.floor(effDex * 1.5) + (player.equipment.weapon?.damage || 0);
-            
-            if (player.talents && player.talents.includes('shadow_strike') && player.stealthTurns > 0) rawPower *= 2; 
-            
-            // Wrap this inside a small timeout to let the dash finish visually before the damage registers
-            setTimeout(async () => {
-                let tile = '.';
-                if (gameState.mapMode === 'dungeon') {
-                    tile = chunkManager.caveMaps[gameState.currentCaveId]?.[targetY]?.[targetX] || ' ';
-                } else if (gameState.mapMode === 'castle') {
-                    tile = chunkManager.castleMaps[gameState.currentCastleId]?.[targetY]?.[targetX] || ' ';
-                } else {
+            const effDex = (Number(player.dexterity) || 1) + (Number(player.dexterityBonus) || 0);
+            let rawPower = Math.floor(effDex * 1.5) + (Number(player.equipment.weapon?.damage) || 0);
+            if (player.talents && player.talents.includes('shadow_strike') && player.stealthTurns > 0) rawPower *= 2;
+
+            // Properly awaited inside the engine lock!
+            await new Promise(resolve => setTimeout(resolve, 50));
+
+            const { tile } = _getSkillTileInfo(targetX, targetY);
+            const enemyData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[tile] : null;
+
+            if (enemyData) {
+                if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
                     const enemyId = `overworld:${targetX},${-targetY}`;
                     const liveEnemy = gameState.sharedEnemies[enemyId];
-                    tile = liveEnemy ? liveEnemy.tile : chunkManager.getTile(targetX, targetY);
-                }
+                    if (liveEnemy && liveEnemy.health > 0) {
+                        const mitigatedDmg = Math.max(1, rawPower - (liveEnemy.defense || 0));
+                        logMessage(`You dash and strike the ${liveEnemy.name} for {red:${mitigatedDmg}} damage!`);
 
-                const enemyData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[tile] : null;
-
-                if (enemyData) {
-                    if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
-                        const enemyId = `overworld:${targetX},${-targetY}`;
-                        const liveEnemy = gameState.sharedEnemies[enemyId];
-                        const enemyInfo = liveEnemy || enemyData;
-                        
-                        const mitigatedDmg = Math.max(1, rawPower - (enemyData.defense || 0));
-                        logMessage(`You dash and strike the ${enemyInfo.name} for {red:${mitigatedDmg}} damage!`);
-                        
                         if (typeof handleOverworldCombat === 'function') {
                             const success = await handleOverworldCombat(targetX, targetY, enemyData, tile, mitigatedDmg, false);
-                            
-                            // Safely apply poison dynamically to the database if the hit actually landed!
-                            if (success && player.equipment.weapon?.inflicts === 'poison' && typeof rtdb !== 'undefined' && typeof EnemyNetworkManager !== 'undefined') {
+                            if (success && player.equipment.weapon?.inflicts === 'poison' && gameState.sharedEnemies[enemyId] && typeof rtdb !== 'undefined' && typeof EnemyNetworkManager !== 'undefined') {
                                 rtdb.ref(EnemyNetworkManager.getPath(targetX, targetY, enemyId)).transaction(curr => {
                                     if (!curr || curr.health <= 0) return undefined;
-                                    curr.poisonTurns = Math.max(curr.poisonTurns || 0, 3);
+                                    curr.poisonTurns = Math.max(Number(curr.poisonTurns) || 0, 3);
                                     return curr;
-                                }).catch(()=>{});
-                            }
-                        }
-                    } else {
-                        // --- INSTANCED COMBAT RESOLUTION ---
-                        let enemy = gameState.instancedEnemies.find(e => e && e.x === targetX && e.y === targetY && e.health > 0);
-                        if (enemy) {
-                            enemy.health = Number(enemy.health);
-                            if (isNaN(enemy.health)) enemy.health = Number(enemy.maxHealth) || 10;
-
-                            const mitigatedDmg = Math.max(1, rawPower - (enemy.defense || 0));
-                            enemy.health -= mitigatedDmg;
-                            logMessage(`You dash and strike the ${enemy.name} for {red:${mitigatedDmg}} damage!`);
-                            
-                            if (typeof ParticleSystem !== 'undefined') {
-                                ParticleSystem.createFloatingText(targetX, targetY, `-${mitigatedDmg}`, '#ef4444');
-                            }
-
-                            if (player.equipment.weapon?.inflicts === 'poison') {
-                                enemy.poisonTurns = Math.max(enemy.poisonTurns || 0, 3);
-                            }
-
-                            if (enemy.health <= 0) {
-                                logMessage(`You defeated the ${enemy.name}!`);
-                                if (typeof handleInstancedEnemyDeath === 'function') handleInstancedEnemyDeath(enemy, targetX, targetY);
+                                }).catch(() => {});
                             }
                         }
                     }
+                } else {
+                    const enemy = gameState.instancedEnemies.find(e => e && e.x === targetX && e.y === targetY && e.health > 0);
+                    if (enemy) {
+                        enemy.health = Number(enemy.health);
+                        if (isNaN(enemy.health)) enemy.health = Number(enemy.maxHealth) || 10;
+
+                        const mitigatedDmg = Math.max(1, rawPower - (enemy.defense || 0));
+                        enemy.health -= mitigatedDmg;
+                        logMessage(`You dash and strike the ${enemy.name} for {red:${mitigatedDmg}} damage!`);
+
+                        if (typeof ParticleSystem !== 'undefined') {
+                            ParticleSystem.createFloatingText(targetX, targetY, `-${mitigatedDmg}`, '#ef4444');
+                        }
+
+                        if (player.equipment.weapon?.inflicts === 'poison') {
+                            enemy.poisonTurns = Math.max(Number(enemy.poisonTurns) || 0, 3);
+                        }
+
+                        if (enemy.health <= 0) {
+                            logMessage(`You defeated the ${enemy.name}!`);
+                            if (typeof handleInstancedEnemyDeath === 'function') handleInstancedEnemyDeath(enemy, targetX, targetY);
+                        }
+                    }
                 }
-            }, 50);
+            }
         } else {
-            // NORMAL QUICKSTEP
             player.x = targetX;
             player.y = targetY;
-            
+
             if (player.talents && player.talents.includes('evasion')) {
                 logMessage("{cyan:You move like smoke on the wind!}");
             } else {
                 logMessage("{cyan:You dash forward with blinding speed!}");
             }
-            
-            // JUICE: Smoke Trail
+
             if (typeof ParticleSystem !== 'undefined') {
                 ParticleSystem.spawn(player.x - dirX, player.y - dirY, '#f8fafc', 'smoke', '', 4);
                 ParticleSystem.createExplosion(player.x, player.y, '#fff', 5);
             }
             if (typeof AudioSystem !== 'undefined') AudioSystem.playAttack('light');
+            gameState.mapDirty = true;
         }
 
         triggerAbilityCooldown('quickstep');
@@ -1286,60 +1304,42 @@ async function executePacify(dirX, dirY) {
     const skillData = typeof SKILL_DATA !== 'undefined' ? SKILL_DATA["pacify"] : null;
     if (!skillData) return;
 
-    // --- 🚨 LOCK THE ENGINE ---
     if (typeof isProcessingMove !== 'undefined' && isProcessingMove) return;
 
     try {
         isProcessingMove = true;
-        // 🚨 SECURITY FIX: Re-verify resource cost!
+
         if (player.psyche < skillData.cost) {
             logMessage(`{red:Your mind is too clouded to cast this. (Not enough Psyche)}`);
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             return;
         }
 
-        // --- 1. Deduct Cost ---
         if (typeof window.modifyVital === 'function') window.modifyVital('psyche', -skillData.cost);
         else player.psyche -= skillData.cost;
-        
+
         let hit = false;
 
-        // Loop 1 to 3 tiles away
         for (let i = 1; i <= 3; i++) {
             const targetX = player.x + (dirX * i);
             const targetY = player.y + (dirY * i);
 
-            // This skill only works in instanced maps
-            if (gameState.mapMode === 'overworld') {
+            if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
                 logMessage("{red:This skill only works in dungeons and castles.}");
                 if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
-                hit = true; // Prevents the "miss" message
+                hit = true;
                 break;
             }
 
-            let map;
-            let theme;
-            if (gameState.mapMode === 'dungeon') {
-                map = chunkManager.caveMaps[gameState.currentCaveId];
-                theme = typeof CAVE_THEMES !== 'undefined' ? CAVE_THEMES[gameState.currentCaveTheme] || { floor: '.' } : { floor: '.' };
-            } else {
-                map = chunkManager.castleMaps[gameState.currentCastleId];
-                theme = { floor: '.' };
-            }
+            const { isSolid } = _getSkillTileInfo(targetX, targetY);
+            if (isSolid) break;
 
-            const tile = (map && map[targetY] && map[targetY][targetX]) ? map[targetY][targetX] : ' ';
-            // 🚨 GHOST GUARD
             const enemy = gameState.instancedEnemies.find(e => e && e.x === targetX && e.y === targetY && e.health > 0);
-            
-            // PERFORMANCE WIN: Fast-path target loop breaks instantly on walls!
-            if (tile === '▓' || tile === '▒' || tile === '🧱') break;
 
             if (enemy) {
                 const eData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[enemy.tile] : null;
                 const tags = eData ? (eData.tags || []) : [];
 
-                // 🚨 BUG FIX & LORE WIN: Immunity Logic
-                // You cannot use Charisma to pacify a robot or a Void Demon!
                 if (enemy.isBoss || tags.includes('construct') || tags.includes('void') || tags.includes('demon') || tags.includes('undead')) {
                     logMessage(`{red:The ${enemy.name}'s mind is alien. It cannot be pacified!}`);
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
@@ -1347,35 +1347,28 @@ async function executePacify(dirX, dirY) {
                     break;
                 }
 
-                // Found a valid target!
                 hit = true;
 
-                // --- 3. Calculate Success Chance ---
                 const effCha = (Number(player.charisma) || 1) + (Number(player.charismaBonus) || 0);
                 const successChance = Math.min(0.75, effCha * 0.05);
 
                 if (Math.random() < successChance) {
-                    // --- SUCCESS ---
-                    // LORE WIN: Instead of deleting them, we transform them into passive entities
                     logMessage(`{green:You soothe the ${enemy.name}'s rage! It becomes dazed.}`);
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playMagic();
                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, "DAZED", "#4ade80");
-                    
-                    // Reward the player for dealing with the encounter non-lethally!
+
                     if (typeof grantXp === 'function') grantXp(Math.floor(enemy.xp * 0.8));
 
-                    // Change their AI status to idle permanently
                     enemy.name = `Dazed ${enemy.name}`;
                     enemy.attack = 0;
                     enemy.caster = false;
-                    enemy.color = '#9ca3af'; // Grey out
-
+                    enemy.isRanged = false;
+                    enemy.color = '#9ca3af';
                 } else {
-                    // --- FAILURE ---
                     logMessage(`{red:Your attempt to pacify the ${enemy.name} fails!}`);
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
                 }
-                break; // Stop looping, we found our target
+                break;
             }
         }
 
@@ -1384,7 +1377,6 @@ async function executePacify(dirX, dirY) {
             if (typeof AudioSystem !== 'undefined') AudioSystem.playClick();
         }
 
-        // --- 4. Finalize Turn ---
         triggerAbilityCooldown('pacify');
         if (typeof endPlayerTurn === 'function') await endPlayerTurn();
         if (typeof render === 'function') render();
@@ -1399,69 +1391,64 @@ async function executeTame(dirX, dirY) {
     const skillData = typeof SKILL_DATA !== 'undefined' ? SKILL_DATA["tame"] : null;
     if (!skillData) return;
 
-    // --- 🚨 LOCK THE ENGINE ---
     if (typeof isProcessingMove !== 'undefined' && isProcessingMove) return;
 
     try {
         isProcessingMove = true;
-        // 🚨 SECURITY FIX: Re-verify resource cost!
+
         if (player.psyche < skillData.cost) {
             logMessage(`{red:Your mind is too clouded to tame this beast. (Not enough Psyche)}`);
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             return;
         }
 
-        // 1. Deduct Cost
         if (typeof window.modifyVital === 'function') window.modifyVital('psyche', -skillData.cost);
         else player.psyche -= skillData.cost;
-        
+
         let hit = false;
 
-        // Range: 1-2 tiles
         for (let i = 1; i <= 2; i++) {
             const targetX = player.x + (dirX * i);
             const targetY = player.y + (dirY * i);
 
-            // Check for instanced enemies (Dungeon/Castle)
-            if (gameState.mapMode === 'overworld') {
+            if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
                 logMessage("{red:The beast is too wild here. Drive it into a cave first.}");
                 if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
                 hit = true;
                 break;
             }
 
-            // 🚨 GHOST GUARD
-            let enemy = gameState.instancedEnemies.find(e => e && e.x === targetX && e.y === targetY && e.health > 0);
+            const enemy = gameState.instancedEnemies.find(e => e && e.x === targetX && e.y === targetY && e.health > 0);
 
             if (enemy) {
                 hit = true;
 
-                // --- EXPANSION WIN: Expanded list of Tameable Beasts ---
-                const beastTiles = ['w', '@', '🦂', '🐺', '🐗', '🐸', '🦇', '🦌'];
-                
-                if (!beastTiles.includes(enemy.tile)) {
-                    logMessage("{red:You can only tame beasts!}");
+                const eTemplate = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[enemy.tile] : null;
+                const beastTiles = ['w', '@', '🦂', '🐺', '🐗', '🐸', '🦇', '🦌', '🐻', '🐻d', 'Ø', '🧌', '🐲', '🦖', '🦅'];
+                const isTameable = beastTiles.includes(enemy.tile) || Boolean(eTemplate && (eTemplate.mountable || (eTemplate.tags && eTemplate.tags.includes('beast'))));
+
+                if (!isTameable || enemy.isBoss) {
+                    logMessage("{red:You can only tame wild beasts!}");
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
                     break;
                 }
 
-                // Check HP Threshold (30%)
                 const hpPercent = enemy.health / enemy.maxHealth;
                 if (hpPercent > 0.30) {
-                    logMessage(`{red:The ${enemy.name} is too healthy to tame! Weaken it first.}`);
+                    logMessage(`{red:The ${enemy.name} is too healthy to tame! Weaken it below 30% HP first.}`);
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
                     break;
                 }
 
-                // Success Roll
                 const effCha = (Number(player.charisma) || 1) + (Number(player.charismaBonus) || 0);
-                const tameChance = 0.3 + (effCha * 0.05); // Base 30% + 5% per Charisma
+                const hasWhisperer = Boolean(player.talents && player.talents.includes('beast_whisperer'));
+                const tameChance = Math.min(0.95, 0.30 + (effCha * 0.05) + (hasWhisperer ? 0.20 : 0));
+
                 if (Math.random() < tameChance) {
                     logMessage(`{green:You calm the ${enemy.name}... It accepts you as its master!}`);
-                    
-                    // --- MOUNT EXPANSION ---
-                    const rideableBeasts = ['w', '🐺', '🐻', 'Ø', '🦖', '🐗', '@', '🕷️', '🧌', '🐲'];
-                    const isRideable = rideableBeasts.includes(enemy.tile);
+
+                    const rideableBeasts = ['w', '🐺', '🐻', '🐻d', 'Ø', '🦖', '🐗', '@', '🕷️', '🧌', '🐲', '🦅'];
+                    const isRideable = Boolean((eTemplate && eTemplate.mountable) || rideableBeasts.includes(enemy.tile));
                     if (isRideable) {
                         setTimeout(() => logMessage(`{cyan:This beast is large enough to ride! Press [Z] to Mount.}`), 500);
                     }
@@ -1469,32 +1456,35 @@ async function executeTame(dirX, dirY) {
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playMagic();
                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, "TAMED!", "#4ade80");
 
-                    // Create Companion
+                    const petMaxHp = (Number(enemy.maxHealth) || 15) + (hasWhisperer ? 10 : 0);
+
                     player.companion = {
                         name: `Tamed ${enemy.name}`,
                         tile: enemy.tile,
                         type: "beast",
-                        hp: enemy.maxHealth, // Heals up when tamed
-                        maxHp: enemy.maxHealth,
-                        attack: enemy.attack,
-                        defense: enemy.defense || 0,
-                        x: player.x, // Temp position
+                        isRideable: isRideable,
+                        hp: petMaxHp,
+                        maxHp: petMaxHp,
+                        attack: Number(enemy.attack) || 3,
+                        defense: Number(enemy.defense) || 0,
+                        level: 1,
+                        xp: 0,
+                        xpToNext: 50,
+                        x: player.x,
                         y: player.y
                     };
 
-                    // Remove enemy
                     gameState.instancedEnemies = gameState.instancedEnemies.filter(e => e && e.id !== enemy.id);
-                    
-                    // Clear the map tile so it doesn't leave a ghost sprite
-                    let map = gameState.mapMode === 'dungeon' ? chunkManager.caveMaps[gameState.currentCaveId] : chunkManager.castleMaps[gameState.currentCastleId];
+
+                    const map = gameState.mapMode === 'dungeon' ? chunkManager.caveMaps[gameState.currentCaveId] : chunkManager.castleMaps[gameState.currentCastleId];
                     let validFloor = '.';
                     if (gameState.mapMode === 'dungeon' && typeof CAVE_THEMES !== 'undefined' && CAVE_THEMES[gameState.currentCaveTheme]) {
                         validFloor = CAVE_THEMES[gameState.currentCaveTheme].floor;
                     }
-                    map[targetY][targetX] = validFloor;
-                    
-                    if (typeof playerRef !== 'undefined') playerRef.update({ companion: player.companion });
+                    if (map && map[targetY]) map[targetY][targetX] = validFloor;
+                    gameState.mapDirty = true;
 
+                    if (typeof window.renderPetUI === 'function') window.renderPetUI();
                 } else {
                     logMessage(`{red:The ${enemy.name} resists your call and snaps at you!}`);
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
@@ -1517,68 +1507,47 @@ async function executeTame(dirX, dirY) {
     }
 }
 
-/**
- * Executes the Inflict Madness skill on a target
- * after the player chooses a direction.
- */
-
 async function executeInflictMadness(dirX, dirY) {
     const player = gameState.player;
     const skillData = typeof SKILL_DATA !== 'undefined' ? SKILL_DATA["inflictMadness"] : null;
     if (!skillData) return;
 
-    // --- 🚨 LOCK THE ENGINE ---
     if (typeof isProcessingMove !== 'undefined' && isProcessingMove) return;
 
     try {
         isProcessingMove = true;
-        // 🚨 SECURITY FIX: Re-verify resource cost!
+
         if (player.psyche < skillData.cost) {
             logMessage(`{red:Your mind is too clouded to assault another's. (Not enough Psyche)}`);
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             return;
         }
 
-        // --- 1. Deduct Cost ---
         if (typeof window.modifyVital === 'function') window.modifyVital('psyche', -skillData.cost);
         else player.psyche -= skillData.cost;
-        
+
         let hit = false;
 
-        // Loop 1 to 3 tiles away
         for (let i = 1; i <= 3; i++) {
             const targetX = player.x + (dirX * i);
             const targetY = player.y + (dirY * i);
 
-            if (gameState.mapMode === 'overworld') {
+            if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
                 logMessage("{red:This skill only works in dungeons and castles.}");
                 if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
                 hit = true;
                 break;
             }
 
-            let map;
-            let theme;
-            if (gameState.mapMode === 'dungeon') {
-                map = chunkManager.caveMaps[gameState.currentCaveId];
-                theme = typeof CAVE_THEMES !== 'undefined' ? CAVE_THEMES[gameState.currentCaveTheme] || { floor: '.' } : { floor: '.' };
-            } else {
-                map = chunkManager.castleMaps[gameState.currentCastleId];
-                theme = { floor: '.' };
-            }
+            const { isSolid } = _getSkillTileInfo(targetX, targetY);
+            if (isSolid) break;
 
-            const tile = (map && map[targetY] && map[targetY][targetX]) ? map[targetY][targetX] : ' ';
-            // 🚨 GHOST GUARD
             const enemy = gameState.instancedEnemies.find(e => e && e.x === targetX && e.y === targetY && e.health > 0);
-            
-            // PERFORMANCE WIN: Fast-path target loop breaks instantly on walls!
-            if (tile === '▓' || tile === '▒' || tile === '🧱') break;
 
             if (enemy) {
                 const eData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[enemy.tile] : null;
                 const tags = eData ? (eData.tags || []) : [];
 
-                // 🚨 BUG FIX & LORE WIN: Immunity Logic
                 if (enemy.isBoss || tags.includes('construct') || tags.includes('undead')) {
                     logMessage(`{red:The ${enemy.name} has no mind to shatter!}`);
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
@@ -1586,26 +1555,21 @@ async function executeInflictMadness(dirX, dirY) {
                     break;
                 }
 
-                // Found a valid target!
                 hit = true;
 
-                // --- 3. Calculate Success Chance ---
                 const effCha = (Number(player.charisma) || 1) + (Number(player.charismaBonus) || 0);
-                const successChance = Math.min(0.75, effCha * 0.05); 
+                const successChance = Math.min(0.75, effCha * 0.05);
 
                 if (Math.random() < successChance) {
-                    // --- SUCCESS ---
                     logMessage(`{purple:You assault the ${enemy.name}'s mind! It goes mad!}`);
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playMagic();
                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, "MADNESS", "#a855f7");
-                    enemy.madnessTurns = 5; // Set status for 5 turns
-
+                    enemy.madnessTurns = 5;
                 } else {
-                    // --- FAILURE ---
                     logMessage(`{gray:The ${enemy.name} resists your mental assault!}`);
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
                 }
-                break; // Stop looping, we found our target
+                break;
             }
         }
 
@@ -1614,7 +1578,6 @@ async function executeInflictMadness(dirX, dirY) {
             if (typeof AudioSystem !== 'undefined') AudioSystem.playClick();
         }
 
-        // --- 4. Finalize Turn ---
         triggerAbilityCooldown('inflictMadness');
         if (typeof endPlayerTurn === 'function') await endPlayerTurn();
         if (typeof render === 'function') render();
@@ -1625,99 +1588,100 @@ async function executeInflictMadness(dirX, dirY) {
 }
 
 /**
- * Throws a stick of Dwarven TNT. Deals massive damage and destroys cracked walls.
+ * Throws a stick of Dwarven TNT. Raycasts cleanly against walls, deals massive AoE damage,
+ * and shatters cracked walls ('🏚').
  */
-
 async function executeThrowTNT(dirX, dirY) {
     const player = gameState.player;
-    
-    // --- 🚨 LOCK THE ENGINE ---
+
     if (typeof isProcessingMove !== 'undefined' && isProcessingMove) return;
 
     try {
         isProcessingMove = true;
-        // 1. Consume the TNT from Inventory (GHOST GUARD added)
+
         const invIndex = player.inventory.findIndex(i => i && i.name === 'Dwarven TNT' && !i.isEquipped);
         if (invIndex > -1) {
             player.inventory[invIndex].quantity--;
             if (player.inventory[invIndex].quantity <= 0) player.inventory.splice(invIndex, 1);
-            if (typeof playerRef !== 'undefined') playerRef.update({ inventory: typeof getSanitizedInventory === 'function' ? getSanitizedInventory() : player.inventory });
+            if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave();
         } else {
             logMessage("{red:You are out of Dwarven TNT.}");
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
-            return; 
+            return;
         }
 
-        // 2. Calculate Landing Zone (Throw it 3 tiles away)
-        const targetX = player.x + (dirX * 3);
-        const targetY = player.y + (dirY * 3);
+        // Raycast 1..3 tiles so TNT doesn't pass through solid walls
+        let targetX = player.x;
+        let targetY = player.y;
+        for (let i = 1; i <= 3; i++) {
+            const checkX = player.x + (dirX * i);
+            const checkY = player.y + (dirY * i);
+            const { tile, isSolid } = _getSkillTileInfo(checkX, checkY);
+            if (tile === '🏚' || tile === '🏚️') {
+                targetX = checkX; targetY = checkY;
+                break;
+            }
+            if (isSolid) break;
+            targetX = checkX; targetY = checkY;
+        }
 
         logMessage("{orange:You lob the TNT! KABOOM!}");
-        gameState.screenShake = 30; // Massive shake!
-        
-        // JUICE WIN: Massive orange flash on explosion
+        gameState.screenShake = 30;
         gameState.screenFlash = { color: '#f97316', alpha: 0.6, decay: 0.1 };
-        
+
         if (typeof AudioSystem !== 'undefined') AudioSystem.playNoise(0.5, 0.4, 200);
 
         const tntPayload = {};
 
-        // Check if the player is caught in their own explosion!
-        if (Math.abs(targetX - player.x) <= 1 && Math.abs(targetY - player.y) <= 1) {
+        if (Math.abs(targetX - player.x) <= 1 && Math.abs(targetY - player.y) <= 1 && !gameState.godMode) {
             logMessage("{red:You were caught in your own blast! (-15 HP)}");
             if (typeof window.modifyVital === 'function') window.modifyVital('health', -15);
             else player.health -= 15;
         }
 
-        // 3. Detonate in a 3x3 Area
         for (let y = targetY - 1; y <= targetY + 1; y++) {
             for (let x = targetX - 1; x <= targetX + 1; x++) {
-                
-                // A. Deal 30 Damage to any enemies caught in the blast (Batched!)
                 if (typeof applySpellDamage === 'function') {
                     const res = await applySpellDamage(x, y, 30, 'fireball', true);
                     if (res && res.hit) {
-                        Object.assign(tntPayload, res.payload);
+                        if (res.payload) Object.assign(tntPayload, res.payload);
                         if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(x, y, '#f97316', 5);
                     }
                 }
 
-                // B. Blow up Cracked Walls (🏚) to reveal rare gems and mithril!
                 let tileAt;
-                if (gameState.mapMode === 'overworld') tileAt = chunkManager.getTile(x, y);
+                if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') tileAt = chunkManager.getTile(x, y);
                 else if (gameState.mapMode === 'dungeon') tileAt = chunkManager.caveMaps[gameState.currentCaveId]?.[y]?.[x];
                 else if (gameState.mapMode === 'castle') tileAt = chunkManager.castleMaps[gameState.currentCastleId]?.[y]?.[x];
 
                 if (tileAt === '🏚' || tileAt === '🏚️') {
-                    // 20% Mithril, 40% Diamond, 40% Massive Gold Cache
                     const roll = Math.random();
                     let loot = '$';
                     if (roll < 0.20) loot = '💠';
                     else if (roll < 0.60) loot = '💎';
 
-                    if (gameState.mapMode === 'overworld') chunkManager.setWorldTile(x, y, loot);
+                    if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') chunkManager.setWorldTile(x, y, loot, 24);
                     else if (gameState.mapMode === 'dungeon') chunkManager.caveMaps[gameState.currentCaveId][y][x] = loot;
-                    else if (gameState.mapMode === 'castle') chunkManager.castleMaps[gameState.currentCastleId][y][x] = loot; 
-                    
+                    else if (gameState.mapMode === 'castle') chunkManager.castleMaps[gameState.currentCastleId][y][x] = loot;
+
+                    gameState.mapDirty = true;
                     logMessage("{yellow:The explosion shatters a cracked wall, revealing hidden treasure!}");
                 }
             }
         }
-        
-        // Push the entire explosion payload to Firebase instantly
+
         if (Object.keys(tntPayload).length > 0 && typeof rtdb !== 'undefined') {
             rtdb.ref().update(tntPayload).catch(e => console.error("TNT Batch Error:", e));
         }
-        
-        // Finalize Turn
+
         gameState.isAiming = false;
-        
-        // Prevent rendering alive UI or clearing death states if the blast killed you!
+
         if (player.health <= 0 || gameState.isDead) return;
 
         if (typeof endPlayerTurn === 'function') await endPlayerTurn();
         if (typeof render === 'function') render();
         if (typeof renderInventory === 'function') renderInventory();
+        if (typeof renderHotbar === 'function') renderHotbar();
 
     } finally {
         isProcessingMove = false;
@@ -1725,14 +1689,12 @@ async function executeThrowTNT(dirX, dirY) {
 }
 
 // --- Event Delegation ---
-// Attaches exactly ONE listener to the skillbook list, bypassing inline DOM bindings.
 function initSkillbookListeners() {
     const skillListEl = document.getElementById('skillList');
     if (skillListEl && !skillListEl.dataset.listenersBound) {
         skillListEl.addEventListener('click', (e) => {
             const skillItem = e.target.closest('.skill-item');
             if (skillItem && skillItem.dataset.skill) {
-                // 🚨 BUG FIX: Stop event from bubbling up to the modal background and instantly closing it
                 e.stopPropagation();
                 useSkill(skillItem.dataset.skill);
             }
@@ -1743,9 +1705,10 @@ function initSkillbookListeners() {
     const closeSkillBtn = document.getElementById('closeSkillButton');
     if (closeSkillBtn && !closeSkillBtn.dataset.listenerBound) {
         closeSkillBtn.addEventListener('click', () => {
+            if (typeof AudioSystem !== 'undefined') AudioSystem.playClick();
             const skillModal = document.getElementById('skillModal');
             if (skillModal) skillModal.classList.add('hidden');
-            if (document.activeElement) document.activeElement.blur(); 
+            if (document.activeElement) document.activeElement.blur();
         });
         closeSkillBtn.dataset.listenerBound = 'true';
     }
