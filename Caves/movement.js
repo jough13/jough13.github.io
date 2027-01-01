@@ -1469,8 +1469,27 @@ async function attemptMovePlayer(newX, newY) {
             moveCost = 0;
         }
 
-        if (!isStationaryLoot && (gameState.weather === 'storm' || gameState.weather === 'snow')) {
-            moveCost += 1;
+        let weatherMovePenalty = 0;
+        if (
+            !isStationaryLoot &&
+            gameState.mapMode === 'overworld' &&
+            !gameState.player.isMounted &&
+            !gameState.player.isSailing &&
+            (gameState.weather === 'storm' || gameState.weather === 'snow') &&
+            (gameState.player.weatherIntensity || 0) >= 0.5
+        ) {
+            const inv = gameState.player.inventory || [];
+            const acc = gameState.player.equipment && gameState.player.equipment.accessory;
+            const hasWarmth = gameState.weather === 'snow' && (
+                gameState.player.fireResistTurns > 0 ||
+                inv.some(i => i && (i.name === 'Torch' || i.name === 'Ever-Burning Candle')) ||
+                (acc && (acc.templateId === '💍s' || acc.name === 'Amulet of Seasons'))
+            );
+            // Headwinds & snowdrifts tire stamina every 4th step instead of every step,
+            // and never bleed straight into Health on flat zero-cost terrain.
+            if (!hasWarmth && ((gameState.player.metrics?.stepsTaken || gameState.playerTurnCount || 0) % 4 === 3)) {
+                weatherMovePenalty = 1;
+            }
         }
 
         let isDisembarking = false;
@@ -3058,8 +3077,9 @@ async function attemptMovePlayer(newX, newY) {
             return;
         }
 
-        const staminaDeficit = moveCost - gameState.player.stamina;
-        if (moveCost > gameState.player.stamina && gameState.player.health <= staminaDeficit) {
+        const totalMoveCost = moveCost + (gameState.player.stamina > moveCost ? weatherMovePenalty : 0);
+        const staminaDeficit = totalMoveCost - gameState.player.stamina;
+        if (totalMoveCost > gameState.player.stamina && gameState.player.health <= staminaDeficit) {
             logMessage("{red:You're too tired, and pushing on would be fatal!}");
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             return;
@@ -3116,10 +3136,10 @@ async function attemptMovePlayer(newX, newY) {
             gameState.player.metrics.stepsTaken = (gameState.player.metrics.stepsTaken || 0) + 1;
         }
 
-        if (gameState.player.stamina >= moveCost) {
-            if (moveCost > 0) {
-                window.modifyVital('stamina', -moveCost);
-                if (moveCost > 1) logMessage(`{gray:Traversing the difficult terrain costs ${moveCost} stamina.}`);
+        if (gameState.player.stamina >= totalMoveCost) {
+            if (totalMoveCost > 0) {
+                window.modifyVital('stamina', -totalMoveCost);
+                if (moveCost > 1) logMessage(`{gray:Traversing the difficult terrain costs ${totalMoveCost} stamina.}`);
             }
         } else {
             window.modifyVital('stamina', -gameState.player.stamina);
