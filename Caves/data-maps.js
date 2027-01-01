@@ -2076,7 +2076,7 @@ window.CASTLE_LAYOUTS = {
 
     // --- EXPANSION WIN: New Castle Layouts ---
     OBSERVATORY: {
-        spawn: { x: 10, y: 18 },
+        spawn: { x: 10, y: 17 },
         map: [
             '▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓',
             '▓........🔭.........▓',
@@ -2101,7 +2101,7 @@ window.CASTLE_LAYOUTS = {
         ]
     },
     LOST_CITY: {
-        spawn: { x: 15, y: 22 },
+        spawn: { x: 14, y: 21 },
         map: [
             '▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓',
             '▓.Z.......▓📦▓.......Z.........▓',
