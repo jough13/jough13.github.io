@@ -115,6 +115,7 @@ async function finalizeMapTransition() {
         y: gameState.player.y,
         mapMode: gameState.mapMode,
         mapId: gameState.currentCaveId || gameState.currentCastleId || null,
+        overworldExit: gameState.overworldExit || null,
         currentRealm: gameState.currentRealm || 0
     };
 
@@ -1597,7 +1598,10 @@ async function attemptMovePlayer(newX, newY) {
             let currentZ = 1;
             let baseId = gameState.currentCaveId;
 
-            if (parts.length >= 4 &&
+            if (gameState.currentCaveId.startsWith('cave_spire_') && parts.length >= 4 && !isNaN(parseInt(parts[3], 10))) {
+                currentZ = parseInt(parts[3], 10);
+                baseId = 'cave_spire_0';
+            } else if (parts.length >= 4 &&
                 !isNaN(parseInt(parts[parts.length - 1], 10)) &&
                 !isNaN(parseInt(parts[parts.length - 2], 10)) &&
                 !isNaN(parseInt(parts[parts.length - 3], 10))) {
@@ -3200,6 +3204,34 @@ async function attemptMovePlayer(newX, newY) {
 }
 
 function exitToOverworld(exitMessage) {
+    if (!gameState.overworldExit && gameState.mapMode === 'dungeon' && gameState.currentCaveId && !gameState.currentCaveId.startsWith('cave_spire_')) {
+        const parts = gameState.currentCaveId.split('_');
+        let ex = NaN;
+        let ey = NaN;
+        if (
+            parts.length >= 4 &&
+            !isNaN(parseInt(parts[parts.length - 1], 10)) &&
+            !isNaN(parseInt(parts[parts.length - 2], 10)) &&
+            !isNaN(parseInt(parts[parts.length - 3], 10))
+        ) {
+            ex = parseInt(parts[parts.length - 3], 10);
+            ey = parseInt(parts[parts.length - 2], 10);
+        } else if (
+            parts.length >= 3 &&
+            !isNaN(parseInt(parts[parts.length - 1], 10)) &&
+            !isNaN(parseInt(parts[parts.length - 2], 10))
+        ) {
+            ex = parseInt(parts[parts.length - 2], 10);
+            ey = parseInt(parts[parts.length - 1], 10);
+        }
+        if (!isNaN(ex) && !isNaN(ey)) {
+            const landTile = typeof chunkManager !== 'undefined' ? chunkManager.getTile(ex, ey) : '.';
+            if (landTile !== '~' && landTile !== '▓') {
+                gameState.overworldExit = { x: ex, y: ey };
+            }
+        }
+    }
+
     if (gameState.overworldExit) {
         gameState.player.x = gameState.overworldExit.x;
         gameState.player.y = gameState.overworldExit.y;
