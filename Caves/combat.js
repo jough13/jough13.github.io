@@ -3,10 +3,10 @@
 // --- ENEMY NETWORK MANAGER (SPATIAL HASHING) ---
 const EnemyNetworkManager = {
     listeners: {},
-    
+
     // Helper to get chunk ID from world coordinates
     getChunkId: (x, y) => `${Math.floor(x / 16)},${Math.floor(y / 16)}`,
-    
+
     // Helper to get exact Firebase path for an enemy (ISOLATED BY REALM & LAYER)
     getPath: (x, y, enemyId) => {
         let realmPrefix = '';
@@ -16,40 +16,39 @@ const EnemyNetworkManager = {
         if (gameState.mapMode === 'underworld') {
             realmPrefix += 'underworld/';
         }
-        
+
         return `worldEnemies/${realmPrefix}${Math.floor(x / 16)},${Math.floor(y / 16)}/${enemyId}`;
     },
-    
+
     syncChunks: function(playerX, playerY) {
         if (gameState.mapMode !== 'overworld' && gameState.mapMode !== 'underworld') return;
-        
+
         const pChunkX = Math.floor(playerX / 16);
         const pChunkY = Math.floor(playerY / 16);
         const VIEW_RADIUS = 2; // Listens to a 5x5 chunk grid around player
         const visibleChunks = new Set();
-        
+
         // 1. Attach new listeners
-        for(let y = -VIEW_RADIUS; y <= VIEW_RADIUS; y++) {
-            for(let x = -VIEW_RADIUS; x <= VIEW_RADIUS; x++) {
+        for (let y = -VIEW_RADIUS; y <= VIEW_RADIUS; y++) {
+            for (let x = -VIEW_RADIUS; x <= VIEW_RADIUS; x++) {
                 const chunkId = `${pChunkX + x},${pChunkY + y}`;
                 visibleChunks.add(chunkId);
-                
+
                 if (!this.listeners[chunkId]) {
                     this.listenToChunk(chunkId);
                 }
             }
         }
-        
+
         // 2. Detach old listeners that are now out of range
-        for(const chunkId in this.listeners) {
+        for (const chunkId in this.listeners) {
             if (!visibleChunks.has(chunkId)) {
                 this.unloadChunk(chunkId);
             }
         }
     },
-    
+
     listenToChunk: function(chunkId) {
-        // --- MULTIVERSE & LAYER PATH ISOLATION ---
         let realmPrefix = '';
         if (gameState.currentRealm !== 0 && gameState.currentRealm) {
             realmPrefix = `realm_${gameState.currentRealm}/`;
@@ -57,9 +56,9 @@ const EnemyNetworkManager = {
         if (gameState.mapMode === 'underworld') {
             realmPrefix += 'underworld/';
         }
-        
+
         const ref = rtdb.ref(`worldEnemies/${realmPrefix}${chunkId}`);
-        
+
         const onAdded = ref.on('child_added', (snapshot) => {
             const key = snapshot.key;
             const val = snapshot.val();
@@ -70,7 +69,7 @@ const EnemyNetworkManager = {
                 gameState.mapDirty = true;
             }
         });
-        
+
         const onChanged = ref.on('child_changed', (snapshot) => {
             const key = snapshot.key;
             const val = snapshot.val();
@@ -79,18 +78,25 @@ const EnemyNetworkManager = {
                 if (oldEnemy && val.health < oldEnemy.health) {
                     const damageDiff = oldEnemy.health - val.health;
                     if (damageDiff > 0 && typeof ParticleSystem !== 'undefined') {
-                        ParticleSystem.createFloatingText(val.x, val.y, `-${damageDiff}`, '#cbd5e1'); 
+                        ParticleSystem.createFloatingText(val.x, val.y, `-${damageDiff}`, '#cbd5e1');
                         ParticleSystem.createExplosion(val.x, val.y, '#ef4444', 3);
                     }
                 }
                 const oldX = oldEnemy ? oldEnemy.x : null;
                 const oldY = oldEnemy ? oldEnemy.y : null;
-                gameState.sharedEnemies[key] = val;
-                if (typeof updateSpatialMap === 'function') updateSpatialMap(key, oldX, oldY, val.x, val.y);
+
+                // Immediately drop dead enemies so corpses never linger before child_removed fires
+                if (val.health <= 0) {
+                    if (typeof updateSpatialMap === 'function') updateSpatialMap(key, oldX, oldY, null, null);
+                    delete gameState.sharedEnemies[key];
+                } else {
+                    gameState.sharedEnemies[key] = val;
+                    if (typeof updateSpatialMap === 'function') updateSpatialMap(key, oldX, oldY, val.x, val.y);
+                }
                 gameState.mapDirty = true;
             }
         });
-        
+
         const onRemoved = ref.on('child_removed', (snapshot) => {
             const key = snapshot.key;
             if (gameState.sharedEnemies[key]) {
@@ -100,10 +106,10 @@ const EnemyNetworkManager = {
                 gameState.mapDirty = true;
             }
         });
-        
+
         this.listeners[chunkId] = { ref, onAdded, onChanged, onRemoved };
     },
-    
+
     unloadChunk: function(chunkId) {
         const listener = this.listeners[chunkId];
         if (listener) {
@@ -112,9 +118,9 @@ const EnemyNetworkManager = {
             listener.ref.off('child_removed', listener.onRemoved);
             delete this.listeners[chunkId];
         }
-        
+
         Object.entries(gameState.sharedEnemies).forEach(([eId, enemy]) => {
-            if (!enemy) return; // 🚨 GHOST GUARD
+            if (!enemy) return;
             const eChunk = this.getChunkId(enemy.x, enemy.y);
             if (eChunk === chunkId) {
                 if (typeof updateSpatialMap === 'function') updateSpatialMap(eId, enemy.x, enemy.y, null, null);
@@ -123,9 +129,9 @@ const EnemyNetworkManager = {
         });
         gameState.mapDirty = true;
     },
-    
+
     clearAll: function() {
-        for(const chunkId in this.listeners) {
+        for (const chunkId in this.listeners) {
             this.unloadChunk(chunkId);
         }
     }
@@ -135,11 +141,10 @@ const EnemyNetworkManager = {
  * Fast Bresenham's Line Algorithm for Line of Sight checking.
  * Returns true if the path from (x0, y0) to (x1, y1) is clear of solid obstacles.
  */
-
 function hasLineOfSight(x0, y0, x1, y1) {
-    // 🚨 BUG FIX: Force inputs to integers to prevent infinite floating-point loops
-    x0 = Math.floor(x0); y0 = Math.floor(y0);
-    x1 = Math.floor(x1); y1 = Math.floor(y1);
+    x0 = Math.floor(Number(x0)); y0 = Math.floor(Number(y0));
+    x1 = Math.floor(Number(x1)); y1 = Math.floor(Number(y1));
+    if (isNaN(x0) || isNaN(y0) || isNaN(x1) || isNaN(y1)) return false;
 
     let dx = Math.abs(x1 - x0);
     let dy = Math.abs(y1 - y0);
@@ -149,8 +154,9 @@ function hasLineOfSight(x0, y0, x1, y1) {
 
     let currX = x0;
     let currY = y0;
+    let safetySteps = 0;
 
-    while (true) {
+    while (safetySteps++ < 100) {
         if (currX === x1 && currY === y1) return true;
 
         if (currX !== x0 || currY !== y0) {
@@ -160,16 +166,14 @@ function hasLineOfSight(x0, y0, x1, y1) {
                     tileAt = chunkManager.getTile(currX, currY);
                 } else if (gameState.mapMode === 'dungeon') {
                     const map = chunkManager.caveMaps[gameState.currentCaveId];
-                    // Safely chain the Y and X lookups
                     tileAt = map?.[currY]?.[currX] || ' ';
                 } else if (gameState.mapMode === 'castle') {
                     const map = chunkManager.castleMaps[gameState.currentCastleId];
-                    
                     tileAt = map?.[currY]?.[currX] || ' ';
                 }
             }
 
-            if (['▓', '▒', '🧱', '^', '+', ' '].includes(tileAt)) {
+            if (['▓', '▒', '🧱', '^', '+', '🔒', ' '].includes(tileAt)) {
                 return false;
             }
         }
@@ -178,28 +182,27 @@ function hasLineOfSight(x0, y0, x1, y1) {
         if (e2 > -dy) { err -= dy; currX += sx; }
         if (e2 < dx) { err += dx; currY += sy; }
     }
+    return false;
 }
 
 /**
  * Scales an enemy based on distance from the center of the world.
  * Adds prefixes (Weak, Feral, Ancient) and buffs stats.
  */
-
 function getScaledEnemy(enemyTemplate, x, y) {
-    // 1. Calculate Distance & Zone
     const dist = Math.sqrt(x * x + y * y);
     const zoneLevel = Math.floor(dist / 150);
 
-    // 2. Clone the template
-    let enemy = { ...enemyTemplate };
+    // Clone template and decouple tags array to avoid mutating global ENEMY_DATA
+    let enemy = {
+        ...enemyTemplate,
+        tags: Array.isArray(enemyTemplate.tags) ? [...enemyTemplate.tags] : []
+    };
 
-    // 3. Apply Base Scaling (10% stats per zone level)
     const multiplier = 1 + (zoneLevel * 0.10);
 
-    // --- MULTIVERSE REALM MULTIPLIER ---
     let realmMultiplier = 1.0;
     if (typeof gameState !== 'undefined' && gameState.currentRealm !== 0 && gameState.realmMutators) {
-        // Stack the buffs of all active mutators
         gameState.realmMutators.forEach(m => {
             if (window.REALM_MUTATORS && window.REALM_MUTATORS[m]) {
                 realmMultiplier *= window.REALM_MUTATORS[m].enemyBuff;
@@ -207,20 +210,16 @@ function getScaledEnemy(enemyTemplate, x, y) {
         });
     }
 
-    // Add a +/- 10% variance to health so packs of enemies don't all have identical HP!
-    const variance = 0.9 + (Math.random() * 0.2); 
-    
-    // --- Strict Number Coercion ---
-    // Prevents NaN database corruption if an enemy template is malformed!
+    const variance = 0.9 + (Math.random() * 0.2);
+
     const safeMaxHealth = Number(enemy.maxHealth) || 10;
     const safeAttack = Number(enemy.attack) || 1;
     const safeXp = Number(enemy.xp) || 5;
-    
-    // Apply Multipliers
+    enemy.defense = Number(enemy.defense) || 0;
+
     enemy.maxHealth = Math.max(1, Math.floor(safeMaxHealth * multiplier * realmMultiplier * variance));
     enemy.attack = Math.floor(safeAttack * multiplier * realmMultiplier) + Math.floor(zoneLevel / 3);
-    
-    // Double XP inherently in alternate dimensions on top of the scaling!
+
     if (typeof gameState !== 'undefined' && gameState.currentRealm !== 0) {
         enemy.xp = Math.floor(safeXp * multiplier * realmMultiplier * 2);
     } else {
@@ -228,27 +227,20 @@ function getScaledEnemy(enemyTemplate, x, y) {
     }
 
     // --- SAFE ZONE NERF ---
-    // Expanded safe zone from 100 to 500 tiles!
-    // Exclude the underworld from the safe zone nerf since it's meant to be harder
     if (dist < 500 && gameState.mapMode !== 'underworld') {
-        // Reduce Attack by 2 (Min 1). 
-        enemy.attack = Math.max(1, enemy.attack - 2); 
-        // Reduce HP by 40% so they die much faster
-        enemy.maxHealth = Math.ceil(enemy.maxHealth * 0.6); 
-    }
-    
-    // --- NEWBIE GRACE PERIOD ---
-    // If the player is level 3 or under, forcibly cap enemy stats within the first 1000 tiles.
-    if (gameState && gameState.player && gameState.player.level <= 3 && dist < 1000 && gameState.mapMode !== 'underworld') {
-        enemy.attack = Math.min(enemy.attack, 3); // Max 3 damage
-        enemy.maxHealth = Math.min(enemy.maxHealth, 15); // Max 15 HP
-        enemy.defense = Math.min(enemy.defense || 0, 1); // Max 1 Defense so newbies can actually hurt them!
+        enemy.attack = Math.max(1, enemy.attack - 2);
+        enemy.maxHealth = Math.ceil(enemy.maxHealth * 0.6);
     }
 
-    // 4. Apply Zone Name (Cosmetic)
-    if (zoneLevel === 0) {
-        // No prefix for zone 0
-    } else if (zoneLevel >= 2 && zoneLevel < 5) {
+    // --- NEWBIE GRACE PERIOD ---
+    if (gameState && gameState.player && gameState.player.level <= 3 && dist < 1000 && gameState.mapMode !== 'underworld') {
+        enemy.attack = Math.min(enemy.attack, 3);
+        enemy.maxHealth = Math.min(enemy.maxHealth, 15);
+        enemy.defense = Math.min(enemy.defense, 1);
+    }
+
+    // --- ZONE PREFIX ---
+    if (zoneLevel >= 2 && zoneLevel < 5) {
         enemy.name = `Feral ${enemy.name}`;
     } else if (zoneLevel >= 5 && zoneLevel < 10) {
         enemy.name = `Elder ${enemy.name}`;
@@ -256,11 +248,9 @@ function getScaledEnemy(enemyTemplate, x, y) {
         enemy.name = `Ancient ${enemy.name}`;
     }
 
-    // --- 5. Elite Affix Roll ---
+    // --- ELITE AFFIX ROLL ---
     const eliteChance = 0.05 + (zoneLevel * 0.01);
 
-    // --- DISABLE ELITES NEAR SPAWN ---
-    // Elites can only spawn if distance > 150. 
     if ((dist > 150 || gameState.mapMode === 'underworld') && !enemy.isBoss && Math.random() < eliteChance && typeof ENEMY_PREFIXES !== 'undefined') {
         const prefixKeys = Object.keys(ENEMY_PREFIXES);
         const prefixKey = prefixKeys[Math.floor(Math.random() * prefixKeys.length)];
@@ -272,21 +262,12 @@ function getScaledEnemy(enemyTemplate, x, y) {
 
         if (affix.statModifiers) {
             if (affix.statModifiers.attack) enemy.attack += affix.statModifiers.attack;
-            if (affix.statModifiers.defense) enemy.defense = (enemy.defense || 0) + affix.statModifiers.defense;
-            if (affix.statModifiers.maxHealth) enemy.maxHealth += affix.statModifiers.maxHealth;
+            if (affix.statModifiers.defense) enemy.defense += affix.statModifiers.defense;
+            if (affix.statModifiers.maxHealth) enemy.maxHealth = Math.max(1, enemy.maxHealth + affix.statModifiers.maxHealth);
         }
 
-        if (affix.special === 'poison') {
-            enemy.inflicts = 'poison';
-            enemy.inflictChance = 0.5;
-        } else if (affix.special === 'frostbite') {
-            enemy.inflicts = 'frostbite';
-            enemy.inflictChance = 0.5;
-        } else if (affix.special === 'burn') {
-            enemy.inflicts = 'burn';
-            enemy.inflictChance = 0.5;
-        } else if (affix.special === 'madness') {
-            enemy.inflicts = 'madness';
+        if (affix.special && ['poison', 'frostbite', 'burn', 'madness'].includes(affix.special)) {
+            enemy.inflicts = affix.special;
             enemy.inflictChance = 0.5;
         }
 
@@ -297,41 +278,44 @@ function getScaledEnemy(enemyTemplate, x, y) {
     if (typeof gameState !== 'undefined' && gameState.isBloodMoon && dist > 150 && gameState.mapMode !== 'underworld') {
         enemy.maxHealth = Math.floor(enemy.maxHealth * 1.5);
         enemy.attack += 2;
-        enemy.xp *= 2; // Double XP!
-        
-        // Give them a scary prefix if they don't have one
+        enemy.xp *= 2;
+
         if (!enemy.isElite) {
             enemy.name = `Blood-Crazed ${enemy.name}`;
-            enemy.color = '#ef4444'; // Force red color
+            enemy.color = '#ef4444';
         }
     }
 
-    // Reset current health to new max
     enemy.health = enemy.maxHealth;
-
     return enemy;
 }
 
 async function wakeUpNearbyEnemies() {
     if (gameState.mapMode !== 'overworld' && gameState.mapMode !== 'underworld') return;
+    if (typeof chunkManager === 'undefined') return;
 
     const player = gameState.player;
     if (!player) return;
 
-    const WAKE_RADIUS = 14; 
+    const WAKE_RADIUS = 14;
 
-    // We now use TWO batch objects. One for the live enemies, one for erasing the terrain.
     let spawnUpdates = {};
-    let terrainUpdates = {}; // 🚨 NEW: Holds the terrain erasure data
+    let terrainUpdates = {};
     let enemiesSpawnedCount = 0;
     let visualUpdateNeeded = false;
 
+    let realmPrefix = '';
+    if (gameState.currentRealm !== 0 && gameState.currentRealm) {
+        realmPrefix = `realm_${gameState.currentRealm}/`;
+    }
+    if (gameState.mapMode === 'underworld') {
+        realmPrefix += 'underworld/';
+    }
+
     for (let y = player.y - WAKE_RADIUS; y <= player.y + WAKE_RADIUS; y++) {
         for (let x = player.x - WAKE_RADIUS; x <= player.x + WAKE_RADIUS; x++) {
-            
             const tile = chunkManager.getTile(x, y);
-            
-            // Optimization: Skip obvious non-enemy tiles
+
             if (tile === '.' || tile === 'F' || tile === 'd' || tile === 'D' || tile === '^' || tile === '~' || tile === '≈' || tile === '🍄' || tile === '💎c' || tile === '🌋') continue;
 
             const enemyData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[tile] : null;
@@ -340,49 +324,37 @@ async function wakeUpNearbyEnemies() {
                 const enemyId = `overworld:${x},${-y}`;
 
                 if (!gameState.sharedEnemies[enemyId] && (typeof pendingSpawnData === 'undefined' || !pendingSpawnData[enemyId])) {
-                    
                     const scaledStats = getScaledEnemy(enemyData, x, y);
                     const newEnemy = {
                         ...scaledStats,
-                        tile: tile, 
+                        tile: tile,
                         x: x,
                         y: y,
                         spawnTime: Date.now()
                     };
 
-                    // A. Queue the enemy for Firebase
                     spawnUpdates[EnemyNetworkManager.getPath(x, y, enemyId)] = JSON.parse(JSON.stringify(newEnemy));
-                    
-                    // B. Local immediate feedback
+
                     if (typeof pendingSpawnData !== 'undefined') pendingSpawnData[enemyId] = newEnemy;
-                    gameState.sharedEnemies[enemyId] = newEnemy; 
+                    gameState.sharedEnemies[enemyId] = newEnemy;
                     if (typeof updateSpatialMap === 'function') updateSpatialMap(enemyId, null, null, x, y);
 
-                    // --- 🚨 THE FIX: GLOBAL TERRAIN ERASURE ---
-                    const baseTerrain = typeof getBaseTerrain === 'function' ? getBaseTerrain(x, y) : '.'; 
+                    const baseTerrain = typeof getBaseTerrain === 'function' ? getBaseTerrain(x, y) : '.';
                     const cX = Math.floor(x / 16);
                     const cY = Math.floor(y / 16);
                     const lX = (((x % 16) + 16) % 16);
                     const lY = (((y % 16) + 16) % 16);
-                    
-                    // 1. Erase from local memory to prevent immediate re-triggers
-                    if (chunkManager.loadedChunks[`${cX},${cY}`] && chunkManager.loadedChunks[`${cX},${cY}`][lY]) {
-                        chunkManager.loadedChunks[`${cX},${cY}`][lY][lX] = baseTerrain; 
+                    const cId = `${cX},${cY}`;
+                    const tKey = `${lX},${lY}`;
+
+                    if (chunkManager.loadedChunks[cId] && chunkManager.loadedChunks[cId][lY]) {
+                        chunkManager.loadedChunks[cId][lY][lX] = baseTerrain;
                     }
-                    
-                    // 2. Format the correct Firebase Path (Accounting for Multiverse/Underworld)
-                    let realmPrefix = '';
-                    if (gameState.currentRealm !== 0 && gameState.currentRealm) {
-                        realmPrefix = `realm_${gameState.currentRealm}/`;
-                    }
-                    if (gameState.mapMode === 'underworld') {
-                        realmPrefix += 'underworld/';
-                    }
-                    
-                    // 3. Queue the terrain erasure to sync to all players globally
-                    // By setting the tile to the base terrain (e.g. grass), it will NEVER spawn an enemy here again.
-                    terrainUpdates[`worldState/${realmPrefix}${cX},${cY}/${lX},${lY}`] = baseTerrain;
-                    
+                    if (!chunkManager.worldState[cId]) chunkManager.worldState[cId] = {};
+                    chunkManager.worldState[cId][tKey] = baseTerrain;
+
+                    terrainUpdates[`worldState/${realmPrefix}${cId}/${tKey}`] = baseTerrain;
+
                     enemiesSpawnedCount++;
                     visualUpdateNeeded = true;
                 }
@@ -390,59 +362,44 @@ async function wakeUpNearbyEnemies() {
         }
     }
 
-    // --- PUSH TO FIREBASE ---
     if (enemiesSpawnedCount > 0 && typeof rtdb !== 'undefined') {
-        // Send the enemies to the live database
-        rtdb.ref().update(spawnUpdates).catch(err => {
-            console.error("Mass Spawn Error:", err);
-        });
-        
-        // Send the terrain erasure to the persistent world state
-        rtdb.ref().update(terrainUpdates).catch(err => {
-            console.error("Terrain Erasure Error:", err);
-        });
+        rtdb.ref().update(spawnUpdates).catch(err => console.error("Mass Spawn Error:", err));
+        rtdb.ref().update(terrainUpdates).catch(err => console.error("Terrain Erasure Error:", err));
     }
 
     if (visualUpdateNeeded) {
-        gameState.mapDirty = true; 
-        if (typeof render === 'function') render(); 
+        gameState.mapDirty = true;
+        if (typeof render === 'function') render();
     }
 }
 
 /**
  * Asynchronously runs the AI turns for shared maps.
- * Uses Deterministic Host Election to ensure only ONE client runs the AI 
- * without requiring ANY database writes!
+ * Uses Deterministic Host Election to ensure only ONE client runs the AI.
  */
-
 async function runSharedAiTurns() {
-    if (gameState.mapMode !== 'overworld' && gameState.mapMode !== 'underworld') return; 
+    if (gameState.mapMode !== 'overworld' && gameState.mapMode !== 'underworld') return;
 
     const now = Date.now();
-    const AI_INTERVAL = 600; // 600ms AI tick rate
+    const AI_INTERVAL = 600;
 
-    // --- CLIENT-SIDE THROTTLE ---
     if (now - (window.lastLocalAIAttempt || 0) < AI_INTERVAL) return;
     window.lastLocalAIAttempt = now;
 
-    // --- 🚨 ANTI-DEADLOCK HEARTBEAT ---
     if (now - (window.lastHeartbeatPush || 0) > 5000) {
         window.lastHeartbeatPush = now;
         if (typeof onlinePlayerRef !== 'undefined' && onlinePlayerRef && typeof firebase !== 'undefined') {
-            onlinePlayerRef.update({ lastHeartbeat: firebase.database.ServerValue.TIMESTAMP }).catch(()=>{});
+            onlinePlayerRef.update({ lastHeartbeat: firebase.database.ServerValue.TIMESTAMP }).catch(() => {});
         }
     }
 
-    // --- Use centralized host checking ---
     if (typeof window.isServerHost === 'function' && !window.isServerHost()) {
-        return; // We are not the host, abort.
+        return;
     }
 
-    // --- WE ARE THE HOST: Process AI ---
     try {
         const nearestEnemyDir = await processOverworldEnemyTurns();
 
-        // Client-side intuition feedback
         if (nearestEnemyDir) {
             const player = gameState.player;
             const intuitChance = Math.min(player.intuition * 0.005, 0.5);
@@ -456,15 +413,16 @@ async function runSharedAiTurns() {
     }
 }
 
-// 🚨 BUG FIX WIN: Centralized Defense & Dodge Calculator
-// Properly tallies base attributes and temporary bonuses (like Haste or Ironskin)
+/**
+ * Centralized Defense, Dodge, and Shield Block calculator.
+ */
 function getPlayerDefenseStats() {
     const p = gameState.player;
-    if (!p) return { totalDefense: 0, dodgeChance: 0 };
-    
-    const armorDefense = p.equipment?.armor?.defense || 0;
-    const offhandDefense = p.equipment?.offhand?.defense || 0;
-    const accDefense = p.equipment?.accessory?.defense || 0;
+    if (!p) return { totalDefense: 0, dodgeChance: 0, blockChance: 0 };
+
+    const armorDefense = Number(p.equipment?.armor?.defense) || 0;
+    const offhandDefense = Number(p.equipment?.offhand?.defense) || 0;
+    const accDefense = Number(p.equipment?.accessory?.defense) || 0;
 
     const effDex = (Number(p.dexterity) || 1) + (Number(p.dexterityBonus) || 0);
     const effCon = (Number(p.constitution) || 1) + (Number(p.constitutionBonus) || 0);
@@ -474,13 +432,44 @@ function getPlayerDefenseStats() {
     const buffDefense = Number(p.defenseBonus) || 0;
     const talentDefense = (p.talents && p.talents.includes('iron_skin')) ? 1 : 0;
     const conBonus = Math.floor(effCon * 0.1);
-    
+
     const totalDefense = baseDefense + armorDefense + offhandDefense + accDefense + buffDefense + conBonus + talentDefense;
 
     let dodgeChance = Math.min(effLuck * 0.002, 0.25);
     if (p.talents && p.talents.includes('evasion')) dodgeChance += 0.10;
 
-    return { totalDefense, dodgeChance };
+    const blockChance = Number(p.equipment?.offhand?.blockChance) || 0;
+
+    return { totalDefense, dodgeChance, blockChance };
+}
+
+/**
+ * Helper to resolve overworld enemy loot drops safely on death.
+ */
+function _dropOverworldEnemyLoot(enemy, x, y, tileChar) {
+    const baseEnemyData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[tileChar] : null;
+    if (!baseEnemyData || typeof chunkManager === 'undefined') return;
+
+    const lootData = {
+        ...baseEnemyData,
+        isElite: enemy.isElite,
+        x: x,
+        y: y,
+        tile: tileChar,
+        raidInstanceId: enemy.raidInstanceId
+    };
+    const droppedLoot = typeof generateEnemyLoot === 'function' ? generateEnemyLoot(gameState.player, lootData) : '$';
+    if (!droppedLoot) return;
+
+    const currentTerrain = chunkManager.getTile(x, y);
+    const isProtectedTile = ['📦', '⚰️', '🏺', '🚪', '✨', '∴', 'c', '⛵'].includes(currentTerrain);
+    const isItemTile = typeof ITEM_DATA !== 'undefined' && ITEM_DATA[currentTerrain];
+
+    if (!isProtectedTile && !isItemTile) {
+        const ttl = (currentTerrain === '~' || currentTerrain === '🌋') ? 0.25 : 2;
+        chunkManager.setWorldTile(x, y, droppedLoot, ttl);
+        gameState.mapDirty = true;
+    }
 }
 
 async function processOverworldEnemyTurns() {
@@ -491,17 +480,14 @@ async function processOverworldEnemyTurns() {
     const HEARING_DISTANCE_SQ = 15 * 15;
 
     let nearestEnemyDir = null;
-    let minDist = Infinity; 
+    let minDist = Infinity;
     let multiPathUpdate = {};
     let movesQueued = false;
     const processedIdsThisFrame = new Set();
-    const pathsClaimedThisFrame = new Set(); 
-    const SPATIAL_CHUNK_SIZE = 16; 
+    const pathsClaimedThisFrame = new Set();
+    const SPATIAL_CHUNK_SIZE = 16;
 
-    // --- GLOBAL TARGET ACQUISITION ---
-    // Gather all valid targets (The Host + All Online Players in the same realm)
     const validTargets = [];
-    // Only add the host if they are actually alive to prevent corpse-swarming!
     if (gameState.player.health > 0 && !gameState.isDead) {
         validTargets.push({ id: 'HOST', x: gameState.player.x, y: gameState.player.y, isHost: true, stealth: gameState.player.stealthTurns || 0 });
     }
@@ -509,13 +495,12 @@ async function processOverworldEnemyTurns() {
     if (typeof otherPlayers !== 'undefined') {
         for (const pid in otherPlayers) {
             const op = otherPlayers[pid];
-            if (op.mapMode === gameState.mapMode && op.currentRealm === gameState.currentRealm) {
+            if (op && op.mapMode === gameState.mapMode && op.currentRealm === gameState.currentRealm) {
                 validTargets.push({ id: pid, x: op.x, y: op.y, isHost: false, stealth: op.stealthTurns || 0 });
             }
         }
     }
 
-    // 1. Gather candidates from local buckets (Centered on Host)
     const activeEnemyIds = [];
     const pChunkX = Math.floor(gameState.player.x / SPATIAL_CHUNK_SIZE);
     const pChunkY = Math.floor(gameState.player.y / SPATIAL_CHUNK_SIZE);
@@ -529,13 +514,12 @@ async function processOverworldEnemyTurns() {
         }
     }
 
-    // Helper: Valid path check for overworld & underworld
     const isValidMove = (tx, ty, enemyType) => {
         const t = chunkManager.getTile(tx, ty);
-        if (t === '~' || t === '🌋') return false; 
+        if (t === '~' || t === '🌋') return false;
         if (['.', 'F', 'd', 'D', '≈', '🍄', '💎c', '🪜', '•', '▲', '💎'].includes(t)) return true;
         if (t === '^' || t === '▓') {
-            const climbers =['Y', '🐲', 'Ø', 'g', 'o', '🦇', '🦅'];
+            const climbers = ['Y', '🐲', 'Ø', 'g', 'o', '🦇', '🦅'];
             return climbers.includes(enemyType);
         }
         return false;
@@ -545,22 +529,19 @@ async function processOverworldEnemyTurns() {
         if (processedIdsThisFrame.has(enemyId)) continue;
 
         const enemy = gameState.sharedEnemies[enemyId];
-        // Ensure health > 0 so dead enemies don't take a turn!
         if (!enemy || enemy.health <= 0 || typeof enemy.x !== 'number' || typeof enemy.y !== 'number') {
             continue;
         }
 
-        // --- NEAREST TARGET SELECTION ---
         let target = null;
         let targetDistSq = Infinity;
 
         for (const t of validTargets) {
             const dSq = Math.pow(t.x - enemy.x, 2) + Math.pow(t.y - enemy.y, 2);
-            
-            // Stealth Invisibility Check
+
             if (t.stealth > 0) {
-                if (dSq > 9) continue; // Invisible beyond 3 tiles
-                if (Math.random() < 0.5) continue; // 50% chance to ignore up close
+                if (dSq > 9) continue;
+                if (Math.random() < 0.5) continue;
             }
 
             if (dSq < targetDistSq) {
@@ -569,35 +550,34 @@ async function processOverworldEnemyTurns() {
             }
         }
 
-        // If no valid targets are within range, skip this enemy
         if (!target || targetDistSq > searchDistSq) continue;
 
         const targetX = target.x;
         const targetY = target.y;
-        
-        // --- VILLAGE GUARD SNIPER SYSTEM (Anti-Trolling/Anti-Ghost) ---
+
+        // --- VILLAGE GUARD SNIPER SYSTEM ---
         if (gameState.mapMode === 'overworld') {
             const distToSpawnSq = (enemy.x * enemy.x) + (enemy.y * enemy.y);
-            if (distToSpawnSq < 10000 && enemy.xp > 15) { 
+            if (distToSpawnSq < 10000 && enemy.xp > 15) {
                 if (targetDistSq < 400) {
                     logMessage(`{blue:🏹 A village guard snipes the trespassing ${enemy.name} from the walls!}`);
                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(enemy.x, enemy.y, '#ef4444', 8);
                 }
-                
+
                 const deathPath = EnemyNetworkManager.getPath(enemy.x, enemy.y, enemyId);
                 if (!pathsClaimedThisFrame.has(deathPath)) {
                     multiPathUpdate[deathPath] = null;
                 }
-                
+
                 delete gameState.sharedEnemies[enemyId];
                 if (typeof updateSpatialMap === 'function') updateSpatialMap(enemyId, enemy.x, enemy.y, null, null);
                 processedIdsThisFrame.add(enemyId);
                 movesQueued = true;
-                continue; 
+                continue;
             }
         }
 
-        // Combat Barks!
+        // Combat Barks
         if (targetDistSq < 25 && Math.random() < 0.05) {
             const barks = {
                 'b': ["Your gold or your life!", "Get 'em!", "You're dead meat!"],
@@ -622,85 +602,66 @@ async function processOverworldEnemyTurns() {
         // ==========================================
         let skipTurn = false;
         let statusChanged = false;
+        const isMad = (enemy.madnessTurns > 0);
 
-        // TICK-RATE NORMALIZER
-        // The AI runs at 600ms. Players run at ~1200ms.
-        // We only tick DoTs and decrement durations on EVEN AI turns to perfectly match the player's timescale!
         if (typeof enemy._internalTickCounter === 'undefined') enemy._internalTickCounter = 0;
         enemy._internalTickCounter++;
-        
+
         const shouldTickDoT = (enemy._internalTickCounter % 2 === 0);
 
         if (shouldTickDoT) {
             if (enemy.rootTurns > 0) { enemy.rootTurns--; skipTurn = true; statusChanged = true; }
             if (enemy.stunTurns > 0) { enemy.stunTurns--; skipTurn = true; statusChanged = true; }
             if (enemy.frostbiteTurns > 0) { enemy.frostbiteTurns--; statusChanged = true; if (Math.random() < 0.25) skipTurn = true; }
-            
+
             if (enemy.burnTurns > 0) {
                 enemy.burnTurns--;
-                enemy.health -= 2; 
+                enemy.health -= 2;
                 statusChanged = true;
-                
+
                 if (target.isHost) {
                     logMessage(`{orange:The ${enemy.name} takes burn damage.}`);
                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(enemy.x, enemy.y, "-2", "#f97316");
                 }
-                
+
                 if (enemy.health <= 0) {
                     if (target.isHost) logMessage(`{red:The ${enemy.name} burns to ash!}`);
-                    
                     registerKill(enemy);
                     const deathPath = EnemyNetworkManager.getPath(enemy.x, enemy.y, enemyId);
                     if (!pathsClaimedThisFrame.has(deathPath)) multiPathUpdate[deathPath] = null;
-                    
+
                     delete gameState.sharedEnemies[enemyId];
                     if (typeof updateSpatialMap === 'function') updateSpatialMap(enemyId, enemy.x, enemy.y, null, null);
                     processedIdsThisFrame.add(enemyId);
                     movesQueued = true;
-                    
-                    const baseEnemyData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[enemy.tile] : null;
-                    if (baseEnemyData) {
-                        const lootData = { ...baseEnemyData, isElite: enemy.isElite };
-                        const droppedLoot = typeof generateEnemyLoot === 'function' ? generateEnemyLoot(gameState.player, lootData) : '.';
-                        const currentTerrain = chunkManager.getTile(enemy.x, enemy.y);
-                        const ttl = (currentTerrain === '~' || currentTerrain === '🌋') ? 0.25 : 2;
-                        chunkManager.setWorldTile(enemy.x, enemy.y, droppedLoot || '.', ttl); 
-                        gameState.mapDirty = true;
-                    }
+
+                    _dropOverworldEnemyLoot(enemy, enemy.x, enemy.y, enemy.tile);
                     continue;
                 }
             }
+
             if (enemy.poisonTurns > 0) {
                 enemy.poisonTurns--;
                 enemy.health -= 1;
                 statusChanged = true;
-                
+
                 if (target.isHost) {
                     logMessage(`{gray:The ${enemy.name} takes poison damage.}`);
                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(enemy.x, enemy.y, "-1", "#22c55e");
                 }
-                
+
                 if (enemy.health <= 0) {
                     if (target.isHost) logMessage(`{green:The ${enemy.name} succumbs to poison!}`);
-                    
                     registerKill(enemy);
                     const deathPath = EnemyNetworkManager.getPath(enemy.x, enemy.y, enemyId);
                     if (!pathsClaimedThisFrame.has(deathPath)) multiPathUpdate[deathPath] = null;
-                    
+
                     delete gameState.sharedEnemies[enemyId];
                     if (typeof updateSpatialMap === 'function') updateSpatialMap(enemyId, enemy.x, enemy.y, null, null);
                     processedIdsThisFrame.add(enemyId);
                     movesQueued = true;
-                    
-                    const baseEnemyData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[enemy.tile] : null;
-                    if (baseEnemyData) {
-                        const lootData = { ...baseEnemyData, isElite: enemy.isElite };
-                        const droppedLoot = typeof generateEnemyLoot === 'function' ? generateEnemyLoot(gameState.player, lootData) : '.';
-                        const currentTerrain = chunkManager.getTile(enemy.x, enemy.y);
-                        const ttl = (currentTerrain === '~' || currentTerrain === '🌋') ? 0.25 : 2;
-                        chunkManager.setWorldTile(enemy.x, enemy.y, droppedLoot || '.', ttl); 
-                        gameState.mapDirty = true;
-                    }
+
+                    _dropOverworldEnemyLoot(enemy, enemy.x, enemy.y, enemy.tile);
                     continue;
                 }
                 if (enemy.poisonTurns === 0 && target.isHost) logMessage(`{gray:The ${enemy.name} is no longer poisoned.}`);
@@ -711,17 +672,9 @@ async function processOverworldEnemyTurns() {
                 statusChanged = true;
             }
         } else {
-            // Even if we don't tick the duration down, if they are stunned/rooted, they still can't move this frame!
             if (enemy.rootTurns > 0) skipTurn = true;
             if (enemy.stunTurns > 0) skipTurn = true;
             if (enemy.frostbiteTurns > 0 && Math.random() < 0.25) skipTurn = true;
-        }
-        
-        let isMad = (enemy.madnessTurns > 0);
-        if (enemy.madnessTurns > 0) {
-            enemy.madnessTurns--;
-            statusChanged = true;
-            isMad = true; 
         }
 
         // ==========================================
@@ -730,7 +683,7 @@ async function processOverworldEnemyTurns() {
         const canTelegraph = enemy.isBoss || enemy.tile === 'm' || enemy.tile === '😈d' || enemy.tile === '🐲';
 
         if (!skipTurn && canTelegraph && targetDistSq < 36 && Math.random() < 0.20) {
-            enemy.pendingAttacks =[];
+            enemy.pendingAttacks = [];
 
             if (enemy.tile === 'm' || enemy.tile === '😈d') {
                 if (target.isHost) logMessage(`{orange:The ${enemy.name} gathers dark energy...}`);
@@ -747,13 +700,13 @@ async function processOverworldEnemyTurns() {
                     }
                 }
             }
-            
+
             const updatePath = EnemyNetworkManager.getPath(enemy.x, enemy.y, enemyId);
             multiPathUpdate[updatePath] = JSON.parse(JSON.stringify(enemy));
             pathsClaimedThisFrame.add(updatePath);
             processedIdsThisFrame.add(enemyId);
             movesQueued = true;
-            continue; 
+            continue;
         }
 
         // --- OVERWORLD TELEGRAPH EXECUTION ---
@@ -763,12 +716,10 @@ async function processOverworldEnemyTurns() {
             enemy.pendingAttacks.forEach(tile => {
                 if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(tile.x, tile.y, '#ef4444', 8);
 
-                // --- 🚨 FIX: NETWORKED AOE DAMAGE ---
-                // The Host resolves the AoE blast for everyone in the server!
                 validTargets.forEach(t => {
                     if (tile.x === t.x && tile.y === t.y) {
-                        const dmg = Math.floor(enemy.attack * 1.5); 
-                        
+                        const dmg = Math.floor(enemy.attack * 1.5);
+
                         if (t.isHost) {
                             if (gameState.godMode) return;
                             window.modifyVital('health', -dmg);
@@ -777,35 +728,31 @@ async function processOverworldEnemyTurns() {
                             logMessage(`{red:You are caught in the ${enemy.name}'s blast! (-${dmg} HP)}`);
                             hitHost = true;
                             if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave({ health: gameState.player.health });
-                        } else {
-                            // Send Damage Packet to Client
-                            if (typeof rtdb !== 'undefined') {
-                                rtdb.ref(`pvpAttacks/${t.id}`).push({
-                                    attackerId: enemyId,
-                                    attackerName: enemy.name,
-                                    damage: dmg,
-                                    isMonster: true,
-                                    isSpell: true, // Tell client to ignore dodge/armor
-                                    timestamp: firebase.database.ServerValue.TIMESTAMP
-                                });
-                            }
+                        } else if (typeof rtdb !== 'undefined') {
+                            rtdb.ref(`pvpAttacks/${t.id}`).push({
+                                attackerId: enemyId,
+                                attackerName: enemy.name,
+                                damage: dmg,
+                                isMonster: true,
+                                isSpell: true,
+                                timestamp: firebase.database.ServerValue.TIMESTAMP
+                            });
                         }
                     }
                 });
 
-                // Host Companion Check
                 if (gameState.player.companion && !gameState.player.isMounted && tile.x === gameState.player.companion.x && tile.y === gameState.player.companion.y) {
                     const dmg = Math.floor(enemy.attack * 1.5);
                     gameState.player.companion.hp -= dmg;
                     logMessage(`{red:The ${enemy.name}'s blast hits your ${gameState.player.companion.name}! (-${dmg} HP)}`);
-                    
+
                     if (gameState.player.companion.hp <= 0) {
                         logMessage(`{red:Your loyal ${gameState.player.companion.name} has been slain in battle!}`);
-                        gameState.player.companion = null; 
+                        gameState.player.companion = null;
                         gameState.player.isMounted = false;
-                        if (typeof playerRef !== 'undefined') playerRef.update({ companion: null, isMounted: false });
-                    } else {
-                        if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave({ companion: gameState.player.companion });
+                        if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave({ companion: null, isMounted: false });
+                    } else if (typeof triggerDebouncedSave === 'function') {
+                        triggerDebouncedSave({ companion: gameState.player.companion });
                     }
                 }
             });
@@ -814,13 +761,13 @@ async function processOverworldEnemyTurns() {
 
             enemy.pendingAttacks = null;
             const basePath = EnemyNetworkManager.getPath(enemy.x, enemy.y, enemyId);
-            multiPathUpdate[basePath + '/pendingAttacks'] = null; 
+            multiPathUpdate[basePath + '/pendingAttacks'] = null;
             pathsClaimedThisFrame.add(basePath);
             movesQueued = true;
             processedIdsThisFrame.add(enemyId);
-            
+
             if (gameState.player.health <= 0) break;
-            continue; 
+            continue;
         }
 
         if (skipTurn) {
@@ -834,9 +781,8 @@ async function processOverworldEnemyTurns() {
 
         // --- OVERWORLD DIRECT SPELLCASTING ---
         const castRangeSq = Math.pow(enemy.castRange || 6, 2);
-        
+
         if (enemy.caster && targetDistSq <= castRangeSq && Math.random() < 0.20 && hasLineOfSight(enemy.x, enemy.y, targetX, targetY)) {
-            
             const spellDmg = Math.max(1, Math.floor(enemy.spellDamage || 1));
             let spellName = "spell";
             if (enemy.tile === 'm') spellName = "Arcane Bolt";
@@ -845,203 +791,187 @@ async function processOverworldEnemyTurns() {
             if (enemy.tile === 'f') spellName = "Fireball";
 
             if (target.isHost) {
-                if (gameState.godMode) continue;
-                let targetIsCompanion = false;
-                if (gameState.player.companion && !gameState.player.isMounted && Math.random() < 0.25) targetIsCompanion = true;
+                if (!gameState.godMode) {
+                    const targetIsCompanion = Boolean(gameState.player.companion && !gameState.player.isMounted && Math.random() < 0.25);
 
-                if (targetIsCompanion) {
-                    let compDmg = spellDmg;
-                    gameState.player.companion.hp -= compDmg;
-                    logMessage(`{red:The ${enemy.name} casts ${spellName} at your ${gameState.player.companion.name} for ${compDmg} damage!}`);
-                    if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(gameState.player.x, gameState.player.y, `-${compDmg}`, '#ef4444');
-                    
-                    if (gameState.player.companion.hp <= 0) {
-                        logMessage(`{red:Your loyal ${gameState.player.companion.name} has been slain by magic!}`);
-                        gameState.player.companion = null; gameState.player.isMounted = false;
-                        if (typeof playerRef !== 'undefined') playerRef.update({ companion: null, isMounted: false });
-                    } else {
-                        if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave({ companion: gameState.player.companion });
-                    }
-                } else {
-                    const { dodgeChance } = getPlayerDefenseStats();
+                    if (targetIsCompanion) {
+                        gameState.player.companion.hp -= spellDmg;
+                        logMessage(`{red:The ${enemy.name} casts ${spellName} at your ${gameState.player.companion.name} for ${spellDmg} damage!}`);
+                        if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(gameState.player.companion.x, gameState.player.companion.y, `-${spellDmg}`, '#ef4444');
 
-                    if (Math.random() < dodgeChance) {
-                        logMessage(`{blue:The ${enemy.name} fires a ${spellName}, but you dodge!}`);
-                    } else {
-                        let dmg = spellDmg;
-                        if (gameState.player.shieldValue > 0) {
-                            const absorb = Math.min(gameState.player.shieldValue, dmg);
-                            gameState.player.shieldValue -= absorb;
-                            dmg -= absorb;
-                            logMessage(`{cyan:Shield absorbs ${absorb} magic damage!}`);
+                        if (gameState.player.companion.hp <= 0) {
+                            logMessage(`{red:Your loyal ${gameState.player.companion.name} has been slain by magic!}`);
+                            gameState.player.companion = null; gameState.player.isMounted = false;
+                            if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave({ companion: null, isMounted: false });
                         }
-                        if (dmg > 0) {
-                            window.modifyVital('health', -dmg);
-                            gameState.screenShake = 10; 
-                            gameState.screenFlash = { color: '#be123c', alpha: 0.3, decay: 0.1 };
-                            
-                            const wrapper = document.getElementById('gameCanvasWrapper');
-                            if (wrapper) {
-                                wrapper.classList.remove('damage-flash'); 
-                                void wrapper.offsetWidth; 
-                                wrapper.classList.add('damage-flash');
+                    } else {
+                        const { dodgeChance } = getPlayerDefenseStats();
+
+                        if (Math.random() < dodgeChance) {
+                            logMessage(`{blue:The ${enemy.name} fires a ${spellName}, but you dodge!}`);
+                        } else {
+                            let dmg = spellDmg;
+                            if (gameState.player.shieldValue > 0) {
+                                const absorb = Math.min(gameState.player.shieldValue, dmg);
+                                gameState.player.shieldValue -= absorb;
+                                dmg -= absorb;
+                                logMessage(`{cyan:Shield absorbs ${absorb} magic damage!}`);
                             }
+                            if (dmg > 0) {
+                                window.modifyVital('health', -dmg);
+                                gameState.screenShake = 10;
+                                gameState.screenFlash = { color: '#be123c', alpha: 0.3, decay: 0.1 };
 
-                            logMessage(`{red:The ${enemy.name} casts ${spellName} for ${dmg} damage!}`);
+                                const wrapper = document.getElementById('gameCanvasWrapper');
+                                if (wrapper) {
+                                    wrapper.classList.remove('damage-flash');
+                                    void wrapper.offsetWidth;
+                                    wrapper.classList.add('damage-flash');
+                                }
 
-                            if (enemy.inflicts === 'frostbite') gameState.player.frostbiteTurns = 5;
-                            if (enemy.inflicts === 'poison') gameState.player.poisonTurns = 5;
-                            if (enemy.inflicts === 'burn') gameState.player.burnTurns = 5;
+                                logMessage(`{red:The ${enemy.name} casts ${spellName} for ${dmg} damage!}`);
 
-                            if (typeof triggerDebouncedSave === 'function') {
-                                triggerDebouncedSave({
-                                    health: gameState.player.health,
-                                    poisonTurns: gameState.player.poisonTurns,
-                                    frostbiteTurns: gameState.player.frostbiteTurns,
-                                    burnTurns: gameState.player.burnTurns
-                                });
+                                if (enemy.inflicts === 'frostbite') gameState.player.frostbiteTurns = 5;
+                                if (enemy.inflicts === 'poison') gameState.player.poisonTurns = 5;
+                                if (enemy.inflicts === 'burn') gameState.player.burnTurns = 5;
+
+                                if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave();
+                                if (gameState.player.health <= 0) break;
                             }
-                            if (gameState.player.health <= 0) break;
                         }
                     }
                 }
-            } else {
-                // 🚨 FIX: Send Spell to Client
-                if (typeof rtdb !== 'undefined') {
-                    rtdb.ref(`pvpAttacks/${target.id}`).push({
-                        attackerId: enemyId,
-                        attackerName: enemy.name,
-                        damage: spellDmg,
-                        isMonster: true,
-                        isSpell: true, // Magic bypasses armor, tell client!
-                        spellName: spellName,
-                        inflicts: enemy.inflicts || null,
-                        timestamp: firebase.database.ServerValue.TIMESTAMP
-                    });
-                }
+            } else if (typeof rtdb !== 'undefined') {
+                rtdb.ref(`pvpAttacks/${target.id}`).push({
+                    attackerId: enemyId,
+                    attackerName: enemy.name,
+                    damage: spellDmg,
+                    isMonster: true,
+                    isSpell: true,
+                    spellName: spellName,
+                    inflicts: enemy.inflicts || null,
+                    timestamp: firebase.database.ServerValue.TIMESTAMP
+                });
             }
-            
+
             if (statusChanged) {
                 const updatePath = EnemyNetworkManager.getPath(enemy.x, enemy.y, enemyId);
                 multiPathUpdate[updatePath] = JSON.parse(JSON.stringify(enemy));
                 pathsClaimedThisFrame.add(updatePath);
+                movesQueued = true;
             }
             processedIdsThisFrame.add(enemyId);
-            movesQueued = true;
-            continue; 
+            continue;
         }
 
         // --- OVERWORLD ENEMY ARCHERY ---
         const shootRangeSq = Math.pow(enemy.range || 5, 2);
-        
+
         if (enemy.isRanged && targetDistSq <= shootRangeSq && Math.random() < 0.35 && hasLineOfSight(enemy.x, enemy.y, targetX, targetY)) {
-            
             if (target.isHost) {
-                if (gameState.godMode) continue;
+                if (!gameState.godMode) {
+                    const targetIsCompanion = Boolean(gameState.player.companion && !gameState.player.isMounted && Math.random() < 0.25);
 
-                let targetIsCompanion = false;
-                if (gameState.player.companion && !gameState.player.isMounted && Math.random() < 0.25) targetIsCompanion = true;
+                    if (typeof ParticleSystem !== 'undefined') ParticleSystem.spawn(targetX, targetY, '#d4d4d8', 'dust', '', 4);
 
-                if (typeof ParticleSystem !== 'undefined') ParticleSystem.spawn(targetX, targetY, '#d4d4d8', 'dust', '', 4);
+                    if (targetIsCompanion) {
+                        const compDmg = Math.max(1, Math.floor(enemy.attack - (gameState.player.companion.defense || 0)));
+                        gameState.player.companion.hp -= compDmg;
+                        logMessage(`{red:The ${enemy.name} shoots your ${gameState.player.companion.name} for ${compDmg} damage!}`);
+                        if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, `-${compDmg}`, '#ef4444');
 
-                if (targetIsCompanion) {
-                    let compDmg = Math.max(1, Math.floor(enemy.attack - (gameState.player.companion.defense || 0)));
-                    gameState.player.companion.hp -= compDmg;
-                    logMessage(`{red:The ${enemy.name} shoots your ${gameState.player.companion.name} for ${compDmg} damage!}`);
-                    if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, `-${compDmg}`, '#ef4444');
-                    
-                    if (gameState.player.companion.hp <= 0) {
-                        logMessage(`{red:Your loyal ${gameState.player.companion.name} has been slain by an arrow!}`);
-                        gameState.player.companion = null; gameState.player.isMounted = false;
-                        if (typeof playerRef !== 'undefined') playerRef.update({ companion: null, isMounted: false });
-                    } else {
-                        if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave({ companion: gameState.player.companion });
-                    }
-                } else {
-                    const { totalDefense, dodgeChance } = getPlayerDefenseStats();
-
-                    if (Math.random() < dodgeChance) {
-                        logMessage(`{blue:The ${enemy.name} shoots an arrow, but you dodge!}`);
-                        if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, "Dodge!", "#3b82f6");
-                    } else {
-                        let dmg = Math.max(1, Math.floor(enemy.attack - totalDefense));
-                        
-                        if (gameState.player.shieldValue > 0) {
-                            const absorb = Math.min(gameState.player.shieldValue, dmg);
-                            gameState.player.shieldValue -= absorb;
-                            dmg -= absorb;
-                            logMessage(`{cyan:Shield absorbs ${absorb} ranged damage!}`);
+                        if (gameState.player.companion.hp <= 0) {
+                            logMessage(`{red:Your loyal ${gameState.player.companion.name} has been slain by an arrow!}`);
+                            gameState.player.companion = null; gameState.player.isMounted = false;
+                            if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave({ companion: null, isMounted: false });
                         }
-                        
-                        if (dmg > 0) {
-                            window.modifyVital('health', -dmg);
-                            gameState.screenShake = 10;
-                            gameState.screenFlash = { color: '#ef4444', alpha: 0.2, decay: 0.05 };
-                            
-                            const wrapper = document.getElementById('gameCanvasWrapper');
-                            if (wrapper) {
-                                wrapper.classList.remove('damage-flash'); 
-                                void wrapper.offsetWidth; 
-                                wrapper.classList.add('damage-flash');
+                    } else {
+                        const { totalDefense, dodgeChance, blockChance } = getPlayerDefenseStats();
+
+                        if (Math.random() < dodgeChance) {
+                            logMessage(`{blue:The ${enemy.name} shoots an arrow, but you dodge!}`);
+                            if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, "Dodge!", "#3b82f6");
+                        } else {
+                            let dmg = Math.max(1, Math.floor(enemy.attack - totalDefense));
+
+                            if (blockChance > 0 && Math.random() < blockChance) {
+                                dmg = Math.floor(dmg * 0.5);
+                                logMessage(`{cyan:You raise your shield and deflect the arrow!}`);
+                                if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, "BLOCKED!", "#38bdf8");
                             }
-                            
-                            logMessage(`{red:The ${enemy.name} shoots you for ${dmg} damage!}`);
-                            if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, `-${dmg}`, '#ef4444');
-                            
-                            if (typeof triggerDebouncedSave === 'function') {
-                                triggerDebouncedSave({ health: gameState.player.health });
+
+                            if (dmg > 0 && gameState.player.shieldValue > 0) {
+                                const absorb = Math.min(gameState.player.shieldValue, dmg);
+                                gameState.player.shieldValue -= absorb;
+                                dmg -= absorb;
+                                logMessage(`{cyan:Shield absorbs ${absorb} ranged damage!}`);
                             }
-                            if (gameState.player.health <= 0) break;
+
+                            if (dmg > 0) {
+                                window.modifyVital('health', -dmg);
+                                gameState.screenShake = 10;
+                                gameState.screenFlash = { color: '#ef4444', alpha: 0.2, decay: 0.05 };
+
+                                const wrapper = document.getElementById('gameCanvasWrapper');
+                                if (wrapper) {
+                                    wrapper.classList.remove('damage-flash');
+                                    void wrapper.offsetWidth;
+                                    wrapper.classList.add('damage-flash');
+                                }
+
+                                logMessage(`{red:The ${enemy.name} shoots you for ${dmg} damage!}`);
+                                if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, `-${dmg}`, '#ef4444');
+
+                                if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave();
+                                if (gameState.player.health <= 0) break;
+                            }
                         }
                     }
                 }
-            } else {
-                // 🚨 FIX: Send Arrow to Client
-                if (typeof rtdb !== 'undefined') {
-                    rtdb.ref(`pvpAttacks/${target.id}`).push({
-                        attackerId: enemyId,
-                        attackerName: enemy.name,
-                        damage: enemy.attack, // Raw physical damage, client processes dodge/armor
-                        isMonster: true,
-                        isSpell: false, 
-                        spellName: "an arrow",
-                        timestamp: firebase.database.ServerValue.TIMESTAMP
-                    });
-                }
+            } else if (typeof rtdb !== 'undefined') {
+                rtdb.ref(`pvpAttacks/${target.id}`).push({
+                    attackerId: enemyId,
+                    attackerName: enemy.name,
+                    damage: enemy.attack,
+                    isMonster: true,
+                    isSpell: false,
+                    spellName: "an arrow",
+                    timestamp: firebase.database.ServerValue.TIMESTAMP
+                });
             }
-            
+
+            if (statusChanged) {
+                const updatePath = EnemyNetworkManager.getPath(enemy.x, enemy.y, enemyId);
+                multiPathUpdate[updatePath] = JSON.parse(JSON.stringify(enemy));
+                pathsClaimedThisFrame.add(updatePath);
+                movesQueued = true;
+            }
             processedIdsThisFrame.add(enemyId);
-            movesQueued = true;
-            continue; 
+            continue;
         }
 
         // --- AI LOGIC (MOVEMENT & MELEE) ---
-        // Line of Sight Aggro!
-        // Prevents enemies from swarming the player through walls/ruins.
         const hasLoS = hasLineOfSight(enemy.x, enemy.y, targetX, targetY);
-        let chaseChance = 0.05; // Default: Idle/Wandering if they can't see you
-        
+        let chaseChance = 0.05;
+
         if (hasLoS) {
-            chaseChance = 0.20; // Baseline chance if visible but far
-            if (targetDistSq < 400) chaseChance = 0.85; // Close range
-            if (targetDistSq < 100) chaseChance = 1.00; // Aggressive
-        } else {
-            // Cannot see the player (behind a wall/mountain)
-            if (targetDistSq < 36) chaseChance = 0.40; // Can hear you nearby through the wall
+            chaseChance = 0.20;
+            if (targetDistSq < 400) chaseChance = 0.85;
+            if (targetDistSq < 100) chaseChance = 1.00;
+        } else if (targetDistSq < 36) {
+            chaseChance = 0.40;
         }
 
-        if (Math.random() < 0.80) { // 80% chance to act per turn
+        if (Math.random() < 0.80) {
             let dirX = 0, dirY = 0;
             let isChasing = false;
 
             if (isMad) {
-                // Flee from target
                 dirX = -Math.sign(targetX - enemy.x);
                 dirY = -Math.sign(targetY - enemy.y);
                 if (dirX === 0) dirX = Math.random() < 0.5 ? 1 : -1;
                 if (dirY === 0) dirY = Math.random() < 0.5 ? 1 : -1;
-            }
-            else if (Math.random() < chaseChance) {
+            } else if (Math.random() < chaseChance) {
                 dirX = Math.sign(targetX - enemy.x);
                 dirY = Math.sign(targetY - enemy.y);
                 isChasing = true;
@@ -1058,8 +988,7 @@ async function processOverworldEnemyTurns() {
 
             if (isValidMove(finalX, finalY, enemy.tile)) {
                 canMove = true;
-            } 
-            else if (isChasing) {
+            } else if (isChasing) {
                 if (dirX !== 0 && isValidMove(enemy.x + dirX, enemy.y, enemy.tile)) {
                     finalX = enemy.x + dirX; finalY = enemy.y; canMove = true;
                 } else if (dirY !== 0 && isValidMove(enemy.x, enemy.y + dirY, enemy.tile)) {
@@ -1070,142 +999,127 @@ async function processOverworldEnemyTurns() {
             if (canMove) {
                 // GLOBAL MELEE COLLISION
                 if (finalX === targetX && finalY === targetY) {
-                    
                     if (target.isHost) {
-                        if (gameState.godMode) continue; 
-                        
-                        let targetIsCompanion = false;
-                        if (gameState.player.companion && !gameState.player.isMounted && Math.random() < 0.25) targetIsCompanion = true;
+                        if (!gameState.godMode) {
+                            const targetIsCompanion = Boolean(gameState.player.companion && !gameState.player.isMounted && Math.random() < 0.25);
 
-                        if (targetIsCompanion) {
-                            const compDmg = Math.max(1, Math.floor(enemy.attack - (gameState.player.companion.defense || 0)));
-                            gameState.player.companion.hp -= compDmg;
-                            logMessage(`{red:The ${enemy.name} attacks your ${gameState.player.companion.name} for ${compDmg} damage!}`);
-                            if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, `-${compDmg}`, '#ef4444');
-                            
-                            if (gameState.player.companion.hp <= 0) {
-                                logMessage(`{red:Your loyal ${gameState.player.companion.name} has been slain in battle!}`);
-                                gameState.player.companion = null; gameState.player.isMounted = false;
-                                if (typeof playerRef !== 'undefined') playerRef.update({ companion: null, isMounted: false });
-                            }
-                        } else {
-                            const { totalDefense, dodgeChance } = getPlayerDefenseStats();
+                            if (targetIsCompanion) {
+                                const compDmg = Math.max(1, Math.floor(enemy.attack - (gameState.player.companion.defense || 0)));
+                                gameState.player.companion.hp -= compDmg;
+                                logMessage(`{red:The ${enemy.name} attacks your ${gameState.player.companion.name} for ${compDmg} damage!}`);
+                                if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, `-${compDmg}`, '#ef4444');
 
-                            if (Math.random() < dodgeChance) {
-                                logMessage(`{blue:The ${enemy.name} attacks, but you dodge!}`);
-                                if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, "Dodge!", "#3b82f6");
+                                if (gameState.player.companion.hp <= 0) {
+                                    logMessage(`{red:Your loyal ${gameState.player.companion.name} has been slain in battle!}`);
+                                    gameState.player.companion = null; gameState.player.isMounted = false;
+                                    if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave({ companion: null, isMounted: false });
+                                }
                             } else {
-                                let dmg = Math.max(1, Math.floor(enemy.attack - totalDefense));
+                                const { totalDefense, dodgeChance, blockChance } = getPlayerDefenseStats();
 
-                                if (gameState.player.shieldValue > 0) {
-                                    const absorb = Math.min(gameState.player.shieldValue, dmg);
-                                    gameState.player.shieldValue -= absorb;
-                                    dmg -= absorb;
-                                    logMessage(`{cyan:Shield absorbs ${absorb} damage!}`);
-                                    if (gameState.player.shieldValue === 0) logMessage("{cyan:Your Arcane Shield shatters!}");
-                                }
+                                if (Math.random() < dodgeChance) {
+                                    logMessage(`{blue:The ${enemy.name} attacks, but you dodge!}`);
+                                    if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, "Dodge!", "#3b82f6");
+                                } else {
+                                    let dmg = Math.max(1, Math.floor(enemy.attack - totalDefense));
 
-                                if (dmg > 0) {
-                                    window.modifyVital('health', -dmg);
-                                    gameState.screenShake = 10;
-
-                                    const wrapper = document.getElementById('gameCanvasWrapper');
-                                    if (wrapper) {
-                                        wrapper.classList.remove('damage-flash'); 
-                                        void wrapper.offsetWidth; 
-                                        wrapper.classList.add('damage-flash');
+                                    if (blockChance > 0 && Math.random() < blockChance) {
+                                        dmg = Math.floor(dmg * 0.5);
+                                        logMessage(`{cyan:You block part of the ${enemy.name}'s strike with your shield!}`);
+                                        if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, "BLOCKED!", "#38bdf8");
                                     }
 
-                                    logMessage(`{red:A ${enemy.name} attacks you for ${dmg} damage!}`);
-                                    if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, `-${dmg}`, '#ef4444');
-                                    
-                                    if (enemy.inflicts && Math.random() < (enemy.inflictChance || 0.25)) {
-                                        if (enemy.inflicts === 'poison') gameState.player.poisonTurns = 5;
-                                        if (enemy.inflicts === 'frostbite') gameState.player.frostbiteTurns = 5;
-                                        if (enemy.inflicts === 'burn') gameState.player.burnTurns = 5;
-                                    }
-                                    
-                                    if (typeof triggerDebouncedSave === 'function') {
-                                        triggerDebouncedSave({
-                                            health: gameState.player.health,
-                                            poisonTurns: gameState.player.poisonTurns,
-                                            frostbiteTurns: gameState.player.frostbiteTurns,
-                                            burnTurns: gameState.player.burnTurns
-                                        });
+                                    if (dmg > 0 && gameState.player.shieldValue > 0) {
+                                        const absorb = Math.min(gameState.player.shieldValue, dmg);
+                                        gameState.player.shieldValue -= absorb;
+                                        dmg -= absorb;
+                                        logMessage(`{cyan:Shield absorbs ${absorb} damage!}`);
+                                        if (gameState.player.shieldValue === 0) logMessage("{cyan:Your Arcane Shield shatters!}");
                                     }
 
-                                    if (gameState.player.health <= 0) break;
-                                }
+                                    if (dmg > 0) {
+                                        window.modifyVital('health', -dmg);
+                                        gameState.screenShake = 10;
 
-                                // --- OVERWORLD THORNS ---
-                                if (gameState.player.thornsValue > 0) {
-                                    enemy.health -= gameState.player.thornsValue;
-                                    logMessage(`{green:The ${enemy.name} takes ${gameState.player.thornsValue} thorn damage!}`);
-                                    if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(enemy.x, enemy.y, `-${gameState.player.thornsValue}`, '#22c55e');
-                                    
-                                    if (enemy.health <= 0) {
-                                        logMessage(`{green:The ${enemy.name} dies upon your thorns!}`);
-                                        
-                                        registerKill(enemy);
-                                        const deathPath = EnemyNetworkManager.getPath(enemy.x, enemy.y, enemyId);
-                                        if (!pathsClaimedThisFrame.has(deathPath)) multiPathUpdate[deathPath] = null;
-                                        
-                                        delete gameState.sharedEnemies[enemyId];
-                                        if (typeof updateSpatialMap === 'function') updateSpatialMap(enemyId, enemy.x, enemy.y, null, null);
-                                        
-                                        processedIdsThisFrame.add(enemyId);
-                                        movesQueued = true;
-
-                                        const baseEnemyData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[enemy.tile] : null;
-                                        if (baseEnemyData) {
-                                            const lootData = { ...baseEnemyData, isElite: enemy.isElite };
-                                            const droppedLoot = typeof generateEnemyLoot === 'function' ? generateEnemyLoot(gameState.player, lootData) : '.';
-                                            const currentTerrain = chunkManager.getTile(enemy.x, enemy.y);
-                                            const ttl = (currentTerrain === '~' || currentTerrain === '🌋') ? 0.25 : 2;
-                                            chunkManager.setWorldTile(enemy.x, enemy.y, droppedLoot || '.', ttl); 
-                                            gameState.mapDirty = true;
+                                        const wrapper = document.getElementById('gameCanvasWrapper');
+                                        if (wrapper) {
+                                            wrapper.classList.remove('damage-flash');
+                                            void wrapper.offsetWidth;
+                                            wrapper.classList.add('damage-flash');
                                         }
-                                    } else {
-                                        statusChanged = true; 
+
+                                        logMessage(`{red:A ${enemy.name} attacks you for ${dmg} damage!}`);
+                                        if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(targetX, targetY, `-${dmg}`, '#ef4444');
+
+                                        if (enemy.inflicts && Math.random() < (enemy.inflictChance || 0.25)) {
+                                            if (enemy.inflicts === 'poison') gameState.player.poisonTurns = 5;
+                                            if (enemy.inflicts === 'frostbite') gameState.player.frostbiteTurns = 5;
+                                            if (enemy.inflicts === 'burn') gameState.player.burnTurns = 5;
+                                        }
+
+                                        if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave();
+                                        if (gameState.player.health <= 0) break;
+                                    }
+
+                                    // --- OVERWORLD THORNS ---
+                                    if (gameState.player.thornsValue > 0) {
+                                        enemy.health -= gameState.player.thornsValue;
+                                        logMessage(`{green:The ${enemy.name} takes ${gameState.player.thornsValue} thorn damage!}`);
+                                        if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(enemy.x, enemy.y, `-${gameState.player.thornsValue}`, '#22c55e');
+
+                                        if (enemy.health <= 0) {
+                                            logMessage(`{green:The ${enemy.name} dies upon your thorns!}`);
+                                            registerKill(enemy);
+                                            const deathPath = EnemyNetworkManager.getPath(enemy.x, enemy.y, enemyId);
+                                            if (!pathsClaimedThisFrame.has(deathPath)) multiPathUpdate[deathPath] = null;
+
+                                            delete gameState.sharedEnemies[enemyId];
+                                            if (typeof updateSpatialMap === 'function') updateSpatialMap(enemyId, enemy.x, enemy.y, null, null);
+
+                                            statusChanged = false; // Prevent fallthrough from resurrecting the dead enemy!
+                                            processedIdsThisFrame.add(enemyId);
+                                            movesQueued = true;
+
+                                            _dropOverworldEnemyLoot(enemy, enemy.x, enemy.y, enemy.tile);
+                                        } else {
+                                            statusChanged = true;
+                                        }
                                     }
                                 }
                             }
                         }
-                    } else {
-                        // Send Melee Attack to Client
-                        if (typeof rtdb !== 'undefined') {
-                            rtdb.ref(`pvpAttacks/${target.id}`).push({
-                                attackerId: enemyId,
-                                attackerName: enemy.name,
-                                damage: enemy.attack, // Raw physical damage, client processes dodge/armor
-                                isMonster: true,
-                                isSpell: false,
-                                inflicts: enemy.inflicts || null,
-                                timestamp: firebase.database.ServerValue.TIMESTAMP
-                            });
-                        }
+                    } else if (typeof rtdb !== 'undefined') {
+                        rtdb.ref(`pvpAttacks/${target.id}`).push({
+                            attackerId: enemyId,
+                            attackerName: enemy.name,
+                            damage: enemy.attack,
+                            isMonster: true,
+                            isSpell: false,
+                            inflicts: enemy.inflicts || null,
+                            timestamp: firebase.database.ServerValue.TIMESTAMP
+                        });
                     }
 
-                    if (statusChanged) {
+                    if (statusChanged && enemy.health > 0) {
                         const updatePath = EnemyNetworkManager.getPath(enemy.x, enemy.y, enemyId);
                         multiPathUpdate[updatePath] = JSON.parse(JSON.stringify(enemy));
                         pathsClaimedThisFrame.add(updatePath);
                         movesQueued = true;
                     }
-                    
+
                     processedIdsThisFrame.add(enemyId);
-                    continue; 
+                    continue;
                 }
 
                 // --- PERCEPTION HINT ---
                 if (target.isHost) {
                     const oldDist = Math.sqrt(Math.pow(targetX - enemy.x, 2) + Math.pow(targetY - enemy.y, 2));
                     const newDist = Math.sqrt(Math.pow(targetX - finalX, 2) + Math.pow(targetY - finalY, 2));
-                    
+
                     if (newDist < oldDist && isChasing && newDist > 10 && newDist < 16) {
                         if (Math.random() < 0.10) {
                             const soundDir = { x: Math.sign(enemy.x - targetX), y: Math.sign(enemy.y - targetY) };
-                            const dirStr = typeof getDirectionString === 'function' ? getDirectionString(soundDir) : "nearby"; 
+                            const dirStr = typeof getDirectionString === 'function' ? getDirectionString(soundDir) : "nearby";
                             logMessage(`{gray:You hear twigs snapping to the ${dirStr}...}`);
                         }
                     }
@@ -1215,18 +1129,15 @@ async function processOverworldEnemyTurns() {
                 const newId = `overworld:${finalX},${-finalY}`;
                 const newEnemyPath = EnemyNetworkManager.getPath(finalX, finalY, newId);
                 const oldEnemyPath = EnemyNetworkManager.getPath(enemy.x, enemy.y, enemyId);
-                
-                // Block move locally to prevent overlaps
+
                 if (gameState.sharedEnemies[newId] || multiPathUpdate[newEnemyPath]) continue;
 
                 const updatedEnemy = { ...enemy, x: finalX, y: finalY };
                 if (updatedEnemy._processedThisTurn) delete updatedEnemy._processedThisTurn;
 
-                // Claim the path to prevent race conditions during Firebase Batch Processing!
                 pathsClaimedThisFrame.add(newEnemyPath);
                 multiPathUpdate[newEnemyPath] = JSON.parse(JSON.stringify(updatedEnemy));
-                
-                // Only delete old path if no one else claimed it this frame!
+
                 if (!pathsClaimedThisFrame.has(oldEnemyPath)) {
                     multiPathUpdate[oldEnemyPath] = null;
                 }
@@ -1235,8 +1146,8 @@ async function processOverworldEnemyTurns() {
                 gameState.sharedEnemies[newId] = updatedEnemy;
 
                 if (typeof updateSpatialMap === 'function') {
-                    updateSpatialMap(enemyId, enemy.x, enemy.y, null, null); 
-                    updateSpatialMap(newId, null, null, finalX, finalY);     
+                    updateSpatialMap(enemyId, enemy.x, enemy.y, null, null);
+                    updateSpatialMap(newId, null, null, finalX, finalY);
                 }
 
                 processedIdsThisFrame.add(newId);
@@ -1255,8 +1166,8 @@ async function processOverworldEnemyTurns() {
         }
     }
 
-    if (movesQueued) { 
-        if (typeof rtdb !== 'undefined') rtdb.ref().update(multiPathUpdate).catch(err => console.error("AI Sync Error:", err));
+    if (movesQueued && typeof rtdb !== 'undefined') {
+        rtdb.ref().update(multiPathUpdate).catch(err => console.error("AI Sync Error:", err));
     }
 
     return nearestEnemyDir;
@@ -1270,7 +1181,7 @@ function runLocalAiTurns() {
     if (gameState.mapMode !== 'dungeon' && gameState.mapMode !== 'castle') return;
 
     const now = Date.now();
-    const AI_INTERVAL = 600; // 600ms real-time MMO tick rate
+    const AI_INTERVAL = 600;
 
     if (now - (window.lastLocalInstanceAIAttempt || 0) < AI_INTERVAL) return;
     window.lastLocalInstanceAIAttempt = now;
@@ -1282,7 +1193,6 @@ function runLocalAiTurns() {
 
     gameState.mapDirty = true;
 
-    // Client-side intuition feedback
     if (nearestEnemyDir) {
         const player = gameState.player;
         const intuitChance = Math.min(player.intuition * 0.005, 0.5);
@@ -1299,7 +1209,7 @@ function processEnemyTurns() {
     let map, theme;
     if (gameState.mapMode === 'dungeon') {
         map = chunkManager.caveMaps[gameState.currentCaveId];
-        theme = typeof CAVE_THEMES !== 'undefined' ? (CAVE_THEMES[gameState.currentCaveTheme] || {floor: '.'}) : {floor: '.'};
+        theme = typeof CAVE_THEMES !== 'undefined' ? (CAVE_THEMES[gameState.currentCaveTheme] || { floor: '.' }) : { floor: '.' };
     } else {
         map = chunkManager.castleMaps[gameState.currentCastleId];
         theme = { floor: '.' };
@@ -1312,16 +1222,13 @@ function processEnemyTurns() {
     const HEARING_DISTANCE_SQ = 15 * 15;
     const player = gameState.player;
 
-    // --- DYNAMIC PATHFINDING ---
-    // Enemies treat walls, stairs, NPCs, and sealed chests as solid objects,
-    // but they will gladly walk over (and crush) dropped loot and open doors!
     const isWalkable = (tx, ty) => {
         if (!map[ty] || map[ty][tx] === undefined) return false;
         const t = map[ty][tx];
-        
+
         const hardWalls = [
-            '▓', '▒', '🧱', '🔒', '🏚', '🏚️', '🕸', '+', '~', '≈', '🌋', ' ', '🕳️', 'Ω', '<', '>', // Terrain & Exits
-            '📦', '🏺', '⚰️', '⛲', '⛩️', '|', '?', 'O', 'T', '🎓', 'N', '§', 'H', 'G', 'B', 'W', 'M', '🚩' // NPCs, Chests & Structures
+            '▓', '▒', '🧱', '🔒', '🏚', '🏚️', '🕸', '+', '~', '≈', '🌋', ' ', '🕳️', 'Ω', '<', '>', 'X', '🔼',
+            '📦', '🏺', '⚰️', '⛲', '⛩️', '|', '?', 'O', 'T', '🎓', 'N', '§', 'H', 'G', 'B', 'W', 'M', '🚩', '🛏️', '📋'
         ];
         return !hardWalls.includes(t);
     };
@@ -1329,20 +1236,15 @@ function processEnemyTurns() {
     const enemiesToMove = [...gameState.instancedEnemies];
 
     enemiesToMove.forEach(enemy => {
-        // --- Stop processing enemies if the player is already dead! ---
         if (gameState.player.health <= 0) return;
-        
-        // Ensure health > 0 so dead enemies don't take a turn!
-        if (!enemy || enemy.health <= 0) return; 
+        if (!enemy || enemy.health <= 0) return;
 
-        // Attack Cooldown Setup (1.2s for Bosses, 1.8s for Normal Mobs)
         const now = Date.now();
         const ENEMY_ATTACK_COOLDOWN = enemy.isBoss ? 1200 : 1800;
 
-        // 🚨 TICK-RATE NORMALIZER 🚨
         if (typeof enemy._internalTickCounter === 'undefined') enemy._internalTickCounter = 0;
         enemy._internalTickCounter++;
-        
+
         const shouldTickDoT = (enemy._internalTickCounter % 2 === 0);
 
         if (enemy.rootTurns > 0) {
@@ -1351,7 +1253,7 @@ function processEnemyTurns() {
             if (enemy.rootTurns === 0) logMessage(`{gray:The ${enemy.name} breaks free.}`);
             return;
         }
-        
+
         if (enemy.stunTurns > 0) {
             if (shouldTickDoT) enemy.stunTurns--;
             logMessage(`{yellow:The ${enemy.name} is stunned!}`);
@@ -1365,7 +1267,8 @@ function processEnemyTurns() {
             const newX = enemy.x + fleeDirX;
             const newY = enemy.y + fleeDirY;
 
-            if (isWalkable(newX, newY)) {
+            const occupied = gameState.instancedEnemies.some(e => e && e.health > 0 && e.x === newX && e.y === newY);
+            if (isWalkable(newX, newY) && !occupied && !(newX === player.x && newY === player.y)) {
                 map[enemy.y][enemy.x] = theme.floor;
                 map[newY][newX] = enemy.tile;
                 enemy.x = newX; enemy.y = newY;
@@ -1374,7 +1277,7 @@ function processEnemyTurns() {
                 logMessage(`{purple:The ${enemy.name} cowers in the corner!}`);
             }
             if (enemy.madnessTurns === 0) logMessage(`{gray:The ${enemy.name} regains its senses.}`);
-            return; 
+            return;
         }
 
         if (enemy.frostbiteTurns > 0) {
@@ -1387,16 +1290,15 @@ function processEnemyTurns() {
         }
 
         if (shouldTickDoT) {
-            // Add burn tick to dungeons
             if (enemy.burnTurns > 0) {
                 enemy.burnTurns--;
-                enemy.health -= 2; // Fire burns hotter than poison!
+                enemy.health -= 2;
                 logMessage(`{orange:The ${enemy.name} takes burn damage.}`);
                 if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(enemy.x, enemy.y, "-2", "#f97316");
-                
+
                 if (enemy.health <= 0) {
                     logMessage(`{red:The ${enemy.name} burns to ash!}`);
-                    if (typeof handleInstancedEnemyDeath === 'function') handleInstancedEnemyDeath(enemy, enemy.x, enemy.y);
+                    handleInstancedEnemyDeath(enemy, enemy.x, enemy.y);
                     return;
                 }
             }
@@ -1406,10 +1308,10 @@ function processEnemyTurns() {
                 enemy.health -= 1;
                 logMessage(`{green:The ${enemy.name} takes poison damage.}`);
                 if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(enemy.x, enemy.y, "-1", "#22c55e");
-                
+
                 if (enemy.health <= 0) {
                     logMessage(`{green:The ${enemy.name} succumbs to poison!}`);
-                    if (typeof handleInstancedEnemyDeath === 'function') handleInstancedEnemyDeath(enemy, enemy.x, enemy.y);
+                    handleInstancedEnemyDeath(enemy, enemy.x, enemy.y);
                     return;
                 }
                 if (enemy.poisonTurns === 0) logMessage(`{gray:The ${enemy.name} is no longer poisoned.}`);
@@ -1423,13 +1325,11 @@ function processEnemyTurns() {
 
         if (dist > 25) return;
 
-        // --- STEALTH INVISIBILITY (PvE) ---
         if (gameState.player.stealthTurns > 0) {
-            if (dist > 3) return; // Completely invisible beyond 3 tiles
-            if (Math.random() < 0.5) return; // 50% chance to ignore
+            if (dist > 3) return;
+            if (Math.random() < 0.5) return;
         }
 
-        // Combat Barks!
         if (distSq < 25 && Math.random() < 0.05) {
             const barks = {
                 'b': ["Your gold or your life!", "Get 'em!", "You're dead meat!"],
@@ -1456,8 +1356,8 @@ function processEnemyTurns() {
             }
 
             if (enemy.health < enemy.maxHealth * 0.5 && !enemy.hasEnraged) {
-                enemy.hasEnraged = true; 
-                
+                enemy.hasEnraged = true;
+
                 if (typeof AudioSystem !== 'undefined' && typeof AudioSystem.playBossSpawn === 'function') {
                     AudioSystem.playBossSpawn();
                 }
@@ -1467,27 +1367,27 @@ function processEnemyTurns() {
                     gameState.screenShake = 20;
                     gameState.screenFlash = { color: '#000000', alpha: 0.5, decay: 0.05 };
 
-                    const offsets = [[-1, -1], [1, -1], [0, 1], [-1, 1],[1, 1]];
+                    const offsets = [[-1, -1], [1, -1], [0, 1], [-1, 1], [1, 1]];
                     let spawned = 0;
                     for (let ofs of offsets) {
                         if (spawned >= 3) break;
                         const sx = enemy.x + ofs[0];
                         const sy = enemy.y + ofs[1];
-                        if (isWalkable(sx, sy)) {
+                        if (isWalkable(sx, sy) && !(sx === player.x && sy === player.y)) {
                             map[sy][sx] = 's';
-                            const t = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA['s'] : {maxHealth:10, attack:3, defense:1};
+                            const t = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA['s'] : { maxHealth: 10, attack: 3, defense: 1 };
                             gameState.instancedEnemies.push({
                                 id: `${gameState.currentCaveId}:minion_${Date.now()}_${spawned}`,
                                 x: sx, y: sy, tile: 's', name: "Enraged Skeleton",
                                 health: t.maxHealth, maxHealth: t.maxHealth,
-                                attack: t.attack + 1, defense: t.defense, xp: 5
+                                attack: t.attack + 1, defense: t.defense || 0, xp: 5,
+                                madnessTurns: 0, frostbiteTurns: 0, poisonTurns: 0, rootTurns: 0, burnTurns: 0, stunTurns: 0
                             });
-                            if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(sx, sy, '#a855f7'); 
+                            if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(sx, sy, '#a855f7');
                             spawned++;
                         }
                     }
-                }
-                else if (enemy.name.includes("Demon") || enemy.tile === '😈d') {
+                } else if (enemy.name.includes("Demon") || enemy.tile === '😈d') {
                     logMessage(`{purple:The ${enemy.name} roars and shatters reality!}`);
                     gameState.screenShake = 30;
                     gameState.screenFlash = { color: '#a855f7', alpha: 0.6, decay: 0.05 };
@@ -1513,31 +1413,34 @@ function processEnemyTurns() {
                     enemy.attack += 2;
                     logMessage(`{red:The ${enemy.name} grows stronger!}`);
                 }
-                return; 
+                return;
             }
 
             if (dist < 10 && Math.random() < 0.20) {
-                const offsets = [[-1, 0],[1, 0], [0, -1], [0, 1]];
+                const offsets = [[-1, 0], [1, 0], [0, -1], [0, 1]];
                 for (let ofs of offsets) {
                     const sx = enemy.x + ofs[0];
                     const sy = enemy.y + ofs[1];
-                    if (isWalkable(sx, sy)) {
+                    if (isWalkable(sx, sy) && !(sx === player.x && sy === player.y)) {
                         map[sy][sx] = 's';
-                        const t = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA['s'] : {maxHealth:10, attack:3, defense:1};
+                        const t = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA['s'] : { maxHealth: 10, attack: 3, defense: 1 };
                         gameState.instancedEnemies.push({
                             id: `${gameState.currentCaveId}:minion_${Date.now()}`,
                             x: sx, y: sy, tile: 's', name: "Summoned Skeleton",
-                            health: t.maxHealth, maxHealth: t.maxHealth, attack: t.attack, defense: t.defense, xp: 0
+                            health: t.maxHealth, maxHealth: t.maxHealth, attack: t.attack, defense: t.defense || 0, xp: 0,
+                            madnessTurns: 0, frostbiteTurns: 0, poisonTurns: 0, rootTurns: 0, burnTurns: 0, stunTurns: 0
                         });
                         logMessage(`{gray:The ${enemy.name} summons a Skeleton!}`);
-                        return; 
+                        return;
                     }
                 }
             }
+
             if (enemy.health < enemy.maxHealth * 0.25 && Math.random() < 0.25) {
                 const tx = Math.max(1, Math.min(map[0].length - 2, enemy.x + (Math.floor(Math.random() * 10) - 5)));
                 const ty = Math.max(1, Math.min(map.length - 2, enemy.y + (Math.floor(Math.random() * 10) - 5)));
-                if (isWalkable(tx, ty)) {
+                const occupied = gameState.instancedEnemies.some(e => e && e.health > 0 && e.x === tx && e.y === ty);
+                if (isWalkable(tx, ty) && !occupied && !(tx === player.x && ty === player.y)) {
                     map[enemy.y][enemy.x] = theme.floor;
                     map[ty][tx] = enemy.tile;
                     enemy.x = tx; enemy.y = ty;
@@ -1547,22 +1450,18 @@ function processEnemyTurns() {
             }
         }
 
-        if (enemy.teleporter) {
-            if (dist > 1.5 && Math.random() < 0.20) {
-                const offsets = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-                const pick = offsets[Math.floor(Math.random() * offsets.length)];
-                const tx = player.x + pick[0];
-                const ty = player.y + pick[1];
-                if (isWalkable(tx, ty)) {
-                    const occupied = gameState.instancedEnemies.some(e => e && e.x === tx && e.y === ty);
-                    if (!occupied) {
-                        map[enemy.y][enemy.x] = theme.floor;
-                        map[ty][tx] = enemy.tile;
-                        enemy.x = tx; enemy.y = ty;
-                        logMessage(`{purple:The ${enemy.name} blinks through the void!}`);
-                        return;
-                    }
-                }
+        if (enemy.teleporter && dist > 1.5 && Math.random() < 0.20) {
+            const offsets = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+            const pick = offsets[Math.floor(Math.random() * offsets.length)];
+            const tx = player.x + pick[0];
+            const ty = player.y + pick[1];
+            const occupied = gameState.instancedEnemies.some(e => e && e.health > 0 && e.x === tx && e.y === ty);
+            if (isWalkable(tx, ty) && !occupied && !(tx === player.x && ty === player.y)) {
+                map[enemy.y][enemy.x] = theme.floor;
+                map[ty][tx] = enemy.tile;
+                enemy.x = tx; enemy.y = ty;
+                logMessage(`{purple:The ${enemy.name} blinks through the void!}`);
+                return;
             }
         }
 
@@ -1572,22 +1471,21 @@ function processEnemyTurns() {
             enemy.pendingAttacks.forEach(tile => {
                 if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(tile.x, tile.y, '#ef4444', 8);
 
-                // --- COMPANION VULNERABILITY (Telegraphs) ---
                 if (gameState.player.companion && !gameState.player.isMounted && tile.x === gameState.player.companion.x && tile.y === gameState.player.companion.y) {
                     const dmg = Math.floor(enemy.attack * 1.5);
                     gameState.player.companion.hp -= dmg;
                     logMessage(`{red:The ${enemy.name}'s blast hits your ${gameState.player.companion.name}! (-${dmg} HP)}`);
-                    
+
                     if (gameState.player.companion.hp <= 0) {
                         logMessage(`{red:Your loyal ${gameState.player.companion.name} has been slain in battle!}`);
                         gameState.player.companion = null; gameState.player.isMounted = false;
-                        if (typeof playerRef !== 'undefined') playerRef.update({ companion: null, isMounted: false });
+                        if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave({ companion: null, isMounted: false });
                     }
                 }
 
                 if (tile.x === player.x && tile.y === player.y) {
                     if (gameState.godMode) return;
-                    const dmg = Math.floor(enemy.attack * 1.5); 
+                    const dmg = Math.floor(enemy.attack * 1.5);
                     window.modifyVital('health', -dmg);
 
                     gameState.screenShake = 15;
@@ -1601,15 +1499,14 @@ function processEnemyTurns() {
             if (!hitPlayer) logMessage(`{gray:The ${enemy.name}'s attack strikes the ground!}`);
 
             enemy.pendingAttacks = null;
-            enemy.lastAttackTime = now; // Set cooldown after telegraph burst
-            if (player.health <= 0) return; // Death handled by modifyVital
-            return; 
+            enemy.lastAttackTime = now;
+            return;
         }
 
         const canTelegraph = enemy.isBoss || enemy.tile === 'm' || enemy.tile === '😈d' || enemy.tile === '🐲';
 
         if (canTelegraph && dist < 6 && Math.random() < 0.20) {
-            enemy.pendingAttacks =[];
+            enemy.pendingAttacks = [];
 
             if (enemy.tile === 'm' || enemy.tile === '😈d') {
                 logMessage(`{orange:The ${enemy.name} gathers dark energy...}`);
@@ -1626,49 +1523,45 @@ function processEnemyTurns() {
                     }
                 }
             }
-            return; 
+            return;
         }
 
         // --- MELEE ATTACK (distSq <= 2) ---
         if (distSq <= 2) {
             if (gameState.godMode) return;
+            if (enemy.lastAttackTime && (now - enemy.lastAttackTime < ENEMY_ATTACK_COOLDOWN)) return;
 
-            // ✅ INDIVIDUAL ATTACK COOLDOWN CHECK
-            if (enemy.lastAttackTime && (now - enemy.lastAttackTime < ENEMY_ATTACK_COOLDOWN)) {
-                return; // Waiting for attack cooldown, hold position
-            }
+            enemy.lastAttackTime = now;
 
-            enemy.lastAttackTime = now; // Record attack timestamp
-
-            // --- COMPANION VULNERABILITY (Melee) ---
-            let targetIsCompanion = false;
-            if (gameState.player.companion && !gameState.player.isMounted && Math.random() < 0.25) {
-                targetIsCompanion = true;
-            }
+            const targetIsCompanion = Boolean(gameState.player.companion && !gameState.player.isMounted && Math.random() < 0.25);
 
             if (targetIsCompanion) {
                 const compDmg = Math.max(1, Math.floor(enemy.attack - (gameState.player.companion.defense || 0)));
                 gameState.player.companion.hp -= compDmg;
                 logMessage(`{red:The ${enemy.name} attacks your ${gameState.player.companion.name} for ${compDmg} damage!}`);
                 if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(player.x, player.y, `-${compDmg}`, '#ef4444');
-                
+
                 if (gameState.player.companion.hp <= 0) {
                     logMessage(`{red:Your loyal ${gameState.player.companion.name} has been slain in battle!}`);
                     gameState.player.companion = null; gameState.player.isMounted = false;
-                    if (typeof playerRef !== 'undefined') playerRef.update({ companion: null, isMounted: false });
+                    if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave({ companion: null, isMounted: false });
                 }
             } else {
-                const { totalDefense, dodgeChance } = getPlayerDefenseStats();
+                const { totalDefense, dodgeChance, blockChance } = getPlayerDefenseStats();
 
                 if (Math.random() < dodgeChance) {
                     logMessage(`{blue:The ${enemy.name} attacks, but you dodge!}`);
                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(player.x, player.y, "Dodge!", "#3b82f6");
                 } else {
-                    // Apply unified damage calc
                     let dmg = Math.max(1, Math.floor(enemy.attack - totalDefense));
 
-                    // Shield Absorb
-                    if (gameState.player.shieldValue > 0) {
+                    if (blockChance > 0 && Math.random() < blockChance) {
+                        dmg = Math.floor(dmg * 0.5);
+                        logMessage(`{cyan:You block part of the ${enemy.name}'s blow with your shield!}`);
+                        if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(player.x, player.y, "BLOCKED!", "#38bdf8");
+                    }
+
+                    if (dmg > 0 && gameState.player.shieldValue > 0) {
                         const absorb = Math.min(gameState.player.shieldValue, dmg);
                         gameState.player.shieldValue -= absorb;
                         dmg -= absorb;
@@ -1678,11 +1571,10 @@ function processEnemyTurns() {
 
                     if (dmg > 0) {
                         window.modifyVital('health', -dmg);
-                        gameState.screenShake = 10; 
+                        gameState.screenShake = 10;
                         logMessage(`{red:The ${enemy.name} hits you for ${dmg} damage!}`);
                         if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(player.x, player.y, `-${dmg}`, '#ef4444');
 
-                        // Apply physical on-hit status effects
                         if (enemy.inflicts && Math.random() < (enemy.inflictChance || 0.25)) {
                             if (enemy.inflicts === 'poison') gameState.player.poisonTurns = 5;
                             if (enemy.inflicts === 'frostbite') gameState.player.frostbiteTurns = 5;
@@ -1691,7 +1583,7 @@ function processEnemyTurns() {
 
                         if (player.health <= 0) return;
                     }
-                    
+
                     if (player.thornsValue > 0) {
                         enemy.health -= player.thornsValue;
                         logMessage(`{green:The ${enemy.name} takes ${player.thornsValue} thorn damage!}`);
@@ -1699,26 +1591,22 @@ function processEnemyTurns() {
 
                         if (enemy.health <= 0) {
                             logMessage(`{green:The ${enemy.name} dies upon your thorns!}`);
-                            if (typeof handleInstancedEnemyDeath === 'function') handleInstancedEnemyDeath(enemy, enemy.x, enemy.y);
+                            handleInstancedEnemyDeath(enemy, enemy.x, enemy.y);
                         }
                     }
                 }
             }
-            return; 
+            return;
         }
 
         // --- CASTER ATTACK ---
         const castRangeSq = Math.pow(enemy.castRange || 6, 2);
-        
+
         if (enemy.caster && distSq <= castRangeSq && Math.random() < 0.20 && hasLineOfSight(enemy.x, enemy.y, player.x, player.y)) {
             if (gameState.godMode) return;
+            if (enemy.lastAttackTime && (now - enemy.lastAttackTime < ENEMY_ATTACK_COOLDOWN)) return;
 
-            // ✅ INDIVIDUAL ATTACK COOLDOWN CHECK
-            if (enemy.lastAttackTime && (now - enemy.lastAttackTime < ENEMY_ATTACK_COOLDOWN)) {
-                return; // Waiting for cooldown
-            }
-
-            enemy.lastAttackTime = now; // Record attack timestamp
+            enemy.lastAttackTime = now;
 
             const spellDmg = Math.max(1, Math.floor(enemy.spellDamage || 1));
             let spellName = "spell";
@@ -1727,22 +1615,17 @@ function processEnemyTurns() {
             if (enemy.tile === '@') spellName = "Poison Spit";
             if (enemy.tile === 'f') spellName = "Fireball";
 
-            // --- COMPANION VULNERABILITY (Spells) ---
-            let targetIsCompanion = false;
-            if (gameState.player.companion && !gameState.player.isMounted && Math.random() < 0.25) {
-                targetIsCompanion = true;
-            }
+            const targetIsCompanion = Boolean(gameState.player.companion && !gameState.player.isMounted && Math.random() < 0.25);
 
             if (targetIsCompanion) {
-                let compDmg = spellDmg;
-                gameState.player.companion.hp -= compDmg;
-                logMessage(`{red:The ${enemy.name} casts ${spellName} at your ${gameState.player.companion.name} for ${compDmg} damage!}`);
-                if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(gameState.player.x, gameState.player.y, `-${compDmg}`, '#ef4444');
-                
+                gameState.player.companion.hp -= spellDmg;
+                logMessage(`{red:The ${enemy.name} casts ${spellName} at your ${gameState.player.companion.name} for ${spellDmg} damage!}`);
+                if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(gameState.player.companion.x, gameState.player.companion.y, `-${spellDmg}`, '#ef4444');
+
                 if (gameState.player.companion.hp <= 0) {
                     logMessage(`{red:Your loyal ${gameState.player.companion.name} has been slain by magic!}`);
                     gameState.player.companion = null; gameState.player.isMounted = false;
-                    if (typeof playerRef !== 'undefined') playerRef.update({ companion: null, isMounted: false });
+                    if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave({ companion: null, isMounted: false });
                 }
             } else {
                 const { dodgeChance } = getPlayerDefenseStats();
@@ -1759,7 +1642,7 @@ function processEnemyTurns() {
                     }
                     if (dmg > 0) {
                         window.modifyVital('health', -dmg);
-                        gameState.screenShake = 10; 
+                        gameState.screenShake = 10;
                         gameState.screenFlash = { color: '#be123c', alpha: 0.3, decay: 0.1 };
 
                         logMessage(`{red:The ${enemy.name} casts ${spellName} for ${dmg} damage!}`);
@@ -1767,8 +1650,6 @@ function processEnemyTurns() {
                         if (enemy.inflicts === 'frostbite') player.frostbiteTurns = 5;
                         if (enemy.inflicts === 'poison') player.poisonTurns = 5;
                         if (enemy.inflicts === 'burn') player.burnTurns = 5;
-
-                        if (player.health <= 0) return;
                     }
                 }
             }
@@ -1777,54 +1658,52 @@ function processEnemyTurns() {
 
         // --- DUNGEON ENEMY ARCHERY ---
         const shootRangeSq = Math.pow(enemy.range || 5, 2);
-        
+
         if (enemy.isRanged && distSq <= shootRangeSq && Math.random() < 0.35 && hasLineOfSight(enemy.x, enemy.y, player.x, player.y)) {
             if (gameState.godMode) return;
+            if (enemy.lastAttackTime && (now - enemy.lastAttackTime < ENEMY_ATTACK_COOLDOWN)) return;
 
-            // ✅ INDIVIDUAL ATTACK COOLDOWN CHECK
-            if (enemy.lastAttackTime && (now - enemy.lastAttackTime < ENEMY_ATTACK_COOLDOWN)) {
-                return; // Waiting for cooldown
-            }
+            enemy.lastAttackTime = now;
 
-            enemy.lastAttackTime = now; // Record attack timestamp
-
-            // --- COMPANION VULNERABILITY (Archery) ---
-            let targetIsCompanion = false;
-            if (gameState.player.companion && !gameState.player.isMounted && Math.random() < 0.25) {
-                targetIsCompanion = true;
-            }
+            const targetIsCompanion = Boolean(gameState.player.companion && !gameState.player.isMounted && Math.random() < 0.25);
 
             if (typeof ParticleSystem !== 'undefined') {
                 ParticleSystem.spawn(player.x, player.y, '#d4d4d8', 'dust', '', 4);
             }
 
             if (targetIsCompanion) {
-                let compDmg = Math.max(1, Math.floor(enemy.attack - (gameState.player.companion.defense || 0)));
+                const compDmg = Math.max(1, Math.floor(enemy.attack - (gameState.player.companion.defense || 0)));
                 gameState.player.companion.hp -= compDmg;
                 logMessage(`{red:The ${enemy.name} shoots your ${gameState.player.companion.name} for ${compDmg} damage!}`);
                 if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(player.x, player.y, `-${compDmg}`, '#ef4444');
-                
+
                 if (gameState.player.companion.hp <= 0) {
                     logMessage(`{red:Your loyal ${gameState.player.companion.name} has been slain by an arrow!}`);
                     gameState.player.companion = null; gameState.player.isMounted = false;
-                    if (typeof playerRef !== 'undefined') playerRef.update({ companion: null, isMounted: false });
+                    if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave({ companion: null, isMounted: false });
                 }
             } else {
-                const { totalDefense, dodgeChance } = getPlayerDefenseStats();
+                const { totalDefense, dodgeChance, blockChance } = getPlayerDefenseStats();
 
                 if (Math.random() < dodgeChance) {
                     logMessage(`{blue:The ${enemy.name} shoots an arrow, but you dodge!}`);
                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(player.x, player.y, "Dodge!", "#3b82f6");
                 } else {
                     let dmg = Math.max(1, Math.floor(enemy.attack - totalDefense));
-                    
-                    if (player.shieldValue > 0) {
+
+                    if (blockChance > 0 && Math.random() < blockChance) {
+                        dmg = Math.floor(dmg * 0.5);
+                        logMessage(`{cyan:You raise your shield and deflect the arrow!}`);
+                        if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(player.x, player.y, "BLOCKED!", "#38bdf8");
+                    }
+
+                    if (dmg > 0 && player.shieldValue > 0) {
                         const absorb = Math.min(player.shieldValue, dmg);
                         player.shieldValue -= absorb;
                         dmg -= absorb;
                         logMessage(`{cyan:Shield absorbs ${absorb} ranged damage!}`);
                     }
-                    
+
                     if (dmg > 0) {
                         window.modifyVital('health', -dmg);
                         gameState.screenShake = 10;
@@ -1832,39 +1711,37 @@ function processEnemyTurns() {
 
                         const wrapper = document.getElementById('gameCanvasWrapper');
                         if (wrapper) {
-                            wrapper.classList.remove('damage-flash'); 
-                            void wrapper.offsetWidth; 
+                            wrapper.classList.remove('damage-flash');
+                            void wrapper.offsetWidth;
                             wrapper.classList.add('damage-flash');
                         }
 
                         logMessage(`{red:The ${enemy.name} shoots you for ${dmg} damage!}`);
                         if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(player.x, player.y, `-${dmg}`, '#ef4444');
-                        
-                        if (player.health <= 0) return;
                     }
                 }
             }
-            return; // End this enemy's turn
+            return;
         }
 
         let desiredX = 0, desiredY = 0, moveType = 'wander';
 
         if (enemy.caster) {
-            if (dist < 3) moveType = 'flee'; 
-            else if (dist < 6) moveType = 'idle'; 
-            else moveType = 'chase'; 
+            if (dist < 3) moveType = 'flee';
+            else if (dist < 6) moveType = 'idle';
+            else moveType = 'chase';
         } else {
-            let chaseChance = 0.20; 
-            if (dist < 15) chaseChance = 0.50; 
-            if (dist < 8) chaseChance = 0.95; 
+            let chaseChance = 0.20;
+            if (dist < 15) chaseChance = 0.50;
+            if (dist < 8) chaseChance = 0.95;
 
             if (Math.random() < chaseChance) moveType = 'chase';
         }
 
-        const isFearless =['s', 'Z', 'D', 'v', 'a', 'm'].includes(enemy.tile) || enemy.isBoss;
+        const isFearless = ['s', 'Z', 'D', 'v', 'a', 'm'].includes(enemy.tile) || enemy.isBoss;
         if (!isFearless && (enemy.health < enemy.maxHealth * 0.25)) moveType = 'flee';
 
-        if (moveType === 'idle') return; 
+        if (moveType === 'idle') return;
         else if (moveType === 'flee') {
             desiredX = -Math.sign(dx);
             desiredY = -Math.sign(dy);
@@ -1882,19 +1759,17 @@ function processEnemyTurns() {
 
         if (isWalkable(enemy.x + desiredX, enemy.y + desiredY)) {
             moveX = desiredX; moveY = desiredY; madeMove = true;
+        } else if (Math.abs(dx) > Math.abs(dy)) {
+            if (desiredX !== 0 && isWalkable(enemy.x + desiredX, enemy.y)) {
+                moveX = desiredX; moveY = 0; madeMove = true;
+            } else if (desiredY !== 0 && isWalkable(enemy.x, enemy.y + desiredY)) {
+                moveX = 0; moveY = desiredY; madeMove = true;
+            }
         } else {
-            if (Math.abs(dx) > Math.abs(dy)) {
-                if (desiredX !== 0 && isWalkable(enemy.x + desiredX, enemy.y)) {
-                    moveX = desiredX; moveY = 0; madeMove = true;
-                } else if (desiredY !== 0 && isWalkable(enemy.x, enemy.y + desiredY)) {
-                    moveX = 0; moveY = desiredY; madeMove = true;
-                }
-            } else {
-                if (desiredY !== 0 && isWalkable(enemy.x, enemy.y + desiredY)) {
-                    moveX = 0; moveY = desiredY; madeMove = true;
-                } else if (desiredX !== 0 && isWalkable(enemy.x + desiredX, enemy.y)) {
-                    moveX = desiredX; moveY = 0; madeMove = true;
-                }
+            if (desiredY !== 0 && isWalkable(enemy.x, enemy.y + desiredY)) {
+                moveX = 0; moveY = desiredY; madeMove = true;
+            } else if (desiredX !== 0 && isWalkable(enemy.x + desiredX, enemy.y)) {
+                moveX = desiredX; moveY = 0; madeMove = true;
             }
         }
 
@@ -1902,49 +1777,41 @@ function processEnemyTurns() {
             const newX = enemy.x + moveX;
             const newY = enemy.y + moveY;
 
-            const occupied = gameState.instancedEnemies.some(e => e && e.x === newX && e.y === newY); // 🚨 GHOST GUARD
-            
+            if (newX === player.x && newY === player.y) return;
+
+            const occupied = gameState.instancedEnemies.some(e => e && e.health > 0 && e.x === newX && e.y === newY);
+
             if (!occupied) {
-                // --- THE CRUSH MECHANIC ---
                 const targetTile = map[newY][newX];
-                
-                // If they step on something that isn't the floor or an open door...
+
                 if (targetTile !== theme.floor && targetTile !== '/') {
-                    
-                    // 1. Identify the item
                     let itemName = null;
                     if (targetTile === '$') itemName = "Gold Coins";
                     else if (targetTile === '✨') itemName = "Magical Artifact";
                     else if (typeof ITEM_DATA !== 'undefined') {
-                        // Find by tile icon or explicit key
                         const tKey = Object.keys(ITEM_DATA).find(k => ITEM_DATA[k].tile === targetTile || k === targetTile);
                         if (tKey) itemName = ITEM_DATA[tKey].name;
                     }
 
-                    // 2. Destroy it with visceral feedback!
                     if (itemName) {
-                        // Dynamic verbs based on the enemy type
                         let action = "crushes";
                         const tags = enemy.tags || (typeof ENEMY_DATA !== 'undefined' && ENEMY_DATA[enemy.tile] ? ENEMY_DATA[enemy.tile].tags : []);
-                        
+
                         if (tags.includes('ethereal') || tags.includes('void')) action = "dissolves";
                         else if (tags.includes('fire')) action = "incinerates";
                         else if (tags.includes('frost')) action = "shatters";
                         else if (tags.includes('bug') || tags.includes('beast')) action = "devours";
-                        
+
                         logMessage(`{gray:The ${enemy.name} ${action} the ${itemName} underfoot!}`);
-                        
-                        // Audio & Visual Juicing
-                        if (typeof AudioSystem !== 'undefined') AudioSystem.playNoise(0.1, 0.1, 800); // Crunch sound
+
+                        if (typeof AudioSystem !== 'undefined') AudioSystem.playNoise(0.1, 0.1, 800);
                         if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(newX, newY, '#9ca3af', 6);
-                        
-                        // Clean up the looted cache so the player doesn't get a ghost pickup later
+
                         const mapId = gameState.currentCaveId || gameState.currentCastleId;
                         gameState.lootedTiles.delete(`${mapId}:${newX},${-newY}`);
                     }
                 }
 
-                // Execute the move visually
                 map[enemy.y][enemy.x] = theme.floor;
                 map[newY][newX] = enemy.tile;
                 enemy.x = newX;
@@ -1956,8 +1823,8 @@ function processEnemyTurns() {
                     nearestEnemyDir = { x: Math.sign(newX - player.x), y: Math.sign(newY - player.y) };
                 }
 
-                if (moveType === 'flee') {
-                    if (Math.random() < 0.2) logMessage(`{gray:The ${enemy.name} retreats!}`);
+                if (moveType === 'flee' && Math.random() < 0.2) {
+                    logMessage(`{gray:The ${enemy.name} retreats!}`);
                 }
             }
         }
@@ -1975,7 +1842,7 @@ function processFriendlyTurns() {
     const player = gameState.player;
 
     gameState.friendlyNpcs.forEach(npc => {
-        if (!npc) return; // 🚨 GHOST GUARD
+        if (!npc) return;
         if (Math.random() < 0.5) {
             const dirX = Math.floor(Math.random() * 3) - 1;
             const dirY = Math.floor(Math.random() * 3) - 1;
@@ -1987,7 +1854,7 @@ function processFriendlyTurns() {
 
             if (map[newY] && map[newY][newX] === '.') {
                 const occupiedByPlayer = (newX === player.x && newY === player.y);
-                const occupiedByNpc = gameState.friendlyNpcs.some(n => n && n.x === newX && n.y === newY); // 🚨 GHOST GUARD
+                const occupiedByNpc = gameState.friendlyNpcs.some(n => n && n.x === newX && n.y === newY);
 
                 if (!occupiedByPlayer && !occupiedByNpc) {
                     npc.x = newX;
@@ -2001,13 +1868,10 @@ function processFriendlyTurns() {
 window._isCompanionAttacking = false;
 
 async function runCompanionTurn() {
-    // MUTEX LOCK
     if (window._isCompanionAttacking) return;
-    
+
     const companion = gameState.player.companion;
     if (!companion) return;
-    
-    // Mounts are occupied carrying you, they don't auto-attack!
     if (gameState.player.isMounted) return;
 
     window._isCompanionAttacking = true;
@@ -2022,14 +1886,14 @@ async function runCompanionTurn() {
             const ty = companion.y + dy;
 
             if (gameState.mapMode === 'dungeon' || gameState.mapMode === 'castle') {
-                const enemy = gameState.instancedEnemies.find(e => e && e.x === tx && e.y === ty); // 🚨 GHOST GUARD
+                const enemy = gameState.instancedEnemies.find(e => e && e.health > 0 && e.x === tx && e.y === ty);
                 if (enemy) {
                     const dmg = Math.max(1, companion.attack - (enemy.defense || 0));
                     enemy.health -= dmg;
                     logMessage(`Your ${companion.name} attacks ${enemy.name} for ${dmg} damage!`);
-                    
+
                     if (typeof ParticleSystem !== 'undefined') {
-                        ParticleSystem.createExplosion(tx, ty, '#86efac', 5); 
+                        ParticleSystem.createExplosion(tx, ty, '#86efac', 5);
                         ParticleSystem.createFloatingText(tx, ty, `-${dmg}`, '#fff');
                     }
 
@@ -2037,24 +1901,25 @@ async function runCompanionTurn() {
 
                     if (enemy.health <= 0) {
                         logMessage(`{green:Your ${companion.name} tears the ${enemy.name} apart!}`);
-                        if (typeof handleInstancedEnemyDeath === 'function') handleInstancedEnemyDeath(enemy, tx, ty);
+                        handleInstancedEnemyDeath(enemy, tx, ty);
                     }
                 }
-            }
-            else if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
-                const tile = chunkManager.getTile(tx, ty);
+            } else if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
+                // Check live sharedEnemies first (woken enemies are erased from static terrain!)
+                const enemyId = `overworld:${tx},${-ty}`;
+                const liveEnemy = gameState.sharedEnemies ? gameState.sharedEnemies[enemyId] : null;
+                const tile = (liveEnemy && liveEnemy.health > 0) ? liveEnemy.tile : chunkManager.getTile(tx, ty);
                 const enemyData = typeof ENEMY_DATA !== 'undefined' ? ENEMY_DATA[tile] : null;
 
-                if (enemyData && enemyData.maxHealth) {
+                if (liveEnemy && liveEnemy.health > 0 && enemyData) {
                     attacked = true;
-                    const enemyId = `overworld:${tx},${-ty}`;
-                    if (typeof rtdb === 'undefined') break; // Use break instead of return inside the loop
+                    if (typeof rtdb === 'undefined') break;
                     const enemyRef = rtdb.ref(EnemyNetworkManager.getPath(tx, ty, enemyId));
 
                     try {
                         const txResult = await window.withTimeout(enemyRef.transaction(currentData => {
                             if (currentData === null) return null;
-                            
+
                             let enemy = JSON.parse(JSON.stringify(currentData));
                             enemy.health = Number(enemy.health);
                             if (isNaN(enemy.health)) enemy.health = Number(enemy.maxHealth) || 10;
@@ -2067,41 +1932,44 @@ async function runCompanionTurn() {
 
                         if (txResult && txResult.committed) {
                             const finalData = txResult.snapshot.val();
-                            
+
                             if (finalData === null) {
-                                if (gameState.sharedEnemies[enemyId]) delete gameState.sharedEnemies[enemyId];
-                                break; 
+                                if (gameState.sharedEnemies[enemyId]) {
+                                    delete gameState.sharedEnemies[enemyId];
+                                    if (typeof updateSpatialMap === 'function') updateSpatialMap(enemyId, tx, ty, null, null);
+                                }
+                                break;
                             }
 
                             const visualDmg = Math.max(1, companion.attack - (finalData.defense || 0));
-                            
+
                             if (typeof ParticleSystem !== 'undefined') {
-                                ParticleSystem.createExplosion(tx, ty, '#86efac', 5); 
+                                ParticleSystem.createExplosion(tx, ty, '#86efac', 5);
                                 ParticleSystem.createFloatingText(tx, ty, `-${visualDmg}`, '#fff');
                             }
 
-                            const isOverkill = visualDmg >= (enemyData.maxHealth * 1.5) && enemyData.maxHealth > 5;
+                            const isOverkill = visualDmg >= (liveEnemy.maxHealth * 1.5) && liveEnemy.maxHealth > 5;
 
                             if (finalData.health <= 0) {
                                 if (isOverkill) {
-                                    logMessage(`{red:OVERKILL! Your ${companion.name} absolutely obliterated the ${enemyData.name}!}`);
+                                    logMessage(`{red:OVERKILL! Your ${companion.name} absolutely obliterated the ${liveEnemy.name}!}`);
                                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(tx, ty, '#991b1b', 40);
                                     gameState.screenShake = 15;
                                 } else {
-                                    logMessage(`{green:Your ${companion.name} tears the ${enemyData.name} apart!}`);
+                                    logMessage(`{green:Your ${companion.name} tears the ${liveEnemy.name} apart!}`);
                                 }
-                                
-                                if (typeof grantXp === 'function') grantXp(Math.floor(enemyData.xp / 2));
-                                
-                                const droppedLoot = typeof generateEnemyLoot === 'function' ? generateEnemyLoot(gameState.player, enemyData) : '.'; 
-                                chunkManager.setWorldTile(tx, ty, droppedLoot || '.', 2);
-                                
-                                if (gameState.sharedEnemies[enemyId]) delete gameState.sharedEnemies[enemyId];
-                                if (typeof render === 'function') render(); 
-                                
+
+                                registerKill(liveEnemy);
+                                _dropOverworldEnemyLoot(liveEnemy, tx, ty, tile);
+
+                                delete gameState.sharedEnemies[enemyId];
+                                if (typeof updateSpatialMap === 'function') updateSpatialMap(enemyId, tx, ty, null, null);
+                                if (typeof render === 'function') render();
+
                                 enemyRef.remove();
                             } else {
-                                logMessage(`Your ${companion.name} hits the ${enemyData.name}!`);
+                                logMessage(`Your ${companion.name} hits the ${liveEnemy.name} for ${visualDmg} damage!`);
+                                gameState.sharedEnemies[enemyId] = finalData;
                             }
                         }
                     } catch (err) {
@@ -2110,21 +1978,20 @@ async function runCompanionTurn() {
                 }
             }
         }
-        
+
         if (!attacked && companion.hp < companion.maxHp && Math.random() < 0.1) {
             companion.hp = Math.min(companion.maxHp, companion.hp + 2);
             if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(companion.x, companion.y, "+2", "#22c55e");
         }
     } finally {
-        // ALWAYS unlock the mutex, even if Firebase errors out!
         window._isCompanionAttacking = false;
     }
 }
 
-async function handleOverworldCombat(newX, newY, enemyData, newTile, playerDamage, isBatched = false) { 
+async function handleOverworldCombat(newX, newY, enemyData, newTile, playerDamage, isBatched = false) {
     const player = gameState.player;
-    const enemyId = `overworld:${newX},${-newY}`; 
-    if (typeof rtdb === 'undefined') return false;
+    const enemyId = `overworld:${newX},${-newY}`;
+    if (typeof rtdb === 'undefined') return isBatched ? { hit: false, payload: {} } : false;
     const enemyRef = rtdb.ref(EnemyNetworkManager.getPath(newX, newY, enemyId));
 
     if (!gameState.sharedEnemies[enemyId]) {
@@ -2134,24 +2001,23 @@ async function handleOverworldCombat(newX, newY, enemyData, newTile, playerDamag
             gameState.mapDirty = true;
             if (typeof render === 'function') render();
         }
-        return false; // Explicitly return false
+        return isBatched ? { hit: false, payload: {} } : false;
     }
 
     const liveEnemy = gameState.sharedEnemies[enemyId];
     const enemyInfo = liveEnemy || (typeof getScaledEnemy === 'function' ? getScaledEnemy(enemyData, newX, newY) : enemyData);
-    
-    // Ensure damage is a valid number to prevent NaN database corruption
-    const safeDamage = (typeof playerDamage === 'number' && !isNaN(playerDamage)) ? playerDamage : 1;
 
-    // --- BATCHING LOGIC (Unchanged) ---
+    const safeDamage = (typeof playerDamage === 'number' && !isNaN(playerDamage)) ? Math.max(1, Math.floor(playerDamage)) : 1;
+
+    // --- BATCHING LOGIC ---
     if (isBatched) {
         let enemy = JSON.parse(JSON.stringify(enemyInfo));
         enemy.health = Number(enemy.health);
         if (isNaN(enemy.health)) enemy.health = Number(enemy.maxHealth) || 10;
         enemy.health -= safeDamage;
-        
+
         let payload = {};
-        
+
         if (typeof ParticleSystem !== 'undefined') {
             ParticleSystem.createExplosion(newX, newY, '#ef4444');
             ParticleSystem.createFloatingText(newX, newY, `-${safeDamage}`, '#fff');
@@ -2168,23 +2034,17 @@ async function handleOverworldCombat(newX, newY, enemyData, newTile, playerDamag
                 logMessage(`The ${enemyInfo.name} was vanquished!`);
                 if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(newX, newY, '#ef4444', 15);
             }
-            
-            if (typeof grantXp === 'function') grantXp(enemyInfo.xp);
-            if (typeof updateQuestProgress === 'function') updateQuestProgress(newTile); 
 
-            if (gameState.sharedEnemies[enemyId]) delete gameState.sharedEnemies[enemyId];
+            registerKill(enemyInfo);
 
-            const lootData = { ...enemyData, isElite: enemyInfo.isElite };
-            const droppedLoot = typeof generateEnemyLoot === 'function' ? generateEnemyLoot(player, lootData) : '$';
-            
-            const currentTerrain = chunkManager.getTile(newX, newY);
-            const ttl = (currentTerrain === '~' || currentTerrain === '🌋') ? 0.25 : 2;
-            chunkManager.setWorldTile(newX, newY, droppedLoot || '.', ttl); 
-            gameState.mapDirty = true;
-            
-            payload[EnemyNetworkManager.getPath(newX, newY, enemyId)] = null; 
+            delete gameState.sharedEnemies[enemyId];
+            if (typeof updateSpatialMap === 'function') updateSpatialMap(enemyId, newX, newY, null, null);
+
+            _dropOverworldEnemyLoot(enemyInfo, newX, newY, newTile);
+            payload[EnemyNetworkManager.getPath(newX, newY, enemyId)] = null;
         } else {
-            payload[EnemyNetworkManager.getPath(newX, newY, enemyId)] = enemy; 
+            gameState.sharedEnemies[enemyId] = enemy;
+            payload[EnemyNetworkManager.getPath(newX, newY, enemyId)] = enemy;
         }
         return { hit: true, payload: payload };
     }
@@ -2192,15 +2052,14 @@ async function handleOverworldCombat(newX, newY, enemyData, newTile, playerDamag
     // --- STANDARD TRANSACTION LOGIC ---
     try {
         const doTransaction = () => enemyRef.transaction(currentData => {
-            if (currentData === null) return null; 
-            
+            if (currentData === null) return null;
+
             let enemy = JSON.parse(JSON.stringify(currentData));
-            
             enemy.health = Number(enemy.health);
             if (isNaN(enemy.health)) enemy.health = Number(enemy.maxHealth) || 10;
-            
+
             enemy.health -= safeDamage;
-            return enemy; 
+            return enemy;
         });
 
         let transactionResult;
@@ -2216,11 +2075,12 @@ async function handleOverworldCombat(newX, newY, enemyData, newTile, playerDamag
             if (finalEnemyState === null) {
                 logMessage("{gray:You swing at empty air... the enemy is already dead.}");
                 chunkManager.setWorldTile(newX, newY, null);
-                if (gameState.sharedEnemies[enemyId]) delete gameState.sharedEnemies[enemyId];
-                
-                return false; // Explicitly return false
-            }
-            else {
+                if (gameState.sharedEnemies[enemyId]) {
+                    delete gameState.sharedEnemies[enemyId];
+                    if (typeof updateSpatialMap === 'function') updateSpatialMap(enemyId, newX, newY, null, null);
+                }
+                return false;
+            } else {
                 if (typeof ParticleSystem !== 'undefined') {
                     ParticleSystem.createExplosion(newX, newY, '#ef4444');
                     ParticleSystem.createFloatingText(newX, newY, `-${safeDamage}`, '#fff');
@@ -2237,58 +2097,49 @@ async function handleOverworldCombat(newX, newY, enemyData, newTile, playerDamag
                         logMessage(`The ${enemyInfo.name} was vanquished!`);
                         if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(newX, newY, '#ef4444', 15);
                     }
-                    
-                    if (typeof grantXp === 'function') grantXp(enemyInfo.xp);
-                    if (typeof updateQuestProgress === 'function') updateQuestProgress(newTile); 
+
+                    registerKill(enemyInfo);
 
                     const tileId = `${newX},${-newY}`;
                     if (gameState.lootedTiles.has(tileId)) gameState.lootedTiles.delete(tileId);
-                    if (gameState.sharedEnemies[enemyId]) delete gameState.sharedEnemies[enemyId];
+                    if (gameState.sharedEnemies[enemyId]) {
+                        delete gameState.sharedEnemies[enemyId];
+                        if (typeof updateSpatialMap === 'function') updateSpatialMap(enemyId, newX, newY, null, null);
+                    }
 
                     try {
-                        const lootData = { ...enemyData, isElite: enemyInfo.isElite };
-                        const droppedLoot = typeof generateEnemyLoot === 'function' ? generateEnemyLoot(player, lootData) : '$';
-                        const currentTerrain = chunkManager.getTile(newX, newY);
-                        const isProtectedTile = ['📦', '⚰️', '🏺', '🚪', '✨', '∴', 'c', '⛵'].includes(currentTerrain);
-                        const isItemTile = typeof ITEM_DATA !== 'undefined' && ITEM_DATA[currentTerrain];
-
-                        if (isProtectedTile || isItemTile) {
-                            logMessage("{gray:The enemy's loot was lost in the underbrush.}");
-                        } else {
-                            const ttl = (currentTerrain === '~' || currentTerrain === '🌋') ? 0.25 : 2;
-                            chunkManager.setWorldTile(newX, newY, droppedLoot || '.', ttl); 
-                            gameState.mapDirty = true;
-                        }
+                        _dropOverworldEnemyLoot(enemyInfo, newX, newY, newTile);
                     } catch (lootErr) {
                         console.error("Loot drop error:", lootErr);
                     }
 
                     enemyRef.remove();
-                } 
-                else {
-                    logMessage(`You hit the ${enemyInfo.name} for {red:${safeDamage}} damage!`);
+                } else {
+                    gameState.sharedEnemies[enemyId] = finalEnemyState;
                 }
-                
-                return true; // Explicitly return true on success
+
+                return true;
             }
-        } 
-        else {
+        } else {
             logMessage("{gray:You swing at empty air... the enemy is already dead.}");
             chunkManager.setWorldTile(newX, newY, null);
-            if (gameState.sharedEnemies[enemyId]) delete gameState.sharedEnemies[enemyId];
-            return false; // Explicitly return false
+            if (gameState.sharedEnemies[enemyId]) {
+                delete gameState.sharedEnemies[enemyId];
+                if (typeof updateSpatialMap === 'function') updateSpatialMap(enemyId, newX, newY, null, null);
+            }
+            return false;
         }
 
     } catch (error) {
         console.error("Combat Error:", error);
         logMessage(`{gray:Error: ${error.message || "Network Sync Failed"}}`);
-        return false; // Explicitly return false
+        return false;
     }
 }
 
 function registerKill(enemy) {
-    const tile = enemy.tile || Object.keys(ENEMY_DATA).find(k => ENEMY_DATA[k].name === enemy.name);
-    
+    const tile = enemy.tile || (typeof ENEMY_DATA !== 'undefined' ? Object.keys(ENEMY_DATA).find(k => ENEMY_DATA[k].name === enemy.name) : null);
+
     let amount = 0;
     if (enemy.xp !== undefined && enemy.xp !== null) amount = Number(enemy.xp);
     else if (tile && typeof ENEMY_DATA !== 'undefined' && ENEMY_DATA[tile]) amount = ENEMY_DATA[tile].xp || 0;
@@ -2301,70 +2152,56 @@ function registerKill(enemy) {
     if (!gameState.player.killCounts) gameState.player.killCounts = {};
     gameState.player.killCounts[baseName] = (gameState.player.killCounts[baseName] || 0) + 1;
 
-    // --- METRICS WIN: Track Total Kills ---
     if (!gameState.player.metrics) gameState.player.metrics = {};
     gameState.player.metrics.totalKills = (gameState.player.metrics.totalKills || 0) + 1;
-    if (enemy.isBoss) gameState.player.metrics.bossesDefeated = (gameState.player.metrics.bossesDefeated || 0) + 1;
+    if (enemy.isBoss) {
+        gameState.player.metrics.bossesDefeated = (gameState.player.metrics.bossesDefeated || 0) + 1;
+    }
 
     if (gameState.player.talents && gameState.player.talents.includes('bloodlust')) {
-        const heal = 2;
         if (gameState.player.health < gameState.player.maxHealth) {
-            gameState.player.health = Math.min(gameState.player.maxHealth, gameState.player.health + heal);
+            if (typeof window.modifyVital === 'function') window.modifyVital('health', 2);
+            else gameState.player.health = Math.min(gameState.player.maxHealth, gameState.player.health + 2);
             logMessage("{green:Bloodlust heals you for 2 HP!}");
-            if (typeof triggerStatFlash !== 'undefined') triggerStatFlash(statDisplays.health, true);
         }
     }
 
     if (gameState.player.talents && gameState.player.talents.includes('soul_siphon')) {
-        const restore = 2;
         if (gameState.player.mana < gameState.player.maxMana) {
-            gameState.player.mana = Math.min(gameState.player.maxMana, gameState.player.mana + restore);
+            if (typeof window.modifyVital === 'function') window.modifyVital('mana', 2);
+            else gameState.player.mana = Math.min(gameState.player.maxMana, gameState.player.mana + 2);
             logMessage("{blue:You siphon 2 Mana from the soul.}");
-            if (typeof triggerStatFlash !== 'undefined') triggerStatFlash(statDisplays.mana, true);
         }
     }
 
-    if (typeof updateQuestProgress === 'function') updateQuestProgress(tile);
+    if (typeof updateQuestProgress === 'function' && tile) updateQuestProgress(tile);
 
-    // Ensure all background kills (Pets, Thorns, Poison, AoE) save progress!
     if (typeof triggerDebouncedSave === 'function') {
-        triggerDebouncedSave({
-            xp: gameState.player.xp,
-            level: gameState.player.level,
-            statPoints: gameState.player.statPoints,
-            killCounts: gameState.player.killCounts,
-            metrics: gameState.player.metrics,
-            health: gameState.player.health,
-            mana: gameState.player.mana,
-            quests: gameState.player.quests
-        });
+        triggerDebouncedSave();
     }
 }
 
 function calculateHitChance(player, enemy) {
     let chance = 0.88;
-    chance += (player.perception * 0.02);
+    chance += ((Number(player.perception) || 1) + (Number(player.perceptionBonus) || 0)) * 0.02;
     if (player.level < 5) chance += (5 - player.level) * 0.05;
     return Math.max(0.5, Math.min(0.98, chance));
 }
 
-// 🚨 BUG FIX WIN: Damage calculations correctly scale with temporary stat buffs
 function getPlayerDamageModifier(baseDamage) {
     const player = gameState.player;
     let finalDamage = baseDamage;
 
-    // Finesse Weapons (Daggers, Rapiers) swap Strength scaling for Dexterity scaling
     if (player.equipment.weapon && player.equipment.weapon.statBonuses && player.equipment.weapon.statBonuses.dexterity) {
         const strContribution = (Number(player.strength) || 1) + (Number(player.strengthBonus) || 0);
         const dexContribution = (Number(player.dexterity) || 1) + (Number(player.dexterityBonus) || 0);
         finalDamage = (finalDamage - strContribution) + dexContribution;
     }
 
-    // Unarmed Mastery Talent!
     if (player.equipment.weapon && player.equipment.weapon.name === 'Fists') {
         if (player.talents && player.talents.includes('unarmed_mastery')) {
             const strContribution = (Number(player.strength) || 1) + (Number(player.strengthBonus) || 0);
-            finalDamage += strContribution; // Unarmed scales 100% harder with strength!
+            finalDamage += strContribution;
         }
     }
 
@@ -2386,45 +2223,33 @@ function getPlayerDamageModifier(baseDamage) {
 }
 
 function handlePlayerDeath() {
-    if (window.inputQueue) window.inputQueue.length = 0; // Clear input queue to prevent ghost walking!
-    
-    // The Double-Death Lock!
-    // Prevent manual calls from alchemy/combat from overlapping with modifyVital's timeout.
-    if (gameState.isDead || gameState._isExecutingDeath) return false; 
-    
-    if (gameState.godMode) return false; 
-    if (gameState.player.health > 0) return false; 
+    if (window.inputQueue) window.inputQueue.length = 0;
 
-    // Automatically close any open menus (Inventory, Crafting, Stash) on death
+    if (gameState.isDead || gameState._isExecutingDeath) return false;
+    if (gameState.godMode) return false;
+    if (gameState.player.health > 0) return false;
+
     document.querySelectorAll('.modal-overlay').forEach(modal => modal.classList.add('hidden'));
 
-    // Engage the locks!
     gameState.isDead = true;
-    gameState._isExecutingDeath = true; // Prevents race conditions during the drop loop
+    gameState._isExecutingDeath = true;
 
-    // Obliterate ALL Pending Saves!
-    if (typeof window.saveTimeout !== 'undefined' && window.saveTimeout) {
-        clearTimeout(window.saveTimeout);
-        window.saveTimeout = null;
-    }
-    if (typeof window.pendingSaveData !== 'undefined') {
-        window.pendingSaveData = null; 
+    if (typeof saveTimeout !== 'undefined' && saveTimeout) {
+        clearTimeout(saveTimeout);
+        saveTimeout = null;
     }
 
     const player = gameState.player;
-    player.health = 0; 
-    
-    // --- Track Total Deaths ---
+    player.health = 0;
+
     if (!player.metrics) player.metrics = {};
     player.metrics.totalDeaths = (player.metrics.totalDeaths || 0) + 1;
-    
-    // Death is now a terrifying audiovisual event
-    gameState.screenFlash = { color: '#991b1b', alpha: 1.0, decay: 0.01 }; // Fade to blood red
+
+    gameState.screenFlash = { color: '#991b1b', alpha: 1.0, decay: 0.01 };
     if (typeof AudioSystem !== 'undefined' && typeof AudioSystem.playDeath === 'function') {
         AudioSystem.playDeath();
     }
-    
-    // Biome-Aware Atmospheric Death Quotes
+
     let deathTile = '.';
     if (typeof chunkManager !== 'undefined') {
         if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') deathTile = chunkManager.getTile(player.x, player.y);
@@ -2453,10 +2278,12 @@ function handlePlayerDeath() {
     }
 
     logMessage(`{red:${deathQuotes[Math.floor(Math.random() * deathQuotes.length)]}}`);
-    
-    if (typeof triggerStatFlash !== 'undefined') triggerStatFlash(statDisplays.health, false);
 
-    // Safely unequip ALL gear to strip their stat bonuses before resetting
+    if (typeof triggerStatFlash !== 'undefined' && typeof statDisplays !== 'undefined') {
+        triggerStatFlash(statDisplays.health, false);
+    }
+
+    // Unequip all gear to strip stat bonuses cleanly, then recalculate derived max vitals
     if (player.equipment.weapon && typeof applyStatBonuses === 'function') applyStatBonuses(player.equipment.weapon, -1);
     if (player.equipment.armor && typeof applyStatBonuses === 'function') applyStatBonuses(player.equipment.armor, -1);
     if (player.equipment.offhand && typeof applyStatBonuses === 'function') applyStatBonuses(player.equipment.offhand, -1);
@@ -2466,7 +2293,7 @@ function handlePlayerDeath() {
     const lvlDisplay = document.getElementById('finalLevelDisplay');
     const coinDisplay = document.getElementById('finalCoinsDisplay');
     const overModal = document.getElementById('gameOverModal');
-    
+
     if (lvlDisplay) lvlDisplay.textContent = `Level: ${player.level}`;
     if (coinDisplay) coinDisplay.textContent = `Gold lost: ${goldLost}`;
     if (overModal) overModal.classList.remove('hidden');
@@ -2481,43 +2308,38 @@ function handlePlayerDeath() {
         if (theme) validFloor = theme.floor;
     }
 
-    // Ensure scattered death loot doesn't overwrite itself!
     const usedDropTiles = new Set();
-    const savedInventory = []; // Array to hold items we don't drop
-    let overflowCount = 0; // 🚨 Tracks items saved due to lack of floor space!
+    const savedInventory = [];
+    let overflowCount = 0;
 
     for (let i = player.inventory.length - 1; i >= 0; i--) {
         const item = player.inventory[i];
-        if (!item) continue; // 🚨 GHOST GUARD
-        
-        // --- PREVENT STACK DELETION ---
-        const isStackable = window.isStackableItem ? window.isStackableItem(item.type) : ['junk', 'consumable', 'ammo', 'ingredient', 'trade', 'tool', 'seed'].includes(item.type);
-        
+        if (!item) continue;
+
+        const isStackable = window.isStackableItem
+            ? window.isStackableItem(item.type)
+            : ['junk', 'consumable', 'ammo', 'ingredient', 'trade', 'tool', 'seed'].includes(item.type);
+
         if (isStackable || item.type === 'quest') {
-            savedInventory.unshift(item); // Push to front to maintain original order
-            continue; 
+            item.isEquipped = false;
+            savedInventory.unshift(item);
+            continue;
         }
 
         let placed = false;
-        
-        // --- Shatter magic items on death to prevent them reverting to base items ---
         const template = (typeof ITEM_DATA !== 'undefined') ? (ITEM_DATA[item.tile] || ITEM_DATA[item.templateId]) : null;
         const isModified = item.statBonuses || (template && item.name !== template.name);
-        
+
         let dropIcon = item.tile || item.templateId || '🎒';
-        
-        if (isModified) {
-            dropIcon = '&'; // Shatters into Arcane Dust
-        }
-        
-        // Loop progressively outwards to find an empty tile
+        if (isModified) dropIcon = '&';
+
         for (let r = 0; r <= 3 && !placed; r++) {
             for (let dy = -r; dy <= r && !placed; dy++) {
                 for (let dx = -r; dx <= r && !placed; dx++) {
                     const tx = deathX + dx;
                     const ty = deathY + dy;
                     const tKey = `${tx},${ty}`;
-                    
+
                     if (usedDropTiles.has(tKey)) continue;
 
                     let tile;
@@ -2527,7 +2349,7 @@ function handlePlayerDeath() {
 
                     if (tile === validFloor || tile === '.') {
                         usedDropTiles.add(tKey);
-                        
+
                         if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
                             const cX = Math.floor(tx / chunkManager.CHUNK_SIZE);
                             const cY = Math.floor(ty / chunkManager.CHUNK_SIZE);
@@ -2535,20 +2357,15 @@ function handlePlayerDeath() {
                             const lX = (tx % chunkManager.CHUNK_SIZE + chunkManager.CHUNK_SIZE) % chunkManager.CHUNK_SIZE;
                             const lY = (ty % chunkManager.CHUNK_SIZE + chunkManager.CHUNK_SIZE) % chunkManager.CHUNK_SIZE;
                             const lKey = `${lX},${lY}`;
-                            
+
                             if (!pendingUpdates[cId]) pendingUpdates[cId] = {};
-                            
-                            let ttlHours = 24;
-                            if (item.name === 'Tattered Rags' || item.name === 'Simple Tunic') {
-                                ttlHours = 1;
-                            }
-                            
+
+                            const ttlHours = (item.name === 'Tattered Rags' || item.name === 'Simple Tunic') ? 1 : 24;
                             const expireTime = Date.now() + (ttlHours * 60 * 60 * 1000);
-                            pendingUpdates[cId][lKey] = { t: dropIcon, expires: expireTime }; 
-                            
+                            pendingUpdates[cId][lKey] = { t: dropIcon, expires: expireTime };
+
                             chunkManager.worldState[cId] = chunkManager.worldState[cId] || {};
-                            // Save it locally as the exact same object we send to Firebase!
-                            chunkManager.worldState[cId][lKey] = { t: dropIcon, expires: expireTime }; 
+                            chunkManager.worldState[cId][lKey] = { t: dropIcon, expires: expireTime };
                         } else if (gameState.mapMode === 'dungeon') {
                             chunkManager.caveMaps[gameState.currentCaveId][ty][tx] = dropIcon;
                         } else {
@@ -2560,20 +2377,17 @@ function handlePlayerDeath() {
             }
         }
 
-        // 🚨 BUG FIX WIN: The 1x1 Room / Lava Pool Overflow Failsafe!
-        // If the game cannot find an empty floor tile to scatter the item,
-        // we safely refund the overflow items back into the player's saved inventory!
         if (!placed) {
+            item.isEquipped = false;
             savedInventory.unshift(item);
             overflowCount++;
-            continue; 
         }
     }
 
     if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
         for (const [cId, updates] of Object.entries(pendingUpdates)) {
             const safeUpdates = typeof sanitizeForFirebase === 'function' ? sanitizeForFirebase(updates) : updates;
-            
+
             let realmPrefix = '';
             if (gameState.currentRealm !== 0 && gameState.currentRealm) {
                 realmPrefix = `realm_${gameState.currentRealm}/`;
@@ -2581,7 +2395,7 @@ function handlePlayerDeath() {
             if (gameState.mapMode === 'underworld') {
                 realmPrefix += 'underworld/';
             }
-            
+
             if (typeof rtdb !== 'undefined') {
                 rtdb.ref(`worldState/${realmPrefix}${cId}`).update(safeUpdates)
                     .catch(err => console.error("Failed to drop corpse loot:", err));
@@ -2590,16 +2404,19 @@ function handlePlayerDeath() {
     }
 
     player.coins -= goldLost;
-    player.inventory = savedInventory; 
-    
-    // Give them basic rags so they aren't naked
+    player.inventory = savedInventory;
+
     const rags = { templateId: 'x', name: 'Tattered Rags', type: 'armor', quantity: 1, tile: 'x', defense: 0, slot: 'armor', isEquipped: true };
     player.inventory.push(rags);
-    
+
     player.equipment = { weapon: { name: 'Fists', damage: 0, tags: ['blunt'] }, armor: rags, offhand: null, accessory: null, ammo: null };
     player.arenaWave = 0;
 
-    // --- OVERWORLD BOAT GHOSTING ---
+    if (typeof recalculateDerivedStats === 'function') {
+        recalculateDerivedStats();
+        player.health = 0; // Keep health at 0 so respawn logic triggers on reload
+    }
+
     if (player.isBoating || player.isSailing) {
         const boatTile = player.isSailing ? '⛵' : 'c';
         if (typeof chunkManager !== 'undefined') {
@@ -2616,6 +2433,7 @@ function handlePlayerDeath() {
 
     player.isBoating = false;
     player.isSailing = false;
+    player.isMounted = false;
 
     if (!player.customPins) player.customPins = [];
     const hasPinHere = player.customPins.some(p => p.x === deathX && p.y === deathY);
@@ -2623,24 +2441,33 @@ function handlePlayerDeath() {
         player.customPins.push({ x: deathX, y: deathY });
         logMessage("{gray:A pin has been added to your map where you fell.}");
     }
-    
+
     if (overflowCount > 0) {
         logMessage(`{cyan:Your hands tightened in death. ${overflowCount} items were recovered!}`);
     }
 
     delete player.spireBackupInv;
     delete player.spireBackupEquip;
-    
+
     const deleteField = typeof window.getFirestoreDelete === 'function' ? window.getFirestoreDelete() : null;
 
     const deathUpdates = {
-        ... (typeof sanitizeForFirebase === 'function' ? sanitizeForFirebase(player) : player),
+        ...(typeof sanitizeForFirebase === 'function' ? sanitizeForFirebase(player) : player),
+        inventory: typeof getSanitizedInventory === 'function' ? getSanitizedInventory() : player.inventory,
+        equipment: typeof getSanitizedEquipment === 'function' ? getSanitizedEquipment() : player.equipment,
+        bank: typeof getSanitizedBank === 'function' ? getSanitizedBank() : (player.bank || []),
+        health: 0,
         currentRealm: 0,
         realmMutators: [],
         mapMode: 'overworld',
         mapId: null
     };
-    
+
+    // Never re-bloat root doc with subcollection arrays
+    delete deathUpdates.exploredChunks;
+    delete deathUpdates.foundLore;
+    delete deathUpdates.lootedTiles;
+
     if (deleteField) {
         deathUpdates.spireBackupInv = deleteField;
         deathUpdates.spireBackupEquip = deleteField;
@@ -2650,15 +2477,22 @@ function handlePlayerDeath() {
         playerRef.set(deathUpdates, { merge: true }).catch(console.error);
     }
 
-    gameState._isExecutingDeath = false; // Release execution lock
+    if (typeof renderStats === 'function') renderStats();
+    if (typeof renderEquipment === 'function') renderEquipment();
+    if (typeof renderInventory === 'function') renderInventory();
+    if (typeof renderHotbar === 'function') renderHotbar();
+
+    gameState._isExecutingDeath = false;
     return true;
 }
 
 function handleInstancedEnemyDeath(enemy, x, y) {
+    if (!enemy) return;
+    enemy.health = 0; // Ensure any same-tick iteration skips this enemy immediately
     registerKill(enemy);
 
     const droppedLoot = typeof generateEnemyLoot === 'function' ? generateEnemyLoot(gameState.player, enemy) : '$';
-    gameState.instancedEnemies = gameState.instancedEnemies.filter(e => e && e.id !== enemy.id); // 🚨 GHOST GUARD
+    gameState.instancedEnemies = gameState.instancedEnemies.filter(e => e && e.id !== enemy.id);
 
     let mapId = null;
     let mapArray = null;
@@ -2671,7 +2505,7 @@ function handleInstancedEnemyDeath(enemy, x, y) {
             validFloor = CAVE_THEMES[gameState.currentCaveTheme].floor;
         }
         if (chunkManager.caveEnemies[mapId]) {
-            chunkManager.caveEnemies[mapId] = chunkManager.caveEnemies[mapId].filter(e => e && e.id !== enemy.id); // 🚨 GHOST GUARD
+            chunkManager.caveEnemies[mapId] = chunkManager.caveEnemies[mapId].filter(e => e && e.id !== enemy.id);
         }
     } else if (gameState.mapMode === 'castle') {
         mapId = gameState.currentCastleId;
@@ -2680,20 +2514,14 @@ function handleInstancedEnemyDeath(enemy, x, y) {
 
     if (mapArray && mapArray[y]) {
         const currentTile = mapArray[y][x];
-        
-        // --- SAFE ARCHITECTURE CHECK ---
-        // Do not drop loot if it would overwrite a critical dungeon structure!
-        // We now safely check against ITEM_DATA to protect chests/artifacts as well!
-        const criticalTiles = ['<', '>', '+', '/', '🚪', '⛰', '⛲'];
+        const criticalTiles = ['<', '>', '+', '/', '🚪', '⛰', '⛲', 'X', '🔼', '🚩'];
         const isItemTile = typeof ITEM_DATA !== 'undefined' && ITEM_DATA[currentTile];
-        
+
         if (criticalTiles.includes(currentTile) || isItemTile) {
             logMessage("{gray:The enemy's loot was lost in the rubble.}");
         } else {
-            // It's safe to drop the loot here!
             mapArray[y][x] = droppedLoot || validFloor;
-            // Clear the cache so the player can pick up the new drop!
-            gameState.lootedTiles.delete(`${mapId}:${x},${-y}`); 
+            gameState.lootedTiles.delete(`${mapId}:${x},${-y}`);
         }
     }
     gameState.mapDirty = true;
