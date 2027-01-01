@@ -603,6 +603,22 @@ function handleInput(key) {
             ? chunkManager.getTile(gameState.player.x, gameState.player.y)
             : (gameState.mapMode === 'dungeon' ? chunkManager.caveMaps[gameState.currentCaveId]?.[gameState.player.y]?.[gameState.player.x] : chunkManager.castleMaps[gameState.currentCastleId]?.[gameState.player.y]?.[gameState.player.x]);
 
+        const currentTileData = (typeof TILE_DATA !== 'undefined' && currentTile) ? TILE_DATA[currentTile] : null;
+        if (gameState.mapMode === 'dungeon' && currentTileData && currentTileData.type === 'dungeon_exit') {
+            _safeExecuteWithLock(async () => {
+                if (typeof exitToOverworld === 'function') exitToOverworld("You emerge back into the sunlight.");
+                if (typeof AudioSystem !== 'undefined') AudioSystem.playStep();
+            });
+            return;
+        }
+        if (gameState.mapMode === 'castle' && currentTileData && currentTileData.type === 'castle_exit') {
+            _safeExecuteWithLock(async () => {
+                if (typeof exitToOverworld === 'function') exitToOverworld("You leave the castle.");
+                if (typeof AudioSystem !== 'undefined') AudioSystem.playStep();
+            });
+            return;
+        }
+
         // 🚨 Note: Currently 'g' simulates an attemptMovePlayer to trigger the auto-loot logic from movement.js
         if (typeof ITEM_DATA !== 'undefined' && ITEM_DATA[currentTile]) {
             logMessage("You scour the ground for items...");
