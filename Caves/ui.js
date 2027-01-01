@@ -1140,10 +1140,21 @@ function updateRegionDisplay() {
     } else if (gameState.mapMode === 'dungeon') {
         let displayName = typeof getCaveName === 'function' ? getCaveName(gameState.currentCaveId) : 'Dark Cave';
         
-        // Extract Z-depth from ID (cave_X_Y_Z)
-        const parts = gameState.currentCaveId ? gameState.currentCaveId.split('_') : [];
-        if (parts.length > 3 && !isNaN(parts[3])) {
-            const floorZ = parts[3];
+        // Extract Z-depth from ID (e.g., cave_X_Y_Z, micro_cellar_X_Y_Z, or cave_spire_0_FLOOR)
+        const caveId = gameState.currentCaveId || '';
+        const parts = caveId ? caveId.split('_') : [];
+        let floorZ = null;
+        if (caveId.startsWith('cave_spire_') && parts.length >= 4 && !isNaN(parseInt(parts[3], 10))) {
+            floorZ = parseInt(parts[3], 10);
+        } else if (
+            parts.length >= 4 &&
+            !isNaN(parseInt(parts[parts.length - 1], 10)) &&
+            !isNaN(parseInt(parts[parts.length - 2], 10)) &&
+            !isNaN(parseInt(parts[parts.length - 3], 10))
+        ) {
+            floorZ = parseInt(parts[parts.length - 1], 10);
+        }
+        if (floorZ !== null) {
             displayName += ` (Floor ${floorZ})`;
         }
         
