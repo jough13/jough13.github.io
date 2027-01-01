@@ -638,14 +638,12 @@ function handleInput(key) {
 
     // Note: The Spacebar (' ') also technically hits this block as a wait/rest action via ACTION_KEYS
     if (lowerKey === 'r' || lowerKey === ' ') {
-        _safeExecuteWithLock(async () => {
-            // JUICE WIN: Audio feedback for waiting/resting
-            if (typeof AudioSystem !== 'undefined') {
-                AudioSystem.playNoise(0.08, 0.05, 400); // Soft breath/rustle
-            }
-            if (typeof restPlayer === 'function') await restPlayer();
-            window.lastActionTime = Date.now(); 
-        });
+        if (typeof AudioSystem !== 'undefined') {
+            AudioSystem.playNoise(0.08, 0.05, 400); // Soft breath/rustle
+        }
+        window.lastActionTime = Date.now();
+        window._lastAutoTickTime = Date.now();
+        if (typeof restPlayer === 'function') restPlayer();
         return;
     }
 
@@ -768,6 +766,7 @@ function handleInput(key) {
         }
         
         _safeExecuteWithLock(async () => {
+            window._lastAutoTickTime = Date.now();
             if (typeof endPlayerTurn === 'function') await endPlayerTurn();
             window.lastActionTime = Date.now(); 
         });
