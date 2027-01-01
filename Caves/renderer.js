@@ -1732,20 +1732,29 @@ function render() {
             ctx.fillRect(0, 0, logicalWidth, logicalHeight);
 
             const dropCount = Math.floor(200 * intensity * densityMult);
-            const windShift = Math.sin(now / 1500) * 5;
+            const windSlope = -0.25 + (Math.sin(perfNow / 1500) * 0.08);
             const splashes = [];
+            const splashWindow = (perfNow * 0.006) % 1;
 
             ctx.strokeStyle = 'rgba(120, 140, 255, 0.6)';
             ctx.lineWidth = 1;
             ctx.beginPath();
             for (let i = 0; i < dropCount; i++) {
-                const rx = Math.random() * logicalWidth;
-                const ry = Math.random() * logicalHeight;
-                const len = 10 + Math.random() * 10;
+                const h1 = ((i * 2654435761) >>> 0) / 4294967296;
+                const h2 = (((i + 17) * 2246822519) >>> 0) / 4294967296;
+                const h3 = (((i + 43) * 3266489917) >>> 0) / 4294967296;
+                const fallSpeed = 420 + (h3 * 260);
+                const travel = perfNow * 0.001 * fallSpeed;
+                const ry = ((h2 * logicalHeight) + travel) % logicalHeight;
+                const rx = (((h1 * logicalWidth) + (travel * windSlope)) % logicalWidth + logicalWidth) % logicalWidth;
+                const len = 10 + (h3 * 10);
+                const dx = len * windSlope * 1.4;
+
                 ctx.moveTo(rx, ry);
-                ctx.lineTo(rx - 5 + windShift, ry + len);
-                if (Math.random() < 0.08 * intensity) {
-                    splashes.push(rx - 5 + windShift, ry + len);
+                ctx.lineTo(rx + dx, ry + len);
+
+                if (i % 12 === 0 && Math.abs(h3 - splashWindow) < 0.12 * intensity) {
+                    splashes.push(h1 * logicalWidth, h2 * logicalHeight);
                 }
             }
             ctx.stroke();
@@ -1762,41 +1771,44 @@ function render() {
         } else if (gameState.weather === 'snow') {
             ctx.fillStyle = 'rgba(200, 200, 220, 0.15)';
             ctx.fillRect(0, 0, logicalWidth, logicalHeight);
-            ctx.fillStyle = 'white';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
 
             const flakeCount = Math.floor(150 * intensity * densityMult);
             for (let i = 0; i < flakeCount; i++) {
-                const rx = Math.random() * logicalWidth;
-                const ry = Math.random() * logicalHeight;
-                const size = Math.random() * 2 + 1;
-                const drift = Math.sin(now / 2000 + ry) * 10;
-                ctx.fillRect(rx + drift, ry, size, size);
+                const h1 = ((i * 2654435761) >>> 0) / 4294967296;
+                const h2 = (((i + 17) * 2246822519) >>> 0) / 4294967296;
+                const h3 = (((i + 43) * 3266489917) >>> 0) / 4294967296;
+                const size = 1.2 + (h3 * 2.0);
+                const fallSpeed = 35 + (h3 * 55);
+                const windSpeed = 12 + (h3 * 16);
+                const ry = ((h2 * logicalHeight) + (perfNow * 0.001 * fallSpeed)) % logicalHeight;
+                const sway = Math.sin((perfNow * 0.0015) + (i * 0.7)) * (8 + (h3 * 8));
+                const rx = (((h1 * logicalWidth) + (perfNow * 0.001 * windSpeed) + sway) % logicalWidth + logicalWidth) % logicalWidth;
+                ctx.fillRect(rx, ry, size, size);
             }
         } else if (gameState.weather === 'storm') {
             ctx.fillStyle = 'rgba(10, 10, 30, 0.4)';
             ctx.fillRect(0, 0, logicalWidth, logicalHeight);
 
             const dropCount = Math.floor(300 * intensity * densityMult);
-            const windShift = Math.sin(now / 1000) * 8;
+            const windSlope = -0.45 + (Math.sin(perfNow / 1000) * 0.12);
 
             ctx.strokeStyle = 'rgba(150, 150, 255, 0.5)';
-            ctx.lineWidth = 2;
+            ctx.lineWidth = 1.5;
             ctx.beginPath();
             for (let i = 0; i < dropCount; i++) {
-                const rx = Math.random() * logicalWidth;
-                const ry = Math.random() * logicalHeight;
+                const h1 = ((i * 2654435761) >>> 0) / 4294967296;
+                const h2 = (((i + 17) * 2246822519) >>> 0) / 4294967296;
+                const h3 = (((i + 43) * 3266489917) >>> 0) / 4294967296;
+                const fallSpeed = 620 + (h3 * 320);
+                const travel = perfNow * 0.001 * fallSpeed;
+                const ry = ((h2 * logicalHeight) + travel) % logicalHeight;
+                const rx = (((h1 * logicalWidth) + (travel * windSlope)) % logicalWidth + logicalWidth) % logicalWidth;
+                const len = 14 + (h3 * 8);
                 ctx.moveTo(rx, ry);
-                ctx.lineTo(rx - 8 + windShift, ry + 15);
+                ctx.lineTo(rx + (len * windSlope * 1.2), ry + len);
             }
             ctx.stroke();
-
-            if (Math.random() < 0.02 * intensity) {
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
-                ctx.fillRect(0, 0, logicalWidth, logicalHeight);
-            } else if (Math.random() < 0.05 * intensity) {
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
-                ctx.fillRect(0, 0, logicalWidth, logicalHeight);
-            }
         } else if (gameState.weather === 'fog') {
             ctx.fillStyle = `rgba(200, 200, 200, ${0.5 * intensity})`;
             ctx.fillRect(0, 0, logicalWidth, logicalHeight);
