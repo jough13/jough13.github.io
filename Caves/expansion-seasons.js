@@ -317,27 +317,28 @@ window.ExpansionManager.register({
                 if (origUpdateWeather) origUpdateWeather.apply(this, arguments);
                 
                 const season = window.getCurrentSeason();
+                const isForecastTick = (gameState.playerTurnCount % 20 === 0);
                 
-                // Override the local forecast before the state machine executes it
+                // Override the local forecast on the 20-turn forecast cycle (instead of every 1.2s auto-tick!)
                 if (gameState.mapMode === 'overworld' && gameState.player.weatherState === 'calm') {
                     if (season === 'Winter') {
-                        // Rain becomes Snow. Clear has a 20% chance to become Snow.
+                        // Rain becomes Snow. Clear has a periodic chance to become Snow on forecast updates.
                         if (gameState.currentForecast === 'rain') gameState.currentForecast = 'snow';
-                        else if (gameState.currentForecast === 'clear' && Math.random() < 0.20) gameState.currentForecast = 'snow';
+                        else if (isForecastTick && gameState.currentForecast === 'clear' && Math.random() < 0.25) gameState.currentForecast = 'snow';
                     } 
                     else if (season === 'Spring') {
-                        // Snow becomes Rain. Clear has a 30% chance to become Rain.
+                        // Snow becomes Rain. Clear has a periodic chance to become Rain on forecast updates.
                         if (gameState.currentForecast === 'snow') gameState.currentForecast = 'rain';
-                        else if (gameState.currentForecast === 'clear' && Math.random() < 0.30) gameState.currentForecast = 'rain';
+                        else if (isForecastTick && gameState.currentForecast === 'clear' && Math.random() < 0.30) gameState.currentForecast = 'rain';
                     }
                     else if (season === 'Summer') {
                         // Summer is almost always clear. Snow is impossible.
                         if (gameState.currentForecast === 'snow') gameState.currentForecast = 'clear';
-                        else if (gameState.currentForecast !== 'clear' && Math.random() < 0.60) gameState.currentForecast = 'clear';
+                        else if (isForecastTick && gameState.currentForecast !== 'clear' && Math.random() < 0.60) gameState.currentForecast = 'clear';
                     }
                     else if (season === 'Autumn') {
                         // High winds and storms
-                        if (gameState.currentForecast === 'clear' && Math.random() < 0.25) gameState.currentForecast = 'storm';
+                        if (isForecastTick && gameState.currentForecast === 'clear' && Math.random() < 0.20) gameState.currentForecast = 'storm';
                     }
                 }
             };
@@ -390,17 +391,17 @@ window.ExpansionManager.register({
                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createFloatingText(p.x, p.y, "FREE", "#4ade80");
                 }
 
-                // Only tick these massive overworld effects once every 15 turns to prevent log spam
-                if (gameState.playerTurnCount % 15 === 0 && gameState.mapMode === 'overworld') {
+                // Only tick these overworld effects on active player turns (once every 15 turns, never during AFK auto-ticks)
+                if (!updates.isAutoTick && gameState.playerTurnCount % 15 === 0 && gameState.mapMode === 'overworld') {
                     
-                    if (season === 'Summer') {
+                    if (season === 'Summer' && !hasSeasonsAmulet) {
                         // Intense Heat: Extra thirst drain
                         if (typeof window.modifyVital === 'function') window.modifyVital('thirst', -1);
                         else p.thirst = Math.max(0, p.thirst - 1);
                         
                         if (typeof triggerStatFlash === 'function') triggerStatFlash(document.getElementById('thirstDisplay'), false);
                     } 
-                    else if (season === 'Winter') {
+                    else if (season === 'Winter' && !hasSeasonsAmulet) {
                         // Biting Cold: Drains stamina unless you have fire resistance or a torch!
                         const hasTorch = p.inventory.some(i => i && (i.name === 'Torch' || i.name === 'Ever-Burning Candle'));
                         if (p.fireResistTurns <= 0 && !hasTorch) {
