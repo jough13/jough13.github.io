@@ -848,7 +848,7 @@ const chunkManager = {
                 if (!protectedTiles.includes(originalTile)) map[y][x] = '.';
             }
         }
-        if (map[spawnY] && map[spawnY][spawnX] !== undefined) map[spawnY][spawnX] = '.';
+        if (map[spawnY] && map[spawnY][spawnX] !== undefined && map[spawnY][spawnX] !== 'X') map[spawnY][spawnX] = '.';
 
         // Extract Guards and Enemies to Entities
         this.friendlyNpcs = this.friendlyNpcs || {};
