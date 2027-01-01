@@ -190,6 +190,7 @@ function flushPendingSave(immediateUpdates = {}) {
             // Root-level map & world state
             mapMode: gameState.mapMode || 'overworld',
             mapId: gameState.currentCaveId || gameState.currentCastleId || null,
+            overworldExit: gameState.overworldExit || null,
             currentRealm: gameState.currentRealm || 0,
             realmMutators: gameState.realmMutators || [],
             activeTreasure: gameState.activeTreasure || null,
@@ -2554,6 +2555,7 @@ async function enterGame(playerData) {
 
     gameState.weather = playerData.weather || 'clear';
     gameState.mapMode = playerData.mapMode || 'overworld';
+    gameState.overworldExit = playerData.overworldExit || null;
 
     // --- LOAD MULTIVERSE STATE & RESTORE MAP IDs ---
     gameState.currentRealm = playerData.currentRealm || 0;
@@ -2575,7 +2577,9 @@ async function enterGame(playerData) {
     } else if (gameState.mapMode === 'castle') {
         gameState.currentCastleId = playerData.mapId;
         if (gameState.currentCastleId) {
-            const layoutType = gameState.currentCastleId.includes('village') ? 'SAFE_HAVEN' : null;
+            let layoutType = null;
+            if (gameState.currentCastleId.includes('village')) layoutType = 'SAFE_HAVEN';
+            else if (gameState.currentCastleId === 'castle_royal_prison') layoutType = 'ROYAL_PRISON';
             if (gameState.currentCastleId === 'player_camp') chunkManager.generateCampsite();
             else chunkManager.generateCastle(gameState.currentCastleId, layoutType);
 
