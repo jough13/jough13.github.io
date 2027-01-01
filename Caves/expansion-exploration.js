@@ -315,7 +315,9 @@ window.ExpansionManager.register({
                             map[2][Math.floor(mapWidth/2)] = '📦';
                         }
                         
-                        map[mapHeight-1][Math.floor(mapWidth/2)] = '>';
+                        const exitX = Math.floor(mapWidth / 2);
+                        map[mapHeight - 2][exitX] = theme.floor;
+                        map[mapHeight - 1][exitX] = '>';
                         this.caveMaps[caveId] = map;
                         return map;
                     }
