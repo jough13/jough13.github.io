@@ -1,8 +1,7 @@
 // --- START OF FILE items.js ---
 
 // O(1) Cache for Item Name Lookups during Rehydration
-// Prevents the engine from scanning the massive ITEM_DATA dictionary thousands of times when loading a save.
-const _itemTemplateCache = Object.create(null); // 🚨 SECURITY WIN: No prototype chain!
+const _itemTemplateCache = Object.create(null);
 
 function resolveTemplateIdByName(name) {
     if (_itemTemplateCache[name]) return _itemTemplateCache[name];
@@ -12,51 +11,52 @@ function resolveTemplateIdByName(name) {
     return key;
 }
 
-// Mutex Lock to prevent UI Desync & Index Shifting!
-// Rapidly clicking use/drop would cause array splices to misalign indexes mid-processing,
-// consuming the wrong items or crashing the client. This enforces sequential transaction safety!
+// Mutex Lock to prevent UI Desync & Index Shifting
 let isItemProcessing = false;
 
-// 🚨 BYTE-PACKING DECOMPRESSION ENGINE 🚨
+// --- ITEM REHYDRATION ENGINE (Supports Compact Objects, Legacy Packed Arrays, & Full Objects) ---
 window.rehydrateItemArray = function(arr) {
     if (!arr || !Array.isArray(arr)) return [];
 
     return arr.filter(item => item !== null && item !== undefined).map(item => {
         let parsedItem = {};
 
-        // --- NEW PACKED ARRAY FORMAT ---
+        // --- LEGACY PACKED ARRAY FORMAT (Backward Compatibility) ---
         if (Array.isArray(item)) {
-            parsedItem.templateId = item[0];
-            parsedItem.quantity   = item[1] !== undefined ? item[1] : 1;
-            parsedItem.isEquipped = item[2] === 1;
-            parsedItem.name       = item[3] || null;
-            parsedItem.damage     = item[4] !== undefined ? item[4] : null;
-            parsedItem.defense    = item[5] !== undefined ? item[5] : null;
-            parsedItem.statBonuses= item[6] || null;
-            parsedItem._rarity    = item[7] || null;
-            parsedItem.tags       = item[8] || null;
-            parsedItem._negatedDex= item[9] === 1;
+            parsedItem.templateId  = item[0];
+            parsedItem.quantity    = item[1] !== undefined ? item[1] : 1;
+            parsedItem.isEquipped  = item[2] === 1;
+            parsedItem.name        = item[3] || null;
+            parsedItem.damage      = item[4] !== undefined ? item[4] : null;
+            parsedItem.defense     = item[5] !== undefined ? item[5] : null;
+            parsedItem.statBonuses = item[6] || null;
+            parsedItem._rarity     = item[7] || null;
+            parsedItem.tags        = item[8] || null;
+            parsedItem._negatedDex = item[9] === 1;
         } else {
-            // --- LEGACY OBJECT FORMAT (Backward Compatibility) ---
+            // --- STANDARD / COMPACT OBJECT FORMAT (Firestore-Safe) ---
             parsedItem = { ...item };
+            if (parsedItem.quantity === undefined) parsedItem.quantity = 1;
+            parsedItem.isEquipped = Boolean(parsedItem.isEquipped);
+            if (parsedItem._negatedDex) parsedItem._negatedDex = true;
         }
 
         let templateItem = null;
         let templateKey = parsedItem.templateId;
 
-        // 1. ROBUST LOOKUP (By ID)
+        // 1. Direct ID Lookup
         if (templateKey && typeof ITEM_DATA !== 'undefined' && ITEM_DATA[templateKey]) {
             templateItem = ITEM_DATA[templateKey];
         }
 
-        // 2. FALLBACK A: Name Match
+        // 2. Fallback A: Exact Name Match
         if (!templateItem && parsedItem.name) {
             templateKey = resolveTemplateIdByName(parsedItem.name);
             if (templateKey && typeof ITEM_DATA !== 'undefined') templateItem = ITEM_DATA[templateKey];
         }
 
-        // 3. FALLBACK B: Suffix Match (For randomly generated magic items)
-        if (!templateItem && parsedItem.name && typeof ITEM_DATA !== 'undefined') { 
+        // 3. Fallback B: Suffix Match (For randomly generated magic items)
+        if (!templateItem && parsedItem.name && typeof ITEM_DATA !== 'undefined') {
             const candidates = Object.keys(ITEM_DATA).filter(k => parsedItem.name.endsWith(ITEM_DATA[k].name));
             if (candidates.length > 0) {
                 candidates.sort((a, b) => ITEM_DATA[b].name.length - ITEM_DATA[a].name.length);
@@ -68,36 +68,33 @@ window.rehydrateItemArray = function(arr) {
         if (templateItem) {
             if (!parsedItem.templateId) parsedItem.templateId = templateKey;
             if (!parsedItem.name) parsedItem.name = templateItem.name;
-            
+
             parsedItem.type = templateItem.type;
             parsedItem.effect = templateItem.effect;
             parsedItem.onHit = templateItem.onHit;
             parsedItem.procChance = templateItem.procChance;
             parsedItem.inflicts = templateItem.inflicts;
             parsedItem.inflictChance = templateItem.inflictChance;
-            
+            parsedItem.blockChance = templateItem.blockChance || parsedItem.blockChance || 0;
+
             parsedItem.spellId = templateItem.spellId || null;
             parsedItem.skillId = templateItem.skillId || null;
             parsedItem.stat = templateItem.stat || null;
 
-            // Safely clone base template statBonuses 
-            // ONLY if the item doesn't already have its own dynamic bonuses applied!
-            // This prevents a Masterwork sword's stats from leaking into the base template.
             if (!parsedItem.statBonuses && templateItem.statBonuses) {
-                parsedItem.statBonuses = typeof window.fastClone === 'function' ? window.fastClone(templateItem.statBonuses) : JSON.parse(JSON.stringify(templateItem.statBonuses));
+                parsedItem.statBonuses = typeof window.fastClone === 'function'
+                    ? window.fastClone(templateItem.statBonuses)
+                    : JSON.parse(JSON.stringify(templateItem.statBonuses));
             }
 
             if (parsedItem.damage === undefined || parsedItem.damage === null) parsedItem.damage = templateItem.damage || 0;
             if (parsedItem.defense === undefined || parsedItem.defense === null) parsedItem.defense = templateItem.defense || 0;
-            
-            parsedItem.slot = templateItem.slot; 
-            parsedItem.tile = parsedItem.tile || templateItem.tile; 
+
+            parsedItem.slot = templateItem.slot;
+            parsedItem.tile = parsedItem.tile || templateItem.tile || templateKey;
             parsedItem.range = parsedItem.range || templateItem.range || null;
             parsedItem.isTwoHanded = (parsedItem.isTwoHanded !== undefined) ? parsedItem.isTwoHanded : (templateItem.isTwoHanded || false);
-            
-            // 🚨 BUG FIX & ROBUSTNESS WIN: Array Rehydration Safety
-            // If `item.tags` was somehow flattened into a comma-separated string by a legacy export,
-            // parsing it back out safely prevents the engine from treating `"fire"` as `['f', 'i', 'r', 'e']`!
+
             if (parsedItem.tags) {
                 if (typeof parsedItem.tags === 'string') parsedItem.tags = parsedItem.tags.split(',');
                 else parsedItem.tags = Array.isArray(parsedItem.tags) ? [...parsedItem.tags] : [parsedItem.tags];
@@ -106,15 +103,14 @@ window.rehydrateItemArray = function(arr) {
             } else {
                 parsedItem.tags = null;
             }
-            
         } else {
             console.warn(`[AKASHIC ENGINE] Converting corrupted/missing item to Ash: ${parsedItem.name}`);
-            parsedItem.name = `Crumbling Ash`;
+            parsedItem.name = 'Crumbling Ash';
             parsedItem.description = "Dust from a forgotten age. This item no longer exists in the timeline.";
             parsedItem.type = 'junk';
             parsedItem.tile = '💨';
             parsedItem.quantity = parsedItem.quantity || 1;
-            parsedItem.slot = null; 
+            parsedItem.slot = null;
             parsedItem.isEquipped = false;
             parsedItem.tags = null;
             parsedItem._rarity = null;
@@ -123,10 +119,6 @@ window.rehydrateItemArray = function(arr) {
     });
 };
 
-/**
- * Takes raw player data (from Firebase) and reconnects it to game templates.
- * ensuring items have effects, correct stats, and valid IDs.
- */
 function rehydratePlayerState(data) {
     if (!data.inventory) return [];
     return window.rehydrateItemArray(data.inventory);
@@ -137,8 +129,8 @@ function rehydratePlayerState(data) {
  * Drops a mix of Junk, Gold, or Level-Scaled Loot.
  */
 function generateEnemyLoot(player, enemy) {
-    if (!player || !enemy) return '$'; // Safe fallback
-    
+    if (!player || !enemy) return '$';
+
     // --- 0. QUEST ITEM DROPS ---
     if (gameState.player.relicQuestStage === 1 && (enemy.tile === '🦂' || enemy.tile === 'm') && Math.random() < 0.05) {
         if (typeof logMessage === 'function') logMessage("{gold:You found the Sun Shard!}");
@@ -152,7 +144,7 @@ function generateEnemyLoot(player, enemy) {
         if (typeof logMessage === 'function') logMessage("{purple:You found the Void Crystal!}");
         return '💎v';
     }
-    if ((gameState.player.shadowQuestStage || 0) === 0 && enemy.name.includes('Cultist') && Math.random() < 0.20) {
+    if ((gameState.player.shadowQuestStage || 0) === 0 && enemy.name && enemy.name.includes('Cultist') && Math.random() < 0.20) {
         if (typeof logMessage === 'function') logMessage("{purple:You found Cultist Orders on the body!}");
         return '📜c';
     }
@@ -161,15 +153,14 @@ function generateEnemyLoot(player, enemy) {
         return '🧿s';
     }
 
-    // --- 1. Check for Active Fetch Quests ---
+    // --- 1. Active Fetch Quests ---
     const enemyTile = enemy.tile || (typeof ENEMY_DATA !== 'undefined' ? Object.keys(ENEMY_DATA).find(k => ENEMY_DATA[k].name === enemy.name) : null);
-    
+
     if (player.quests && typeof QUEST_DATA !== 'undefined') {
         for (const questId in player.quests) {
             const playerQuest = player.quests[questId];
             const questData = QUEST_DATA[questId];
             if (playerQuest && questData && playerQuest.status === 'active' && questData.type === 'fetch' && questData.enemy === enemyTile) {
-                // 🚨 GHOST GUARD: Safely check item.name
                 const hasItem = player.inventory.some(item => item && item.name === questData.itemNeeded);
                 if (!hasItem) {
                     const dropChance = 0.05 + ((player.luck || 1) * 0.005);
@@ -182,15 +173,15 @@ function generateEnemyLoot(player, enemy) {
         }
     }
 
-    // --- 2. Calculate Distance for Scaling ---
+    // --- 2. Distance Scaling ---
     let dist = 100;
     if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
         dist = Math.sqrt(player.x * player.x + player.y * player.y);
-        if (gameState.currentRealm && gameState.currentRealm !== 0) dist += 1000; 
+        if (gameState.currentRealm && gameState.currentRealm !== 0) dist += 1000;
     } else {
         const instanceId = gameState.currentCaveId || gameState.currentCastleId || "";
         if (instanceId === 'cave_landmark' || instanceId.includes('tomb_of_alaric')) {
-            dist = 5000; 
+            dist = 5000;
         } else {
             const parts = instanceId.split('_').map(Number).filter(n => !isNaN(n));
             if (parts.length >= 2) {
@@ -199,7 +190,7 @@ function generateEnemyLoot(player, enemy) {
         }
     }
 
-    // --- 3. Determine Drop Tables ---
+    // --- 3. Drop Tables ---
     const playerLuck = player.luck || 1;
     const JUNK_DROP_CHANCE = Math.max(0.05, 0.25 - (playerLuck * 0.001));
     const GOLD_DROP_CHANCE = 0.50;
@@ -214,30 +205,29 @@ function generateEnemyLoot(player, enemy) {
     if (roll < JUNK_DROP_CHANCE + GOLD_DROP_CHANCE) return '$';
 
     // --- 4. Magic Item Chance ---
-    let magicChance = 0.01; 
-    if (dist > 1500) magicChance = 0.15; 
-    else if (dist > 500) magicChance = 0.10; 
-    else if (dist > 250) magicChance = 0.05; 
+    let magicChance = 0.01;
+    if (dist > 1500) magicChance = 0.15;
+    else if (dist > 500) magicChance = 0.10;
+    else if (dist > 250) magicChance = 0.05;
 
     magicChance += (playerLuck * 0.005);
 
-    // CONTENT WIN: Guaranteed Loot for Bosses
     if (enemy.isBoss) {
-        magicChance = 1.0; 
+        magicChance = 1.0;
         if (typeof logMessage === 'function') logMessage(`{gold:The ${enemy.name} collapses, leaving behind a powerful artifact...}`);
     } else if (enemy.isElite) {
-        magicChance += 0.20; 
+        magicChance += 0.20;
         if (typeof logMessage === 'function') logMessage(`{purple:The ${enemy.name} leaves behind a glowing essence...}`);
     }
 
-    if (Math.random() < magicChance) return '✨'; 
+    if (Math.random() < magicChance) return '✨';
 
     // --- 4.5 LEGENDARY ARTIFACT DROPS (Tier 6 Only) ---
-    if (dist > 2500 && Math.random() < 0.05 && typeof ITEM_DATA !== 'undefined') { 
+    if (dist > 2500 && Math.random() < 0.05 && typeof ITEM_DATA !== 'undefined') {
         const legendaries = ['⚔️k', '🛡️a', '👢w', '👑v', '🍎', '🗡️v', '👹'];
         const drop = legendaries[Math.floor(Math.random() * legendaries.length)];
         const item = ITEM_DATA[drop];
-        
+
         if (item) {
             if (typeof logMessage === 'function') logMessage(`{gold:The enemy dropped a Legendary Artifact: ${item.name}!}`);
             if (typeof ParticleSystem !== 'undefined') ParticleSystem.createLevelUp(player.x, player.y);
@@ -253,13 +243,13 @@ function generateEnemyLoot(player, enemy) {
     const tier2Loot = ['!', '[', '📚', '🛡️s', '🛡️w', 'P', '8'];
     const tier3Loot = ['⚔️s', 'A', 'Ψ', 'M', '⚔️l', '⛓️', '🛡️i', '9'];
     const tier4Loot = ['🪓', '🔨', '🛡️p', '*'];
-    const tier5Loot = ['⚔️o', '🛡️o', '❄️b', '❄️m', '⚔️m', '🛡️m']; 
+    const tier5Loot = ['⚔️o', '🛡️o', '❄️b', '❄️m', '⚔️m', '🛡️m'];
 
     let tier1Chance = 0.30, tier2Chance = 0.0, tier3Chance = 0.0, tier4Chance = 0.0, tier5Chance = 0.0;
 
-    if (dist > 1500) { tier1Chance = 0.0; tier2Chance = 0.05; tier3Chance = 0.20; tier4Chance = 0.40; tier5Chance = 0.35; } 
-    else if (dist > 500) { tier1Chance = 0.0; tier2Chance = 0.20; tier3Chance = 0.40; tier4Chance = 0.20; tier5Chance = 0.05; } 
-    else if (dist > 250) { tier1Chance = 0.10; tier2Chance = 0.40; tier3Chance = 0.30; tier4Chance = 0.05; } 
+    if (dist > 1500) { tier1Chance = 0.0; tier2Chance = 0.05; tier3Chance = 0.20; tier4Chance = 0.40; tier5Chance = 0.35; }
+    else if (dist > 500) { tier1Chance = 0.0; tier2Chance = 0.20; tier3Chance = 0.40; tier4Chance = 0.20; tier5Chance = 0.05; }
+    else if (dist > 250) { tier1Chance = 0.10; tier2Chance = 0.40; tier3Chance = 0.30; tier4Chance = 0.05; }
     else if (dist > 100) { tier1Chance = 0.30; tier2Chance = 0.30; tier3Chance = 0.05; }
 
     if (scaledRoll < tier5Chance) return tier5Loot[Math.floor(Math.random() * tier5Loot.length)] || '$';
@@ -271,25 +261,24 @@ function generateEnemyLoot(player, enemy) {
     return commonLoot[Math.floor(Math.random() * commonLoot.length)] || '$';
 }
 
-// PERFORMANCE WIN: Static Cache for Magic Item Base Templates
 window._cachedBaseItemKeys = null;
 
 function generateMagicItem(tier) {
     if (typeof window.ITEM_DATA === 'undefined') return { name: 'Broken Magic Item', type: 'junk', tile: '✨', quantity: 1 };
-    
+
     const playerLuck = (gameState && gameState.player && gameState.player.luck) ? gameState.player.luck : 1;
-    const luckBonus = playerLuck * 0.01; 
+    const luckBonus = playerLuck * 0.01;
 
     if (!window._cachedBaseItemKeys) {
         window._cachedBaseItemKeys = Object.keys(window.ITEM_DATA).filter(k =>
             window.ITEM_DATA[k].type === 'weapon' || window.ITEM_DATA[k].type === 'armor'
         );
     }
-    
+
     const validBaseKeys = window._cachedBaseItemKeys.filter(k => {
         const item = window.ITEM_DATA[k];
         if (item.excludeFromLoot) return false;
-        
+
         const power = Math.max(item.damage || 0, item.defense || 0);
         if (tier === 1 && power > 2) return false;
         if (tier === 2 && (power < 2 || power > 3)) return false;
@@ -303,13 +292,11 @@ function generateMagicItem(tier) {
     const baseKey = finalKeys[Math.floor(Math.random() * finalKeys.length)];
     const template = window.ITEM_DATA[baseKey];
 
-    // 🚨 ROBUSTNESS & BUG FIX WIN: Safe Deep Cloning 
-    // Prevents mutating the global template in memory, preventing every sword picked up later from also having the bonus!
-    const clonedBonuses = template.statBonuses 
-        ? (typeof window.cloneItemSafely === 'function' ? window.cloneItemSafely(template.statBonuses) : JSON.parse(JSON.stringify(template.statBonuses))) 
+    const clonedBonuses = template.statBonuses
+        ? (typeof window.cloneItemSafely === 'function' ? window.cloneItemSafely(template.statBonuses) : JSON.parse(JSON.stringify(template.statBonuses)))
         : {};
 
-    let newItem = {
+    const newItem = {
         templateId: baseKey,
         name: template.name,
         type: template.type,
@@ -319,64 +306,60 @@ function generateMagicItem(tier) {
         defense: template.defense || 0,
         slot: template.slot,
         statBonuses: clonedBonuses,
-        // BUG FIX: Clone the arrays too!
         tags: template.tags ? [...template.tags] : [],
         effect: template.effect,
-        onHit: template.onHit
+        onHit: template.onHit,
+        isEquipped: false
     };
 
     let hasPrefix = false;
     let hasSuffix = false;
 
-    // LORE WIN: Dynamic Named Artifacts
     if (tier >= 5 && Math.random() < 0.05) {
         const prefixes = ['Aegis', 'Wrath', 'Whisper', 'Sorrow', 'Echo', 'Vanguard'];
         const suffixes = ['the Void', 'the Forgotten King', 'the Deep', 'the Shattered Sky'];
-        
+
         newItem.name = `${prefixes[Math.floor(Math.random() * prefixes.length)]} of ${suffixes[Math.floor(Math.random() * suffixes.length)]}`;
         newItem._rarity = 'legendary';
-        
+
         if (newItem.type === 'weapon') newItem.damage += 4;
         if (newItem.type === 'armor') newItem.defense += 4;
         newItem.statBonuses.luck = (newItem.statBonuses.luck || 0) + 2;
-        
-        return newItem; 
+
+        return newItem;
     }
 
-    // Expanded Cursed Items
     if (tier >= 3 && Math.random() < 0.05) {
         const curses = ["Cursed", "Doomed", "Forsaken", "Blood-Starved", "Whispering", "Blighted"];
         const curseWord = curses[Math.floor(Math.random() * curses.length)];
-        
+
         newItem.name = `${curseWord} ${newItem.name}`;
         hasPrefix = true;
-        
-        if (newItem.type === 'weapon') newItem.damage += (3 + Math.floor(Math.random() * 3)); 
+
+        if (newItem.type === 'weapon') newItem.damage += (3 + Math.floor(Math.random() * 3));
         if (newItem.type === 'armor') newItem.defense += (3 + Math.floor(Math.random() * 3));
-        
+
         newItem.statBonuses.luck = (newItem.statBonuses.luck || 0) - 2;
         newItem.statBonuses.willpower = (newItem.statBonuses.willpower || 0) - 2;
-        
+
         const drains = ['constitution', 'strength', 'wits'];
         const extraDrain = drains[Math.floor(Math.random() * drains.length)];
         newItem.statBonuses[extraDrain] = (newItem.statBonuses[extraDrain] || 0) - 1;
-        
-        newItem._rarity = 'epic'; 
-    } else {
-        if (typeof window.LOOT_PREFIXES !== 'undefined' && Math.random() < 0.5 + (tier * 0.1) + luckBonus) {
-            const validPrefixes = Object.keys(window.LOOT_PREFIXES).filter(p => window.LOOT_PREFIXES[p].type === newItem.type);
-            if (validPrefixes.length > 0) {
-                const prefixName = validPrefixes[Math.floor(Math.random() * validPrefixes.length)];
-                const prefixData = window.LOOT_PREFIXES[prefixName];
 
-                newItem.name = `${prefixName} ${newItem.name}`;
-                hasPrefix = true;
+        newItem._rarity = 'epic';
+    } else if (typeof window.LOOT_PREFIXES !== 'undefined' && Math.random() < 0.5 + (tier * 0.1) + luckBonus) {
+        const validPrefixes = Object.keys(window.LOOT_PREFIXES).filter(p => window.LOOT_PREFIXES[p].type === newItem.type);
+        if (validPrefixes.length > 0) {
+            const prefixName = validPrefixes[Math.floor(Math.random() * validPrefixes.length)];
+            const prefixData = window.LOOT_PREFIXES[prefixName];
 
-                for (const stat in prefixData.bonus) {
-                    if (stat === 'damage') newItem.damage += prefixData.bonus[stat];
-                    else if (stat === 'defense') newItem.defense += prefixData.bonus[stat];
-                    else newItem.statBonuses[stat] = (newItem.statBonuses[stat] || 0) + prefixData.bonus[stat];
-                }
+            newItem.name = `${prefixName} ${newItem.name}`;
+            hasPrefix = true;
+
+            for (const stat in prefixData.bonus) {
+                if (stat === 'damage') newItem.damage += prefixData.bonus[stat];
+                else if (stat === 'defense') newItem.defense += prefixData.bonus[stat];
+                else newItem.statBonuses[stat] = (newItem.statBonuses[stat] || 0) + prefixData.bonus[stat];
             }
         }
     }
@@ -403,7 +386,7 @@ function generateMagicItem(tier) {
     if (newItem.type === 'armor') newItem.defense += tierBuff;
 
     if (!hasPrefix && !hasSuffix) {
-        newItem.name = `Fine ${newItem.name}`; 
+        newItem.name = `Fine ${newItem.name}`;
         if (newItem.type === 'weapon') newItem.damage += 1;
         if (newItem.type === 'armor') newItem.defense += 1;
     }
@@ -419,51 +402,64 @@ function generateMagicItem(tier) {
 }
 
 // ==========================================
-// DB SANITIZATION (FIREBASE SAFE)
+// DB SANITIZATION (FIRESTORE-SAFE: NO NESTED ARRAYS!)
 // ==========================================
 
+/**
+ * Serializes an item into a compact plain object so Firestore never rejects
+ * `inventory`, `bank`, or `equipment` for containing nested arrays.
+ */
 function sanitizeItemForDB(item, forceEquipped = false) {
     if (!item) return null;
-    
-    const tId = item.templateId || item.tile;
-    const template = typeof ITEM_DATA !== 'undefined' ? ITEM_DATA[tId] : null;
 
-    // Optimization: Only store properties if they differ from the base template or are strictly required.
-    const qty = item.quantity || 1;
-    const eqp = forceEquipped ? 1 : (item.isEquipped ? 1 : 0);
-    
-    const name = (template && item.name === template.name) ? null : item.name;
-    const dmg = (template && item.damage === template.damage) ? null : item.damage;
-    const def = (template && item.defense === template.defense) ? null : item.defense;
-    
-    let stats = null;
+    const tId = item.templateId || item.tile || resolveTemplateIdByName(item.name) || null;
+    const template = (tId && typeof ITEM_DATA !== 'undefined') ? ITEM_DATA[tId] : null;
+
+    const out = {
+        templateId: tId,
+        quantity: item.quantity !== undefined ? item.quantity : 1
+    };
+
+    if (forceEquipped || item.isEquipped) out.isEquipped = true;
+
+    // Only include fields that differ from the base template (or when no template exists)
+    if (item.name && (!template || item.name !== template.name)) out.name = item.name;
+    if (!template && item.type) out.type = item.type;
+    if (!template && item.tile) out.tile = item.tile;
+    if (!template && item.slot) out.slot = item.slot;
+
+    if (item.damage !== undefined && item.damage !== null && (!template || item.damage !== (template.damage || 0))) {
+        out.damage = Number(item.damage) || 0;
+    }
+    if (item.defense !== undefined && item.defense !== null && (!template || item.defense !== (template.defense || 0))) {
+        out.defense = Number(item.defense) || 0;
+    }
+
     if (item.statBonuses && Object.keys(item.statBonuses).length > 0) {
-        stats = { ...item.statBonuses };
-    }
-    
-    const rar = item._rarity || null;
-    
-    let tags = null;
-    // Compare arrays cleanly
-    if (item.tags && (!template || !template.tags || item.tags.join(',') !== template.tags.join(','))) {
-        tags = [...item.tags];
+        out.statBonuses = { ...item.statBonuses };
     }
 
-    const negDex = item._negatedDex ? 1 : null;
-
-    // The highly optimized packed array
-    const packed = [tId, qty, eqp, name, dmg, def, stats, rar, tags, negDex];
-    
-    // Strip trailing nulls to optimize JSON size even further!
-    while (packed.length > 0 && packed[packed.length - 1] === null) {
-        packed.pop();
+    if (item._rarity && (!template || item._rarity !== template._rarity)) {
+        out._rarity = item._rarity;
     }
-    
-    return packed;
+
+    if (Array.isArray(item.tags)) {
+        const templateTags = (template && Array.isArray(template.tags)) ? template.tags : [];
+        if (item.tags.join(',') !== templateTags.join(',')) {
+            out.tags = [...item.tags];
+        }
+    }
+
+    if (item._negatedDex) out._negatedDex = true;
+    if (item.description && (!template || item.description !== template.description)) {
+        out.description = item.description;
+    }
+
+    return out;
 }
 
 function getSanitizedEquipment() {
-    const equip = gameState.player.equipment;
+    const equip = gameState.player.equipment || {};
     let weapon = sanitizeItemForDB(equip.weapon, true);
     if (!weapon) weapon = { name: 'Fists', type: 'weapon', tile: '👊', damage: 0, isEquipped: true };
     let armor = sanitizeItemForDB(equip.armor, true);
@@ -503,30 +499,31 @@ function handleItemDrop(key) {
 
     try {
         const player = gameState.player;
-        const keyNum = parseInt(key);
+        const keyNum = parseInt(key, 10);
 
         if (isNaN(keyNum) || keyNum < 1 || keyNum > 50) return;
 
         const itemIndex = keyNum - 1;
         const itemToDrop = player.inventory[itemIndex];
 
-        if (!itemToDrop) return; 
+        if (!itemToDrop) return;
 
         if (itemToDrop.isEquipped) {
             logMessage("{red:You cannot drop an item you are wearing!}");
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             return;
         }
-        
+
         if (itemToDrop.type === 'quest') {
             logMessage("{red:You cannot drop crucial quest artifacts!}");
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             return;
         }
 
-        const template = (typeof ITEM_DATA !== 'undefined') ? (ITEM_DATA[itemToDrop.tile] || ITEM_DATA[itemToDrop.templateId]) : null;
-        const isModified = itemToDrop.statBonuses || (template && itemToDrop.name !== template.name);
-        
+        const template = (typeof ITEM_DATA !== 'undefined') ? (ITEM_DATA[itemToDrop.templateId] || ITEM_DATA[itemToDrop.tile]) : null;
+        const isModified = (itemToDrop.statBonuses && Object.keys(itemToDrop.statBonuses).length > 0 && (!template || !template.statBonuses)) ||
+            (template && itemToDrop.name !== template.name);
+
         if (isModified) {
             logMessage("{red:You cannot drop magic items! Sell or Stash them.}");
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
@@ -546,51 +543,40 @@ function handleItemDrop(key) {
 
         if (currentTile === '🌋' || currentTile === '🔥') {
             logMessage(`{orange:You toss the ${itemToDrop.name} into the flames. It turns to ash instantly.}`);
-            if (typeof AudioSystem !== 'undefined') AudioSystem.playNoise(0.5, 0.2, 800); 
+            if (typeof AudioSystem !== 'undefined') AudioSystem.playNoise(0.5, 0.2, 800);
             if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(player.x, player.y, '#f97316', 8);
-            
+
             itemToDrop.quantity--;
             if (itemToDrop.quantity <= 0) player.inventory.splice(itemIndex, 1);
-            
+
             gameState.isDroppingItem = false;
-            if (typeof triggerDebouncedSave === 'function') {
-                triggerDebouncedSave({ inventory: typeof getSanitizedInventory === 'function' ? getSanitizedInventory() : player.inventory });
-            } else if (typeof playerRef !== 'undefined') {
-                playerRef.update({ inventory: typeof getSanitizedInventory === 'function' ? getSanitizedInventory() : player.inventory });
-            }
+            if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave();
             if (typeof renderInventory === 'function') renderInventory();
+            if (typeof renderHotbar === 'function') renderHotbar();
             return;
-            
         } else if (currentTile === 'Ω' || currentTile === '🕳️' || gameState.mapMode === 'skyrealm') {
             logMessage(`{void:You drop the ${itemToDrop.name} into the abyss. It ceases to exist.}`);
             if (typeof AudioSystem !== 'undefined') AudioSystem.playMagic();
             if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(player.x, player.y, '#a855f7', 12);
-            
+
             itemToDrop.quantity--;
             if (itemToDrop.quantity <= 0) player.inventory.splice(itemIndex, 1);
-            
+
             gameState.isDroppingItem = false;
-            if (typeof triggerDebouncedSave === 'function') {
-                triggerDebouncedSave({ inventory: typeof getSanitizedInventory === 'function' ? getSanitizedInventory() : player.inventory });
-            } else if (typeof playerRef !== 'undefined') {
-                playerRef.update({ inventory: typeof getSanitizedInventory === 'function' ? getSanitizedInventory() : player.inventory });
-            }
+            if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave();
             if (typeof renderInventory === 'function') renderInventory();
+            if (typeof renderHotbar === 'function') renderHotbar();
             return;
         }
 
         let isValidDropTile = false;
-        if (gameState.mapMode === 'overworld' && currentTile === '.') {
+        if ((gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') && ['.', 'F', 'd', 'D'].includes(currentTile)) {
             isValidDropTile = true;
-        } 
-        else if (gameState.mapMode === 'castle') {
-            // Prevent dropping items in instanced safe zones!
+        } else if (gameState.mapMode === 'castle') {
             logMessage("{red:You cannot drop items in settlements. They will be lost forever.}");
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
-            isItemProcessing = false;
-            return; 
-        } 
-        else if (gameState.mapMode === 'dungeon') {
+            return;
+        } else if (gameState.mapMode === 'dungeon') {
             const theme = typeof CAVE_THEMES !== 'undefined' ? (CAVE_THEMES[gameState.currentCaveTheme] || CAVE_THEMES.ROCK) : { floor: '.' };
             if (currentTile === theme.floor) isValidDropTile = true;
         }
@@ -598,19 +584,16 @@ function handleItemDrop(key) {
         if (!isValidDropTile) {
             if (currentTile === '~' || currentTile === '≈') {
                 logMessage(`{gray:You toss the ${itemToDrop.name} into the water. It sinks out of sight.}`);
-                if (typeof AudioSystem !== 'undefined') AudioSystem.playNoise(0.2, 0.05, 500); 
+                if (typeof AudioSystem !== 'undefined') AudioSystem.playNoise(0.2, 0.05, 500);
                 if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(player.x, player.y, '#3b82f6', 6);
-                
+
                 itemToDrop.quantity--;
                 if (itemToDrop.quantity <= 0) player.inventory.splice(itemIndex, 1);
-                
+
                 gameState.isDroppingItem = false;
-                if (typeof triggerDebouncedSave === 'function') {
-                    triggerDebouncedSave({ inventory: typeof getSanitizedInventory === 'function' ? getSanitizedInventory() : player.inventory });
-                } else if (typeof playerRef !== 'undefined') {
-                    playerRef.update({ inventory: typeof getSanitizedInventory === 'function' ? getSanitizedInventory() : player.inventory });
-                }
+                if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave();
                 if (typeof renderInventory === 'function') renderInventory();
+                if (typeof renderHotbar === 'function') renderHotbar();
                 return;
             } else {
                 logMessage("{red:You can't drop items here. (Must be on open floor)}");
@@ -619,16 +602,15 @@ function handleItemDrop(key) {
             }
         }
 
+        // Preserve exact ITEM_DATA templateId so multi-char items (e.g. '🧪m', '➹i', '⚔️s') stay pickupable!
+        const dropKey = itemToDrop.templateId || resolveTemplateIdByName(itemToDrop.name) || itemToDrop.tile || '🎒';
+
         itemToDrop.quantity--;
         logMessage(`Dropped 1x ${itemToDrop.name}.`);
 
-        // 🚨 BUG FIX WIN: Outward Spiraling Drop System
-        // Ensures dropped items scatter safely on the ground instead of overwriting each other
-        // This hooks seamlessly into EventManager if available for consistency!
         if (typeof window.EventManager !== 'undefined' && typeof window.EventManager.safeDropItem === 'function') {
-            window.EventManager.safeDropItem(gameState, player.x, player.y, itemToDrop.tile || '🎒');
+            window.EventManager.safeDropItem(gameState, player.x, player.y, dropKey);
         } else {
-            // Absolute native fallback
             let placed = false;
             let validFloor = '.';
             if (gameState.mapMode === 'dungeon' && typeof CAVE_THEMES !== 'undefined' && CAVE_THEMES[gameState.currentCaveTheme]) {
@@ -641,7 +623,7 @@ function handleItemDrop(key) {
                         for (let dx = -r; dx <= r && !placed; dx++) {
                             const tx = player.x + dx;
                             const ty = player.y + dy;
-                            
+
                             let tileAt;
                             if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') tileAt = chunkManager.getTile(tx, ty);
                             else if (gameState.mapMode === 'dungeon') tileAt = chunkManager.caveMaps[gameState.currentCaveId]?.[ty]?.[tx];
@@ -649,32 +631,29 @@ function handleItemDrop(key) {
 
                             if (tileAt === validFloor || tileAt === '.') {
                                 if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
-                                    chunkManager.setWorldTile(tx, ty, itemToDrop.tile || '🎒', 2); 
+                                    chunkManager.setWorldTile(tx, ty, dropKey, 2);
                                 } else if (gameState.mapMode === 'dungeon') {
-                                    chunkManager.caveMaps[gameState.currentCaveId][ty][tx] = itemToDrop.tile || '🎒';
+                                    chunkManager.caveMaps[gameState.currentCaveId][ty][tx] = dropKey;
                                 } else if (gameState.mapMode === 'castle') {
-                                    chunkManager.castleMaps[gameState.currentCastleId][ty][tx] = itemToDrop.tile || '🎒';
+                                    chunkManager.castleMaps[gameState.currentCastleId][ty][tx] = dropKey;
                                 }
-                                
-                                // Clear the looted memory for this specific coordinate so it can be picked up
-                                let dropTileId = (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') 
+
+                                const dropTileId = (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld')
                                     ? `${tx},${-ty}`
                                     : `${gameState.currentCaveId || gameState.currentCastleId}:${tx},${-ty}`;
                                 gameState.lootedTiles.delete(dropTileId);
-                                
                                 placed = true;
                             }
                         }
                     }
                 }
-                
-                // Final failsafe if completely surrounded by walls
+
                 if (!placed) {
-                    if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') chunkManager.setWorldTile(player.x, player.y, itemToDrop.tile || '🎒', 2);
-                    else if (gameState.mapMode === 'dungeon') chunkManager.caveMaps[gameState.currentCaveId][player.y][player.x] = itemToDrop.tile || '🎒';
-                    else if (gameState.mapMode === 'castle') chunkManager.castleMaps[gameState.currentCastleId][player.y][player.x] = itemToDrop.tile || '🎒';
-                    
-                    let dropTileId = (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') 
+                    if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') chunkManager.setWorldTile(player.x, player.y, dropKey, 2);
+                    else if (gameState.mapMode === 'dungeon') chunkManager.caveMaps[gameState.currentCaveId][player.y][player.x] = dropKey;
+                    else if (gameState.mapMode === 'castle') chunkManager.castleMaps[gameState.currentCastleId][player.y][player.x] = dropKey;
+
+                    const dropTileId = (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld')
                         ? `${player.x},${-player.y}`
                         : `${gameState.currentCaveId || gameState.currentCastleId}:${player.x},${-player.y}`;
                     gameState.lootedTiles.delete(dropTileId);
@@ -687,19 +666,9 @@ function handleItemDrop(key) {
         }
 
         gameState.isDroppingItem = false;
-        
-        if (typeof triggerDebouncedSave === 'function') {
-            triggerDebouncedSave({ 
-                inventory: typeof getSanitizedInventory === 'function' ? getSanitizedInventory() : player.inventory,
-                lootedTiles: Object.fromEntries(gameState.lootedTiles)
-            });
-        } else if (typeof playerRef !== 'undefined') {
-            playerRef.update({ 
-                inventory: typeof getSanitizedInventory === 'function' ? getSanitizedInventory() : player.inventory,
-                lootedTiles: Object.fromEntries(gameState.lootedTiles)
-            });
-        }
-        
+
+        if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave();
+
         if (typeof AudioSystem !== 'undefined') AudioSystem.playStep();
         if (typeof ParticleSystem !== 'undefined') {
             ParticleSystem.createExplosion(player.x, player.y, '#9ca3af', 6);
@@ -707,25 +676,24 @@ function handleItemDrop(key) {
         }
 
         if (typeof renderInventory === 'function') renderInventory();
-        gameState.mapDirty = true; 
-        if (typeof render === 'function') render(); 
-        
+        if (typeof renderHotbar === 'function') renderHotbar();
+        gameState.mapDirty = true;
+        if (typeof render === 'function') render();
+
     } finally {
         isItemProcessing = false;
     }
 }
 
-// PERFORMANCE & DRY WIN: Unified Equipment Helper
 function _internalUnequip(item, player) {
     if (!item) return;
-    
-    // Cleanly remove the _tradeUid flag so Bazaar memory hooks don't leak onto equipped gear
+
     if (item._tradeUid) delete item._tradeUid;
-    
+
     applyStatBonuses(item, -1);
     item.isEquipped = false;
     logMessage(`{gray:You unequip the ${item.name}.}`);
-    
+
     if (item.slot === 'weapon') {
         const getWeaponSkill = (i) => {
             const tags = i.tags || [];
@@ -751,32 +719,23 @@ async function useInventoryItem(itemIndex) {
     try {
         const player = gameState.player;
         const itemToUse = player.inventory[itemIndex];
-        
+
         if (!itemToUse) {
             logMessage(`No item in slot ${itemIndex + 1}.`);
             return;
         }
 
         let itemUsed = false;
-        // UX WIN: Only close the inventory if the action requires the player to see the world!
-        let closeInventoryOnUse = false; 
+        let closeInventoryOnUse = false;
 
-        // --- LORE & EVENT INTERCEPT ---
-        // Does this item trigger an Event Investigation?
+        // --- ITEM EFFECT INTERCEPT ---
         if (itemToUse.effect) {
-            const originalLength = player.inventory.length;
             const originalQty = itemToUse.quantity;
-            
-            // LORE WIN: Some effects (like reading ledgers or consuming potions) need the bag to stay open!
             const closesMenu = itemToUse.type === 'treasure_map' || itemToUse.name === 'Cloudseed' || itemToUse.name === 'Brass Telescope';
-            
+
             const effectConsumed = itemToUse.effect(gameState);
-            
+
             if (effectConsumed) {
-                // 🚨 BUG FIX WIN: The Empty Bottle / Drink Failsafe!
-                // If drinking a potion failed because they didn't have room for the empty bottle,
-                // `effectConsumed` will be FALSE and the potion will NOT be destroyed!
-                // If it succeeds, we verify it is still in the same slot and decrement cleanly.
                 const safeItem = player.inventory[itemIndex];
                 if (safeItem && safeItem.name === itemToUse.name && safeItem.quantity === originalQty) {
                     safeItem.quantity--;
@@ -800,23 +759,22 @@ async function useInventoryItem(itemIndex) {
             if (Math.random() < 0.20) tier = Math.min(6, tier + 1);
 
             const identifiedItem = generateMagicItem(tier);
-            
+
             let colorTag = 'blue';
             let rarityLabel = 'Uncommon';
-            
+
             if (identifiedItem._rarity === 'rare') { colorTag = 'purple'; rarityLabel = 'Rare'; }
             if (identifiedItem._rarity === 'epic') { colorTag = 'red'; rarityLabel = 'Epic'; }
             if (identifiedItem._rarity === 'legendary') { colorTag = 'gold'; rarityLabel = 'Legendary'; }
-            
-            // --- LORE & JUICE WIN: Cursed Identifications ---
+
             if (identifiedItem.name.match(/Cursed|Doomed|Forsaken|Blood-Starved|Whispering|Blighted/i)) {
                 logMessage(`{red:The item radiates malice... You identified a Cursed artifact: ${identifiedItem.name}!}`);
-                gameState.screenShake = 20; // Heavier shake
-                if (typeof AudioSystem !== 'undefined') AudioSystem.playWarning(); 
+                gameState.screenShake = 20;
+                if (typeof AudioSystem !== 'undefined') AudioSystem.playWarning();
                 if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(player.x, player.y, '#991b1b', 25);
-                
+
                 logMessage(`{purple:The unsealed dark magic afflicts your mind with Void Madness!}`);
-                player.madnessTurns = (player.madnessTurns || 0) + 2; // Punishment for opening it!
+                player.madnessTurns = (player.madnessTurns || 0) + 2;
             } else {
                 logMessage(`{${colorTag}:✨ The magic settles... You identified a ${rarityLabel} item: ${identifiedItem.name}!}`);
                 if (typeof AudioSystem !== 'undefined') AudioSystem.playLootRare();
@@ -824,7 +782,7 @@ async function useInventoryItem(itemIndex) {
             }
 
             if (typeof ParticleSystem !== 'undefined') ParticleSystem.createLevelUp(player.x, player.y);
-            
+
             itemToUse.quantity--;
             if (itemToUse.quantity <= 0) {
                 player.inventory.splice(itemIndex, 1, identifiedItem);
@@ -836,12 +794,11 @@ async function useInventoryItem(itemIndex) {
 
         // --- FISHING LOGIC ---
         else if (itemToUse.name === 'Fishing Rod' || itemToUse.name === 'Obsidian Fishing Rod' || itemToUse.name === 'Steel Fishing Rod') {
-            // 🚨 FIX: Await the fishing execution to hold the Mutex lock open during the minigame
             itemUsed = typeof executeFishing === 'function' ? await executeFishing() : false;
-            if (itemUsed) closeInventoryOnUse = true; // Need to see the water!
+            if (itemUsed) closeInventoryOnUse = true;
         }
 
-        // --- CONSTRUCTIBLES (Walls, Floors, Traps) ---
+        // --- CONSTRUCTIBLES ---
         else if (itemToUse.type === 'constructible') {
             let currentTile = ' ';
             if (typeof chunkManager !== 'undefined') {
@@ -876,7 +833,7 @@ async function useInventoryItem(itemIndex) {
             if (itemToUse.quantity <= 0) player.inventory.splice(itemIndex, 1);
             itemUsed = true;
             gameState.mapDirty = true;
-            closeInventoryOnUse = true; // See the building!
+            closeInventoryOnUse = true;
         }
 
         // --- UNIVERSAL EQUIPMENT LOGIC ---
@@ -884,7 +841,6 @@ async function useInventoryItem(itemIndex) {
             const slot = itemToUse.slot;
             const currentEquipped = player.equipment[slot];
 
-            // 1. Unequip Current
             if (currentEquipped) {
                 _internalUnequip(currentEquipped, player);
                 if (slot === 'weapon') player.equipment.weapon = { name: 'Fists', damage: 0, tags: ['blunt'] };
@@ -892,29 +848,21 @@ async function useInventoryItem(itemIndex) {
                 else player.equipment[slot] = null;
             }
 
-            // 2. Equip New
             if (currentEquipped !== itemToUse) {
-                
-                // --- AMMO HOT-SWAPPING ---
-                // If we are equipping ammo while already holding another stack of the SAME ammo, merge them cleanly!
+                // Merge same-type ammo stack cleanly
                 if (slot === 'ammo' && currentEquipped && currentEquipped.name === itemToUse.name) {
-                    // Add the previously equipped quantity directly into the new stack we are trying to equip
                     itemToUse.quantity += currentEquipped.quantity;
-                    
-                    // Destroy the old equipped stack so it doesn't duplicate
                     const oldIndex = player.inventory.indexOf(currentEquipped);
-                    if (oldIndex > -1) {
-                        player.inventory.splice(oldIndex, 1);
-                    }
+                    if (oldIndex > -1) player.inventory.splice(oldIndex, 1);
                 }
-                
-                // --- TWO-HANDED LOGIC SAFEGUARDS ---
+
+                // Two-handed weapon safeguards
                 if (slot === 'offhand' && player.equipment.weapon && player.equipment.weapon.isTwoHanded) {
                     _internalUnequip(player.equipment.weapon, player);
                     player.equipment.weapon = { name: 'Fists', damage: 0, tags: ['blunt'] };
                     logMessage(`{gray:You stow away your two-handed weapon to hold your off-hand.}`);
                 }
-                
+
                 if (slot === 'weapon' && itemToUse.isTwoHanded && player.equipment.offhand) {
                     _internalUnequip(player.equipment.offhand, player);
                     player.equipment.offhand = null;
@@ -943,24 +891,23 @@ async function useInventoryItem(itemIndex) {
                 itemToUse.isEquipped = true;
                 player.equipment[slot] = itemToUse;
                 applyStatBonuses(itemToUse, 1);
-                
+
                 let equipVerb = "equip";
                 if (slot === 'weapon') equipVerb = "wield";
                 else if (slot === 'armor') equipVerb = "don";
                 else if (slot === 'ammo') equipVerb = "nock";
                 else if (slot === 'accessory') equipVerb = "put on";
-                
+
                 logMessage(`You ${equipVerb} the ${itemToUse.name}.${deltaText}`);
 
                 if (itemToUse._rarity === 'legendary' || itemToUse._rarity === 'epic' || itemToUse.name.includes("Fallen King")) {
                     if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(player.x, player.y, '#facc15', 25);
                     if (typeof AudioSystem !== 'undefined') AudioSystem.playLevelUp();
                     gameState.screenShake = 5;
-                } else {
-                    if (typeof AudioSystem !== 'undefined') AudioSystem.playStep(); 
+                } else if (typeof AudioSystem !== 'undefined') {
+                    AudioSystem.playStep();
                 }
 
-                // Grant new weapon skill
                 if (slot === 'weapon') {
                     const getWeaponSkill = (item) => {
                         const tags = item.tags || [];
@@ -973,21 +920,21 @@ async function useInventoryItem(itemIndex) {
                     };
                     const newSkill = getWeaponSkill(itemToUse);
                     if (newSkill) {
-                        player.skillbook[newSkill] = 1; 
+                        player.skillbook[newSkill] = Math.max(player.skillbook[newSkill] || 0, 1);
                         logMessage(`Weapon Technique: You learned ${typeof SKILL_DATA !== 'undefined' && SKILL_DATA[newSkill] ? SKILL_DATA[newSkill].name : newSkill}!`);
                         if (!player.hotbar[0]) player.hotbar[0] = newSkill;
                     }
                 }
             }
-            
+
             itemUsed = true;
+        }
 
         // --- SPELLBOOKS, SKILLBOOKS, TOOLS ---
-        } else if (itemToUse.type === 'spellbook' || itemToUse.type === 'skillbook' || itemToUse.type === 'tool') {
+        else if (itemToUse.type === 'spellbook' || itemToUse.type === 'skillbook' || itemToUse.type === 'tool') {
             let data = null;
             let learned = false;
-
-            const MAX_ABILITY_LEVEL = 10; 
+            const MAX_ABILITY_LEVEL = 10;
 
             if (itemToUse.type === 'spellbook') {
                 data = typeof SPELL_DATA !== 'undefined' ? SPELL_DATA[itemToUse.spellId] : null;
@@ -1024,7 +971,6 @@ async function useInventoryItem(itemIndex) {
                     learned = true;
                 }
             } else {
-                // Tools
                 logMessage(`You examine the ${itemToUse.name}. It looks useful.`);
                 if (typeof AudioSystem !== 'undefined') AudioSystem.playClick();
             }
@@ -1034,24 +980,24 @@ async function useInventoryItem(itemIndex) {
                 if (itemToUse.quantity <= 0) player.inventory.splice(itemIndex, 1);
                 itemUsed = true;
             }
+        }
 
-        // --- TOMES (Stat Boosts) ---
-        } else if (itemToUse.type === 'tome') {
+        // --- TOMES (Permanent Stat Boosts) ---
+        else if (itemToUse.type === 'tome') {
             const stat = itemToUse.stat;
-            if (stat && player.hasOwnProperty(stat)) {
+            if (stat && Object.prototype.hasOwnProperty.call(player, stat)) {
                 player[stat]++;
-                
+
                 let color = '#facc15';
-                let statText = stat.substring(0,3).toUpperCase();
-                
-                if (stat === 'strength') { color = '#ef4444'; statText = "Strength"; }
-                if (stat === 'wits') { color = '#3b82f6'; statText = "Wits"; }
-                if (stat === 'constitution') { color = '#22c55e'; statText = "Constitution"; }
-                if (stat === 'dexterity') { color = '#84cc16'; statText = "Dexterity"; }
-                if (stat === 'willpower') { color = '#a855f7'; statText = "Willpower"; }
-                
+                let statText = stat.charAt(0).toUpperCase() + stat.slice(1);
+                if (stat === 'strength') color = '#ef4444';
+                else if (stat === 'wits') color = '#3b82f6';
+                else if (stat === 'constitution') color = '#22c55e';
+                else if (stat === 'dexterity') color = '#84cc16';
+                else if (stat === 'willpower') color = '#a855f7';
+
                 logMessage(`{gold:You consume the tome. Your ${statText} permanently increases!}`);
-                
+
                 if (typeof triggerStatAnimation !== 'undefined' && typeof statDisplays !== 'undefined' && statDisplays[stat]) {
                     triggerStatAnimation(statDisplays[stat], 'stat-pulse-green');
                 }
@@ -1060,73 +1006,99 @@ async function useInventoryItem(itemIndex) {
                     ParticleSystem.createFloatingText(player.x, player.y, `+1 ${statText}`, color);
                 }
                 if (typeof AudioSystem !== 'undefined') AudioSystem.playLevelUp();
-                
+
                 if (typeof recalculateDerivedStats === 'function') recalculateDerivedStats();
-                
+
                 itemToUse.quantity--;
                 if (itemToUse.quantity <= 0) player.inventory.splice(itemIndex, 1);
                 itemUsed = true;
             } else {
                 logMessage("This tome seems to be a dud.");
             }
+        }
 
-        // --- BUFF POTIONS ---
-        } else if (itemToUse.type === 'buff_potion') {
-            // 🚨 PERFORMANCE WIN: Grab template dynamically via cache so we don't trigger O(N) loops!
-            const tKey = itemToUse.templateId || getCraftItemKey(itemToUse.name);
-            const template = typeof ITEM_DATA !== 'undefined' ? ITEM_DATA[tKey] : null;
+        // --- BUFF POTIONS (Without custom .effect) ---
+        else if (itemToUse.type === 'buff_potion') {
+            const tKey = itemToUse.templateId || resolveTemplateIdByName(itemToUse.name);
+            const template = typeof ITEM_DATA !== 'undefined' && tKey ? ITEM_DATA[tKey] : null;
 
             if (template && player.strengthBonusTurns > 0) {
                 logMessage("Effect already active.");
+                if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
             } else if (template) {
-                player.strengthBonus = template.amount;
-                player.strengthBonusTurns = template.duration;
-                logMessage(`You drink the potion. (+${template.amount} Str)`);
+                player.strengthBonus = Number(template.amount) || 5;
+                player.strengthBonusTurns = Number(template.duration) || 20;
+                logMessage(`You drink the potion. (+${player.strengthBonus} Str)`);
                 if (typeof triggerStatAnimation !== 'undefined' && typeof statDisplays !== 'undefined') {
                     triggerStatAnimation(statDisplays.strength, 'stat-pulse-green');
                 }
                 if (typeof AudioSystem !== 'undefined') AudioSystem.playMagic();
-                
+
                 itemToUse.quantity--;
                 if (itemToUse.quantity <= 0) player.inventory.splice(itemIndex, 1);
                 itemUsed = true;
             }
+        }
 
-        // --- TELEPORT SCROLLS ---
-        } else if (itemToUse.type === 'teleport') {
-             logMessage("{purple:You chant the words of returning...}");
-            
+        // --- TELEPORT SCROLLS (Works cleanly across Underworld, Dungeons, Castles, & Alternate Realms!) ---
+        else if (itemToUse.type === 'teleport') {
+            logMessage("{purple:You chant the words of returning...}");
+
             if (typeof AudioSystem !== 'undefined') AudioSystem.playMagic();
             if (typeof ParticleSystem !== 'undefined') ParticleSystem.createExplosion(player.x, player.y, '#3b82f6', 20);
-            
+
             gameState.screenShake = 15;
 
-            if (gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') {
-                player.x = 0;
-                player.y = 0;
-                if (typeof chunkManager !== 'undefined') chunkManager.loadedChunks = {}; 
-                logMessage("The world twists... you stand at the Village gates.");
-            } else {
-                if (typeof exitToOverworld === 'function') exitToOverworld("The magic pulls you out of the dungeon and back to the surface.");
+            // Purge current map/realm state safely before returning to Prime Overworld (0, 0)
+            if (typeof chunkManager !== 'undefined') {
+                chunkManager.loadedChunks = {};
+                chunkManager.worldState = {};
             }
+            if (typeof worldStateListeners !== 'undefined') {
+                Object.values(worldStateListeners).forEach(unsub => unsub());
+                worldStateListeners = {};
+            }
+            if (typeof EnemyNetworkManager !== 'undefined') EnemyNetworkManager.clearAll();
+
+            gameState.sharedEnemies = {};
+            gameState.instancedEnemies = [];
+            gameState.friendlyNpcs = [];
+            gameState.mapMode = 'overworld';
+            gameState.currentCaveId = null;
+            gameState.currentCastleId = null;
+            gameState.overworldExit = null;
+            gameState.currentRealm = 0;
+            gameState.realmMutators = [];
+            player.x = 0;
+            player.y = 0;
+            gameState.mapDirty = true;
+
+            logMessage("The world twists... you stand at the Village gates.");
 
             itemToUse.quantity--;
             if (itemToUse.quantity <= 0) player.inventory.splice(itemIndex, 1);
+
+            if (typeof updateRegionDisplay === 'function') updateRegionDisplay();
+            if (typeof finalizeMapTransition === 'function') await finalizeMapTransition();
+
             itemUsed = true;
-            closeInventoryOnUse = true; // Need to see the new map!
+            closeInventoryOnUse = true;
+        }
 
         // --- JOURNALS & LORE ---
-        } else if (['journal', 'lore', 'random_journal', 'random_lore'].includes(itemToUse.type)) {
-            
+        else if (['journal', 'lore', 'random_journal', 'random_lore'].includes(itemToUse.type)) {
             const template = typeof window.ITEM_DATA !== 'undefined' ? (window.ITEM_DATA[itemToUse.templateId] || window.ITEM_DATA[itemToUse.tile] || {}) : {};
             const title = itemToUse.title || template.title || itemToUse.name;
-            
-            let content = itemToUse.content || template.content || itemToUse.description || "The pages are illegible.";
-            if (typeof autoFormatLore === 'function') content = autoFormatLore(content);
+
+            const rawContent = itemToUse.content || template.content || itemToUse.description || "The pages are illegible.";
+            const content = typeof formatMenuText === 'function' ? formatMenuText(rawContent) : rawContent;
 
             if (typeof grantLoreDiscovery === 'function') {
-                grantLoreDiscovery(itemToUse.templateId, itemToUse.templateId);
+                grantLoreDiscovery(`item_${itemToUse.templateId}`, itemToUse.templateId);
             }
+
+            const riddleContainer = document.getElementById('riddleContainer');
+            if (riddleContainer) riddleContainer.classList.add('hidden');
 
             const loreTitle = document.getElementById('loreTitle');
             const loreContent = document.getElementById('loreContent');
@@ -1139,10 +1111,11 @@ async function useInventoryItem(itemIndex) {
             }
 
             if (typeof AudioSystem !== 'undefined') AudioSystem.playClick();
-            itemUsed = false; // Journals don't get consumed
+            itemUsed = false;
+        }
 
         // --- JUNK / UNKNOWN ---
-        } else {
+        else {
             logMessage(`You can't use '${itemToUse.name}' right now.`);
             if (typeof AudioSystem !== 'undefined') AudioSystem.playError();
         }
@@ -1151,32 +1124,25 @@ async function useInventoryItem(itemIndex) {
         if (itemUsed) {
             if (closeInventoryOnUse && typeof closeInventoryModal === 'function') closeInventoryModal();
             if (typeof syncPlayerState === 'function') syncPlayerState();
-            
-            // 🚨 FIX: Await the end of the player turn to complete the execution trace!
             if (typeof endPlayerTurn === 'function') await endPlayerTurn();
-            
-            // Explicitly save the mutated inventory to Firebase!
-            // This prevents the "Infinite Potion" exploit upon refreshing the page.
-            if (typeof triggerDebouncedSave === 'function') {
-                triggerDebouncedSave({ 
-                    inventory: typeof getSanitizedInventory === 'function' ? getSanitizedInventory() : gameState.player.inventory 
-                });
-            }
-            
+            if (typeof triggerDebouncedSave === 'function') triggerDebouncedSave();
             if (typeof renderInventory === 'function') renderInventory();
             if (typeof renderEquipment === 'function') renderEquipment();
+            if (typeof renderHotbar === 'function') renderHotbar();
             if (typeof renderStats === 'function') renderStats();
             if (typeof render === 'function') render();
         }
-        
     } finally {
         isItemProcessing = false;
     }
 }
 
+const _DERIVED_STAT_KEYS = new Set(['maxHealth', 'maxMana', 'maxStamina', 'maxPsyche', 'carryCapacity']);
+
 /**
- * The `_negatedDex` flag allows us to safely bypass `Arcane Steel` edge cases
- * when a player levels up while wearing Heavy Armor.
+ * Applies or removes an item's statBonuses safely.
+ * Derived vital pools (maxHealth/maxMana/maxStamina/maxPsyche) and carryCapacity
+ * are computed dynamically by recalculateDerivedStats() & getInventoryCap().
  */
 function applyStatBonuses(item, operation) {
     if (!item || !item.statBonuses) return;
@@ -1191,32 +1157,41 @@ function applyStatBonuses(item, operation) {
     };
 
     for (const stat in item.statBonuses) {
-        if (player.hasOwnProperty(stat)) {
-            let amount = item.statBonuses[stat];
+        if (!Object.prototype.hasOwnProperty.call(item.statBonuses, stat)) continue;
+        const amount = Number(item.statBonuses[stat]) || 0;
+        if (amount === 0) continue;
 
-            // --- BATTLEMAGE: ARCANE STEEL BUG FIX ---
+        // Derived pools are tallied directly from equipment inside recalculateDerivedStats()
+        if (_DERIVED_STAT_KEYS.has(stat)) {
+            if (operation === 1) {
+                const readable = stat.replace(/^max/, 'Max ').replace('carryCapacity', 'Carry Capacity');
+                logMessage(`You feel ${readable} increase! (+${amount})`);
+            }
+            continue;
+        }
+
+        if (Object.prototype.hasOwnProperty.call(player, stat)) {
+            // BATTLEMAGE: ARCANE STEEL
             if (stat === 'dexterity' && amount < 0) {
                 if (operation === 1 && player.talents && player.talents.includes('arcane_steel')) {
                     logMessage("{purple:Arcane Steel negates the armor's weight.}");
-                    item._negatedDex = true; 
-                    continue; 
+                    item._negatedDex = true;
+                    continue;
                 } else if (operation === -1 && item._negatedDex) {
-                    delete item._negatedDex; // Clean up flag
-                    continue; // Skip removing the penalty because it was never applied!
+                    delete item._negatedDex;
+                    continue;
                 }
             }
 
-            player[stat] += (amount * operation);
+            player[stat] = (Number(player[stat]) || 0) + (amount * operation);
 
             if (operation === 1) {
-                logMessage(`You feel ${stat} increase! (+${amount})`);
+                logMessage(`You feel ${stat} increase! (${amount > 0 ? '+' : ''}${amount})`);
                 if (typeof triggerStatFlash === 'function' && typeof statDisplays !== 'undefined' && statDisplays[stat]) {
-                    triggerStatFlash(statDisplays[stat], true);
+                    triggerStatFlash(statDisplays[stat], amount > 0);
                 }
-            } else {
-                if (typeof triggerStatFlash === 'function' && typeof statDisplays !== 'undefined' && statDisplays[stat]) {
-                    triggerStatFlash(statDisplays[stat], false);
-                }
+            } else if (typeof triggerStatFlash === 'function' && typeof statDisplays !== 'undefined' && statDisplays[stat]) {
+                triggerStatFlash(statDisplays[stat], amount < 0);
             }
         }
     }
@@ -1226,7 +1201,7 @@ function applyStatBonuses(item, operation) {
 
         const hpDelta = player.maxHealth - oldMaxes.health;
         if (hpDelta !== 0) player.health = Math.max(1, Math.min(player.maxHealth, player.health + hpDelta));
-        
+
         const manaDelta = player.maxMana - oldMaxes.mana;
         if (manaDelta !== 0) player.mana = Math.max(0, Math.min(player.maxMana, player.mana + manaDelta));
 
