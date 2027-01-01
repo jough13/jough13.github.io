@@ -666,6 +666,7 @@ const TERRAIN_COST = {
     'D': 1,   // Desert
     'd': 1,   // Deadlands
     '=': 0,   // Wooden Bridges
+    '🧊': 0,  // Frozen Ice
     '🍄': 1,  // Fungal Jungle
     '💎c': 1, // Crystal Peaks
     '❄️': 1,  // Deep Snow
@@ -1501,7 +1502,7 @@ async function endPlayerTurn(turnUpdates = {}) {
     }
 
     // --- STORM LIGHTNING STRIKES ---
-    if (gameState.mapMode === 'overworld' && gameState.weather === 'storm') {
+    if (!turnUpdates.isAutoTick && gameState.mapMode === 'overworld' && gameState.weather === 'storm') {
         if (Math.random() < 0.15) {
             const rx = gameState.player.x + Math.floor(Math.random() * 20) - 10;
             const ry = gameState.player.y + Math.floor(Math.random() * 20) - 10;
@@ -2093,6 +2094,9 @@ async function restPlayer() {
         const inSafeZone = (gameState.mapMode === 'castle');
         const byFire = (currentTile === '🔥' || currentTile === '⛺');
         const restAmount = (inSafeZone || byFire) ? 5 : 1;
+        const armor = gameState.player.equipment && gameState.player.equipment.armor;
+        const hasAutumnCloak = Boolean(armor && (armor.templateId === '🧥au' || (armor.name && armor.name.includes('Autumnal'))));
+        const hpRestAmount = restAmount + (hasAutumnCloak ? 3 : 0);
 
         if (gameState.player.stamina < gameState.player.maxStamina) {
             const added = window.modifyVital('stamina', restAmount);
@@ -2103,7 +2107,7 @@ async function restPlayer() {
         }
 
         if (gameState.player.health < gameState.player.maxHealth) {
-            const added = window.modifyVital('health', restAmount);
+            const added = window.modifyVital('health', hpRestAmount);
             if (added > 0) {
                 logMsg += `Recovered ${added} health.`;
                 rested = true;
@@ -2155,9 +2159,17 @@ async function restPlayer() {
         }
 
         if (rested) {
-            if (inSafeZone) logMessage(`You rest comfortably in the haven. (+${restAmount} HP/Stamina)`);
-            else if (byFire) logMessage(`The warmth of the fire soothes your wounds. (+${restAmount} HP/Stamina)`);
+            if (inSafeZone) logMessage(`You rest comfortably in the haven. (+${restAmount} Stamina / +${hpRestAmount} HP)`);
+            else if (byFire) logMessage(`The warmth of the fire soothes your wounds. (+${restAmount} Stamina / +${hpRestAmount} HP)`);
             else logMessage(logMsg);
+            if (typeof ParticleSystem !== 'undefined') {
+                ParticleSystem.createFloatingText(gameState.player.x, gameState.player.y, "+Rest", "#4ade80");
+            }
+        } else if (!inSafeZone && !byFire) {
+            logMessage("{gray:You pause to catch your breath, already well rested.}");
+            if (typeof ParticleSystem !== 'undefined') {
+                ParticleSystem.createFloatingText(gameState.player.x, gameState.player.y, "...", "#9ca3af");
+            }
         }
 
         if (typeof endPlayerTurn === 'function') await endPlayerTurn();
@@ -3068,6 +3080,14 @@ function gameLoop(timestamp) {
         }
 
         if (gameState.visibleAnimatedTiles && gameState.visibleAnimatedTiles.length > 0) {
+            needsRender = true;
+        }
+
+        if (gameState.mapMode === 'overworld' && gameState.weather !== 'clear' && (gameState.player.weatherIntensity || 0) > 0) {
+            needsRender = true;
+        }
+
+        if (gameState.screenShake > 0 || gameState.isAiming) {
             needsRender = true;
         }
 
