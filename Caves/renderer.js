@@ -10,13 +10,13 @@ const HALF_PI = Math.PI / 2;
 // O(1) Fast-path background colors for natural terrain tiles (avoids redundant Perlin noise calls)
 const BASE_BG_COLOR_MAP = Object.freeze({
     '~': '#1e3a8a',
-    '🧊': '#1e3a8a',
+    '🧊': '#93c5fd',
     '≈': '#422006',
     '🍄': '#4a044e',
     '💎c': '#083344',
     '^': '#57534e',
-    '❄️': '#e0f2fe',
-    '🌲': '#14532d',
+    '❄️': '#e6f0f7',
+    '🌲': '#4b5d6c',
     'd': '#2d2d2d',
     'D': '#fde047',
     'F': '#14532d',
@@ -25,6 +25,36 @@ const BASE_BG_COLOR_MAP = Object.freeze({
     '☁️': '#e0f2fe',
     ' ': '#0c4a6e'
 });
+
+// Cohesive Winter palette override for Prime Overworld terrain
+const WINTER_BG_COLOR_MAP = Object.freeze({
+    '~': '#0f294a',
+    '🧊': '#93c5fd',
+    '≈': '#1e3a4c',
+    '🍄': '#3b1d54',
+    '💎c': '#0c4a6e',
+    '^': '#64748b',
+    '❄️': '#e6f0f7',
+    '🌲': '#4b5d6c',
+    'd': '#334155',
+    'D': '#d6c48a',
+    'F': '#4b5d6c',
+    '🌋': '#450a0a',
+    '.': '#dce8f2',
+    '☁️': '#e0f2fe',
+    ' ': '#0c4a6e'
+});
+
+function _getCurrentSeasonSafe() {
+    return typeof window.getCurrentSeason === 'function' ? window.getCurrentSeason() : null;
+}
+
+function _getBaseBgColor(tileType, isWinterOverworld) {
+    if (isWinterOverworld && WINTER_BG_COLOR_MAP[tileType]) {
+        return WINTER_BG_COLOR_MAP[tileType];
+    }
+    return BASE_BG_COLOR_MAP[tileType] || (isWinterOverworld ? '#dce8f2' : '#22c55e');
+}
 
 function _safeRoundRect(ctx, x, y, w, h, r) {
     if (ctx.roundRect) {
@@ -308,6 +338,90 @@ const TileRenderer = {
         ctx.stroke();
     },
 
+    // Procedural Snowdrift (used for '❄️' tiles AND Winter plains blending)
+    drawSnow: (ctx, x, y, mapX, mapY, baseColor) => {
+        // Low-frequency Perlin drift shading so snowbanks flow naturally across neighboring tiles
+        const driftNoise = typeof elevationNoise !== 'undefined' ? elevationNoise.noise(mapX / 10 + 400, mapY / 10 + 400) : 0.5;
+        let tone = baseColor || '#e2edf5';
+        if (driftNoise > 0.62) tone = '#eef5fb';
+        else if (driftNoise < 0.38) tone = '#cfe0ee';
+
+        TileRenderer.drawBase(ctx, x, y, tone);
+
+        const rand = TileRenderer.getPseudoRandom(mapX, mapY);
+        const tx = Math.trunc(x * TILE_SIZE);
+        const ty = Math.trunc(y * TILE_SIZE);
+        const s = TILE_SIZE;
+
+        if (rand < 0.22) {
+            // Soft wind-swept snowdrift ridge
+            const ry = ty + Math.trunc(s * (0.4 + rand));
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(tx + 2, ry);
+            ctx.quadraticCurveTo(tx + s * 0.5, ry - 3, tx + s - 2, ry);
+            ctx.stroke();
+
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(tx + 3, ry + 1.5);
+            ctx.quadraticCurveTo(tx + s * 0.5, ry - 1.5, tx + s - 3, ry + 1.5);
+            ctx.stroke();
+        } else if (rand > 0.92) {
+            // Delicate frost crystal glint
+            const gx = tx + Math.trunc(s * 0.3 + ((rand * 100) % (s * 0.4)));
+            const gy = ty + Math.trunc(s * 0.3 + ((rand * 73) % (s * 0.4)));
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+            ctx.fillRect(gx - 1, gy, 3, 1);
+            ctx.fillRect(gx, gy - 1, 1, 3);
+        }
+    },
+
+    // Procedural Glazed Ice (replaces raw '🧊' emoji)
+    drawIce: (ctx, x, y, mapX, mapY) => {
+        const iceNoise = typeof moistureNoise !== 'undefined' ? moistureNoise.noise(mapX / 8 + 700, mapY / 8 + 700) : 0.5;
+        const base = iceNoise > 0.55 ? '#a5d8ff' : '#93c5fd';
+        TileRenderer.drawBase(ctx, x, y, base);
+
+        const rand = TileRenderer.getPseudoRandom(mapX, mapY);
+        const tx = Math.trunc(x * TILE_SIZE);
+        const ty = Math.trunc(y * TILE_SIZE);
+        const s = TILE_SIZE;
+
+        // Subtle frost sheen patch
+        if (iceNoise > 0.62) {
+            ctx.fillStyle = 'rgba(224, 242, 254, 0.45)';
+            ctx.fillRect(tx + 1, ty + 1, Math.trunc(s * 0.55), Math.trunc(s * 0.4));
+        }
+
+        // Diagonal glossy ice reflection streaks
+        if (rand < 0.45) {
+            ctx.strokeStyle = 'rgba(240, 249, 255, 0.7)';
+            ctx.lineWidth = 1.25;
+            ctx.beginPath();
+            ctx.moveTo(tx + 3, ty + Math.trunc(s * 0.65));
+            ctx.lineTo(tx + Math.trunc(s * 0.65), ty + 3);
+            if (rand < 0.2) {
+                ctx.moveTo(tx + Math.trunc(s * 0.45), ty + s - 3);
+                ctx.lineTo(tx + s - 3, ty + Math.trunc(s * 0.45));
+            }
+            ctx.stroke();
+        }
+
+        // Occasional delicate ice fracture line
+        if (rand > 0.78) {
+            ctx.strokeStyle = 'rgba(30, 58, 138, 0.28)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(tx + 2, ty + Math.trunc(s * 0.3));
+            ctx.lineTo(tx + Math.trunc(s * 0.5), ty + Math.trunc(s * 0.55));
+            ctx.lineTo(tx + s - 3, ty + Math.trunc(s * 0.45));
+            ctx.stroke();
+        }
+    },
+
     drawFungal: (ctx, x, y, mapX, mapY, baseColor) => {
         TileRenderer.drawBase(ctx, x, y, baseColor);
         const seed = Math.sin(mapX * 12.9898 + mapY * 78.233) * 43758.5453;
@@ -401,11 +515,17 @@ const TileRenderer = {
         }
     },
 
-    drawForest: (ctx, x, y, mapX, mapY, baseColor, now = 0) => {
+    drawForest: (ctx, x, y, mapX, mapY, baseColor, now = 0, isWinter = false) => {
         TileRenderer.drawBase(ctx, x, y, baseColor);
 
         const seed = Math.sin(mapX * 12.9898 + mapY * 78.233) * 43758.5453;
         const rand = seed - Math.floor(seed);
+
+        // Subtle snow-dusted forest floor patches in Winter
+        if (isWinter && rand > 0.45) {
+            ctx.fillStyle = 'rgba(226, 232, 240, 0.22)';
+            ctx.fillRect(Math.trunc(x * TILE_SIZE + 2), Math.trunc(y * TILE_SIZE + TILE_SIZE * 0.6), Math.trunc(TILE_SIZE * 0.65), Math.trunc(TILE_SIZE * 0.3));
+        }
 
         const treeCount = rand > 0.7 ? 2 : 1;
         const time = (now || performance.now()) / 1500;
@@ -421,33 +541,72 @@ const TileRenderer = {
             const height = (TILE_SIZE * 0.8) + (rand * (TILE_SIZE * 0.4)) - (i * 5);
             const width = height * 0.6;
 
-            ctx.fillStyle = 'rgba(0,0,0,0.2)';
+            ctx.fillStyle = isWinter ? 'rgba(15, 23, 42, 0.32)' : 'rgba(0,0,0,0.2)';
             ctx.beginPath();
             ctx.ellipse(tx, ty, width * 0.4, width * 0.2, 0, 0, TWO_PI);
             ctx.fill();
 
-            ctx.fillStyle = '#451a03';
+            ctx.fillStyle = isWinter ? '#3b2416' : '#451a03';
             ctx.fillRect(tx - 2, ty - (height * 0.2), 4, height * 0.2);
 
-            const treeColor = (rand > 0.95) ? '#b45309' : ((mapX + mapY) % 2 === 0 ? '#166534' : '#15803d');
+            let treeColor;
+            if (isWinter) {
+                // Cool wintry pine tones
+                treeColor = (mapX + mapY) % 2 === 0 ? '#1b4332' : '#1e3a3a';
+            } else {
+                treeColor = (rand > 0.95) ? '#b45309' : ((mapX + mapY) % 2 === 0 ? '#166534' : '#15803d');
+            }
+
+            const tipX = tx + windSway;
+            const tipY = ty - height;
+            const baseY = ty - (height * 0.2);
 
             ctx.fillStyle = treeColor;
             ctx.beginPath();
-            ctx.moveTo(tx + windSway, ty - height);
-            ctx.lineTo(tx + (width / 2), ty - (height * 0.2));
-            ctx.lineTo(tx - (width / 2), ty - (height * 0.2));
+            ctx.moveTo(tipX, tipY);
+            ctx.lineTo(tx + (width / 2), baseY);
+            ctx.lineTo(tx - (width / 2), baseY);
             ctx.fill();
 
-            ctx.fillStyle = 'rgba(0,0,0,0.15)';
+            // Shaded right half of canopy
+            ctx.fillStyle = 'rgba(0,0,0,0.18)';
             ctx.beginPath();
-            ctx.moveTo(tx + windSway, ty - height);
-            ctx.lineTo(tx + (width / 2), ty - (height * 0.2));
-            ctx.lineTo(tx, ty - (height * 0.2));
+            ctx.moveTo(tipX, tipY);
+            ctx.lineTo(tx + (width / 2), baseY);
+            ctx.lineTo(tx, baseY);
             ctx.fill();
+
+            // Crisp draped snow-cap on winter evergreens
+            if (isWinter) {
+                const capRatio = 0.42;
+                const capY = tipY + (baseY - tipY) * capRatio;
+                const capHalfW = (width / 2) * capRatio;
+                const capCenterX = tipX + (tx - tipX) * capRatio;
+
+                ctx.fillStyle = '#f1f5f9';
+                ctx.beginPath();
+                ctx.moveTo(tipX, tipY);
+                ctx.lineTo(capCenterX + capHalfW, capY);
+                ctx.lineTo(capCenterX + capHalfW * 0.35, capY - 1.5);
+                ctx.lineTo(capCenterX, capY + 1.2);
+                ctx.lineTo(capCenterX - capHalfW * 0.35, capY - 1.5);
+                ctx.lineTo(capCenterX - capHalfW, capY);
+                ctx.closePath();
+                ctx.fill();
+
+                // Soft cool shadow on the right slope of the snow cap
+                ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
+                ctx.beginPath();
+                ctx.moveTo(tipX, tipY);
+                ctx.lineTo(capCenterX + capHalfW, capY);
+                ctx.lineTo(capCenterX, capY + 1.2);
+                ctx.closePath();
+                ctx.fill();
+            }
         }
     },
 
-    drawMountain: (ctx, x, y, mapX, mapY, baseColor, isCave = false) => {
+    drawMountain: (ctx, x, y, mapX, mapY, baseColor, isCave = false, isWinter = false) => {
         const seed = Math.sin(mapX * 12.9898 + mapY * 78.233) * 43758.5453;
         const rand = seed - Math.floor(seed);
 
@@ -457,18 +616,18 @@ const TileRenderer = {
         TileRenderer.drawBase(ctx, x, y, baseColor);
 
         if (rand > 0.85 && !isCave) {
-            ctx.fillStyle = '#44403c';
+            ctx.fillStyle = isWinter ? '#cbd5e1' : '#44403c';
             ctx.beginPath();
             ctx.arc(tx + (TILE_SIZE * 0.3) + (rand * 5), ty + (TILE_SIZE * 0.3) + (rand * 5), 1.5, 0, TWO_PI);
             ctx.fill();
             return;
         }
 
-        const litColor = cachedThemeColors.mtnBase || '#78716c';
-        const shadowColor = cachedThemeColors.mtnShadow || '#292524';
-        const capColor = cachedThemeColors.mtnCap || '#f3f4f6';
+        const litColor = isWinter ? '#64748b' : (cachedThemeColors.mtnBase || '#78716c');
+        const shadowColor = isWinter ? '#334155' : (cachedThemeColors.mtnShadow || '#292524');
+        const capColor = isWinter ? '#f8fafc' : (cachedThemeColors.mtnCap || '#f3f4f6');
 
-        // Zero-allocation faceted peaks (replaces per-tile createLinearGradient)
+        // Zero-allocation faceted peaks
         const drawPeak = (offsetX, offsetY, scaleW, scaleH) => {
             const jitterX = (rand - 0.5) * 4;
             const peakX = Math.trunc(tx + (TILE_SIZE / 2) + offsetX + jitterX);
@@ -493,14 +652,16 @@ const TileRenderer = {
             ctx.lineTo(baseLeft, baseBottom);
             ctx.fill();
 
-            if (scaleH > 0.85) {
-                const snowLine = Math.trunc(peakY + (height * 0.25));
+            if (isWinter || scaleH > 0.85) {
+                const capDepth = isWinter ? 0.42 : 0.25;
+                const capWidth = isWinter ? 0.30 : 0.20;
+                const snowLine = Math.trunc(peakY + (height * capDepth));
                 ctx.fillStyle = capColor;
                 ctx.beginPath();
                 ctx.moveTo(peakX, peakY);
-                ctx.lineTo(Math.trunc(peakX + (width * 0.2)), snowLine + 2);
+                ctx.lineTo(Math.trunc(peakX + (width * capWidth)), snowLine + 2);
                 ctx.lineTo(peakX, snowLine - 1);
-                ctx.lineTo(Math.trunc(peakX - (width * 0.2)), snowLine + 2);
+                ctx.lineTo(Math.trunc(peakX - (width * capWidth)), snowLine + 2);
                 ctx.fill();
             }
         };
@@ -517,7 +678,19 @@ const TileRenderer = {
         }
     },
 
-    drawPlains: (ctx, x, y, mapX, mapY, baseColor, accentColor) => {
+    drawPlains: (ctx, x, y, mapX, mapY, baseColor, accentColor, isWinter = false) => {
+        if (isWinter) {
+            // Cohesive snow-covered winter meadow with organic drifts & occasional frosted grass
+            TileRenderer.drawSnow(ctx, x, y, mapX, mapY, baseColor);
+            const rand = TileRenderer.getPseudoRandom(mapX, mapY);
+            if (rand >= 0.22 && rand < 0.32) {
+                TileRenderer.drawGrassTuft(ctx, x, y, '#7c93a6');
+            } else if (rand >= 0.32 && rand < 0.36) {
+                TileRenderer.drawPebble(ctx, x, y, '#94a3b8', mapX, mapY);
+            }
+            return;
+        }
+
         TileRenderer.drawBase(ctx, x, y, baseColor);
         const rand = TileRenderer.getPseudoRandom(mapX, mapY);
 
@@ -534,20 +707,27 @@ const TileRenderer = {
         }
     },
 
-    drawDeadlands: (ctx, x, y, mapX, mapY, baseColor) => {
+    drawDeadlands: (ctx, x, y, mapX, mapY, baseColor, isWinter = false) => {
         TileRenderer.drawBase(ctx, x, y, baseColor);
         const rand = TileRenderer.getPseudoRandom(mapX, mapY);
         if (rand < 0.03) TileRenderer.drawBone(ctx, x, y);
-        else if (rand < 0.15) TileRenderer.drawPebble(ctx, x, y, '#52525b', mapX, mapY);
+        else if (rand < 0.15) TileRenderer.drawPebble(ctx, x, y, isWinter ? '#94a3b8' : '#52525b', mapX, mapY);
+        else if (isWinter && rand > 0.78) {
+            // Frost-dusted ash patches
+            const tx = Math.trunc(x * TILE_SIZE);
+            const ty = Math.trunc(y * TILE_SIZE);
+            ctx.fillStyle = 'rgba(226, 232, 240, 0.22)';
+            ctx.fillRect(tx + 3, ty + 4, Math.trunc(TILE_SIZE * 0.5), 2);
+        }
     },
 
-    drawDesert: (ctx, x, y, mapX, mapY, baseColor) => {
+    drawDesert: (ctx, x, y, mapX, mapY, baseColor, isWinter = false) => {
         TileRenderer.drawBase(ctx, x, y, baseColor);
         const rand = TileRenderer.getPseudoRandom(mapX, mapY);
         if (rand > 0.7) {
             const tx = Math.trunc(x * TILE_SIZE);
             const ty = Math.trunc(y * TILE_SIZE);
-            ctx.strokeStyle = '#d97706';
+            ctx.strokeStyle = isWinter ? '#b89f5d' : '#d97706';
             ctx.lineWidth = 1;
             ctx.beginPath(); ctx.moveTo(tx + 4, ty + 10); ctx.lineTo(tx + 16, ty + 10); ctx.stroke();
         }
@@ -764,6 +944,11 @@ function renderTerrainCache(startX, startY) {
     let currentCaveMap = null;
     const activeMapMode = gameState.mapMode;
 
+    const currentSeason = _getCurrentSeasonSafe();
+    const isWinter = currentSeason === 'Winter';
+    const isPrimeRealm = !gameState.currentRealm || gameState.currentRealm === 0;
+    const isWinterOverworld = isWinter && activeMapMode === 'overworld' && isPrimeRealm;
+
     if (activeMapMode === 'dungeon') {
         currentCaveThemeObj = typeof CAVE_THEMES !== 'undefined' ? (CAVE_THEMES[gameState.currentCaveTheme] || CAVE_THEMES.ROCK) : { colors: { floor: '#000', wall: '#333' }, wall: '▓', floor: '.' };
         if (!currentCaveThemeObj.colors) {
@@ -800,6 +985,10 @@ function renderTerrainCache(startX, startY) {
                     TileRenderer.drawWall(terrainCtx, x, y, currentCaveThemeObj.colors.wall, 'rgba(0,0,0,0.2)', 'rough');
                 } else if (tile === currentCaveThemeObj.floor) {
                     TileRenderer.drawBase(terrainCtx, x, y, bgColor);
+                } else if (tile === '🧊') {
+                    TileRenderer.drawIce(terrainCtx, x, y, mapX, mapY);
+                } else if (tile === '❄️') {
+                    TileRenderer.drawSnow(terrainCtx, x, y, mapX, mapY, '#e6f0f7');
                 } else {
                     TileRenderer.drawBase(terrainCtx, x, y, bgColor);
                     fgChar = tile;
@@ -811,7 +1000,13 @@ function renderTerrainCache(startX, startY) {
                 if (tile === '▓' || tile === '▒') {
                     TileRenderer.drawWall(terrainCtx, x, y, '#78350f', '#451a03', 'brick');
                 } else if (tile === 'F') {
-                    TileRenderer.drawForest(terrainCtx, x, y, mapX, mapY, '#14532d', now);
+                    TileRenderer.drawForest(terrainCtx, x, y, mapX, mapY, isWinter ? '#4b5d6c' : '#14532d', now, isWinter);
+                } else if (tile === '🌲') {
+                    TileRenderer.drawForest(terrainCtx, x, y, mapX, mapY, '#4b5d6c', now, true);
+                } else if (tile === '🧊') {
+                    TileRenderer.drawIce(terrainCtx, x, y, mapX, mapY);
+                } else if (tile === '❄️') {
+                    TileRenderer.drawSnow(terrainCtx, x, y, mapX, mapY, '#e6f0f7');
                 } else if (tile === '=') {
                     TileRenderer.drawBase(terrainCtx, x, y, '#78350f');
                 } else if (tile === '.') {
@@ -863,7 +1058,7 @@ function renderTerrainCache(startX, startY) {
                     bgColor = (baseTerrain === ' ') ? '#0c4a6e' : '#e0f2fe';
                 } else if (BASE_BG_COLOR_MAP[baseTerrain]) {
                     // O(1) Fast-path: ~95% of tiles are natural terrain and don't need Perlin noise recomputation!
-                    bgColor = BASE_BG_COLOR_MAP[baseTerrain];
+                    bgColor = _getBaseBgColor(baseTerrain, isWinterOverworld);
                 } else {
                     // Fallback to Perlin noise ONLY for overlaid landmarks/features/structures
                     const elev = typeof elevationNoise !== 'undefined' ? elevationNoise.noise(mapX / 70, mapY / 70, realmOffset) : 0.5;
@@ -892,7 +1087,7 @@ function renderTerrainCache(startX, startY) {
                     if (hasFrozenWastes && (baseTileType === '.' || baseTileType === 'F')) baseTileType = '❄️';
                     if (hasCrystalline && baseTileType === '^') baseTileType = '💎c';
 
-                    bgColor = BASE_BG_COLOR_MAP[baseTileType] || '#22c55e';
+                    bgColor = _getBaseBgColor(baseTileType, isWinterOverworld);
                 }
 
                 TileRenderer.drawBase(terrainCtx, x, y, bgColor);
@@ -907,11 +1102,14 @@ function renderTerrainCache(startX, startY) {
                         case '🍄': TileRenderer.drawFungal(terrainCtx, x, y, mapX, mapY, bgColor); break;
                         case '💎c': TileRenderer.drawCrystal(terrainCtx, x, y, mapX, mapY, bgColor); break;
                         case '🪜': fgChar = '🪜'; fgColor = '#fbbf24'; break;
-                        case '.': if (activeMapMode === 'overworld') TileRenderer.drawPlains(terrainCtx, x, y, mapX, mapY, bgColor, '#15803d'); break;
-                        case 'F': TileRenderer.drawForest(terrainCtx, x, y, mapX, mapY, bgColor, now); break;
-                        case '^': TileRenderer.drawMountain(terrainCtx, x, y, mapX, mapY, bgColor); break;
-                        case 'd': TileRenderer.drawDeadlands(terrainCtx, x, y, mapX, mapY, bgColor); break;
-                        case 'D': TileRenderer.drawDesert(terrainCtx, x, y, mapX, mapY, bgColor); break;
+                        case '.': if (activeMapMode === 'overworld') TileRenderer.drawPlains(terrainCtx, x, y, mapX, mapY, bgColor, '#15803d', isWinterOverworld); break;
+                        case 'F': TileRenderer.drawForest(terrainCtx, x, y, mapX, mapY, bgColor, now, isWinterOverworld); break;
+                        case '🌲': TileRenderer.drawForest(terrainCtx, x, y, mapX, mapY, bgColor, now, true); break;
+                        case '❄️': TileRenderer.drawSnow(terrainCtx, x, y, mapX, mapY, bgColor); break;
+                        case '🧊': TileRenderer.drawIce(terrainCtx, x, y, mapX, mapY); break;
+                        case '^': TileRenderer.drawMountain(terrainCtx, x, y, mapX, mapY, bgColor, false, isWinterOverworld); break;
+                        case 'd': TileRenderer.drawDeadlands(terrainCtx, x, y, mapX, mapY, bgColor, isWinterOverworld); break;
+                        case 'D': TileRenderer.drawDesert(terrainCtx, x, y, mapX, mapY, bgColor, isWinterOverworld); break;
                         case '🧱': TileRenderer.drawWall(terrainCtx, x, y, '#78716c', '#57534e'); break;
                         case '▤': TileRenderer.drawPath(terrainCtx, x, y, mapX, mapY, '#78350f'); break;
                         case '=': TileRenderer.drawBase(terrainCtx, x, y, '#78350f'); break;
@@ -938,7 +1136,7 @@ function renderTerrainCache(startX, startY) {
             if (fgChar) {
                 if (fgChar === '^' || fgChar === '⛰') {
                     const isCave = (fgChar === '⛰');
-                    TileRenderer.drawMountain(terrainCtx, x, y, mapX, mapY, bgColor || '#22c55e', isCave);
+                    TileRenderer.drawMountain(terrainCtx, x, y, mapX, mapY, bgColor || '#22c55e', isCave, isWinterOverworld);
                     if (isCave) {
                         terrainCtx.fillStyle = '#1f2937';
                         terrainCtx.fillRect(Math.trunc((x * TILE_SIZE) + (TILE_SIZE * 0.4)), Math.trunc((y * TILE_SIZE) + (TILE_SIZE * 0.7)), Math.trunc(TILE_SIZE * 0.2), Math.trunc(TILE_SIZE * 0.3));
@@ -960,6 +1158,17 @@ function render() {
 
     if (!cachedThemeColors.canvasBg) updateThemeColors();
     const { canvasBg } = cachedThemeColors;
+
+    const currentSeason = _getCurrentSeasonSafe();
+    const isWinter = currentSeason === 'Winter';
+    const isPrimeRealm = !gameState.currentRealm || gameState.currentRealm === 0;
+    const isWinterOverworld = isWinter && gameState.mapMode === 'overworld' && isPrimeRealm;
+
+    // Automatically refresh static terrain cache if the season shifts live
+    if (gameState._lastRenderedSeason !== currentSeason) {
+        gameState._lastRenderedSeason = currentSeason;
+        gameState.mapDirty = true;
+    }
 
     const inv = gameState.player.inventory || [];
     const hasLens = inv.some(i => i && i.name === 'Spirit Lens');
@@ -1036,7 +1245,13 @@ function render() {
                 }
             } else if (tile === '~' || tile === '≈') {
                 const isDeep = tile === '~';
-                TileRenderer.drawWater(ctx, x, y, mapX, mapY, isDeep ? '#1e3a8a' : '#422006', isDeep ? '#3b82f6' : '#16a34a', isDeep, perfNow);
+                let waterBase = isDeep ? '#1e3a8a' : '#422006';
+                let waterAccent = isDeep ? '#3b82f6' : '#16a34a';
+                if (isWinterOverworld) {
+                    waterBase = isDeep ? '#0f294a' : '#1e3a4c';
+                    waterAccent = isDeep ? '#7dd3fc' : '#94a3b8';
+                }
+                TileRenderer.drawWater(ctx, x, y, mapX, mapY, waterBase, waterAccent, isDeep, perfNow);
             } else if (tile === '🔥' || tile === 'D') {
                 const flicker = ((now / 100) | 0) % 3;
                 const fgColor = flicker === 0 ? '#ef4444' : (flicker === 1 ? '#f97316' : '#facc15');
@@ -1341,7 +1556,6 @@ function render() {
     }
 
     // --- DYNAMIC LIGHTING ENGINE ---
-    // Sync passive gear lighting (e.g. Miner's Helm) cleanly each frame before calculating radius
     p._fakeLight = Boolean(p.equipment && p.equipment.armor && p.equipment.armor.name === "Miner's Helm");
 
     let ambientLight = 0.0;
@@ -1351,6 +1565,7 @@ function render() {
     const candleBonus = (p.candlelightTurns > 0 || p._fakeLight) ? 8 : 0;
 
     let r = 255, g = 140, b = 0;
+    let darkR = 0, darkG = 0, darkB = 0;
 
     if (gameState.mapMode === 'dungeon' || gameState.mapMode === 'underworld') {
         ambientLight = 0.85;
@@ -1374,14 +1589,22 @@ function render() {
 
         baseRadius = (ambientLight > 0.3) ? 8 + torchBonus + candleBonus : 25;
 
-        if (ambientLight > 0.4 && (hasTorch || candleBonus > 0) && typeof chunkManager !== 'undefined') {
+        // Crisp winter twilight tint (warm golden light against cold blue shadows)
+        if (isWinterOverworld) {
+            darkR = 12; darkG = 24; darkB = 48;
+            if (!hasTorch && candleBonus === 0) {
+                r = 186; g = 230; b = 253;
+            } else {
+                r = 255; g = 175; b = 90;
+            }
+        } else if (ambientLight > 0.4 && (hasTorch || candleBonus > 0) && typeof chunkManager !== 'undefined') {
             const centerTile = chunkManager.getTile(p.x, p.y);
             if (centerTile === '🍄') { r = 168; g = 85; b = 247; }
             else if (centerTile === '≈') { r = 134; g = 239; b = 172; }
             else if (centerTile === '❄️' || centerTile === '🌲') { r = 186; g = 230; b = 253; }
         }
 
-        if (gameState.isBloodMoon) { r = 220; g = 38; b = 38; }
+        if (gameState.isBloodMoon) { r = 220; g = 38; b = 38; darkR = 30; darkG = 0; darkB = 0; }
         else if (gameState.weather === 'storm') { r = 100; g = 100; b = 150; }
     }
 
@@ -1404,13 +1627,13 @@ function render() {
         const cacheDarkness = Math.round(outerDarkness * 100) / 100;
 
         const lightPxRadius = cacheRadius * TILE_SIZE;
-        const gradKey = `${lightPxRadius.toFixed(1)}_${cacheDarkness.toFixed(2)}_${r}_${g}_${b}`;
+        const gradKey = `${lightPxRadius.toFixed(1)}_${cacheDarkness.toFixed(2)}_${r}_${g}_${b}_${darkR}_${darkG}_${darkB}`;
 
         if (_cachedGradientParams !== gradKey) {
             _cachedGradient = ctx.createRadialGradient(0, 0, lightPxRadius * 0.2, 0, 0, lightPxRadius);
             _cachedGradient.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.15)`);
-            _cachedGradient.addColorStop(0.5, `rgba(0, 0, 0, ${cacheDarkness * 0.6})`);
-            _cachedGradient.addColorStop(1, `rgba(0, 0, 0, ${cacheDarkness})`);
+            _cachedGradient.addColorStop(0.5, `rgba(${darkR}, ${darkG}, ${darkB}, ${cacheDarkness * 0.6})`);
+            _cachedGradient.addColorStop(1, `rgba(${darkR}, ${darkG}, ${darkB}, ${cacheDarkness})`);
             _cachedGradientParams = gradKey;
         }
 
@@ -1432,16 +1655,31 @@ function render() {
         ctx.restore();
     }
 
-    // --- AMBIENT BIOME PARTICLES ---
+    // --- AMBIENT BIOME & SEASONAL PARTICLES ---
     if ((gameState.mapMode === 'overworld' || gameState.mapMode === 'underworld') && typeof chunkManager !== 'undefined') {
         const centerTile = chunkManager.getTile(p.x, p.y);
         const isNight = outerDarkness > 0.4;
+
+        // Gentle drifting Winter flurries even on clear days
+        if (isWinterOverworld && gameState.weather === 'clear' && Math.random() < 0.22 && typeof ParticleSystem !== 'undefined') {
+            const sx = p.x + (Math.random() * VIEWPORT_WIDTH) - (VIEWPORT_WIDTH / 2);
+            const sy = p.y - (VIEWPORT_HEIGHT / 2) - 1 + (Math.random() * VIEWPORT_HEIGHT * 0.5);
+            ParticleSystem.spawn(sx, sy, '#f8fafc', 'dust', '', Math.random() * 2 + 1.2);
+            const flake = ParticleSystem.activeParticles[ParticleSystem.activeParticles.length - 1];
+            if (flake) {
+                flake.vx = 0.015 + (Math.random() * 0.02);
+                flake.vy = 0.025 + (Math.random() * 0.02);
+                flake.gravity = 0;
+                flake.friction = 1.0;
+                flake.lifeFade = 0.008;
+            }
+        }
 
         if (Math.random() < 0.15 && typeof ParticleSystem !== 'undefined') {
             const fx = p.x + (Math.random() * VIEWPORT_WIDTH) - (VIEWPORT_WIDTH / 2);
             const fy = p.y + (Math.random() * VIEWPORT_HEIGHT) - (VIEWPORT_HEIGHT / 2);
 
-            if (centerTile === 'F' && isNight) {
+            if (centerTile === 'F' && isNight && !isWinterOverworld) {
                 ParticleSystem.spawn(fx, fy, '#86efac', 'dust', '', 2);
                 const bug = ParticleSystem.activeParticles[ParticleSystem.activeParticles.length - 1];
                 if (bug) {
